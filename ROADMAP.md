@@ -5,9 +5,9 @@ Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, 
 [jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
 files go into this repository or its releases.
 
-*Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image and
-writes `general.cfg`, and `StrawberryRE.exe --play` starts the original from that folder in a window, logo videos
-optional). Assessment date: 2026-12-02.*
+*Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
+from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
+from that folder in a window, logo videos optional). Assessment date: 2026-12-02.*
 
 ---
 
@@ -237,9 +237,16 @@ disc and Setup.exe payload with SHA-1s (all 34 + 26 match), and `--verify [DIR]`
          install; files of unknown discs (German/Spanish/English-only editions) install as "unverified" and are listed
    - [x] Atomic finish: each file is written to `.partial` and renamed; `install.json` is deleted first and written last,
          so its presence means a complete install
-   - [ ] Progress UI (Win32 window for the first-start flow, as in WoodyRE's `datasetup.c`). The command line prints
-         progress. Double-clicking `StrawberryRE.exe` starts the original when it finds an install (item 4), and
-         otherwise only shows how to run `--install`
+   - [x] Progress UI (`src/setupui.c`, 2026-12-02): a plain Win32 window, laid out in code at per-monitor DPI, opened
+         by a double-click when no install is found, or by `--setup`. It finds the disc in a CD/DVD drive (else image
+         and folder pickers), and offers the folder, the voice language, graphics quality, resolution, controls, the
+         window/borderless/skip-intro options, all voices and Print.exe. It shows the size needed (from
+         `src/datafiles.h`) and the free space, then runs `install_run()` on a worker thread with a progress bar, the
+         log (`say_hook`) and **Cancel**, which stops after the current file, leaves no `.partial` files and writes no
+         `install.json`. It copies `StrawberryRE.exe` into the install folder; **Play** then starts the original
+         from there. *Live (2026-12-02): install from `Shortcake.mds` in 7 s, `--verify` 323 files / 0 problems;
+         Cancel; Play starts `Strawberry.exe` in the folder.* Not done: a Start-menu shortcut (it would be the
+         only thing written outside the folder, so it would need its own option)
    - [x] Embed the windowed-mode shim (`d3d9.dll`) in `StrawberryRE.exe` (RCDATA `IDR_D3D9_SHIM`, `src/resource.h`;
          `build.bat` builds the 32-bit DLL before the exe). `--install` writes it **by default**, because the original's
          full screen is black on Win11, plus `StrawberryRE.ini` when the folder has none (`--borderless`, `--scale N`).
@@ -445,5 +452,7 @@ decompile → document the recipe → port → compare live with the tracer.
 8. ~~Embed the shim in `StrawberryRE.exe`.~~ Done 2026-12-02: installed by default, `--fullscreen` to leave it out.
 9. ~~A way to start the original with the right working directory.~~ Done 2026-12-02: `StrawberryRE.exe --play`
    (also the no-argument start when an install is found), plus `SkipIntro` to skip the logo videos.
-10. Next: the first-start window (progress UI, language and window options), then Phase 2 (static analysis
-    baseline).
+10. ~~The first-start window (progress UI, language and window options).~~ Done 2026-12-02 (`src/setupui.c`,
+    `--setup`).
+11. Next: Phase 2 (static analysis baseline): port WoodyRE's `disasm.py`/`funcinfo.py`/`string_refs.py` to
+    `Strawberry.exe` and start `docs/ANALYSE.md`.

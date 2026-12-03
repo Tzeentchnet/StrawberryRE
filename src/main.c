@@ -3,7 +3,8 @@
  *
  * Modes:
  *   StrawberryRE.exe                              start the game (Phase 5+); for now: the original, as --play does,
- *                                                 when an install is found, else says how to install
+ *                                                 when an install is found, else the install window (--setup)
+ *   StrawberryRE.exe --setup                      the install window: disc, folder, language, options, progress, Play
  *   StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]
  *                                                 start the original Strawberry.exe in DIR (default: this exe's folder
  *                                                 if it holds one, else %LOCALAPPDATA%\StrawberryRE) with DIR as its
@@ -21,6 +22,7 @@
  * Paths are wide everywhere (the install may sit under a user name the ANSI code page cannot spell). The GUI build
  * attaches to the console it was started from, so the command-line modes print there too. */
 #include "install.h"
+#include "setupui.h"
 #include "disc/disc.h"
 #include "gencfg.h"
 #include "version.h"
@@ -31,12 +33,18 @@
 #include <string.h>
 #include <wchar.h>
 
+void (*say_hook)(int is_err, const wchar_t *text);
+
 static void put(DWORD which, const wchar_t *fmt, va_list ap)
 {
     wchar_t buf[2048];
     int n = _vsnwprintf(buf, 2047, fmt, ap);
     if (n < 0) n = 2047;
     buf[n] = 0;
+    if (say_hook) {
+        say_hook(which == STD_ERROR_HANDLE, buf);
+        return;
+    }
     HANDLE h = GetStdHandle(which);
     if (!h || h == INVALID_HANDLE_VALUE) return;
     DWORD mode, done;
@@ -72,6 +80,7 @@ static void usage(void)
             L"                [--all-voices] [--print] [--fullscreen | --borderless] [--scale 1-4]\n"
             L"                [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]\n"
             L"                [--skip-intro]\n"
+            L"       StrawberryRE.exe --setup\n"
             L"       StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]\n"
             L"       StrawberryRE.exe --config [DIR] [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]\n"
             L"       StrawberryRE.exe --verify [DIR]\n"
@@ -95,7 +104,9 @@ static void usage(void)
             L"%%LOCALAPPDATA%%\\StrawberryRE) with DIR as its working directory, which it needs: it finds its files\n"
             L"relative to it. --skip-intro / --intro skip or play the logo videos for this run, whatever\n"
             L"StrawberryRE.ini says (needs the windowed-mode shim); --wait waits for the game and returns its exit code.\n"
-            L"Started with no arguments, StrawberryRE.exe does the same as --play when it finds an install.\n");
+            L"--setup opens the install window, which does what --install does, with a progress bar.\n"
+            L"Started with no arguments, StrawberryRE.exe does the same as --play when it finds an install, and\n"
+            L"opens the install window when it does not.\n");
 }
 
 static void exe_dir(wchar_t *out, DWORD n)
@@ -178,6 +189,22 @@ static int play_original(const wchar_t *dir_in, int skip, int wait, wchar_t *err
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return rc;
+}
+
+/* the install window; Play there starts the original from the folder it installed into */
+static int run_setup(void)
+{
+    wchar_t dir[MAX_PATH], err[1024];
+    int r = setupui_run(dir, MAX_PATH);
+    if (r < 0) {
+        say_err(L"cannot open the install window: use --install from a command prompt\n");
+        return 1;
+    }
+    if (r == 1 && play_original(dir, -1, 0, err, sizeof err / sizeof err[0]) == -1) {
+        MessageBoxW(NULL, err, L"StrawberryRE", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    return 0;
 }
 
 /* --mode WxH, --quality 0-2, --pad keyboard|analog|digital: 1 = taken (i advanced), 0 = not a cfg option, -1 = bad */
@@ -274,6 +301,8 @@ int main(void)
             o.lang = lang[0] ? lang : install_default_lang();
             if (rc != 1) rc = install_run(&o);
         }
+    } else if (mode && !wcscmp(mode, L"--setup")) {
+        rc = run_setup();
     } else if (mode && !wcscmp(mode, L"--play")) {
         wchar_t dir[MAX_PATH] = L"", err[1024];
         int skip = -1, wait = 0;
@@ -331,14 +360,9 @@ int main(void)
         usage();
         rc = 1;
     } else {
-        /* no engine yet (ROADMAP Phase 5+): start the original when there is one */
+        /* no engine yet (ROADMAP Phase 5+): start the original when there is one, else the install window */
         wchar_t dir[MAX_PATH], err[1024];
-        if (find_install(dir, MAX_PATH))
-            MessageBoxW(NULL, L"StrawberryRE has no engine of its own yet, and found no install of the original game\n"
-                              L"next to it or in %LOCALAPPDATA%\\StrawberryRE.\n\n"
-                              L"To install it from your disc, run from a command prompt:\n"
-                              L"StrawberryRE.exe --install <disc image, drive or folder> [--dest DIR] [--lang eng|fra|nor|dan]",
-                        L"StrawberryRE", MB_OK | MB_ICONINFORMATION);
+        if (find_install(dir, MAX_PATH)) rc = run_setup();
         else if (play_original(dir, -1, 0, err, sizeof err / sizeof err[0]) == -1) {
             MessageBoxW(NULL, err, L"StrawberryRE", MB_OK | MB_ICONERROR);
             rc = 1;

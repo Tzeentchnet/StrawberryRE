@@ -23,6 +23,14 @@ should install in "unverified" mode. Hashes of other discs are welcome in an iss
 
 ## Installing the original game from your disc
 
+The easy way: double-click `StrawberryRE.exe`. When it finds no install, it opens the install window. The game's disc is
+picked up from a CD/DVD drive if it is in one; otherwise choose a disc image or a folder copy. Then pick the folder,
+the voice language and the options, and press **Install**, then **Play**. The window does the same as `--install`
+below, with a progress bar, and copies `StrawberryRE.exe` into the folder it installs into.
+`StrawberryRE.exe --setup` opens the window even when an install exists.
+
+From a command prompt:
+
 ```
 StrawberryRE.exe --install <Shortcake.mds | image.iso | image.cue | E: | folder> [--dest DIR] [--lang eng|fra|nor|dan] [--all-voices] [--print]
                  [--fullscreen | --borderless] [--scale 1-4] [--mode WxH] [--pad keyboard|analog|digital] [--skip-intro]

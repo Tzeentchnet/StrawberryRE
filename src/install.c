@@ -63,7 +63,7 @@ typedef struct inst {
     rec *r;
     int n, cap;
     int verified, unverified;
-    uint64_t total, next_report;
+    uint64_t total, next_report, expected;
     wchar_t outpath[MAX_PATH]; /* scratch for cab_sink.want */
 } inst;
 
@@ -96,6 +96,7 @@ static void join(wchar_t *out, const wchar_t *dir, const wchar_t *rel)
  * listed in install.json but neither verified nor unverified) */
 static int record(inst *s, const wchar_t *rel, const wchar_t *key, uint64_t size, const char *sha1)
 {
+    if (s->o->cancel && *s->o->cancel) return disc_fail(L"cancelled");
     const datafile *k = key ? known(key) : NULL;
     if (k && (k->size != size || strcmp(k->sha1, sha1)))
         return disc_fail(L"%ls: SHA-1 %hs, expected %hs: damaged disc or bad read", rel, sha1, k->sha1);
@@ -117,6 +118,7 @@ static int record(inst *s, const wchar_t *rel, const wchar_t *key, uint64_t size
         say(L"  unverified (not on the known disc): %ls\n", rel);
     }
     s->total += size;
+    if (s->o->progress) s->o->progress(s->o->progress_ctx, s->total, s->expected > s->total ? s->expected : s->total);
     if (s->total >= s->next_report) {
         say(L"  %llu MB\n", (unsigned long long)(s->total >> 20));
         s->next_report = s->total + (64u << 20);
@@ -247,6 +249,31 @@ static int voice_lang_of(const wchar_t *name)
         if (!wcsncmp(low, t, wcslen(t))) return i;
     }
     return -1;
+}
+
+unsigned long long install_expected_bytes(const install_opts *o)
+{
+    char detect[40], print[40];
+    snprintf(detect, sizeof detect, "setup/Detect_%s.exe", o->lang);
+    snprintf(print, sizeof print, "setup/Print_%s.exe", o->lang);
+    unsigned long long n = 0;
+    for (int i = 0; i < DATAFILES_COUNT; i++) {
+        const char *k = DATAFILES[i].key;
+        int take = 0;
+        if (!strcmp(k, "d3dx9_29.dll") || !_stricmp(k, "setup/Strawberry.exe") || !_stricmp(k, "setup/Setup.dll") ||
+            !_stricmp(k, "setup/dsetup.dll") || !_stricmp(k, detect))
+            take = 1;
+        else if (!_stricmp(k, print)) take = o->print_exe;
+        else if (!_strnicmp(k, "setup/Shaders/", 14)) take = !strstr(k, "XBOX");
+        else if (!_strnicmp(k, "StrawData/", 10)) {
+            wchar_t w[600];
+            MultiByteToWideChar(CP_UTF8, 0, k + 10, -1, w, 600);
+            int l = voice_lang_of(w);
+            take = l < 0 || o->all_voices || !strcmp(LANGS[l], o->lang);
+        }
+        if (take) n += DATAFILES[i].size;
+    }
+    return n;
 }
 
 static const wchar_t *want_d3dx(void *ctx, const wchar_t *name, uint32_t size)
@@ -409,6 +436,7 @@ int install_run(const install_opts *o)
     memset(&s, 0, sizeof s);
     s.o = o;
     s.next_report = 64u << 20;
+    s.expected = install_expected_bytes(o);
     if (!GetFullPathNameW(o->dest, MAX_PATH, s.dest, NULL)) wcsncpy(s.dest, o->dest, MAX_PATH - 1);
     size_t dl = wcslen(s.dest);
     while (dl > 3 && (s.dest[dl - 1] == L'\\' || s.dest[dl - 1] == L'/')) s.dest[--dl] = 0;
@@ -466,7 +494,9 @@ int install_run(const install_opts *o)
     }
     if (!rc) rc = write_json(&s, fs.label);
     fs_close(&fs);
-    if (rc) say_err(L"Install FAILED: %ls\n", disc_err);
+    if (rc && o->cancel && *o->cancel)
+        say_err(L"Install cancelled: the folder holds an incomplete install (no install.json).\n");
+    else if (rc) say_err(L"Install FAILED: %ls\n", disc_err);
     else
         say(L"Done: %d files, %llu MB; %d checked against the known disc, %d unverified.\n"
             L"general.cfg: %ls. %ls\n"
