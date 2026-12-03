@@ -3,20 +3,23 @@
 # level loads, in the format tools/ekovm.py --trace writes, so tools/tracecmp.py can diff them.
 # Ported from jjmhalew/WoodyRE tools/wtrace.py (GPL-3.0-or-later). Changes: the Strawberry.exe addresses
 # (docs/VM.md), messages logged where the queue is drained (so 1200..1300 are in the stream, unlike Woody's trace)
-# plus the immediate SENDNOW path, the level-table redirect for Strawberry's table, the fatal-error logger.
+# plus the immediate SENDNOW path, a level warp through App::RequestLevel, the fatal-error logger.
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/vmtrace.py [GAME_DIR] [--seconds N] [--out FILE] [--level NAME] [--quiet-ticks]
                               [--keys "T:KEY[:D] ..."] [--goto LEVEL] [--allow-pause]
   GAME_DIR defaults to game/. Starts GAME_DIR/Strawberry.exe with GAME_DIR as the working directory (it needs that,
   ROADMAP Q3), so the windowed d3d9 shim and StrawberryRE.ini there apply (SkipIntro=1 saves ~30 s).
-  --level Level_01 (or MG_03, Garden, ...): the three LvlMenu slots of the level table 0x4c585c point to that level,
-  so the game boots into it instead of the menu level.
+  --level MG_03 (or Level_05, Garden, ...): warp. The first time the game asks for a playable level
+  (App::RequestLevel 0x407910, e.g. "new game" -> Level_01), the request is rewritten to that level with the
+  arguments the game's own level-select page (menu page 38, 0x408f96) passes for it. Implies --goto LEVEL.
+  Every RequestLevel call is logged as a "# RequestLevel" line.
   --quiet-ticks: leave out TICK lines of ticks that sent nothing (keeps traces of idle scenes short).
   The game stops running while its window is not the active one (WinMain 0x4094d0 waits in WaitMessage); the tracer
   keeps it active (WndProc 0x409e92 stores WM_ACTIVATEAPP's wParam: it is made 1), so it runs behind other windows.
   --allow-pause leaves that alone.
   --goto Level_01: the way a player gets there: "confirm" every 3 s from the first INIT until that level's code is
-  loaded (language screen, title, main menu, new game: the defaults lead to Level_01). It answers the menus' own test
+  loaded and its VM has ticked twice (language screen, title, main menu, new game: the defaults lead to Level_01; a
+  warped level also has a "confirm to start" screen). It answers the menus' own test
   Input::Pressed(6 or 0xb) 0x484210 with yes, once per 3 s, so it needs neither focus nor DirectInput, and load times that
   vary from run to run do not matter.
   --keys: synthetic keyboard. KEY (RETURN, ESCAPE, UP, DOWN, LEFT, RIGHT, SPACE, or a DIK scancode in hex) is held
@@ -31,6 +34,10 @@ Lines:
   TICK time=<1/100 s> frame=N  VM::Tick 0x447880 (time is the value set after the previous tick, docs/VM.md §2)
     SEND id [args]             a queued record, at the drain loop 0x40265e (init round 2 and every frame)
     SENDNOW id [args]          an immediate record (op 64), at its callback 0x4036f0
+  TICKEND                      VM::Tick has returned (0x402608 in Game::VMFrame); left out with --quiet-ticks for a
+                               tick that sent nothing
+  RAND <seed>                  a RANDOM op (0x4493b4): the CRT rand() seed before its draw, which the engine also
+                               moves, so ekorun replays it
   EV <name> <a> <b>            an engine -> VM call (SetVar from outside the VM, volume/collision events, msgmask,
                                leave-all, cancel delays), the names src/ekorun.c replays (EVENTS below)
   # ...                        everything else (file opens, each format string of the game's logger 0x42de10 once,
@@ -48,6 +55,9 @@ from dbglib import Debugger  # noqa: E402
 BP_DRAIN = 0x40265e        # in Game::DrainMessages 0x402640: esi = record (after the call to Queue::Get 0x4498e0)
 BP_SENDNOW = 0x4036f0      # Game::OnSendNow(record*), installed with VM::SetSendNow 0x449820
 BP_TICK = 0x447880         # VM::Tick
+BP_TICKEND = 0x402608      # Game::VMFrame 0x402600, right after its call to VM::Tick
+BP_RANDOM = 0x4493b4       # VM::Op_RANDOM 0x449390, at its call to the CRT rand() 0x49ec88
+VAR_HOLDRAND = 0x4d2470    # the CRT rand() seed; the engine draws from it too (0x41ffb0..0x420011)
 BP_LOAD = 0x447b20         # VM::LoadCode(const char *path)
 BP_INIT = 0x447e60         # VM::InitPass1
 BP_LOGGER = 0x42de10       # the game's printf-style error logger ("ERREUR FATALE ...")
@@ -62,9 +72,13 @@ DIK = {'ESCAPE': 0x01, 'RETURN': 0x1c, 'SPACE': 0x39, 'UP': 0xc8, 'DOWN': 0xd0, 
        'LCONTROL': 0x1d, 'LSHIFT': 0x2a, 'TAB': 0x0f}
 VAR_TIME = 0x51f5d4
 VAR_FRAME = 0x4cb454
-LEVEL_TABLE = 0x4c585c     # 18 pointers to "\StrawData\<lvl>\<lvl>.gel"; 15..17 are LvlMenu
-LEVEL_SLOTS = 18
-MENU_SLOTS = (15, 16, 17)
+LEVEL_TABLE = 0x4c585c     # 18 pointers to "\StrawData\<lvl>\<lvl>.gel"; 0..14 playable, 15..17 are LvlMenu
+PLAYABLE = 15
+BP_REQLEVEL = 0x407910     # App::RequestLevel(float fade, int level, int mode, int page), thiscall, ret 0x10
+# (mode, page) that menu page 38 (the level-select page, 0x408f96) passes for each level index (docs/VM.md §9)
+WARP_ARGS = {0: (0, 0x20), 1: (1, 1), 2: (0, 0x20), 3: (0, 0x20), 4: (0, 0x20), 5: (0, 0x20), 6: (0, 0x20),
+             7: (0, 0x20), 8: (0, 0x20), 9: (0, 0x20), 10: (0, 0x20), 11: (0, 0x20), 12: (1, 1), 13: (0, 0x20),
+             14: (1, 1)}
 
 # engine -> VM entry points (docs/VM.md §5): address -> (name, how to read a, b)
 #   'ab': cdecl (a, b);  'a': cdecl (a), b = 0;  'rec': the 0x449840 table handlers (record*, args*): vol = args[1], actor = args[2]
@@ -140,7 +154,7 @@ def main():
     gamedir = os.path.abspath(a.gamedir)
     exe = os.path.join(gamedir, 'Strawberry.exe')
     dbg = Debugger(exe, gamedir, out)
-    st = {'tick': None, 'init': None, 'held': (), 'goto': bool(a.goto), 'mark': 0}
+    st = {'tick': None, 'init': None, 'held': (), 'goto': bool(a.goto), 'mark': 0, 'arrived': None}
 
     def flush_tick():
         # with --quiet-ticks the TICK line is written only once the tick sends something
@@ -169,13 +183,27 @@ def main():
             st['tick'] = line
         else:
             dbg.log(line)
+        # --goto keeps confirming after the load until the level's VM runs: a level started from the level-select
+        # page first shows menu page 32 ("confirm to start"), and the VM does not tick while a menu is up
+        if st['goto'] and st['arrived'] is not None and dbg.ntick - st['arrived'] >= 2:
+            st['goto'] = False
+            dbg.log('# --goto: %s is running, no more keys' % a.goto)
+
+    def on_tickend(ctx):
+        # the EV lines after it come from the host, not from inside the tick (tracecmp.py writes them as evh)
+        if st['tick'] is None:
+            dbg.log('TICKEND')
+
+    def on_random(ctx):
+        flush_tick()
+        dbg.log('RAND %d' % dbg.u32(VAR_HOLDRAND))
 
     def on_load(ctx):
         path = dbg.cstr(dbg.u32(ctx.Esp + 4))
         dbg.log('LOAD %s' % path)
-        if a.goto and ('\\%s\\' % a.goto).lower() in path.lower():
-            st['goto'] = False
-            dbg.log('# --goto: %s reached, no more keys' % a.goto)
+        if a.goto and st['arrived'] is None and ('\\%s\\' % a.goto).lower() in path.lower():
+            st['arrived'] = dbg.ntick
+            dbg.log('# --goto: %s loaded' % a.goto)
 
     def on_init(ctx):
         dbg.log('INIT time=%s' % dbg.u32(VAR_TIME))
@@ -237,21 +265,31 @@ def main():
     def on_exit(ctx):
         dbg.log('# ExitProcess %d' % dbg.u32(ctx.Esp + 4))
 
+    warp = {'to': None}
     if a.level:
         import pefile
         pe = pefile.PE(exe, fast_load=True)
         img = pe.get_memory_mapped_image()
-        table = struct.unpack_from('<%dI' % LEVEL_SLOTS, img, LEVEL_TABLE - 0x400000)
+        table = struct.unpack_from('<%dI' % PLAYABLE, img, LEVEL_TABLE - 0x400000)
         want = (r'\StrawData\%s\%s.gel' % (a.level, a.level)).lower().encode()
-        match = [p for p in table if img[p - 0x400000:p - 0x400000 + len(want) + 1].lower() == want + b'\0']
+        match = [i for i, p in enumerate(table)
+                 if img[p - 0x400000:p - 0x400000 + len(want) + 1].lower() == want + b'\0']
         if not match:
-            sys.exit('unknown level %s' % a.level)
+            sys.exit('unknown level %s (Level_01..Level_08, MG_01..MG_06 or Garden)' % a.level)
+        warp['to'] = match[0]
+        if not a.goto:
+            a.goto = a.level
+            st['goto'] = True
 
-        def redirect(ctx):
-            for i in MENU_SLOTS:
-                dbg.write(LEVEL_TABLE + 4 * i, struct.pack('<I', match[0]))
-            dbg.log('# level slots %s -> %s' % (list(MENU_SLOTS), a.level))
-        dbg.post_arm = redirect
+    def on_reqlevel(ctx):
+        lvl, mode, page = dbg.u32(ctx.Esp + 8), dbg.u32(ctx.Esp + 12), dbg.u32(ctx.Esp + 16)
+        dbg.log('# RequestLevel level=%d mode=%d page=%d (caller %08x)' % (lvl, mode, page, dbg.u32(ctx.Esp)))
+        if warp['to'] is not None and lvl < PLAYABLE:
+            to = warp['to']
+            m, p = WARP_ARGS[to]
+            dbg.write(ctx.Esp + 8, struct.pack('<3I', to, m, p))
+            dbg.log('# --level: rewritten to level=%d mode=%d page=%d (%s)' % (to, m, p, a.level))
+            warp['to'] = None
 
     def make_event(name, how):
         def on_event(ctx):
@@ -279,7 +317,9 @@ def main():
         dbg.pre_bps[BP_KEYPOLL] = on_keypoll
     if a.goto:
         dbg.pre_bps[BP_ACTION] = on_action
-    dbg.pre_bps.update({BP_DRAIN: on_drain, BP_SENDNOW: on_sendnow, BP_TICK: on_tick, BP_LOAD: on_load,
+    dbg.pre_bps[BP_REQLEVEL] = on_reqlevel
+    dbg.pre_bps.update({BP_DRAIN: on_drain, BP_SENDNOW: on_sendnow, BP_TICK: on_tick, BP_TICKEND: on_tickend, BP_RANDOM: on_random,
+                        BP_LOAD: on_load,
                         BP_INIT: on_init, BP_LOGGER: on_logger})
     names = {'CreateFileA': on_createfile, 'MessageBoxA': on_msgbox, 'LoadLibraryA': on_loadlib,
              'CreateProcessA': on_createproc, 'ExitProcess': on_exit}

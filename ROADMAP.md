@@ -8,7 +8,7 @@ files go into this repository or its releases.
 *Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
 from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
 from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)), Phase 3 done (the C script VM gives the same
-message stream as the original on `LvlMenu` and `Level_01`, [docs/VM.md](docs/VM.md)). Assessment date: 2026-12-02.*
+message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)). Assessment date: 2026-12-02.*
 
 ---
 
@@ -334,11 +334,16 @@ Done 2026-12-03; details in [docs/VM.md](docs/VM.md).
       `0x401c40` by id range), and the type → class map (`tools/typemap.py`: 53 script types, 48 classes; only type 1
       builds the player)
 - [x] **Live tracer**: `tools/vmtrace.py` (+ `dbglib.py`), with `--goto` driving the menus through `Input::Pressed`
-      and the inactive-window freeze turned off. Reference streams for `LvlMenu` and `Level_01` (kept under `out/`)
-- [x] C VM `src/ekovm.c` + harness `src/ekorun.c` (`build.bat ekorun`): `tools/tracecmp.py` finds the init and all
-      13,392 ticks identical to the original (9,167 messages), with the 27,146 engine events replayed
-- [ ] Left open: live references for the other 14 levels (menu navigation or a save game); the 21 opcodes no level
-      uses are untested against the original
+      and the inactive-window freeze turned off. `--level NAME` reaches any level by rewriting the game's own level
+      request (`App::RequestLevel` `0x407910`, VM.md §9.1). Reference streams for all 15 playable levels (kept under
+      `out/`)
+- [x] C VM `src/ekovm.c` + harness `src/ekorun.c` (`build.bat ekorun`): `tools/tracecmp.py` finds every init and
+      tick identical to the original on all 15 playable levels (120 s each, 2026-12-03), with the engine events and
+      the shared `rand()` seeds replayed
+- [x] Level forcing (2026-12-03): the level-select menu page 38 and a disabled developer level picker (dialog 102,
+      `level.nam`) found in the exe; the tracer uses the request path instead (VM.md §9.1)
+- [ ] Left open: the references only cover a standing player for ~2 minutes; the 21 opcodes no level uses are
+      untested against the original
 
 ### Phase 4: Data formats
 
@@ -480,6 +485,6 @@ decompile → document the recipe → port → compare live with the tracer.
     `--setup`).
 11. ~~Phase 2 (static analysis baseline).~~ Done 2026-12-03: the analysis tools and `docs/ANALYSE.md`.
 12. ~~Phase 3 (script VM and message catalogue).~~ Done 2026-12-03: `docs/VM.md`, `ekodisasm.py`, `vmtrace.py`,
-    `tracecmp.py`, `typemap.py`, `src/ekovm.c`; the C VM matches the original's message stream on `Level_01`.
+    `tracecmp.py`, `typemap.py`, `src/ekovm.c`; the C VM matches the original's message stream on all 15 playable levels (`--level` warp, 2026-12-03).
 13. Next: Phase 4 (data formats), starting with `.ins`: the VM's object, volume and collision counts must match it
     (`MainLoad` `0x406e30` checks objects = instances), which gives a first cross-check.

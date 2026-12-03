@@ -15,6 +15,11 @@
  *                                     script, whichever comes later. Names: setvar volenter volin volleave pvolenter
  *                                     pvolin pvolleave colpress colin colunpress pcolpress pcolin pcolunpress maskset
  *                                     maskclear leaveall canceldelays
+ *     evh <anchor> <name> <a> <b>     the same, for an event the live trace saw after VM::Tick had returned (its
+ *                                     TICKEND line): never applied inside eko_tick, even when a SENDNOW of that tick
+ *                                     reaches the anchor, but after it and before the drain
+ *     rand <seed>                     the CRT rand() seed the original had at one RANDOM op (the engine draws from
+ *                                     the same rand()); the n-th RANDOM of the replay starts from the n-th seed
  */
 #include "ekovm.h"
 #include "crtrand.h"
@@ -22,10 +27,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct { char cmd[8]; char name[16]; long anchor; long a, b; } Line;
+typedef struct { char cmd[8]; char name[16]; long anchor; long a, b; int host; } Line;
 
 static Line *g_script; static int g_nscript, g_pos;
 static long g_emitted;
+static int g_in_tick;        /* inside eko_tick: host-side events (evh) wait */
+static uint32_t *g_seeds; static long g_nseeds, g_seed_pos;   /* the rand lines, in order */
+
+static void on_random(EkoVM *vm, void *user)
+{
+    (void)vm; (void)user;
+    if (g_seed_pos < g_nseeds) crt_srand(g_seeds[g_seed_pos++]);
+}
 static int g_bad_events;
 
 static void print_msg(const char *kind, const EkoMsg *m)
@@ -67,7 +80,8 @@ static void apply_event(EkoVM *vm, const Line *l)
 /* the events that are next in the script and whose anchor has been reached */
 static void apply_due_events(EkoVM *vm)
 {
-    while (g_pos < g_nscript && !strcmp(g_script[g_pos].cmd, "ev") && g_script[g_pos].anchor <= g_emitted)
+    while (g_pos < g_nscript && g_script[g_pos].cmd[0] == 'e' && g_script[g_pos].anchor <= g_emitted
+           && !(g_script[g_pos].host && g_in_tick))
         apply_event(vm, &g_script[g_pos++]);
 }
 
@@ -107,7 +121,10 @@ static void do_tick(EkoVM *vm, int32_t time, int *total)   /* 0x402600: tick, (d
 {
     vm->time = time;
     printf("TICK time=%d\n", time);
+    g_in_tick = 1;
     *total += eko_tick(vm);
+    g_in_tick = 0;
+    apply_due_events(vm);                    /* host-side events that a SENDNOW of this tick made due */
     drain(vm);
 }
 
@@ -115,14 +132,27 @@ static int load_script(const char *path)
 {
     FILE *f = fopen(path, "r");
     if (!f) { perror(path); return -1; }
-    char buf[256]; int cap = 0;
+    char buf[256]; int cap = 0; long scap = 0;
     while (fgets(buf, sizeof buf, f)) {
         Line l; memset(&l, 0, sizeof l);
         if (sscanf(buf, "%7s", l.cmd) != 1) continue;
+        if (!strcmp(l.cmd, "rand")) {
+            unsigned long seed;
+            if (sscanf(buf, "%*s %lu", &seed) != 1) continue;
+            if (g_nseeds == scap) {
+                scap = scap ? scap * 2 : 256;
+                uint32_t *n = (uint32_t *)realloc(g_seeds, sizeof(uint32_t) * (size_t)scap);
+                if (!n) { fclose(f); return -1; }
+                g_seeds = n;
+            }
+            g_seeds[g_nseeds++] = (uint32_t)seed;
+            continue;
+        }
         if (!strcmp(l.cmd, "init") || !strcmp(l.cmd, "tick")) {
             if (sscanf(buf, "%*s %ld", &l.a) != 1) continue;
-        } else if (!strcmp(l.cmd, "ev")) {
+        } else if (!strcmp(l.cmd, "ev") || !strcmp(l.cmd, "evh")) {
             if (sscanf(buf, "%*s %ld %15s %ld %ld", &l.anchor, l.name, &l.a, &l.b) < 3) continue;
+            l.host = l.cmd[2] == 'h';
         } else continue;
         if (g_nscript == cap) {
             cap = cap ? cap * 2 : 1024;
@@ -151,6 +181,7 @@ int main(int argc, char **argv)
     int ticks = 0, total = 0;
     if (argc > 2 && argv[2][0] == '@') {
         if (load_script(argv[2] + 1) != 0) return 1;
+        vm->on_random = on_random;
         while (g_pos < g_nscript) {
             Line *l = &g_script[g_pos++];
             if (!strcmp(l->cmd, "init")) do_init(vm, (int32_t)l->a);
@@ -164,8 +195,9 @@ int main(int argc, char **argv)
         for (int t = 1; t <= n; t++) { do_tick(vm, t, &total); ticks++; }
     }
     fprintf(stderr, "%s: objects=%u vars=%u volumes=%u strings=%u collisions=%u ticks=%d objects_run=%d delays_run=%u "
-            "durings_run=%u messages=%ld error=%d sp=%d bsp=%d\n", argv[1], vm->nobj, vm->nvars, vm->nvol, vm->nstr,
-            vm->ncol, ticks, total, vm->stat_delays_run, vm->stat_durings_run, g_emitted, vm->error, vm->sp, vm->bsp);
-    eko_free(vm); free(vm); free(buf); free(g_script);
+            "durings_run=%u messages=%ld seeds=%ld/%ld error=%d sp=%d bsp=%d\n", argv[1], vm->nobj, vm->nvars,
+            vm->nvol, vm->nstr, vm->ncol, ticks, total, vm->stat_delays_run, vm->stat_durings_run, g_emitted,
+            g_seed_pos, g_nseeds, vm->error, vm->sp, vm->bsp);
+    eko_free(vm); free(vm); free(buf); free(g_script); free(g_seeds);
     return 0;
 }

@@ -5,9 +5,10 @@ family as Woody Woodpecker's (2001). This document is the Strawberry diff agains
 [WoodyRE's docs/VM.md](https://github.com/jjmhalew/WoodyRE/blob/main/docs/VM.md) and `docs/MESSAGES.md`. All addresses
 are `Strawberry.exe` (FR/Nordic disc). The names are in `tools/exelib.py` (`GAME_NAMES`).
 
-**Result:** the C VM ([src/ekovm.c](../src/ekovm.c)) gives the same message stream as the original. For a 100-second
-run of `LvlMenu` and then `Level_01`, `tools/tracecmp.py` reports both inits and all 13,392 ticks identical: 9,167
-messages, with the 27,146 engine → VM events of the live trace fed back in (§9).
+**Result:** the C VM ([src/ekovm.c](../src/ekovm.c)) gives the same message stream as the original on **all 15
+playable levels**. For a 120-second run of each, `tools/tracecmp.py` reports every init and tick identical, with the
+engine → VM events and `rand()` seeds of the live trace fed back in (§10). `vmtrace.py --level NAME` reaches any level
+by rewriting the game's own level request (§9.1).
 
 ## 1. The `code` file
 
@@ -163,7 +164,7 @@ while the queued SENDs of pass 1 are thrown away. The scripts use it 434 times, 
 | DURING list | new entries at the tail | new entries at the **head** (`0x44a0a0`) |
 | wake list | run in list order | swapped, **qsorted ascending** (`0x4479b0`), run from the **highest object id down**, deduplicated with the frame stamp |
 | tick prologue | — | `0x4497e0` re-marks volumes with `flags & 0x24` as changed, so their watchers wake every tick |
-| random | `rand()` | MSVC `rand()`; `LoadLevel` `0x406760` calls `srand(1)` at every level load (`0x406795` → `0x41ffb0`), so `RANDOM` is deterministic per level |
+| random | `rand()` | MSVC `rand()`; `LoadLevel` `0x406760` calls `srand(1)` at every level load (`0x406795` → `0x41ffb0`), but the engine draws from the same `rand()` (`0x41ffb0..0x420011`) between ticks, so `RANDOM` is **not** deterministic from the script alone; a replay sets the seed at each op (§10) |
 | delay compares | — | unsigned (`jbe`/`ja` on the time) |
 
 ## 5. Init and tick
@@ -338,6 +339,8 @@ event:
 | `LOAD path` | `0x447b20` | the code file being loaded |
 | `INIT time=` | `0x447e60` | start of the level's init |
 | `TICK time= frame= t=` | `0x447880` | start of each tick |
+| `TICKEND` | `0x402608` | `VM::Tick` has returned to `Game::VMFrame`: the `EV` lines after it come from the host |
+| `RAND seed` | `0x4493b4` | a `RANDOM` op, with the CRT seed `[0x4d2470]` before its `rand()` |
 | `  SEND id [args]` | `0x40265e` in the drain (esi = record) | each queued message, in delivery order |
 | `  SENDNOW id [args]` | `0x4036f0` | each immediate message |
 | `EV name a b` | the §7 entry points | engine → VM calls. Calls whose return address lies inside the opcode handlers `0x448380..0x4493e0` are skipped, because those are the VM's own |
@@ -355,9 +358,11 @@ Three things are needed to get a long trace from the original:
   foreground-only, so injected keys (`--keys`, at `0x48480d`) are unreliable. Instead, `--goto Level_01` answers "yes"
   to confirm actions 6 and `0xb` once per 3-second mark, only when the caller is a menu: the language screen
   `0x408000..0x40913c` or the menu widget `0x44ddc0..0x44df40`. The in-game test of action `0xb` at `0x403fd9` is left
-  alone. Pressing stops once a `LOAD` of `\Level_01\` is seen. Every answer is logged as a `# --goto:` line.
-- **The level table is not a shortcut.** Redirecting the slots of `0x4c585c` (18 slots; 15–17 are `LvlMenu`) crashes
-  at `0x421ac2`, because the menu graphics come from `LvlMenu.rck`.
+  alone. Pressing stops once the level's code is loaded and the VM has ticked twice after that. Every answer is
+  logged as a `# --goto:` line.
+- **Any level is reached by rewriting one level request (`--level NAME`)**, see §9.1. The level table is not a
+  shortcut: redirecting the slots of `0x4c585c` crashes at `0x421ac2`, because the menu graphics come from
+  `LvlMenu.rck`.
 
 `MessageBoxA` is answered OK automatically, and `CreateFileA`, `LoadLibraryA`, `CreateProcessA` and `ExitProcess` are
 logged.
@@ -365,10 +370,53 @@ logged.
 The reference streams are recorded like this and kept under `out/trace/`, because they contain game data:
 
 ```
-python tools/vmtrace.py --seconds 100 --goto Level_01 --out out/trace/live_Level_01.txt
+python tools/vmtrace.py --seconds 120 --level MG_03 --out out/trace/live_MG_03.txt
 ```
 
 Do not use `--quiet-ticks` for a reference trace: it drops the TICK lines that `tracecmp.py` needs.
+
+### 9.1 How the game changes level, and forcing one
+
+The level index is the slot of the level table `0x4c585c` (18 pointers to `\StrawData\<lvl>\<lvl>.gel`):
+
+| index | level | index | level | index | level |
+|---|---|---|---|---|---|
+| 0 | Level_01 | 5 | MG_03 | 10 | MG_05 |
+| 1 | MG_01 | 6 | Level_04 | 11 | Level_07 |
+| 2 | Level_02 | 7 | Level_05 | 12 | MG_06 |
+| 3 | MG_02 | 8 | MG_04 | 13 | Level_08 |
+| 4 | Level_03 | 9 | Level_06 | 14 | Garden |
+| | | | | 15–17 | LvlMenu |
+
+- **`App::RequestLevel` (`0x407910`)** `(float fade, int level, int mode, int page)` (thiscall, `ret 0x10`) is how
+  everything asks for a level. It stores the request in `App+0x158` (pending), `+0x15c` (level), `+0x160` (mode),
+  `+0x164` (page) and starts a fade. `App::Frame` (`0x4023fa`) then calls `App::ChangeLevel(level)` (`0x4066e0`),
+  then `0x401d60(mode)`. If the state is 0 (front end) it opens menu page `page`, or calls `0x407fc0` when `page` is 1.
+  The callers are:
+  - the front end (`App::StateMachine` `0x408000`). A new game is `RequestLevel(0.5, 0, 1, 1)` (`0x40830e`).
+  - `App::NextLevel` (`0x407c70`), on the current level `App+0xe4`. It gives the story order: index i → i + 1 for
+    0..12, 13 (Level_08) → 16 (the menu, page 31), and 16 → 0.
+  - message **1075** `[level]` in the 1000-range switch `0x44aab0`: `RequestLevel(1.5, level, 1, 1)`. Of the 16
+    scripts, only `Level_03` pushes 1075.
+- **`App::ChangeLevel`** loads `0x4c585c[level]` through `App::EnterLevel` (`0x406760`, the "LoadLevel" of §5), which
+  stores the index in `[0x534cf0]+0x3f0` and `App+0xe4`.
+- **A level-select menu page exists: page 38** (`0x408f96`). Its items 29–43 request every playable level, and item 28
+  goes back to page 42. Page 42's item 9 opens page 38, and page 39 opens it on confirm. Where page 42 sits in the menu
+  tree, and whether page 38 is locked, is not traced yet. The `(mode, page)` page 38 passes is `(1, 1)` for MG_01,
+  MG_06 and Garden, and `(0, 32)` for the rest. Page 32 is a "confirm to start" screen (`0x408172`), and the VM does
+  not tick while it is up.
+- **A developer level picker is still in the exe, but switched off.** When `[0x534cf0]+0x3e8` is set,
+  `App::ChangeLevel` opens dialog 102 (`0x409e00`, proc `0x409ae0`) instead of using the table. The dialog is a combo
+  box of recent `.gel` paths kept in `level.nam` (10 × 256 bytes), a "..." button that opens `GetOpenFileName` on
+  `*.gel`, and OK/Cancel (Cancel calls `exit(1)`). The same flag makes the boot load index 18 through that dialog
+  (`0x403846`) and switches the language bank from `.eng` to `.rck` (`0x403c66`). Only `Settings::Defaults`
+  (`0x44fce0`) writes the flag, with 0, so the retail game never shows the dialog.
+
+`vmtrace.py --level NAME` uses `RequestLevel`. The first request for a playable level (index < 15; with `--goto` it
+is the new game's request for Level_01) is rewritten in place to `NAME`'s index and the `(mode, page)` that page 38
+passes for it, and `--goto NAME` confirms the menus until that level runs. Every request is logged as a
+`# RequestLevel` line. Since nothing in the file table or the code changes, the menu and the HUD load as in a normal
+game.
 
 ## 10. The C VM and the comparison
 
@@ -376,27 +424,39 @@ Do not use `--quiet-ticks` for a reference trace: it drops the TICK lines that `
   - `eko_load`;
   - `eko_init_pass1`, plus `eko_init_next` until it returns 0, with the host draining the queue after each object;
   - `eko_tick` (the host sets `vm->time` first) and the queue accessors;
-  - the `on_now` callback for SENDNOW;
+  - the `on_now` callback for SENDNOW, and `on_random`, called by `RANDOM` before its `rand()`;
   - the §7 entry points;
   - `crt_rand`/`crt_srand`, the MSVC LCG ([src/crtrand.h](../src/crtrand.h)).
 - [src/ekorun.c](../src/ekorun.c) is the harness, built with `build.bat ekorun` (→ `out\ekorun.exe`). It runs in one
   of two modes:
   - `ekorun <code> [ticks]` runs a level with no engine;
   - `ekorun <code> @script` replays the `init`/`tick`/`ev` lines that `tracecmp.py` writes. Each `ev` is applied once
-    as many messages have been printed as in the live trace.
+    as many messages have been printed as in the live trace. An event the trace shows after `TICKEND` becomes `evh`:
+    it waits until `eko_tick` has returned. Without that, a `SENDNOW` of the tick reaches the anchor first, and the
+    event lands inside the tick. That broke MG_03 at tick 3,209: a `pvolenter` was applied mid-tick, and the end of
+    the same tick cleared the volume's flags before its watcher ran. Each `RAND` line becomes a `rand <seed>` line,
+    and the n-th `RANDOM` of the replay starts from the n-th seed (`on_random` → `crt_srand`).
 - [tools/tracecmp.py](../tools/tracecmp.py) splits a live trace at each `LOAD`, builds the script, runs `ekorun` and
   compares the init and each tick.
 
-Result on the 100-second trace above (`python tools/tracecmp.py out/trace/live_Level_01.txt`):
+Results (2026-12-03): one 120-second trace per playable level, each made with
+`vmtrace.py --seconds 120 --level <L>` and checked with `tracecmp.py out/trace/live_<L>.txt --level <L>`. Every
+init and every tick is identical:
 
-```
-== LvlMenu: live init 5 msgs, 821 ticks, 0 tick msgs, 823 engine events
-  init: identical (5 messages)
-  ticks: all 821 identical (0 messages)
-== Level_01: live init 2722 msgs, 12571 ticks, 6440 tick msgs, 26323 engine events
-  init: identical (2722 messages)
-  ticks: all 12571 identical (6440 messages)
-```
+| level | init msgs | ticks | tick msgs | | level | init msgs | ticks | tick msgs |
+|---|---|---|---|---|---|---|---|---|
+| Level_01 | 2,722 | 14,071 | 6,437 | | MG_01 | 923 | 15,645 | 22,287 |
+| Level_02 | 1,359 | 15,791 | 2,390 | | MG_02 | 252 | 15,456 | 9,163 |
+| Level_03 | 1,374 | 13,528 | 15,385 | | MG_03 | 661 | 15,587 | 20,375 |
+| Level_04 | 714 | 12,466 | 26,415 | | MG_04 | 95 | 15,468 | 2,753 |
+| Level_05 | 768 | 13,032 | 28,113 | | MG_05 | 917 | 15,206 | 20,007 |
+| Level_06 | 1,537 | 13,472 | 28,796 | | MG_06 | 923 | 15,508 | 19,103 |
+| Level_07 | 964 | 12,139 | 12,676 | | Garden | 470 | 15,738 | 2,009 |
+| Level_08 | 2,342 | 11,836 | 13,575 | | | | | |
+
+The `LvlMenu` loads before each level match too. When `--seconds` stops the game, the last tick of the trace is cut
+short, so `tracecmp.py` leaves it out (it prints a note). MG_03 is the only level that used `RANDOM` in these runs
+(18 seeds).
 
 Without the `ev` lines the two streams diverge within the first ticks of `Level_01`, so the replay is what makes the
 comparison meaningful. With no events, `ekorun` also runs 200 ticks of each of the 16 levels with no error and empty
@@ -404,8 +464,10 @@ stacks.
 
 ## 11. Open points
 
-- The other 14 levels have no live reference yet. `--goto` only confirms the default menu choices, which lead to
-  `Level_01`. The other levels need menu navigation (actions 0–3) or a save game.
+- The references cover the first ~2 minutes of each level, with the player standing still (nothing presses keys in
+  the level). Script paths that need the player to move (most volume and collision triggers, level ends) are only
+  covered where the level's own scripted cameras and NPCs trigger them.
+- Where page 42 sits in the menu tree, and whether the level-select page 38 is locked until a level is reached (§9.1).
 - The 21 unused opcodes are implemented from their handlers but untested against the original.
 - What each message id means: the routing above names the handler for each range, not the meaning of each id. That
   comes with the classes in Phases 5–6, starting with the 1000-range switch `0x44aab0` and the instance vtable slot 15.

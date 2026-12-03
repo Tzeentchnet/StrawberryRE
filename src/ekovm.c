@@ -535,6 +535,7 @@ void eko_run(EkoVM *vm, uint32_t pc)
         case 62: {                                                      /* 0x449390: rand() % max(pop, 1), unsigned */
             uint32_t m = (uint32_t)POP();
             if (m == 0) m = 1;
+            if (vm->on_random) vm->on_random(vm, vm->user);
             PUSH((int32_t)(crt_rand() % m)); pc += 1; break;
         }
         case 63: vm->stop = 1; pc += 1; break;                          /* default handler */

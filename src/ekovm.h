@@ -115,6 +115,9 @@ struct EkoVM {
     /* host hooks */
     EkoMsgCallback on_now;  /* SENDNOW (op 64): called at once, from inside the run; also in init pass 1 */
     EkoWarnCallback on_warn;
+    /* RANDOM (op 62), before its rand(): the game's engine draws from the same CRT rand() between ticks, so a replay
+     * of a live trace sets the seed the original had at that op here (crt_srand); NULL: rand() as it stands */
+    void (*on_random)(EkoVM *vm, void *user);
     void *user;
 };
 
