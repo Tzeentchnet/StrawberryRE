@@ -72,7 +72,8 @@ vertices but different cells.
 
 ## 8. Open points
 
-1. Whether the renderer draws `.gel` polygons at all (the single material value suggests it does not). Next to check
-   are the readers of `gel+0x14`.
+1. *Answered:* the world is drawn from the `.sts` ([FORMAT_STS.md](FORMAT_STS.md)), one batch per `.gel` group, and
+   the `.std` holds this file's polygons as strips for a debug view that is never loaded. The `.gel` is the collision
+   and visibility mesh.
 2. The vertex colour's high byte (one value per level).
 3. The group × group byte table at group `+0x18`, and what the `.vis` file fills in.

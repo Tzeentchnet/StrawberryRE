@@ -187,9 +187,10 @@ Cameras never keep a path in Strawberry (Woody switched to a path camera class).
 
 ## 7. Open points
 
-1. Node `id` (`N+0x24`), `head` (`N+4..0x10`, the one-bit mask) and `tail` (`N+0x50..0x58`): read by the renderer or
-   the animation code, not yet traced. The shared `id` on duplicate meshes and the one-bit mask suggest alternative
-   meshes (costumes, states) picked by a mask.
+1. *Partly answered:* node `id` (`N+0x24`) is the index of the node's name in the `.mb2` ([FORMAT_MB2.md](FORMAT_MB2.md)).
+   The ids are exactly `1 … count − 1` on all 16 levels. The duplicate ids are several collision hulls of one bone
+   (`@R_Ankle` × 4), not alternative meshes. Still open: `head` (`N+4..0x10`, the one-bit mask) and `tail`
+   (`N+0x50..0x58`).
 2. UV group `field4` and `keep`. The group material indexes the `.mat` table ([FORMAT_MAT.md](FORMAT_MAT.md));
    `0xFFFFFFFF` = no material. The `.hsm` (FORMAT_HSM.md §5) holds every group, `keep` ones included, as GPU
    batches with the same `field4` and material, some of them doubled with back faces.

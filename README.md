@@ -70,10 +70,11 @@ The C compiler is [Zig](https://ziglang.org) 0.16.0. A `zig` on `PATH` or `pip i
 The Python tools in `tools\` need Python 3.10 or later. The disc and install tools need nothing else; the analysis tools
 for `Strawberry.exe` (`disasm.py`, `funcinfo.py`, `comcalls.py`, `coverage.py`, …; see [docs/ANALYSE.md](docs/ANALYSE.md))
 also need `pip install capstone pefile`. The script VM tools (`ekodisasm.py`, `vmtrace.py`, `tracecmp.py`, `typemap.py`)
-are described in [docs/VM.md](docs/VM.md). The data-format parsers (`insparse.py`, `gelparse.py`, `hsmparse.py`, `matparse.py`, `colvislit.py`, …) are described in `docs/FORMAT_*.md`
+are described in [docs/VM.md](docs/VM.md). The data-format parsers (`insparse.py`, `gelparse.py`, `hsmparse.py`, `matparse.py`, `colvislit.py`, `stsparse.py`, `mb2parse.py`, …) are described in `docs/FORMAT_*.md`
 ([docs/FORMAT_INS.md](docs/FORMAT_INS.md), [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md),
 [docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md),
-[docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md)).
+[docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md), [docs/FORMAT_STS.md](docs/FORMAT_STS.md),
+[docs/FORMAT_MB2.md](docs/FORMAT_MB2.md)).
 
 ## Developer layout
 

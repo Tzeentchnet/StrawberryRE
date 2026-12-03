@@ -8,9 +8,10 @@ files go into this repository or its releases.
 *Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
 from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
 from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)), Phase 3 done (the C script VM gives the same
-message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 started (`.ins`, `.gel`, `.hsm`, `.mat`, `.col`, `.vis` and `.lit` read byte-exact,
+message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 well along (every level file but the `.rck` read byte-exact,
 [docs/FORMAT_INS.md](docs/FORMAT_INS.md), [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md),
-[docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md), [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md)). Assessment date: 2026-12-02.*
+[docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md), [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md),
+[docs/FORMAT_STS.md](docs/FORMAT_STS.md), [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md)). Assessment date: 2026-12-02.*
 
 ---
 
@@ -358,8 +359,8 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       11 (5 levels have 1–24 more volumes in the code, as in Woody)
 - [x] `.gel` (geometry + kd-tree): done 2026-12-03, [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md), `tools/gelparse.py`
       reads all 16 files byte-exact and every WoodyRE invariant holds (kd-tree, sectors, neighbour links). No portals,
-      `0x00RRGGBB` vertex colours, stored kd count. All polygons of a level share one material value: the visible world
-      is in the `.ins` models, and the `.gel` is most likely collision + visibility only (to confirm)
+      `0x00RRGGBB` vertex colours, stored kd count. All polygons of a level share one material value: the `.gel` is the
+      collision + visibility mesh, and the world is drawn from the `.sts`
 - [x] `.hsm` (hardware-skinned meshes): done 2026-12-03, [docs/FORMAT_HSM.md](docs/FORMAT_HSM.md),
       `tools/hsmparse.py` reads all 16 files byte-exact. Chunked (`BML1`/`MSH1`/`SKIP`/`STR1`/`PCK1`/`EML1`), one
       object per `.ins` model: D3D9 vertex streams (position, normal, colour, UV, 2-bone weights, D3DCOLOR bone slots)
@@ -376,7 +377,14 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       records but one per **sector**, keyed by the floor group under the viewer (no fallback entry); `.lit` is down to
       one white light per level, whose file position is never used: the engine moves it next to the camera every
       frame. `.ins` instances + cameras + lights fill the object table exactly on all 16 levels
-- [ ] New: `.mb2`, `.std`, `.sts`
+- [x] `.sts`/`.std` (static world render meshes): done 2026-12-03, [docs/FORMAT_STS.md](docs/FORMAT_STS.md),
+      `tools/stsparse.py` reads all 32 files byte-exact. One batch per `.gel` group of textured, vertex-lit triangle
+      strips (FVF XYZ|DIFFUSE|TEX1, one sub per `.mat` material), drawn for the groups the `.vis` marks. The `.std` is
+      the `.gel` mesh in the same format, for a debug view the game never loads
+- [x] `.mb2` (node names): done 2026-12-03, [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), `tools/mb2parse.py`. `BNAM`
+      string table indexed by the `.ins` node id (exactly `1 … n−1` on all 16 levels). Prefixes `~1:` (offset nodes),
+      `@` (= the hull nodes), `¤OptiObjet` (= the bbox nodes). `0x43f800` binds the nodes by name to an animation
+      set's track names (`node+0x28`), the way in for `Mocap*.ani`
 - [ ] `.rck` + `common.<lang>` (fonts, 2D, sound banks, text)
 - [ ] `Mocap*.ani`: the format, and how it feeds the logical animation layer
 - [ ] `tools/export_gltf.py` for visual checks in **Blender** (no web viewer: decided 2026-12-03). glTF 2.0 with the
@@ -522,4 +530,7 @@ decompile → document the recipe → port → compare live with the tracer.
     `tools/matparse.py` (16/16 byte-exact; it also answered the `.hsm` doubled groups and SKIP models).
 17. ~~`.col` (`0x41c560`), `.vis` (`0x414420`), `.lit` (`0x41f880`).~~ Done 2026-12-03: `docs/FORMAT_COL_VIS_LIT.md`,
     `tools/colvislit.py` (16/16 byte-exact).
-18. Next: `.mb2`/`.std`/`.sts`, then `tools/export_gltf.py` with a Blender import check.
+18. ~~`.sts`/`.std` (`0x4200c0`) and `.mb2` (`0x41e594`).~~ Done 2026-12-03: `docs/FORMAT_STS.md`,
+    `docs/FORMAT_MB2.md`, `tools/stsparse.py`, `tools/mb2parse.py` (all byte-exact).
+19. Next: `tools/export_gltf.py` (`.sts` world + `.ins`/`.hsm` models with `.mat` textures) and a headless Blender import
+    check, then `Mocap*.ani` (through the `0x43f800` name binding), then `.rck`/`common.<lang>`.
