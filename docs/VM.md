@@ -1,0 +1,413 @@
+# The EKO CODE script VM of Strawberry.exe
+
+Phase 3 of the [ROADMAP](../ROADMAP.md). The level scripts (`StrawData/<level>/code`) are EKO CODE bytecode, the same
+family as Woody Woodpecker's (2001). This document is the Strawberry diff against
+[WoodyRE's docs/VM.md](https://github.com/jjmhalew/WoodyRE/blob/main/docs/VM.md) and `docs/MESSAGES.md`. All addresses
+are `Strawberry.exe` (FR/Nordic disc). The names are in `tools/exelib.py` (`GAME_NAMES`).
+
+**Result:** the C VM ([src/ekovm.c](../src/ekovm.c)) gives the same message stream as the original. For a 100-second
+run of `LvlMenu` and then `Level_01`, `tools/tracecmp.py` reports both inits and all 13,392 ticks identical: 9,167
+messages, with the 27,146 engine → VM events of the live trace fed back in (§9).
+
+## 1. The `code` file
+
+The layout is the same as Woody's: little-endian uint32 words.
+
+| words | content |
+|---|---|
+| 0–1 | `"EKO CODE"` |
+| 2, 3 | `nobj`, object table offset (always 12); each entry is the object's start, relative to the code base |
+| 4, 5 | `nvars`, `vars_off`: 8-byte entries (value, runtime pointer), then one watcher list `[count][obj…]` per variable |
+| 6, 7 | `nvol`, `vol_off`: 16-byte entries, then one watcher list per volume |
+| 8, 9 | `nstr`, `str_off`: `nstr` pointers (filled at load time, `0x447d75`), then the C strings |
+| 10, 11 | `ncol`, `col_off`: 12-byte entries, then one watcher list per collision |
+
+- The code base is word `12 + nobj`, and the code runs up to `vars_off`.
+- Word `col_off - 1` is `0xFADEFADE`.
+- The last word is the **compiler version: 6 in all 16 files**. `VM::LoadCode` (`0x447b20`) compares it with the
+  emulator's 6 ("Conflit: La version du compilateur est %d…"), so it is the same version as Woody's.
+- Every object starts with a `JMP` over its init part. Init pass 1 runs the object with that `JMP` turned into `NOP`s
+  (§5).
+
+`python tools/ekodisasm.py game/StrawData out/ekoasm` disassembles all 16 files with **0 errors**. Keep the output
+under `out/`, because it is game code. Besides decoding, the disassembler checks:
+
+- the operand range of each opcode (volume, collision, string, variable and code-target indices);
+- that every object starts with `JMP` and none overruns into the next;
+- the `FADEFADE` marker;
+- that the watcher lists end where the next table starts.
+
+`--stats` counts opcodes and message ids over all files.
+
+## 2. Runtime state
+
+| address | meaning |
+|---|---|
+| `0x51f4d0` | opcode handler table, 65 slots (`VM::InitOpcodes` `0x4480f0`) |
+| `0x51f5d4` | VM time, in 1/100 s (`clock × 100`, set by `Game::VMFrame` after each tick) |
+| `0x51f5e8` | next object of init round 2 (`VM::InitNext`) |
+| `0x51f600` | the loaded code file |
+| `0x51f610` | per-object message mask (`MSGTEST`/`MSGCLEAR`, engine `0x4495a0`/`0x4495e0`) |
+| `0x51f614` | per-object frame stamp (wake deduplication) |
+| `0x51f618` | volume "changed" stamps; `0x51f61c`/`0x51f620` changed-volume list; `0x51f628`/`0x51f62c` changed-collision list |
+| `0x51f640` | message queue: 1024 records of 48 bytes (`id`, `nargs`, 10 args); allocation `0x449880` ("Trop de mesages a l'init") |
+| `0x4cb454` | frame counter: 1 at process start, +1 per tick, never reset by a level load |
+| `0x4cb458`/`0x4cb45c` | the two wake lists, at most 1001 entries (`VM::Wake` `0x447850`) |
+| `0x4cb5e4` | the SENDNOW callback, `0x4036f0` → `Game::RouteMessage` `0x401c40` (set by `VM::SetSendNow` `0x449820`) |
+| `0x5304a0` | delay list, sorted by time (at most 1000, "MAX_DELAY") |
+| `0x533b74` | DURING list (newest first) |
+| `0x533b7c`/`0x533b80` | last player volume / collision |
+| `0x52b670` | engine → VM callback table, 4 entries filled by `VM::InitCallbacks` `0x449a80` (ids 100–103, §7) |
+
+Two globals are reachable with `PUSHGLOBAL`/`STOREGLOBAL`, and global 0 is `this`. Pass 1 zeroes them.
+
+## 3. Opcodes
+
+`VM::Step` (`0x4480b0`) bounds-checks the opcode with `cmp ecx, 0x41` and then calls `[opcode*4 + 0x51f4d0]`. Each
+handler is `uint32 *handler(uint32 *pc)` and returns the next pc.
+
+Differences from Woody:
+
+- There are **65 slots** (Woody: 63). The new **op 64 is `SENDNOW`** (`0x448970`), placed right after `SEND`.
+- Every handler up to `SEND` sits at Woody's address `+ 0x56d0`. Every handler after `SENDNOW` sits at `+ 0x5740`.
+  The handler bodies are unchanged.
+- Ops 2 (`END`), 47 and 63 use the default handler `0x4488b0`, which stops the run.
+- **21 opcodes are never used** by the 16 levels. Among them are `FOREACH`, `CUT`, `MSGTEST`, `VOL_PAIR` and
+  `VOL_SEQ`. The C VM implements them anyway, from the handlers.
+
+In the table, "uses" counts each opcode over all 16 `code` files (`ekodisasm.py --stats`).
+
+| op | mnemonic | operands | handler | uses | meaning |
+|---|---|---|---|---|---|
+| 0 | NOP | 0 | `0x4488e0` | — |  |
+| 1 | HANG | 0 | `0x4488d0` | — | returns the same pc (unused) |
+| 2 | END | 0 | `0x4488b0` | 39330 | stop this run |
+| 3 | PUSH | 1 | `0x448380` | 120410 | push immediate |
+| 4 | PUSHSTR | 1 | `0x4483a0` | 129 | push string[n] |
+| 5 | PUSHVAR | 1 | `0x4483d0` | 4986 | push var[n] |
+| 6 | STOREVAR | 1 | `0x448400` | 4114 | var[n] = pop (wakes watchers) |
+| 7 | ADD | 0 | `0x448430` | 100 |  |
+| 8 | SUB | 0 | `0x448460` | 2 |  |
+| 9 | MUL | 0 | `0x448490` | 1 |  |
+| 10 | DIV | 0 | `0x4484c0` | 14 |  |
+| 11 | NEG | 0 | `0x4484f0` | 993 |  |
+| 12 | TOBOOL | 0 | `0x448510` | — | bpush(pop != 0) |
+| 13 | EQ | 0 | `0x448550` | 2210 | bpush(a == b) |
+| 14 | NE | 0 | `0x448590` | 18 |  |
+| 15 | GT | 0 | `0x4485d0` | 30 |  |
+| 16 | GE | 0 | `0x448610` | 13 |  |
+| 17 | LT | 0 | `0x448650` | 9 |  |
+| 18 | LE | 0 | `0x448690` | 4 |  |
+| 19 | OR | 0 | `0x4486d0` | 26 | bool or |
+| 20 | AND | 0 | `0x448720` | 1100 | bool and |
+| 21 | NOT | 0 | `0x448770` | 200 | bool not |
+| 22 | JMP | 1 | `0x4487c0` | 22454 | pc = base + n |
+| 23 | JF | 1 | `0x448790` | 8622 | if !bpop: pc = base + n |
+| 24 | DELAY | 2 | `0x4487e0` | 3119 | run base+b after a hundredths of a second |
+| 25 | SKIP1 | 1 | `0x4488a0` | — | nop with one operand |
+| 26 | DURING | 2 | `0x448850` | 294 | run base+b every tick for a hundredths of a second |
+| 27 | PUSHTIME | 0 | `0x448880` | — | push the current time |
+| 28 | SEND | 1 | `0x4488f0` | 32549 | pop n values; queue message {id=first, args=rest} |
+| 29 | VOL_FLAG5 | 1 | `0x4489e0` | 85 | bpush(volume[n].flags bit 5) |
+| 30 | VOL_STATE | 1 | `0x448aa0` | — | bpush(volume[n].flags == 0 \|\| flags & 9) |
+| 31 | VOL_FLAG4 | 1 | `0x448c50` | 5678 |  |
+| 32 | VOL_FLAG3 | 1 | `0x448c90` | 94 |  |
+| 33 | VOL_COUNT | 1 | `0x448cd0` | — | push volume[n].count |
+| 34 | FOREACH | 2 | `0x448d70` | — | for each actor in volume[a]: this = actor; run body; end at base+b |
+| 35 | PUSHGLOBAL | 1 | `0x448d10` | 639 | push global[n] (0 = this) |
+| 36 | STOREGLOBAL | 1 | `0x448d40` | 936 |  |
+| 37 | VOL_HAS | 2 | `0x448a20` | 438 | bpush(actor b in volume[a], flags&4/0x24) |
+| 38 | VOL_HASNOT | 2 | `0x448b00` | — | bpush(actor b not in volume[a]) |
+| 39 | COL_FLAG5 | 1 | `0x448dd0` | 15 | collision[n] flags bit 5 |
+| 40 | COL_FLAG4 | 1 | `0x448e50` | 37 |  |
+| 41 | COL_FLAG6 | 1 | `0x448e10` | 6 |  |
+| 42 | COL_FLAG3 | 1 | `0x448fe0` | — |  |
+| 43 | JMPPOP | 0 | `0x449020` | 898 | pc = base + pop |
+| 44 | VOL_SEQ | 2 | `0x449040` | — | bpush(volume[b].time - volume[a].time == 1) |
+| 45 | VOL_ACTOR_F2 | 2 | `0x448b70` | 484 | bpush(actor b in volume[a] with flag 2) |
+| 46 | VOL_ACTOR_F1 | 2 | `0x448be0` | 183 | bpush(actor b in volume[a] with flag 1) |
+| 47 | INVALID | 0 | `0x4488b0` | — | default handler: stop |
+| 48 | VOL_FLAG6 | 1 | `0x449140` | — |  |
+| 49 | VOL_FLAG2 | 1 | `0x449180` | — |  |
+| 50 | VOL_ALL_F1 | 1 | `0x4491c0` | — | bpush(all actors in volume[n] have flag 1) |
+| 51 | COL_B3_BIT0 | 1 | `0x449210` | 122 |  |
+| 52 | COL_B2_BIT0 | 1 | `0x449250` | — |  |
+| 53 | COL_ALL_F4 | 1 | `0x449280` | — |  |
+| 54 | COL_ACTOR_F2 | 2 | `0x448e90` | 268 |  |
+| 55 | COL_ACTOR_F4 | 2 | `0x448f00` | 18 |  |
+| 56 | COL_ACTOR_F1 | 2 | `0x448f70` | 36 |  |
+| 57 | CUT | 1 | `0x4492d0` | — | keyword 'cut' (unimplemented): bpush(0) |
+| 58 | MSGTEST | 1 | `0x449310` | — | bpush(pop & msgmask[obj n]) |
+| 59 | MSGCLEAR | 1 | `0x449360` | 898 | msgmask[obj n] = 0 |
+| 60 | VOL_PAIR | 3 | `0x4490a0` | — | bpush(actor c in volume[a] f1 and in volume[b] f4) |
+| 61 | DELAYPOP | 1 | `0x448810` | 249 | run base+n after pop hundredths of a second |
+| 62 | RANDOM | 0 | `0x449390` | 1 | push rand() % pop |
+| 63 | INVALID63 | 0 | `0x4488b0` | — | default handler: stop |
+| 64 | SENDNOW | 1 | `0x448970` | 434 | pop n values; hand message {id=first, args=rest} to the game at once (new in Strawberry) |
+
+### SENDNOW
+
+`SEND` pops *n* values and appends `{id = first, args = rest}` to the queue. `SENDNOW` pops the same record, builds it
+on the stack and calls `[0x4cb5e4]` at once (`0x4036f0` → `Game::RouteMessage` `0x401c40`). So a SENDNOW message is
+handled **inside** the script run, before the rest of the object continues. A SENDNOW in init pass 1 is delivered,
+while the queued SENDs of pass 1 are thrown away. The scripts use it 434 times, for ids 9, 30, 110, 348, 482, 1064,
+1082, 1100, 1175, 1181 and **1701** (266 of the 434).
+
+## 4. Differences from Woody's runtime
+
+| | Woody | Strawberry |
+|---|---|---|
+| opcodes | 63 | 65 (op 64 `SENDNOW`) |
+| message delivery | queue only | queue, plus `SENDNOW` straight to the router |
+| init | one pass | pass 1 (`0x447e60`), then round 2 one object per call (`0x447fa0`), with the host draining the queue after each object |
+| DURING list | new entries at the tail | new entries at the **head** (`0x44a0a0`) |
+| wake list | run in list order | swapped, **qsorted ascending** (`0x4479b0`), run from the **highest object id down**, deduplicated with the frame stamp |
+| tick prologue | — | `0x4497e0` re-marks volumes with `flags & 0x24` as changed, so their watchers wake every tick |
+| random | `rand()` | MSVC `rand()`; `LoadLevel` `0x406760` calls `srand(1)` at every level load (`0x406795` → `0x41ffb0`), so `RANDOM` is deterministic per level |
+| delay compares | — | unsigned (`jbe`/`ja` on the time) |
+
+## 5. Init and tick
+
+**Level load.** `LoadLevel` (`0x406760`) runs these steps in order:
+
+1. `srand(1)`.
+2. Set the VM time.
+3. `VM::LoadCode` (`0x447b20`) and `VM::BuildTables` (`0x447bf0`).
+4. `MainLoad` (`0x406e30`), which:
+   1. checks that the object count equals the instance count of the `.ins` file;
+   2. runs **`VM::InitPass1`** (`0x447e60`): every object once, its leading `JMP` replaced by `NOP`s, with the queue
+      cleared after each object (SENDNOW messages are delivered);
+   3. calls **`VM::InitNext`** (`0x447fa0`) until it returns 0. Each call runs one object from its start, and
+      `Game::DrainMessages` delivers that object's queue before the next call.
+
+**Frame.** `Game::VMFrame` (`0x402600`) runs these steps:
+
+1. `VM::Tick` (`0x447880`):
+   1. Prologue `0x4497e0` (see §4).
+   2. Expired delays run in time order (`0x4479c0`, `0x449dd0`).
+   3. DURINGs run (`0x447a10`). Expired ones are dropped.
+   4. The wake lists are swapped (`0x447980`). The new run list is qsorted and run from the end. An object whose
+      stamp equals the current frame is skipped, and the others get stamped.
+   5. The changed volume and collision lists are cleared (`0x447a60`, `0x447ac0`), and the frame counter `0x4cb454`
+      is incremented.
+2. Retry the deferred messages (`0x401b70`, §6).
+3. Set the VM time for the next tick (`0x51f5d4 = clock × 100`).
+4. `Game::DrainMessages` (`0x402640`).
+
+The VM does not tick while a menu is open (App `+0x190` bit 3), or while the window is inactive (§9).
+
+## 6. Message routing
+
+`Game::DrainMessages` (`0x402640`) walks the queue in order:
+
+- ids **1200..1300** go to **`SetTypeInstance` `0x404ea0`**;
+- every other id goes to **`Game::RouteMessage` `0x401c40`**.
+
+A record the router returns true for is **deferred** (`0x401b20`) and retried each frame (`0x401b70`). Message 6
+(`0x401bc0`) cancels deferred messages 7 and 8.
+
+| ids | handler | notes |
+|---|---|---|
+| 6 | `0x401bc0` | cancels deferred 7/8 |
+| < 500 | `MessageHub` `0x421030` → the instance's vtable slot 15 (`+0x3c`) | the per-instance messages (`CactusMessageHub.cpp`); arg 0 is the instance |
+| 500..999 | `0x40d260` | 525 is rewritten to 526; 542 is special-cased |
+| 1000..1499 | `0x44aab0` on `[0x5349b4]` | the 198-key switch noted in ANALYSE.md §8 |
+| 1500..1599 | `0x487ba0` on `[0x55a118]` | |
+| 1600..1800 | `0x42a750` | |
+
+The ids the scripts send, over all 16 levels (`ekodisasm.py --stats`; 608 SENDs have an id that is not a constant):
+
+| route | kind | distinct ids | messages |
+|---|---|---|---|
+| < 500 (instance) | SEND | 104 | 14,922 |
+| 500–999 | SEND | 15: 500–504, 506, 521–523, 526, 528, 550, 560, 563, 564 | 3,422 |
+| 1000–1499 | SEND | 34, including 1200 (8,696) and 1201 (423) | 12,342 |
+| 1500–1599 | SEND | 3: 1510–1512 | 70 |
+| 1600–1800 | SEND | 8: 1703, 1706, 1712–1715, 1717, 1750 | 1,185 |
+| < 500 | SENDNOW | 9, 30, 110, 348, 482 | 70 |
+| 1000–1499 | SENDNOW | 1064, 1082, 1100, 1175, 1181 | 92 |
+| 1600–1800 | SENDNOW | 1701 | 266 |
+
+Message ids are assigned per Strawberry, so WoodyRE's `MESSAGES.md` numbers do not carry over beyond the shape (an
+instance id first, then arguments). The per-id catalogue is Phase 6 work, as each class gets named.
+
+## 7. Engine → VM entry points
+
+These are the calls through which the engine changes VM state. The tracer logs them (`EV` lines), and `ekorun` replays
+them.
+
+| address | name | effect |
+|---|---|---|
+| `0x4493e0` | `VM::SetVar` | var = value; wakes the watchers. Also called by `STOREVAR`, and those calls are not events |
+| `0x449950` / `0x4499c0` / `0x449a20` | volume enter / in / leave | callbacks 101 / 103 / 102 through `0x52b670`; record args 1, 2 = volume, actor |
+| `0x449ab0` / `0x449af0` / `0x449b30` | player volume enter / in / leave | |
+| `0x449b70` / `0x449bb0` / `0x449bf0` | player collision press / in / unpress | |
+| `0x449c30` / `0x449c70` / `0x449cb0` | collision press / in / unpress | |
+| `0x4495a0` / `0x4495e0` | message mask set / clear | per-object bits that `MSGTEST`/`MSGCLEAR` read |
+| `0x449730` | `VM::ActorLeaveAll` | removes an actor from every volume and collision list |
+| `0x449e40` | `VM::CancelDelays` | drops an object's pending delays |
+
+## 8. SetTypeInstance: the type → class map
+
+Message 1200 `(instance, type)` turns an instance into an object of a C++ class. `SetTypeInstance` (`0x404ea0`)
+dispatches on the type through a compare chain from `0x404feb`, with three jump tables (`0x406238`, `0x406284`,
+`0x406378`) and their byte index tables. Each case calls `operator new` (`0x49e2b2`) with the class size, then the
+constructor, then stores the vtable.
+
+`python tools/typemap.py` walks this chain symbolically for every type the scripts use. It needs `out/classes.json`,
+which comes from `tools/classmap.py`. Its findings:
+
+- The scripts use **53 types** in **8,696** messages 1200. They reach 51 distinct cases and 48 distinct vtables.
+- **Type 1 is the player** (0xd3c bytes, constructor `0x4505a0`, a 54-slot vtable). `SetTypeInstance` also holds the
+  string "Only one Strawberry instance is allowed!!!".
+- Most classes derive from the 33-slot base `0x4bbc0c`. That base is type 0, and type 220 uses it directly as well.
+- Constructor `0x4345b0` is the base constructor: the case writes the final vtable itself.
+
+In the table, "uses" counts the messages 1200 with that type. The case is the address the dispatch chain reaches.
+
+| type | uses | case | size | constructor | vtable | slots |
+|---|---|---|---|---|---|---|
+| 0 | 664 | `0x00405012` | 0x174 | `0x4345b0` | `0x4bbc0c` | 33 |
+| 1 | 16 | `0x0040502e` | 0xd3c | `0x4505a0` | `0x4bd2d0` | 54 |
+| 5 | 95 | `0x0040511b` | 0x178 | `0x46e9f0` | `0x4be90c` | 33 |
+| 8 | 12 | `0x00405154` | 0x180 | `0x46e420` | `0x4be858` | 33 |
+| 11 | 108 | `0x004050e2` | 0x1d4 | `0x46f080` | `0x4be99c` | 33 |
+| 20 | 4689 | `0x0040518d` | 0x1ac | `0x465240` | `0x4bda90` | 35 |
+| 21 | 307 | `0x004051e8` | 0x188 | `0x465ee0` | `0x4bdb40` | 35 |
+| 22 | 73 | `0x0040525d` | 0x194 | `0x465160` | `0x4bbc9c` | 35 |
+| 23 | 97 | `0x00405222` | 0x188 | `0x465ee0` | `0x4bdb40` | 35 |
+| 24 | 21 | `0x004052bc` | 0x188 | `0x46de00` | `0x4be690` | 35 |
+| 25 | 2 | `0x0040532e` | 0x188 | `0x46dff0` | `0x4be728` | 35 |
+| 26 | 17 | `0x004052f5` | 0x188 | `0x46e1e0` | `0x4be7c0` | 35 |
+| 27 | 38 | `0x00405363` | 0x1b8 | `0x46db30` | `0x4be5f8` | 35 |
+| 50 | 277 | `0x004053a9` | 0x17c | `0x46d740` | `0x4be568` | 33 |
+| 60 | 24 | `0x0040544a` | 0x1a0 | `0x46c570` | `0x4be43c` | 33 |
+| 70 | 91 | `0x00405483` | 0x18c | `0x46bec0` | `0x4be394` | 36 |
+| 71 | 1 | `0x00405550` | 0x20c | `0x4345b0` | `0x4bbb84` | 34 |
+| 100 | 174 | `0x004054bc` | 0x404 | `0x462100` | `0x4bd7dc` | 65 |
+| 101 | 94 | `0x00405502` | 0x404 | `0x462100` | `0x4bd7dc` | 65 |
+| 102 | 10 | `0x00405a15` | 0x438 | `0x462100` | `0x4bb830` | 64 |
+| 110 | 15 | `0x004055d3` | 0x2a4 | `0x45c4a0` | `0x4bd5c4` | 33 |
+| 111 | 7 | `0x0040560c` | 0x198 | `0x45e2f0` | `0x4bd6f8` | 33 |
+| 120 | 1 | `0x00405645` | 0xd60 | `0x46aa70` | `0x4be2f0` | 33 |
+| 130 | 11 | `0x0040567e` | 0x244 | `0x4345b0` | `0x4bbaf4` | 33 |
+| 140 | 10 | `0x00405701` | 0x174 | `0x4345b0` | `0x4bba64` | 33 |
+| 150 | 25 | `0x00405411` | 0x24c | `0x46d470` | `0x4be4d4` | 33 |
+| 160 | 5 | `0x00405784` | 0x190 | `0x46a820` | `0x4be254` | 36 |
+| 170 | 71 | `0x004057bd` | 0xe8c | `0x46a080` | `0x4be1bc` | 34 |
+| 190 | 7 | `0x0040582f` | 0x178 | `0x468970` | `0x4be088` | 33 |
+| 200 | 85 | `0x00405868` | 0x1d0 | `0x4345b0` | `0x4bb9d4` | 33 |
+| 210 | 8 | `0x004059dc` | 0x19c | `0x45bbe0` | `0x4bd510` | 33 |
+| 220 | 900 | `0x004058eb` | 0x174 | `0x4345b0` | `0x4bbc0c` | 33 |
+| 230 | 87 | `0x00405a74` | 0x63c | `0x4345b0` | `0x4bb7a0` | 33 |
+| 231 | 2 | `0x00405a74` | 0x63c | `0x4345b0` | `0x4bb7a0` | 33 |
+| 232 | 87 | `0x00405a74` | 0x63c | `0x4345b0` | `0x4bb7a0` | 33 |
+| 240 | 80 | `0x00405b29` | 0x188 | `0x468750` | `0x4bdfec` | 36 |
+| 270 | 36 | `0x00405b62` | 0x188 | `0x4345b0` | `0x4bb710` | 33 |
+| 280 | 89 | `0x00405be5` | 0x228 | `0x4345b0` | `0x4bb67c` | 34 |
+| 290 | 127 | `0x00405c68` | 0x164 | `0x4345b0` | `0x4bb600` | 28 |
+| 300 | 15 | `0x00405cc7` | 0x23c | `0x4684c0` | `0x4bdf58` | 34 |
+| 301 | 4 | `0x00405d00` | 0x430 | `0x467fb0` | `0x4bdec4` | 34 |
+| 302 | 21 | `0x00405dab` | 0x19c | `0x466ce0` | `0x4bdd08` | 34 |
+| 303 | 25 | `0x00405d39` | 0x290 | `0x467d30` | `0x4bde30` | 34 |
+| 310 | 23 | `0x00405d72` | 0x218 | `0x466f50` | `0x4bdd9c` | 33 |
+| 320 | 3 | `0x00405de4` | 0x3c8 | `0x45ce10` | `0x4bd654` | 33 |
+| 321 | 2 | `0x00405e1d` | 0x1e4 | `0x456d20` | `0x4bd3e4` | 33 |
+| 325 | 20 | `0x00405e56` | 0x18c | `0x466a60` | `0x4bdc70` | 34 |
+| 326 | 13 | `0x00405e8f` | 0x190 | `0x466260` | `0x4bb56c` | 34 |
+| 330 | 6 | `0x00405f71` | 0x1a4 | `0x4345b0` | `0x4bb44c` | 33 |
+| 340 | 12 | `0x00405eee` | 0x1a8 | `0x4345b0` | `0x4bb4dc` | 33 |
+| 350 | 8 | `0x00405ff4` | 0x1dc | `0x4345b0` | `0x4bb3bc` | 33 |
+| 360 | 66 | `0x00406077` | 0x198 | `0x466260` | `0x4bb328` | 34 |
+| 370 | 15 | `0x004060d6` | 0x188 | `0x4345b0` | `0x4bb298` | 33 |
+
+Notes:
+
+- Types 230–232 share one case. Types 21 and 23 share a class but not a case.
+- Types 100, 101 and 102 share constructor `0x462100`. Type 102 is larger (0x438 bytes) and has its own vtable.
+- In Woody the player was any instance that received types 1/2/3/18/19. In Strawberry only type 1 builds it.
+
+## 9. Tracing the original
+
+[tools/vmtrace.py](../tools/vmtrace.py) runs `Strawberry.exe` under a small Win32 debugger
+([tools/dbglib.py](../tools/dbglib.py), Python + ctypes, `int3` breakpoints, no install) and writes one line per
+event:
+
+| line | breakpoint | content |
+|---|---|---|
+| `LOAD path` | `0x447b20` | the code file being loaded |
+| `INIT time=` | `0x447e60` | start of the level's init |
+| `TICK time= frame= t=` | `0x447880` | start of each tick |
+| `  SEND id [args]` | `0x40265e` in the drain (esi = record) | each queued message, in delivery order |
+| `  SENDNOW id [args]` | `0x4036f0` | each immediate message |
+| `EV name a b` | the §7 entry points | engine → VM calls. Calls whose return address lies inside the opcode handlers `0x448380..0x4493e0` are skipped, because those are the VM's own |
+| `# log: …` | `0x42de10` | the game's debug logger, each format string once |
+
+String arguments print as `'str:N'`, the string's index in the level's code file. The tracer reads the pointers
+through `[0x51f600]`, and the C VM pushes `EKO_STR_TAG | N` instead of a pointer. So both sides print the same text.
+
+Three things are needed to get a long trace from the original:
+
+- **The game freezes while its window is inactive.** `WndProc` stores `WM_ACTIVATEAPP`'s `wParam` in `[0x4d62dc]`
+  (`0x409e92`), and the main loop then waits in `WaitMessage`. The tracer forces that value to 1, so the game keeps
+  running behind the terminal. `--allow-pause` turns this off.
+- **The menus are driven through `Input::Pressed` (`0x484210(action)`), not keys.** The DirectInput keyboard is
+  foreground-only, so injected keys (`--keys`, at `0x48480d`) are unreliable. Instead, `--goto Level_01` answers "yes"
+  to confirm actions 6 and `0xb` once per 3-second mark, only when the caller is a menu: the language screen
+  `0x408000..0x40913c` or the menu widget `0x44ddc0..0x44df40`. The in-game test of action `0xb` at `0x403fd9` is left
+  alone. Pressing stops once a `LOAD` of `\Level_01\` is seen. Every answer is logged as a `# --goto:` line.
+- **The level table is not a shortcut.** Redirecting the slots of `0x4c585c` (18 slots; 15–17 are `LvlMenu`) crashes
+  at `0x421ac2`, because the menu graphics come from `LvlMenu.rck`.
+
+`MessageBoxA` is answered OK automatically, and `CreateFileA`, `LoadLibraryA`, `CreateProcessA` and `ExitProcess` are
+logged.
+
+The reference streams are recorded like this and kept under `out/trace/`, because they contain game data:
+
+```
+python tools/vmtrace.py --seconds 100 --goto Level_01 --out out/trace/live_Level_01.txt
+```
+
+Do not use `--quiet-ticks` for a reference trace: it drops the TICK lines that `tracecmp.py` needs.
+
+## 10. The C VM and the comparison
+
+- [src/ekovm.h](../src/ekovm.h) / [src/ekovm.c](../src/ekovm.c) is WoodyRE's VM with the §4 changes. Its API:
+  - `eko_load`;
+  - `eko_init_pass1`, plus `eko_init_next` until it returns 0, with the host draining the queue after each object;
+  - `eko_tick` (the host sets `vm->time` first) and the queue accessors;
+  - the `on_now` callback for SENDNOW;
+  - the §7 entry points;
+  - `crt_rand`/`crt_srand`, the MSVC LCG ([src/crtrand.h](../src/crtrand.h)).
+- [src/ekorun.c](../src/ekorun.c) is the harness, built with `build.bat ekorun` (→ `out\ekorun.exe`). It runs in one
+  of two modes:
+  - `ekorun <code> [ticks]` runs a level with no engine;
+  - `ekorun <code> @script` replays the `init`/`tick`/`ev` lines that `tracecmp.py` writes. Each `ev` is applied once
+    as many messages have been printed as in the live trace.
+- [tools/tracecmp.py](../tools/tracecmp.py) splits a live trace at each `LOAD`, builds the script, runs `ekorun` and
+  compares the init and each tick.
+
+Result on the 100-second trace above (`python tools/tracecmp.py out/trace/live_Level_01.txt`):
+
+```
+== LvlMenu: live init 5 msgs, 821 ticks, 0 tick msgs, 823 engine events
+  init: identical (5 messages)
+  ticks: all 821 identical (0 messages)
+== Level_01: live init 2722 msgs, 12571 ticks, 6440 tick msgs, 26323 engine events
+  init: identical (2722 messages)
+  ticks: all 12571 identical (6440 messages)
+```
+
+Without the `ev` lines the two streams diverge within the first ticks of `Level_01`, so the replay is what makes the
+comparison meaningful. With no events, `ekorun` also runs 200 ticks of each of the 16 levels with no error and empty
+stacks.
+
+## 11. Open points
+
+- The other 14 levels have no live reference yet. `--goto` only confirms the default menu choices, which lead to
+  `Level_01`. The other levels need menu navigation (actions 0–3) or a save game.
+- The 21 unused opcodes are implemented from their handlers but untested against the original.
+- What each message id means: the routing above names the handler for each range, not the meaning of each id. That
+  comes with the classes in Phases 5–6, starting with the 1000-range switch `0x44aab0` and the instance vtable slot 15.
+- The deferred-message path (`0x401b20`/`0x401b70`) and message 6 belong to the host and are not in `ekovm.c`. A port
+  of the router must keep them.

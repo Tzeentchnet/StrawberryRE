@@ -61,6 +61,7 @@ Windows 10/11, nothing to install first:
 ```
 build.bat          StrawberryRE.exe
 build.bat dev      out\strawberryre.exe (console build)
+build.bat ekorun   out\ekorun.exe (test harness of the script VM, docs/VM.md)
 ```
 
 The C compiler is [Zig](https://ziglang.org) 0.16.0. A `zig` on `PATH` or `pip install ziglang` is used if present, otherwise
@@ -68,7 +69,8 @@ The C compiler is [Zig](https://ziglang.org) 0.16.0. A `zig` on `PATH` or `pip i
 
 The Python tools in `tools\` need Python 3.10 or later. The disc and install tools need nothing else; the analysis tools
 for `Strawberry.exe` (`disasm.py`, `funcinfo.py`, `comcalls.py`, `coverage.py`, …; see [docs/ANALYSE.md](docs/ANALYSE.md))
-also need `pip install capstone pefile`.
+also need `pip install capstone pefile`. The script VM tools (`ekodisasm.py`, `vmtrace.py`, `tracecmp.py`, `typemap.py`)
+are described in [docs/VM.md](docs/VM.md).
 
 ## Developer layout
 

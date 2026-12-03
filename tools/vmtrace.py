@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+# vmtrace.py - run the original Strawberry.exe under tools/dbglib.py and log the script VM's message stream, ticks and
+# level loads, in the format tools/ekovm.py --trace writes, so tools/tracecmp.py can diff them.
+# Ported from jjmhalew/WoodyRE tools/wtrace.py (GPL-3.0-or-later). Changes: the Strawberry.exe addresses
+# (docs/VM.md), messages logged where the queue is drained (so 1200..1300 are in the stream, unlike Woody's trace)
+# plus the immediate SENDNOW path, the level-table redirect for Strawberry's table, the fatal-error logger.
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""usage: python tools/vmtrace.py [GAME_DIR] [--seconds N] [--out FILE] [--level NAME] [--quiet-ticks]
+                              [--keys "T:KEY[:D] ..."] [--goto LEVEL] [--allow-pause]
+  GAME_DIR defaults to game/. Starts GAME_DIR/Strawberry.exe with GAME_DIR as the working directory (it needs that,
+  ROADMAP Q3), so the windowed d3d9 shim and StrawberryRE.ini there apply (SkipIntro=1 saves ~30 s).
+  --level Level_01 (or MG_03, Garden, ...): the three LvlMenu slots of the level table 0x4c585c point to that level,
+  so the game boots into it instead of the menu level.
+  --quiet-ticks: leave out TICK lines of ticks that sent nothing (keeps traces of idle scenes short).
+  The game stops running while its window is not the active one (WinMain 0x4094d0 waits in WaitMessage); the tracer
+  keeps it active (WndProc 0x409e92 stores WM_ACTIVATEAPP's wParam: it is made 1), so it runs behind other windows.
+  --allow-pause leaves that alone.
+  --goto Level_01: the way a player gets there: "confirm" every 3 s from the first INIT until that level's code is
+  loaded (language screen, title, main menu, new game: the defaults lead to Level_01). It answers the menus' own test
+  Input::Pressed(6 or 0xb) 0x484210 with yes, once per 3 s, so it needs neither focus nor DirectInput, and load times that
+  vary from run to run do not matter.
+  --keys: synthetic keyboard. KEY (RETURN, ESCAPE, UP, DOWN, LEFT, RIGHT, SPACE, or a DIK scancode in hex) is held
+  from T to T+D seconds (default 0.15) after the first INIT. The keyboard poll 0x4847e0 is made to succeed and its
+  GetDeviceState buffer gets the key, so the window needs no focus (the device is DISCL_FOREGROUND) and the real
+  keyboard is ignored while the tracer runs. The game pauses the VM while a menu is up (the language screen at every
+  start, docs/VM.md §5): "--keys 3:RETURN" picks the highlighted language.
+
+Lines:
+  LOAD <path>                  VM::LoadCode 0x447b20 (the level's code file)
+  INIT time=<1/100 s>          VM::InitPass1 0x447e60 (the discarded first pass; round 2 follows object by object)
+  TICK time=<1/100 s> frame=N  VM::Tick 0x447880 (time is the value set after the previous tick, docs/VM.md §2)
+    SEND id [args]             a queued record, at the drain loop 0x40265e (init round 2 and every frame)
+    SENDNOW id [args]          an immediate record (op 64), at its callback 0x4036f0
+  EV <name> <a> <b>            an engine -> VM call (SetVar from outside the VM, volume/collision events, msgmask,
+                               leave-all, cancel delays), the names src/ekorun.c replays (EVENTS below)
+  # ...                        everything else (file opens, each format string of the game's logger 0x42de10 once,
+                               exceptions)
+"""
+import argparse
+import os
+import struct
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dbglib import Debugger  # noqa: E402
+
+BP_DRAIN = 0x40265e        # in Game::DrainMessages 0x402640: esi = record (after the call to Queue::Get 0x4498e0)
+BP_SENDNOW = 0x4036f0      # Game::OnSendNow(record*), installed with VM::SetSendNow 0x449820
+BP_TICK = 0x447880         # VM::Tick
+BP_LOAD = 0x447b20         # VM::LoadCode(const char *path)
+BP_INIT = 0x447e60         # VM::InitPass1
+BP_LOGGER = 0x42de10       # the game's printf-style error logger ("ERREUR FATALE ...")
+BP_ACTIVATE = 0x409e92     # WndProc, WM_ACTIVATEAPP: mov [0x4d62dc], edi (the app-is-active flag)
+BP_ACTION = 0x484210       # Input::Pressed(action): true once when the action's key goes down (the menus ask this)
+CONFIRM = (6, 0xb)         # confirm: 6 in the menu widget 0x44dee2 (0xb or 6 for its kind-1 items), 0xb in 0x408000
+MENU_CALLERS = ((0x408000, 0x40913c),   # the game-state machine (title, language screen)
+                (0x44ddc0, 0x44df40))   # the menu widget's input method (actions 0..3 move, 6 confirm, 7 back)
+BP_KEYPOLL = 0x48480d      # Keyboard::Poll 0x4847e0, right after IDirectInputDevice8::GetDeviceState(256, buf)
+KEYBUF_ESP = 8             # buf is at [esp+8] there
+DIK = {'ESCAPE': 0x01, 'RETURN': 0x1c, 'SPACE': 0x39, 'UP': 0xc8, 'DOWN': 0xd0, 'LEFT': 0xcb, 'RIGHT': 0xcd,
+       'LCONTROL': 0x1d, 'LSHIFT': 0x2a, 'TAB': 0x0f}
+VAR_TIME = 0x51f5d4
+VAR_FRAME = 0x4cb454
+LEVEL_TABLE = 0x4c585c     # 18 pointers to "\StrawData\<lvl>\<lvl>.gel"; 15..17 are LvlMenu
+LEVEL_SLOTS = 18
+MENU_SLOTS = (15, 16, 17)
+
+# engine -> VM entry points (docs/VM.md §5): address -> (name, how to read a, b)
+#   'ab': cdecl (a, b);  'a': cdecl (a), b = 0;  'rec': the 0x449840 table handlers (record*, args*): vol = args[1], actor = args[2]
+EVENTS = {
+    0x4493e0: ('setvar', 'ab'),        # SetVar(var, value); STOREVAR's own call (from 0x448400) is left out
+    0x449950: ('volenter', 'rec'), 0x4499c0: ('volin', 'rec'), 0x449a20: ('volleave', 'rec'),
+    0x449ab0: ('pvolenter', 'ab'), 0x449af0: ('pvolin', 'ab'), 0x449b30: ('pvolleave', 'ab'),
+    0x449b70: ('pcolpress', 'ab'), 0x449bb0: ('pcolin', 'ab'), 0x449bf0: ('pcolunpress', 'ab'),
+    0x449c30: ('colpress', 'ab'), 0x449c70: ('colin', 'ab'), 0x449cb0: ('colunpress', 'ab'),
+    0x4495a0: ('maskset', 'ab'), 0x4495e0: ('maskclear', 'ab'),
+    0x449730: ('leaveall', 'a'), 0x449e40: ('canceldelays', 'a'),
+}
+VM_HANDLERS = (0x448380, 0x4493e0)     # return addresses inside the opcode handlers: the VM's own calls
+
+IAT = {0x4bb050: 'CreateFileA', 0x4bb14c: 'MessageBoxA', 0x4bb040: 'LoadLibraryA', 0x4bb0d0: 'CreateProcessA',
+       0x4bb108: 'ExitProcess'}
+
+
+VAR_CODE = 0x51f600        # the loaded code file (VM::LoadCode); its string pointers are filled in place (0x447d75)
+_strings = {'base': None, 'ptrs': {}}
+
+
+def string_ptrs(dbg):
+    """{char* -> index} of the current level's strings, as PUSHSTR pushes them (ekorun prints EKO_STR_TAG | index)."""
+    base = dbg.u32(VAR_CODE)
+    if base != _strings['base']:
+        hdr = dbg.read(base, 48) if base else b''
+        ptrs = {}
+        if len(hdr) == 48:
+            nstr, str_off = struct.unpack_from('<2I', hdr, 32)
+            raw = dbg.read(base + 4 * str_off, 4 * nstr) if 0 < nstr < 10000 else b''
+            ptrs = {p: i for i, p in enumerate(struct.unpack('<%dI' % (len(raw) // 4), raw))}
+        _strings.update(base=base, ptrs=ptrs)
+    return _strings['ptrs']
+
+
+def fmt_arg(x, strs):
+    if x in strs:
+        return "'str:%d'" % strs[x]
+    if x >= 0x1000000:
+        return "'0x%x'" % x
+    return "'%d'" % struct.unpack('<i', struct.pack('<I', x))[0]
+
+
+def fmt_record(dbg, rec):
+    b = dbg.read(rec, 48)
+    if len(b) < 48:
+        return None
+    w = struct.unpack('<12I', b)
+    mid, nargs = w[0], min(w[1], 10)
+    strs = string_ptrs(dbg) if any(x >= 0x1000000 for x in w[2:2 + nargs]) else {}
+    return '%u [%s]' % (mid, ', '.join(fmt_arg(x, strs) for x in w[2:2 + nargs]))
+
+
+def main():
+    here = os.path.dirname(os.path.abspath(__file__))
+    ap = argparse.ArgumentParser()
+    ap.add_argument('gamedir', nargs='?', default=os.path.join(os.path.dirname(here), 'game'))
+    ap.add_argument('--seconds', type=float, default=0)
+    ap.add_argument('--out', default='-')
+    ap.add_argument('--level')
+    ap.add_argument('--quiet-ticks', action='store_true')
+    ap.add_argument('--keys', default='')
+    ap.add_argument('--allow-pause', action='store_true')
+    ap.add_argument('--goto')
+    a = ap.parse_args()
+    keys = []
+    for item in a.keys.split():
+        parts = item.split(':')
+        k = DIK.get(parts[1].upper()) if parts[1].upper() in DIK else int(parts[1], 16)
+        keys.append((float(parts[0]), float(parts[2]) if len(parts) > 2 else 0.15, k))
+    out = sys.stdout if a.out == '-' else open(a.out, 'w', encoding='utf-8', buffering=1)
+    gamedir = os.path.abspath(a.gamedir)
+    exe = os.path.join(gamedir, 'Strawberry.exe')
+    dbg = Debugger(exe, gamedir, out)
+    st = {'tick': None, 'init': None, 'held': (), 'goto': bool(a.goto), 'mark': 0}
+
+    def flush_tick():
+        # with --quiet-ticks the TICK line is written only once the tick sends something
+        if st['tick'] is not None:
+            dbg.log(st['tick'])
+            st['tick'] = None
+
+    def on_drain(ctx):
+        s = fmt_record(dbg, ctx.Esi)
+        if s:
+            flush_tick()
+            dbg.log('  SEND ' + s)
+            dbg.nmsg += 1
+
+    def on_sendnow(ctx):
+        s = fmt_record(dbg, dbg.u32(ctx.Esp + 4))
+        if s:
+            flush_tick()
+            dbg.log('  SENDNOW ' + s)
+            dbg.nmsg += 1
+
+    def on_tick(ctx):
+        dbg.ntick += 1
+        line = 'TICK time=%s frame=%s t=%.3f' % (dbg.u32(VAR_TIME), dbg.u32(VAR_FRAME), time.perf_counter() - dbg.t0)
+        if a.quiet_ticks:
+            st['tick'] = line
+        else:
+            dbg.log(line)
+
+    def on_load(ctx):
+        path = dbg.cstr(dbg.u32(ctx.Esp + 4))
+        dbg.log('LOAD %s' % path)
+        if a.goto and ('\\%s\\' % a.goto).lower() in path.lower():
+            st['goto'] = False
+            dbg.log('# --goto: %s reached, no more keys' % a.goto)
+
+    def on_init(ctx):
+        dbg.log('INIT time=%s' % dbg.u32(VAR_TIME))
+        if st['init'] is None:
+            st['init'] = time.perf_counter()
+
+    def on_keypoll(ctx):
+        if st['init'] is None:
+            return
+        t = time.perf_counter() - st['init']
+        held = tuple(k for t0, d, k in keys if t0 <= t < t0 + d)
+        if held != st['held']:
+            dbg.log('# keys %s at %.2f s' % (' '.join('%02x' % k for k in held) or '-', t))
+            st['held'] = held
+        if held:
+            buf = ctx.Esp + KEYBUF_ESP
+            for k in held:
+                dbg.write(buf + k, bytes([0x80]))
+            ctx.Eax = 0               # DI_OK: the mapping loop runs instead of Acquire (dbglib writes ctx back)
+
+    def on_action(ctx):
+        # --goto: the first menu "confirm" test (Input::Pressed(6 or 0xb)) after each 3 s mark answers yes, once
+        if not st['goto'] or st['init'] is None or dbg.u32(ctx.Esp + 4) not in CONFIRM:
+            return None
+        ret = dbg.u32(ctx.Esp)
+        if not any(lo <= ret < hi for lo, hi in MENU_CALLERS):
+            return None                           # e.g. 0x403fd9, the in-game test that runs first every frame
+        mark = int((time.perf_counter() - st['init']) // 3)
+        if mark <= st['mark']:
+            return None
+        st['mark'] = mark
+        dbg.log('# --goto: confirm at %.2f s (caller %08x)' % (time.perf_counter() - st['init'], dbg.u32(ctx.Esp)))
+        return dbg.stdcall_return(ctx, 1, 1)      # thiscall, ret 4
+
+    seen_fmt = set()
+
+    def on_logger(ctx):
+        # the logger also prints per-frame debug values (camera, particles): each format string once
+        p = dbg.u32(ctx.Esp + 4)
+        if p and 0x400000 <= p < 0x600000 and p not in seen_fmt:
+            seen_fmt.add(p)
+            dbg.log('# LOG %s' % dbg.cstr(p, 300).rstrip())
+
+    def on_createfile(ctx):
+        dbg.log('# CreateFileA %s' % dbg.cstr(dbg.u32(ctx.Esp + 4)))
+
+    def on_msgbox(ctx):
+        dbg.log('# MessageBoxA text=%r caption=%r -> auto OK'
+                % (dbg.cstr(dbg.u32(ctx.Esp + 8)), dbg.cstr(dbg.u32(ctx.Esp + 12))))
+        return dbg.stdcall_return(ctx, 4, 1)
+
+    def on_loadlib(ctx):
+        dbg.log('# LoadLibraryA %s' % dbg.cstr(dbg.u32(ctx.Esp + 4)))
+
+    def on_createproc(ctx):
+        p1, p2 = dbg.u32(ctx.Esp + 4), dbg.u32(ctx.Esp + 8)
+        dbg.log('# CreateProcessA %s %s' % (dbg.cstr(p1) if p1 else '', dbg.cstr(p2) if p2 else ''))
+
+    def on_exit(ctx):
+        dbg.log('# ExitProcess %d' % dbg.u32(ctx.Esp + 4))
+
+    if a.level:
+        import pefile
+        pe = pefile.PE(exe, fast_load=True)
+        img = pe.get_memory_mapped_image()
+        table = struct.unpack_from('<%dI' % LEVEL_SLOTS, img, LEVEL_TABLE - 0x400000)
+        want = (r'\StrawData\%s\%s.gel' % (a.level, a.level)).lower().encode()
+        match = [p for p in table if img[p - 0x400000:p - 0x400000 + len(want) + 1].lower() == want + b'\0']
+        if not match:
+            sys.exit('unknown level %s' % a.level)
+
+        def redirect(ctx):
+            for i in MENU_SLOTS:
+                dbg.write(LEVEL_TABLE + 4 * i, struct.pack('<I', match[0]))
+            dbg.log('# level slots %s -> %s' % (list(MENU_SLOTS), a.level))
+        dbg.post_arm = redirect
+
+    def make_event(name, how):
+        def on_event(ctx):
+            ret = dbg.u32(ctx.Esp)
+            if VM_HANDLERS[0] <= ret < VM_HANDLERS[1]:
+                return
+            if how == 'rec':
+                args = dbg.u32(ctx.Esp + 8)
+                a, b = dbg.u32(args + 4), dbg.u32(args + 8)
+            else:
+                a, b = dbg.u32(ctx.Esp + 4), (dbg.u32(ctx.Esp + 8) if how == 'ab' else 0)
+            flush_tick()
+            dbg.log('EV %s %d %d' % (name, a, b))
+        return on_event
+
+    def on_activate(ctx):
+        if ctx.Edi == 0:
+            ctx.Edi = 1               # also what DefWindowProc gets: harmless for WM_ACTIVATEAPP
+
+    if not a.allow_pause:
+        dbg.pre_bps[BP_ACTIVATE] = on_activate
+    for addr, (name, how) in EVENTS.items():
+        dbg.pre_bps[addr] = make_event(name, how)
+    if keys:
+        dbg.pre_bps[BP_KEYPOLL] = on_keypoll
+    if a.goto:
+        dbg.pre_bps[BP_ACTION] = on_action
+    dbg.pre_bps.update({BP_DRAIN: on_drain, BP_SENDNOW: on_sendnow, BP_TICK: on_tick, BP_LOAD: on_load,
+                        BP_INIT: on_init, BP_LOGGER: on_logger})
+    names = {'CreateFileA': on_createfile, 'MessageBoxA': on_msgbox, 'LoadLibraryA': on_loadlib,
+             'CreateProcessA': on_createproc, 'ExitProcess': on_exit}
+    dbg.iat_bps.update({slot: names[n] for slot, n in IAT.items()})
+    try:
+        dbg.run(a.seconds)
+    except KeyboardInterrupt:
+        dbg.kill()
+    finally:
+        out.flush()
+
+
+if __name__ == '__main__':
+    main()

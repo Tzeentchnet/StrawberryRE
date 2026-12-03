@@ -7,8 +7,8 @@ files go into this repository or its releases.
 
 *Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
 from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
-from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)).
-Assessment date: 2026-12-02.*
+from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)), Phase 3 done (the C script VM gives the same
+message stream as the original on `LvlMenu` and `Level_01`, [docs/VM.md](docs/VM.md)). Assessment date: 2026-12-02.*
 
 ---
 
@@ -114,7 +114,7 @@ From the WoodyRE README, issue #6 (the owner's reply of 2026-12-01) and the clon
 
 | Area | Woody (2001) | Strawberry (2007) | Reuse from WoodyRE |
 |---|---|---|---|
-| Script VM | EKO CODE, 63 opcodes, compiler v6, 1/100 s tick | Same family, same error strings, version not yet checked | **High**: `docs/VM.md`, `tools/ekodisasm.py`, `tools/ekovm.py`, `src/ekovm.c`, after checking the version and opcode table |
+| Script VM | EKO CODE, 63 opcodes, compiler v6, 1/100 s tick | Same VM, compiler v6, 65 opcodes (new op 64 `SENDNOW`); see docs/VM.md | **High**: `docs/VM.md`, `tools/ekodisasm.py`, `tools/ekovm.py`, `src/ekovm.c`, after checking the version and opcode table |
 | Message catalogue | `docs/MESSAGES.md` | Likely renumbered/extended (issue #6) | Medium: as a starting point, diff it |
 | Level formats | `.gel .ins .tex .col .vis .lit` | `.gel .ins .col .vis .lit` + new **`.hsm .mat .mb2 .std .sts`**, no `.tex` | Medium: `docs/FORMAT_*.md`, `tools/gelparse.py`/`insparse.py`/`levelparse.py` as starting points |
 | Animation | Keyframes inline in `.ins` | `.ins` + external **`Mocap*.ani`** | Low: new format; WoodyRE's logical-animation table and the conjugated-quaternion trap still apply |
@@ -324,14 +324,21 @@ disc and Setup.exe payload with SHA-1s (all 34 + 26 match), and `--verify [DIR]`
 
 ### Phase 3: Script VM and message catalogue
 
-- [ ] `code` file header: read the compiler version; compare it with the emulator version in the `Conflit` check
-- [ ] Locate the opcode dispatch; diff it against WoodyRE `docs/VM.md` (63 opcodes). Adapt `ekodisasm.py` and get 0
-      errors on all 16 `code` files
-- [ ] Message routing: diff against `docs/MESSAGES.md`; find the "SetTypeInstance" class map (in Woody the player is any
-      instance that receives `SetTypeInstance` 1/2/3/18/19)
-- [ ] **Live tracer**: port `wtrace.py`/`tracecmp.py` to `Strawberry.exe` (works once Phase 1 makes the original run
-      locally). Produce a reference message stream for `LvlMenu` and `Level_01`
-- [ ] C VM (`src/ekovm.c` derived from WoodyRE) giving the same message trace as the original
+Done 2026-12-03; details in [docs/VM.md](docs/VM.md).
+
+- [x] `code` file header: compiler version 6 in all 16 files, the same as the emulator's 6 in `VM::LoadCode`
+      (`0x447b20`); the layout is Woody's, with `0xFADEFADE` before the collision table
+- [x] Opcode dispatch `VM::Step` `0x4480b0`, table filled by `0x4480f0`: **65 slots**, Woody's 63 plus op 64
+      `SENDNOW` (a message handed to the router at once). `tools/ekodisasm.py`: 0 errors on all 16 `code` files
+- [x] Message routing (`Game::DrainMessages` `0x402640` → `SetTypeInstance` for 1200..1300, else the router
+      `0x401c40` by id range), and the type → class map (`tools/typemap.py`: 53 script types, 48 classes; only type 1
+      builds the player)
+- [x] **Live tracer**: `tools/vmtrace.py` (+ `dbglib.py`), with `--goto` driving the menus through `Input::Pressed`
+      and the inactive-window freeze turned off. Reference streams for `LvlMenu` and `Level_01` (kept under `out/`)
+- [x] C VM `src/ekovm.c` + harness `src/ekorun.c` (`build.bat ekorun`): `tools/tracecmp.py` finds the init and all
+      13,392 ticks identical to the original (9,167 messages), with the 27,146 engine events replayed
+- [ ] Left open: live references for the other 14 levels (menu navigation or a save game); the 21 opcodes no level
+      uses are untested against the original
 
 ### Phase 4: Data formats
 
@@ -472,5 +479,7 @@ decompile → document the recipe → port → compare live with the tracer.
 10. ~~The first-start window (progress UI, language and window options).~~ Done 2026-12-02 (`src/setupui.c`,
     `--setup`).
 11. ~~Phase 2 (static analysis baseline).~~ Done 2026-12-03: the analysis tools and `docs/ANALYSE.md`.
-12. Next: Phase 3. Check the `code` file header against `VM::LoadCode` (`0x447b20`), map the 62 opcode handlers of
-    `0x4480f0` onto WoodyRE's VM.md, and port the tracer (`wtrace.py`) to `Strawberry.exe`.
+12. ~~Phase 3 (script VM and message catalogue).~~ Done 2026-12-03: `docs/VM.md`, `ekodisasm.py`, `vmtrace.py`,
+    `tracecmp.py`, `typemap.py`, `src/ekovm.c`; the C VM matches the original's message stream on `Level_01`.
+13. Next: Phase 4 (data formats), starting with `.ins`: the VM's object, volume and collision counts must match it
+    (`MainLoad` `0x406e30` checks objects = instances), which gives a first cross-check.

@@ -288,6 +288,10 @@ bones from `c17`). The exact layout is Phase 4 work.
 
 ## 8. Leads for Phase 3 (script VM and messages)
 
+*Phase 3 is done: [VM.md](VM.md) supersedes this section. It corrects the slot count to 65 (op 64 `SENDNOW`), the
+`0x52b670` table (the engine → VM callbacks 100–103, not the delays) and the type → class map. The section is kept as
+written at the end of Phase 2.*
+
 - **The VM is the same design as Woody's.** `VM::Step` (`0x4480b0`) dispatches with `call [opcode*4 + 0x51f4d0]`;
   `VM::InitOpcodes` (`0x4480f0`) fills **62 handler slots** (Woody: 61 handlers, 63 opcodes; VM.md). A handler is
   `uint32 *handler(uint32 *pc)` and returns the next pc (`EQ` `0x448550` and `NE` `0x448590` pop two ints, push a

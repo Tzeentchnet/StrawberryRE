@@ -2,6 +2,7 @@
 rem build.bat - builds StrawberryRE from source on Windows 10/11; nothing to install first.
 rem   build.bat        StrawberryRE.exe (GUI subsystem)
 rem   build.bat dev    out\strawberryre.exe, the developer build (console subsystem, same code)
+rem   build.bat ekorun out\ekorun.exe, the test harness of the script VM (src\ekovm.c; tools	racecmp.py runs it)
 rem   build.bat shim   only build\original\d3d9.dll: the windowed-mode shim for the ORIGINAL Strawberry.exe (32-bit).
 rem                    The two exe builds build it first and embed it (res\strawberryre.rc), for --install.
 rem The C compiler is Zig (ziglang.org): a zig on PATH or "pip install ziglang" is used when there, otherwise the official
@@ -23,6 +24,14 @@ set "CPU=-target x86_64-windows-gnu -mcpu=baseline"
 set "CFLAGS=-std=c99 -O2 -Wall -Wextra -DUNICODE -D_UNICODE"
 
 call :find_zig || goto :fail
+
+if /i "%~1"=="ekorun" (
+    if not exist out mkdir out
+    echo Building out\ekorun.exe ^(script VM test harness^)...
+    %ZIG% cc -std=c99 -O2 -Wall -Wextra %CPU% -o out\ekorun.exe src\ekorun.c src\ekovm.c || goto :fail
+    echo Done: out\ekorun.exe
+    exit /b 0
+)
 
 call :build_shim || goto :fail
 if /i "%~1"=="shim" exit /b 0
