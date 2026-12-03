@@ -387,9 +387,13 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       set's track names (`node+0x28`), the way in for `Mocap*.ani`
 - [ ] `.rck` + `common.<lang>` (fonts, 2D, sound banks, text)
 - [ ] `Mocap*.ani`: the format, and how it feeds the logical animation layer
-- [ ] `tools/export_gltf.py` for visual checks in **Blender** (no web viewer: decided 2026-12-03). glTF 2.0 with the
-      `.mat` textures, a headless Blender import + preview render (`blender -b --python`) as the check; test exports
-      go outside the repo
+- [x] Visual checks in **Blender** (no web viewer: decided 2026-12-03): done 2026-12-03. `tools/export_gltf.py`
+      writes glTF 2.0 (the `.sts` world per `.gel` group, the `.hsm` models at their `.ins` instances, `.mat` textures
+      as PNG, `.mb2` names) to `e:/tests/strawberry/<LEVEL>/` by default, never into the repo. `tools/blender_check.py`
+      imports it headless, shows texture × vertex colour × 2 as emission, renders `top`/`persp`/`models`/`focus`
+      PNGs and saves a `.blend`. All 16 levels import and look right. It confirmed D3D→glTF as z-mirror, centimetre
+      units, the instance quaternions, and `.hsm` vertices in bind-pose model space (Z-up models). Still to add:
+      skeletons + skinning, `Mocap*.ani` clips, animated materials
 - [ ] Shaders: disassemble the 9 PC `.vsh` (vs_1_1 asm) and write down the constant-register layout the exe sets
 
 ### Phase 5: Renderer
@@ -532,5 +536,7 @@ decompile → document the recipe → port → compare live with the tracer.
     `tools/colvislit.py` (16/16 byte-exact).
 18. ~~`.sts`/`.std` (`0x4200c0`) and `.mb2` (`0x41e594`).~~ Done 2026-12-03: `docs/FORMAT_STS.md`,
     `docs/FORMAT_MB2.md`, `tools/stsparse.py`, `tools/mb2parse.py` (all byte-exact).
-19. Next: `tools/export_gltf.py` (`.sts` world + `.ins`/`.hsm` models with `.mat` textures) and a headless Blender import
-    check, then `Mocap*.ani` (through the `0x43f800` name binding), then `.rck`/`common.<lang>`.
+19. ~~`tools/export_gltf.py` + headless Blender check.~~ Done 2026-12-03: `tools/export_gltf.py`,
+    `tools/blender_check.py`; all 16 levels import and render.
+20. Next: `Mocap*.ani` (through the `0x43f800` name binding), with skeletons and clips added to the glTF export, then
+    `.rck`/`common.<lang>`.

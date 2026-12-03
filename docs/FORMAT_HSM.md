@@ -133,3 +133,6 @@ vertices are split per UV/normal/palette, so `nvert` does not match the `.ins` p
    (reflection, shadow or a dynamic UV), not instead of the GPU one.
 4. The vertex shader side: how the 9 `.vsh` (Phase 4, shaders) read the palette (`3 × slot` constant rows from the
    D3DCOLOR stream is the usual vs_1_1 trick), the normal and the colour stream.
+5. *Seen in Blender (2026-12-03, `tools/export_gltf.py`):* the positions are the bind pose in model space, not
+   bone-local: the meshes come out whole without skinning. Models are Z-up (3ds Max; Charlotte is 171 units tall
+   along z), and the `.ins` instance rotation stands them up in the Y-up world.

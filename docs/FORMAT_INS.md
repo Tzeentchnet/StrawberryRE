@@ -178,8 +178,10 @@ Cameras never keep a path in Strawberry (Woody switched to a path camera class).
 
 `python tools/insparse.py` plus the code header (docs/VM.md §1), all 16 levels:
 
-- `nslots == nobj` everywhere, and the instances and cameras fill slots 1..nobj−1 without duplicates (slot 0 is filled
-  only in `LvlMenu` and `MG_04`).
+- `nslots == nobj` everywhere. The instances and cameras fill every slot but one without duplicates; that slot is the
+  level's `.lit` light, so on all 16 levels the three together use slots `0..nobj−1` exactly once
+  ([FORMAT_COL_VIS_LIT.md](FORMAT_COL_VIS_LIT.md) §3.3). LvlMenu and MG_04 have no light and no free slot. *(Corrected
+  2026-12-03: an earlier version said slots 1..nobj−1, with slot 0 used only in LvlMenu and MG_04.)*
 - Volume ids are `0..n−1` with no gaps, and so are collision ids. They match the code header's `nvol` and `ncol` on 11
   levels. In 5 levels the code has more volumes than the `.ins` (Level_04 598/583, Level_05 455/431, Level_06 812/789,
   Level_08 1012/1011, MG_02 28/27), and Level_06 has 48 collisions against 45. WoodyRE found the same in 6 Woody

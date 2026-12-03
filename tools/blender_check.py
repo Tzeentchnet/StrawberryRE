@@ -1,0 +1,173 @@
+"""Headless Blender check for tools/export_gltf.py output (StrawberryRE). Run inside Blender:
+
+  blender -b --factory-startup --python tools/blender_check.py -- LEVEL.gltf [--views top,persp,...] [--res 1280x720]
+          [--only world|models] [--focus NAME] [--no-blend]
+
+Imports the glTF, makes every material show texture x vertex colour x 2 as emission (the .sts/.hsm colours are baked
+lighting; the D3D9 path modulates them, most likely 2x, to check in Phase 5), then renders one PNG per view next to
+the glTF (LEVEL_<view>.png) and saves LEVEL.blend there for a closer look in the Blender UI.
+Views: top (orthographic, whole level), persp (3/4 view of the whole level), models (3/4 view of the models only),
+focus (3/4 view of the objects whose name starts with --focus NAME, e.g. model0_ for the player character; only those
+objects are rendered in that view).
+"""
+import math
+import os
+import sys
+
+import bpy
+from mathutils import Vector
+
+
+def args():
+    a = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    opt = {'gltf': None, 'views': 'top,persp', 'res': '1280x720', 'only': None, 'blend': True, 'focus': None}
+    i = 0
+    while i < len(a):
+        if a[i] == '--views':
+            opt['views'] = a[i + 1]; i += 1
+        elif a[i] == '--res':
+            opt['res'] = a[i + 1]; i += 1
+        elif a[i] == '--only':
+            opt['only'] = a[i + 1]; i += 1
+        elif a[i] == '--focus':
+            opt['focus'] = a[i + 1]; i += 1
+        elif a[i] == '--no-blend':
+            opt['blend'] = False
+        else:
+            opt['gltf'] = a[i]
+        i += 1
+    return opt
+
+
+def rewire(mat):
+    """Principled BSDF: base colour black, emission = texture x vertex colour x 2, alpha kept."""
+    if not mat.use_nodes:
+        return
+    nt = mat.node_tree
+    bsdf = next((n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+    if bsdf is None:
+        return
+    base = bsdf.inputs['Base Color']
+    src = base.links[0].from_socket if base.links else None
+    vcol = nt.nodes.new('ShaderNodeVertexColor')
+    vcol.layer_name = ''                          # the active colour attribute (COLOR_0)
+    mul = nt.nodes.new('ShaderNodeVectorMath')
+    mul.operation = 'MULTIPLY'
+    if src is not None:
+        nt.links.new(src, mul.inputs[0])
+    else:
+        mul.inputs[0].default_value = tuple(base.default_value)[:3]
+    nt.links.new(vcol.outputs['Color'], mul.inputs[1])
+    x2 = nt.nodes.new('ShaderNodeVectorMath')
+    x2.operation = 'SCALE'
+    x2.inputs['Scale'].default_value = 2.0
+    nt.links.new(mul.outputs[0], x2.inputs[0])
+    for l in list(base.links):
+        nt.links.remove(l)
+    base.default_value = (0, 0, 0, 1)
+    nt.links.new(x2.outputs[0], bsdf.inputs['Emission Color'])
+    bsdf.inputs['Emission Strength'].default_value = 1.0
+    if 'Specular IOR Level' in bsdf.inputs:
+        bsdf.inputs['Specular IOR Level'].default_value = 0.0
+
+
+def bounds(objs):
+    lo = Vector((1e30, 1e30, 1e30))
+    hi = -lo
+    for o in objs:
+        for c in o.bound_box:
+            w = o.matrix_world @ Vector(c)
+            lo = Vector(map(min, lo, w))
+            hi = Vector(map(max, hi, w))
+    return lo, hi
+
+
+def under(obj, name_prefix):
+    p = obj
+    while p is not None:
+        if p.name.startswith(name_prefix):
+            return True
+        p = p.parent
+    return False
+
+
+def main():
+    opt = args()
+    path = os.path.abspath(opt['gltf'])
+    out_base = os.path.splitext(path)[0]
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=path)
+    for m in bpy.data.materials:
+        rewire(m)
+    meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']
+    world_objs = [o for o in meshes if under(o, 'world')]
+    model_objs = [o for o in meshes if under(o, 'models')]
+    if opt['only'] == 'world':
+        for o in model_objs:
+            o.hide_render = True
+    elif opt['only'] == 'models':
+        for o in world_objs:
+            o.hide_render = True
+    print('blender_check: %d mesh objects (%d world, %d model instances), %d materials' % (
+        len(meshes), len(world_objs), len(model_objs), len(bpy.data.materials)))
+
+    scene = bpy.context.scene
+    try:
+        scene.render.engine = 'BLENDER_EEVEE'
+    except TypeError:
+        scene.render.engine = 'BLENDER_EEVEE_NEXT'
+    w, h = (int(v) for v in opt['res'].split('x'))
+    scene.render.resolution_x, scene.render.resolution_y = w, h
+    scene.render.film_transparent = False
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new('World')
+    scene.world.use_nodes = True
+    bg = scene.world.node_tree.nodes.get('Background')
+    if bg:
+        bg.inputs['Color'].default_value = (0.08, 0.08, 0.1, 1)
+        bg.inputs['Strength'].default_value = 1.0
+    scene.view_settings.view_transform = 'Standard'
+
+    cam_data = bpy.data.cameras.new('check_cam')
+    cam = bpy.data.objects.new('check_cam', cam_data)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    cam_data.clip_end = 100000.0
+
+    for view in opt['views'].split(','):
+        objs = model_objs if view == 'models' else (world_objs or meshes)
+        hidden = []
+        if view == 'focus':
+            objs = [o for o in meshes if o.name.startswith(opt['focus'] or '<none>')]
+            hidden = [o for o in meshes if o not in objs and not o.hide_render]
+            for o in hidden:
+                o.hide_render = True
+        if not objs:
+            continue
+        lo, hi = bounds(objs)
+        centre, size = (lo + hi) / 2, hi - lo
+        radius = max(size.length / 2, 0.1)
+        if view == 'top':
+            cam_data.type = 'ORTHO'
+            cam_data.ortho_scale = max(size.x, size.y * w / h) * 1.05
+            cam.location = (centre.x, centre.y, hi.z + 10)
+            cam.rotation_euler = (0, 0, 0)
+        else:
+            cam_data.type = 'PERSP'
+            cam_data.lens = 35
+            d = radius * (2.6 if view == 'focus' else 1.6)
+            direction = Vector((math.cos(math.radians(-50)), math.sin(math.radians(-50)), 0.7)).normalized()
+            cam.location = centre + direction * d
+            cam.rotation_euler = (centre - cam.location).to_track_quat('-Z', 'Y').to_euler()
+        cam_data.clip_start = radius * 0.001
+        scene.render.filepath = '%s_%s.png' % (out_base, view)
+        bpy.ops.render.render(write_still=True)
+        print('blender_check: wrote', scene.render.filepath)
+        for o in hidden:
+            o.hide_render = False
+    if opt['blend']:
+        bpy.ops.wm.save_as_mainfile(filepath=out_base + '.blend')
+        print('blender_check: wrote', out_base + '.blend')
+
+
+main()

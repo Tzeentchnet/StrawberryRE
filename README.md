@@ -76,6 +76,13 @@ are described in [docs/VM.md](docs/VM.md). The data-format parsers (`insparse.py
 [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md), [docs/FORMAT_STS.md](docs/FORMAT_STS.md),
 [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md)).
 
+Visual checks use [Blender](https://www.blender.org) (5.x). `python tools/export_gltf.py Garden` (or `all`) writes a
+level as glTF 2.0 with its textures to `e:/tests/strawberry/Garden/` (`--out DIR` to change; never inside the
+repository, since it is game data). Then
+`blender -b --factory-startup --python tools/blender_check.py -- e:/tests/strawberry/Garden/Garden.gltf --views top,persp`
+renders preview PNGs next to it and saves a `.blend` to open in the Blender UI (`--views focus --focus model0_` frames
+one model).
+
 ## Developer layout
 
 | Folder | What | In git |
