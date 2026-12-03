@@ -1,0 +1,449 @@
+# StrawberryRE — Roadmap
+
+Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, Eko Software, 2007; French/Nordic disc
+"Charlotte aux Fraises"), built on the method, tools and documentation of
+[jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
+files go into this repository or its releases.
+
+*Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image and
+writes `general.cfg`, and `StrawberryRE.exe --play` starts the original from that folder in a window, logo videos
+optional). Assessment date: 2026-12-02.*
+
+---
+
+## 1. Goals
+
+1. **Recomp executable** (`StrawberryRE.exe`): a native, modern reimplementation of the game engine that reads the
+   original data files, runs on Windows 10/11 with no runtimes installed, and later runs on other platforms.
+2. **Installer / extractor** that reads the disc image directly (`.mdf/.mds`, `.iso`, `.bin/.cue`, a mounted drive, or a
+   folder copy) and produces a self-contained local install. It installs **nothing system-wide**: no DirectX redistributable,
+   no HKLM registry, no NSIS uninstaller, no admin rights.
+3. **Side-by-side install**: the original `Strawberry.exe` is installed (unmodified) in the same folder as the recomp, so
+   it can still be run and used as the reference for traces and comparisons.
+4. **Modern renderer**: the recomp draws through **Direct3D 11** (primary on Windows), with **Vulkan** as a goal for
+   Windows and every other platform. **Direct3D 9 is a fallback only**, for machines without a D3D11 feature level 10_0
+   GPU. The recomp never depends on D3DX or any DirectX redistributable (only on the `d3d11.dll`/`d3d9.dll`/`vulkan-1.dll`
+   that come with Windows or the GPU driver).
+
+Non-goals (for now): changing gameplay, shipping game data, Xbox-specific paths (the disc ships Xbox shaders that the PC
+build never loads).
+
+---
+
+## 2. Assessment
+
+### 2.1 The disc image
+
+`F:\Recomp_GameSource\...\Charlotte aux Fraises\Shortcake.mdf` + `.mds` (Alcohol 120%, 2022 dump, no read errors).
+
+| Property | Value |
+|---|---|
+| Format | Raw CD, **2448-byte sectors** (2352 raw + 96 subchannel), Mode 1, 1 session / 1 track, 300,673 sectors |
+| User data | offset 16 in each sector, 2048 bytes |
+| File system | ISO9660 + Joliet, volume `SHORTCAKE`, created 2007-08-16 |
+| Copy protection | **None found**. The subchannel is only there because of how it was dumped; the exe has standard MSVC sections and normal entropy, and no protection driver or checks were found |
+
+Disc root:
+
+| File | Size | What it is |
+|---|---|---|
+| `AUTORUN.INF` | 52 B | `open=Lanceur.exe` |
+| `LANCEUR.EXE` | 36 KB | Launcher: checks `HKLM\...\Uninstall\Strawberry Shortcake`, then runs `setup.exe` or the game |
+| `SETUP.EXE` | 1.8 MB | **NSIS installer (branding "v2.24"), solid LZMA:23**. Holds the exe, shaders and tools (below). Install script decoded: [docs/INSTALL.md](docs/INSTALL.md) |
+| `DATA1.CAB` | 559 MB | **Microsoft Cabinet**, 1 folder, **LZX (window 2^18)**, 521 files = all the game data |
+| `DIRECTX\` | ~60 MB | DirectX 9.0c redistributable (Feb 2006). `FEB20064.CAB` (Joliet: `Feb2006_d3dx9_29_x86.cab`, MSZIP) holds the x86 `d3dx9_29.dll` |
+| `STRAWBER.ICO` | 166 KB | Icon |
+
+Contents of the NSIS payload (`SETUP.EXE`):
+
+- `Strawberry.exe`: the game (1,073,152 bytes, linked 2007-08-10)
+- `Shaders\*.vsh`: 14 vertex shaders (9 PC: `straight`, `Lightsource`, `Skinned`, `SkinnedCartoon`, `2bones_skin`,
+  `2bones_skin_vs1_1` (same bytes as `2bones_skin`), `billboard`, `deform`, `modifuv`; and 5 with `XBOX` in the name).
+  `Strawberry.exe` names only 4 of them as files (`straight`, `2bones_skin`, `SkinnedCartoon`, `lightsource`); with
+  `D3DXAssembleShader` imported, the others may be inline strings or unused (Phase 4)
+- `Detect_{FRA,ENG,NOR,DAN}.exe`, `Setup.dll`, `dsetup.dll`: the configuration tool, one per language (MFC property sheet,
+  same design as Woody's `Detect.exe`/`Setup.dll`; see WoodyRE `docs/SETUP.md`)
+- `Print_{FRA,ENG,NOR,DAN}.exe`: a bonus colouring-page printer (7.9 MB of bitmaps), optional
+- NSIS plugins (`CABSetup.dll`, `LangDLL.dll`, ...): the installer itself. We don't need these.
+
+Contents of `DATA1.CAB` (extracted under `StrawData\`):
+
+- 16 level folders: `Garden`, `Level_01`…`Level_08`, `MG_01`…`MG_06` (mini-games), `LvlMenu`. Each holds
+  `.col .gel .hsm .ins .lit .mat .mb2 .rck .std .sts .vis` plus `code` (the script bytecode)
+- `common.{fra,eng,nor,dan}`: about 15.5 MB per language (common resource bank)
+- `Mocap*.ani` (11 files): separate motion-capture animation files (new compared with Woody)
+- `Music\*.wav` (23), `Voices\{Fra,Eng,Nor,Dan}\...\*.wav`, `Voices\Free.wav`
+- `Videos\{0,1,2,3,10,20}.avi`: **Cinepak 640×480 video + MS-ADPCM audio**
+
+The exe also references `TITLEGER.WAV` / `TITLESPA.WAV`, so German and Spanish editions exist (other discs).
+
+### 2.2 `Strawberry.exe`
+
+| Property | Value |
+|---|---|
+| Toolchain | MSVC 6, PE32 GUI, imagebase 0x400000, **no relocations**, static CRT, no RTTI |
+| Size | `.text` 0xB90A2 (~740 KB of code, CRT included), `.data` 0x1112F8 virtual |
+| Imports | `d3d9`, **`d3dx9_29.dll`** (`D3DXAssembleShader`, `D3DXAssembleShaderFromFileA`, `D3DXCreateFontA`), `DINPUT8`, `DSOUND` (ordinal 11 = `DirectSoundCreate8`), `WINMM` (mmio for WAV), `ole32` (COM, most likely DirectShow for the AVIs), `comdlg32` (developer level picker), `ADVAPI32` (registry read) |
+| Source paths in strings | `C:\EkoProject\CactusProject\CactusMessageHub\...`, `C:\EkoProject\StrawberryCode\Main\MainInit.cpp`, `MainLoad.cpp` |
+| Engine class names | `CCactusPCShaders`, `CCactusCameraMotionManager`, `CCactusInterpolator`, `CCCactusCameraMotion_Cinematic`, … |
+| VM | Same "EKO" script VM family as Woody (`Conflit: La version du compilateur est %d…`). The version number still needs checking |
+| Config | `general.cfg`; if it is missing, the game **runs `Detect.exe`** (`0x4018e3`, spawn) |
+| Saves | `game.sav`; `SavePos.bin` is a debug-only file (same as in Woody) |
+| Registry | Reads `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\`**`Garfield Saving Arlene`** (`0x409744`), a key copy-pasted from another game. `Setup.dll` reads `HKCU/HKLM\Software\Eko Software\The Gift`. Both show code shared across Eko titles |
+| Data paths | `\StrawData\<Level>\<Level>.gel`, `\StrawData\Videos\%d.avi`, `Shaders/straight.vsh`, `MUSIC\*.WAV`, `VOICES\…` |
+| SHA-1 | `91893096da02be870caa3ed69d6550775e8de36e` |
+
+Other SHA-1s (this disc):
+
+| File | SHA-1 |
+|---|---|
+| `SETUP.EXE` | `cb6b54a253d50f570a0e65c6347481afa28cf182` |
+| `LANCEUR.EXE` | `a98fb665d844420490dc1db0a83d94edad6738c1` |
+| `DATA1.CAB` | `624d9b5d4b3c68a39396476963edc84c3e8b3516` |
+| `Setup.dll` (from SETUP.EXE) | `80e83929a82c03520b658c5e8be80f1f4788b97d` |
+
+**Why the original setup is painful on Windows 11:** it runs an NSIS installer that writes HKLM (needs admin), runs DXSETUP
+from 2006 to get `d3dx9_29.dll`, and relies on `Detect.exe` (an MFC app that calls DirectX-setup ordinals) to write
+`general.cfg`. None of that is needed if you copy `d3dx9_29.dll` next to the exe and write a valid `general.cfg` yourself.
+
+### 2.3 How it compares with WoodyRE (Woody Woodpecker, 2001)
+
+From the WoodyRE README, issue #6 (the owner's reply of 2026-12-01) and the clone (commit `84797a2`, 2026-11-14):
+
+| Area | Woody (2001) | Strawberry (2007) | Reuse from WoodyRE |
+|---|---|---|---|
+| Script VM | EKO CODE, 63 opcodes, compiler v6, 1/100 s tick | Same family, same error strings, version not yet checked | **High**: `docs/VM.md`, `tools/ekodisasm.py`, `tools/ekovm.py`, `src/ekovm.c`, after checking the version and opcode table |
+| Message catalogue | `docs/MESSAGES.md` | Likely renumbered/extended (issue #6) | Medium: as a starting point, diff it |
+| Level formats | `.gel .ins .tex .col .vis .lit` | `.gel .ins .col .vis .lit` + new **`.hsm .mat .mb2 .std .sts`**, no `.tex` | Medium: `docs/FORMAT_*.md`, `tools/gelparse.py`/`insparse.py`/`levelparse.py` as starting points |
+| Animation | Keyframes inline in `.ins` | `.ins` + external **`Mocap*.ani`** | Low: new format; WoodyRE's logical-animation table and the conjugated-quaternion trap still apply |
+| Resource banks | RKET `.rck` (audio/2D/fonts) | `.rck` per level + `common.<lang>` | Medium: `docs/RCK.md`, `tools/rckparse.py` |
+| Renderer | DDraw7/D3D7, fixed function | **D3D9 + vs_1_1 vertex shaders** (skinning, cartoon outline, billboards, deform, UV anim) | Low: architecture only (per the owner). New renderer needed |
+| Video | HNM6 | **Cinepak AVI** | None: new decoder (Cinepak and MS-ADPCM are small) |
+| Audio | Cryo sound library, `Music.bf` | DirectSound + loose WAV | Low: simpler than Woody |
+| Input | WinMM joystick | DirectInput8 | Platform layer pattern |
+| Config tool | `Detect.exe`/`Setup.dll` → `Woody.cfg` | Same design → `general.cfg` | **High**: `docs/SETUP.md` method, `tools/native/cfgprobe.c` |
+| Data install | `datasetup.c` copies from the CD | Data is inside CAB (LZX) + NSIS (LZMA) | Medium: the UI flow and manifest/SHA-1 verification; the extraction itself is new |
+| Platform layer | `plat.h`, `plat_sdl.c`, `pad_sdl.c`, `gles/` | — | **High** |
+| Tracing | `tools/wtrace.py` (Win32 debugger), `tracecmp.py`, `coverage.py` | Original runs on Win11 once `d3dx9_29.dll` is app-local | **High**: the most valuable reusable piece |
+
+Licensing: WoodyRE is GPL-3.0-or-later. The owner says the docs, format findings and tools can be used freely, and code
+taken from `src/` is GPL-3.0. **This project is therefore GPL-3.0-or-later**, and every file taken from WoodyRE keeps a
+provenance header.
+
+**Scale.** WoodyRE took ~400 commits and ~34 analysis rounds, giving ~30k lines of C plus ~60 docs. Strawberry has
+roughly the same amount of game code. It has fewer action systems (a children's platformer plus 6 mini-games) but a
+newer, more C++-heavy engine and a shader renderer.
+
+**Bonus finding for issue #6, question 4:** the `Garfield Saving Arlene` registry key in `Strawberry.exe` and
+`Software\Eko Software\The Gift` in `Setup.dll` point to *Garfield: Saving Arlene* (2005) and *The Gift* as Cactus-engine
+siblings.
+
+---
+
+## 3. Target install layout
+
+```
+<InstallDir>\                       (default: %LOCALAPPDATA%\StrawberryRE, or any folder the user picks)
+  StrawberryRE.exe                  recomp (ours)
+  Strawberry.exe                    original, byte-identical (SHA-1 checked); keeps its name unless Phase 1 shows it can't (Q2)
+  d3dx9_29.dll                      x86, taken from the user's disc (DirectX\Feb2006_d3dx9_29_x86.cab), app-local
+  general.cfg                       written by our installer (no Detect.exe run needed)
+  d3d9.dll, StrawberryRE.ini        our windowed-mode shim for the original (default; --fullscreen leaves it out)
+  Detect.exe, Setup.dll, dsetup.dll from Detect_<LANG>.exe, for players who want the original config dialog
+  Print.exe                         optional, from Print_<LANG>.exe
+  Shaders\*.vsh                     9 PC shaders (the 5 XBOX ones are skipped)
+  StrawData\...                     files from DATA1.CAB: everything except other languages' Voices\<Lang>\ (Q7)
+  install.json                      what was installed: source disc, language, voices, file SHA-1s
+  saves\                            recomp saves (game.sav compatible format)
+```
+
+The installer never writes the registry, and the original does not need it: the key it reads (`0x409744`) only names its
+window class (Q3). It does need its folder as the **working directory**, so whatever starts it (a shortcut, or
+StrawberryRE itself later) must set that.
+
+---
+
+## 4. Phases
+
+Each phase ends with something usable. Phase 1 already gives a playable game: the original running cleanly on Win11 from a
+local copy.
+
+### Phase 0: Repository bootstrap (small)
+
+- [x] `git init`, GPL-3.0 `LICENSE`, README with the "your own disc, no game files" policy, `.gitignore` (`extract/`,
+      `game/`, `out/`, `*.mdf`, `*.cab`, …)
+- [x] Build: `build.bat` with Zig `cc` (same approach as WoodyRE: nothing to install, SHA-256-pinned download).
+      C99, x86-64 baseline. Add `build.sh` later. (Hash checked with .NET, not `Get-FileHash`, which fails when
+      Windows PowerShell is started from PowerShell 7.) `src/main.c` is a CLI stub with the Phase 1 options
+- [ ] Shader toolchain: shaders are written once in HLSL and compiled **offline at build time**. D3D11/D3D9 bytecode
+      comes from `d3dcompiler_47.dll`, which ships with Windows 10/11. SPIR-V for Vulkan comes from DXC (SHA-256-pinned
+      download, like Zig). The compiled bytecode is embedded in the exe, so players need no shader compiler.
+      *Deferred to Phase 5: wired into `build.bat` once the first HLSL file exists*
+- [x] Bring in WoodyRE as reference: a read-only clone in `ref/WoodyRE` (git-ignored), pinned to `84797a2`; see `ref/README.md`
+- [x] `.recomp.json` (same schema as WoodyRE) with this disc's hashes (validates against recomp.fyi's v1 schema)
+- [x] Developer layout as in WoodyRE: `extract/` = disc contents (`tools/discscan.py --extract`), `game/` = installed
+      original (`tools/devinstall.py`), both git-ignored
+
+### Phase 1: Disc reader, installer/extractor, original running on Win11
+
+The extractor is a module of `StrawberryRE.exe` (first-start flow, as in WoodyRE's `datasetup.c`) and also a command-line
+mode (`StrawberryRE.exe --install <image|drive|folder> [--dest DIR] [--lang fra]`) for scripting and testing.
+
+**Python reference implementation done** (`tools/disclib/`: `image.py`, `iso9660.py`, `cab.py`, `nsis.py`; CLI
+`tools/discscan.py`; install logic `tools/devinstall.py`). It reads `Shortcake.mds` directly and reproduces every SHA-1
+above. The C items below port it.
+
+**C port done (2026-12-02)**: `src/disc/` (`image.c`, `iso9660.c`, `cab.c`, `lzma.c`, `nsis.c`, `sha1.c`) + `src/install.c`.
+`StrawberryRE.exe --install Shortcake.mds --lang eng` wrote the same 316 files (before Q7 (b); now `--lang fra` gives 323) with the same SHA-1s as
+`devinstall.py --lang eng` (707 MB in about 7 s), with all 316 checked against `src/datafiles.h`. `--list <src>` prints the
+disc and Setup.exe payload with SHA-1s (all 34 + 26 match), and `--verify [DIR]` re-hashes an install. Tested sources:
+`.mds`, `.mdf`, a folder copy, and `.iso`/`.cue+.bin`/headerless `.bin` made from the `.mdf`.
+
+1. **Image readers** (`src/disc/`)
+   - [x] `.mds` parser (sector size, subchannel, track start) → `.mdf` sector reader (2448/2352/2048)
+   - [x] `.iso` (2048), `.bin/.cue` (2352, Mode 1 and Mode 2 Form 1), `.img/.ccd`, headerless images sniffed
+   - [ ] `.nrg` (Nero): not yet; the error message says to mount it or convert it
+   - [x] Mounted drive / plain folder (Windows mounts `.iso` itself; `.mdf` needs our reader)
+   - [x] ISO9660 reader (+Joliet names, multi-extent files); case-insensitive lookup, strip `;1`
+2. **Container readers**
+   - [x] **MS-CAB with LZX**: Windows' built-in `cabinet.dll` FDI API (`src/disc/cab.c`), streamed from the image
+         with no temporary copy of the 559 MB CAB; output hashed while written. Also unpacks the MSZIP d3dx CAB
+   - [ ] Portable LZX decoder (libmspack, LGPL-2.1, GPL-compatible) for non-Windows builds (Phase 8)
+   - [x] **NSIS 2.x** solid-LZMA payload: parse the firstheader, decompress (`src/disc/lzma.c`, our own decoder written
+         from the public-domain LZMA spec, so no SDK to vendor), walk the header's entries to recover file names. Only
+         solid LZMA in C (this disc's format); the Python reader also handles the other layouts. Recover the **install script** too (the `EW_*` opcodes) to learn
+         exactly what the original setup writes: target folders, the `common.<lang>` rename, language handling, registry
+         values, the `general.cfg` default. *Script recovered (Python): [docs/INSTALL.md](docs/INSTALL.md). It writes
+         no `general.cfg` and unpacks every language; the only per-language choice is `Detect_<L>`/`Print_<L>` →
+         `Detect.exe`/`Print.exe`*
+3. **Install logic**
+   - [x] Language choice (FRA/ENG/NOR/DAN on this disc; `--lang`, default from the Windows UI language). **Decided
+         (Q7 (b)):** the game asks for the language on a screen at every start, so every install gets all four
+         `common.*` and `Music\Title*.wav`, and only the `--lang` language's `Voices\<Lang>\` (`--all-voices`: all four).
+         `--lang` also picks `Detect_<L>`/`Print_<L>`. A `--lang fra` install is 323 files, 801 MB, the same in C and in
+         `devinstall.py`. English has 70 voice files, not 71: no `Voices\Eng\02\43.wav`
+   - [x] App-local `d3dx9_29.dll` from `DirectX\Feb2006_d3dx9_29_x86.cab` (8.3: `FEB20064.CAB`). It is MSZIP, not LZX,
+         so plain inflate unpacks it. Never run DXSETUP
+   - [x] **`general.cfg` writer** (`src/gencfg.c`, reference `tools/gencfg.py` with a `dump` decoder; same bytes for the
+         same options). Every field is in [docs/SETUP.md](docs/SETUP.md), from static analysis of `Setup.dll` and of the
+         reads in `Strawberry.exe`. It matches the file `Detect.exe` wrote on every field the game reads. `--install` writes
+         it only when the folder has none (the game rewrites it), and `--config [DIR]` rewrites it. Options: `--mode WxH`
+         (default 1024x768 if the display lists it, else 640x480; Setup.dll's own default is broken, see SETUP.md §2),
+         `--quality 0-2`, `--pad keyboard|analog|digital` (the original defaults to keyboard only). `devinstall.py` writes it
+         too. **Live-checked 2026-12-02:** `Strawberry.exe` starts with the generated cfg and `Detect.exe` never runs.
+         Still to do: Detect.exe's slider ids, to label the two volumes
+   - [x] Manifest + SHA-1 of every file (`src/datafiles.h`, generated by `tools/mkmanifest.py` from
+         `extract/manifest.json`; 581 entries) for this disc; `--verify`. A known file with another hash stops the
+         install; files of unknown discs (German/Spanish/English-only editions) install as "unverified" and are listed
+   - [x] Atomic finish: each file is written to `.partial` and renamed; `install.json` is deleted first and written last,
+         so its presence means a complete install
+   - [ ] Progress UI (Win32 window for the first-start flow, as in WoodyRE's `datasetup.c`). The command line prints
+         progress. Double-clicking `StrawberryRE.exe` starts the original when it finds an install (item 4), and
+         otherwise only shows how to run `--install`
+   - [x] Embed the windowed-mode shim (`d3d9.dll`) in `StrawberryRE.exe` (RCDATA `IDR_D3D9_SHIM`, `src/resource.h`;
+         `build.bat` builds the 32-bit DLL before the exe). `--install` writes it **by default**, because the original's
+         full screen is black on Win11, plus `StrawberryRE.ini` when the folder has none (`--borderless`, `--scale N`).
+         `--fullscreen` leaves it out and removes our earlier `d3d9.dll` (recognised by the `StrawberryRE.ini` string
+         in it; any other `d3d9.dll` is left alone). Listed in `install.json` as our own file, not a disc file.
+         Live-checked: the language screen appears in a window from such an install. (`devinstall.py` keeps
+         `--windowed` opt-in)
+4. **Running the original on Win11**
+   - [x] Confirm `Strawberry.exe` starts from the local folder. *Live (2026-12-02), `StrawberryRE.exe --install
+         --lang fra` into a fresh folder + the windowed shim: no registry entries, generated `general.cfg` accepted, logo
+         videos with sound, language screen, title screen, main menu, a new adventure with its first in-engine cutscene,
+         all in a window at 1024x768. **The working directory must be the install folder**: started with another CWD,
+         the game exits within seconds without a window (it opens `general.cfg`, `StrawData\...` relative to the CWD).
+         Any shortcut or launcher we make must set "Start in". Still open: DInput8 pads*
+   - [x] **Launcher** `StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]` (`src/main.c`): starts
+         `Strawberry.exe` with DIR as its working directory (default: the exe's own folder if it holds the game, else
+         `%LOCALAPPDATA%\StrawberryRE`). Started with no arguments, `StrawberryRE.exe` does the same while the recomp
+         has no engine. *Live (2026-12-02): started from another CWD (also by double-click), the game runs; a folder
+         without the game gives a clear error.*
+   - [x] **Skip the logo videos**: shim `SkipIntro=1`. `--install --skip-intro` writes it into a new ini, and
+         `--play --skip-intro` / `--intro` sets `STRAWBERRYRE_SKIPINTRO` for one run. The boot state machine
+         (`0x401f20`, video index at `this+0xf4`) plays `StrawData\Videos\<n>.avi` for n = 0, 1, 2, … through
+         DirectShow (`CoCreateInstance(CLSID_FilterGraph)`, `IGraphBuilder::RenderFile`, `0x432fb0`). When the next
+         file fails to open it leaves the intro for the language screen (`VFW_E_NOT_FOUND` → −2 at `0x432ea7` →
+         `0x40210a`). That is how it ends after `3.avi`, since there is no `4.avi`. The shim hooks the import of
+         `CoCreateInstance` and answers `VFW_E_NOT_FOUND` for `0.avi`–`3.avi`. `10.avi` and `20.avi` are videos
+         started later through the same state machine, and still play. The game's own skip key on a logo skips the
+         rest too (it sets the index to −10). *Live (2026-12-02): straight to the language screen; the shim log shows
+         one `RenderFile(...0.avi): skipped`.*
+   - [x] Confirm the original can keep the name `Strawberry.exe` next to `StrawberryRE.exe` (**decided default**): it
+         ran with `StrawberryRE.exe` in the same folder, under its own name, so no rename is needed
+   - [x] Windowed play of the original: on Win11 its exclusive full screen stays **black after the logo videos** (the
+         game runs behind it). The engine has a complete windowed path (`0x41a366`) but no way to turn it on, so
+         `src/shim/d3d9_shim.c` (`build.bat shim`, 32-bit) is an optional app-local `d3d9.dll` that forces
+         `Windowed = TRUE` in `CreateDevice`/`Reset` and gives the game's popup window a title bar. Settings in
+         `StrawberryRE.ini [Original]` (`Windowed`, `Borderless`, `Scale`, `FreeMouse`, `Cursor`, `Log`). The game takes
+         its DInput mouse **exclusive + foreground** (`0x485085`) and hides the cursor (`ShowCursor(FALSE)` `0x40994b`,
+         `SetCursor(NULL)` on `WM_SETCURSOR` `0x409e82`), so in a window the mouse was dead: the shim patches those
+         three imports in memory (mouse → non-exclusive, cursor kept visible). `devinstall.py --windowed` installs
+         it, and `StrawberryRE.exe --install` installs it by default (item 3). The exe stays byte-identical. The game
+         **pauses while its window is not in the foreground** (videos included): traces and automated runs must give it
+         focus. The same DLL is where the Phase 2
+         D3D9 call logger goes. Note for Phase 5: the recomp's D3D9 fallback must load `d3d9.dll` from the system folder
+         by full path, or it would pick up this shim
+
+**Done when:** from `Shortcake.mdf`, one command produces a folder in which both the original `Strawberry.exe` and (later)
+`StrawberryRE.exe` run, with nothing installed system-wide and every file hash-verified.
+
+### Phase 2: Static analysis baseline
+
+- [ ] Port WoodyRE's analysis tools to Strawberry: `disasm.py`, `funcinfo.py`, `string_refs.py`, `exe_strings.py`,
+      `exe_tables.py`, `classmap.py`, `coverage.py` (+ the HTML coverage map)
+- [ ] Use the assert/source-file strings (`CCactus*` class names, `C:\EkoProject\...cpp`) and the vtables to name
+      functions. Recognise MSVC6 CRT/STL functions and exclude them (the equivalent of Woody's "library above 0x480000")
+- [ ] Import table → subsystem map: D3D9 device/vertex declarations, DSound, DInput8, mmio, COM/DirectShow
+- [ ] `docs/ANALYSE.md`: memory map, globals, main loop, frame timing (WoodyRE: "several formulas are per frame, not per
+      second")
+
+### Phase 3: Script VM and message catalogue
+
+- [ ] `code` file header: read the compiler version; compare it with the emulator version in the `Conflit` check
+- [ ] Locate the opcode dispatch; diff it against WoodyRE `docs/VM.md` (63 opcodes). Adapt `ekodisasm.py` and get 0
+      errors on all 16 `code` files
+- [ ] Message routing: diff against `docs/MESSAGES.md`; find the "SetTypeInstance" class map (in Woody the player is any
+      instance that receives `SetTypeInstance` 1/2/3/18/19)
+- [ ] **Live tracer**: port `wtrace.py`/`tracecmp.py` to `Strawberry.exe` (works once Phase 1 makes the original run
+      locally). Produce a reference message stream for `LvlMenu` and `Level_01`
+- [ ] C VM (`src/ekovm.c` derived from WoodyRE) giving the same message trace as the original
+
+### Phase 4: Data formats
+
+All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyRE.
+
+- [ ] `.gel` (geometry + kd-tree), `.ins` (instances, skeletons, cameras, volumes): start from WoodyRE's docs, diff
+- [ ] `.col`, `.vis`, `.lit`: diff against `FORMAT_TEX_COL_VIS_LIT.md`
+- [ ] New: `.mat` (materials; the "rebuild material under NOTAPVS.EXE" error), `.hsm`, `.mb2`, `.std`, `.sts`
+- [ ] `.rck` + `common.<lang>` (fonts, 2D, sound banks, text)
+- [ ] `Mocap*.ani`: the format, and how it feeds the logical animation layer
+- [ ] `tools/export_gltf.py` + three.js viewer for visual checks
+- [ ] Shaders: disassemble the 9 PC `.vsh` (vs_1_1 asm) and write down the constant-register layout the exe sets
+
+### Phase 5: Renderer
+
+Backend priority: **D3D11 first**, then **Vulkan**, with **D3D9 only as a fallback**. The game code never calls a
+graphics API directly.
+
+- [ ] **Render interface** (`src/render/rhi.h`): a thin layer shaped around what this game draws, not a general
+      engine. It covers buffers, textures, a fixed set of pipeline states (blend, depth, cull, alpha test as a shader
+      variant), constant blocks, draw calls and present. The original's D3D9 render-state combinations are captured in
+      Phase 2/4 and turned into a closed list of pipelines. Vulkan needs exactly that, and D3D11 state objects map onto it
+      1:1
+- [ ] **D3D11 backend** (`render_d3d11.c`, the default on Windows): feature level 11_0, with 10_0 as the lowest it
+      accepts. Plain C through `COBJMACROS`; the headers come with Zig/mingw. Flip-model swap chain, any resolution or
+      aspect ratio, borderless/exclusive full screen, vsync on/off, MSAA
+- [ ] **Shaders in HLSL, one source for every backend**: rewrite the 9 PC vs_1_1 programs (straight, Lightsource,
+      Skinned, SkinnedCartoon + outline, 2-bone skin, billboard, deform, modifuv) and add pixel shaders for the D3D9
+      fixed-function texture stages the original sets. Compiled to DXBC (D3D11, SM 4.0/5.0), SPIR-V (Vulkan) and
+      SM 2.0/3.0 (D3D9 fallback)
+- [ ] Static world (`.gel` + `.mat` + `.lit`), visibility (`.vis` + kd-tree), skinned characters, cartoon outlines,
+      particles, 2D/HUD, fonts (a glyph atlas from the `.rck`/system font in place of `D3DXCreateFont`)
+- [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
+- [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
+      loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
+      cache on disk. This is the main path for Linux/Steam Deck and other platforms
+- [ ] **D3D9 fallback** (`render_d3d9.c`): only used when D3D11 can't be created (very old GPUs/drivers, some
+      VMs/remote sessions). Plain `d3d9.dll` with shaders compiled ahead of time, **no D3DX**. It isn't required for
+      feature parity, and new effects may be D3D11/Vulkan-only
+- [ ] Backend choice: automatic (D3D11 → Vulkan → D3D9), with an option/command-line override
+      (`--renderer d3d11|vulkan|d3d9`) for testing. Comparing screenshots between backends is part of CI on test scenes
+
+### Phase 6: Audio and video
+
+- [ ] WAV music/voices (mmio-style chunk reader), `.rck` sound effects, 3D/stereo parameters as in DSound
+- [ ] Cinepak + MS-ADPCM AVI player (`Videos\%d.avi`), skippable. Same sequence as the original (`0x401f20`, Phase 1
+      item 4): logos 0–3 until one is missing, then the story videos 10 and 20 later on, with an option to skip the logos
+- [ ] Audio backend: WASAPI/XAudio2 (or SDL2 audio on other platforms)
+
+### Phase 7: Game logic (the long one)
+
+Order chosen so that each step is playable:
+
+1. [ ] Boot flow: logos/videos → `LvlMenu` (menus, language, difficulty 1–5, save slots `game.sav`)
+2. [ ] `Garden` (hub) + player controller, follow camera, collision (press nodes only, never hulls, animated root for
+       distances: all from WoodyRE's notes)
+3. [ ] `Level_01`…`Level_08` (Strawberry Land, Dream Land, Dream Factory): NPCs + NPC paths, camera motions
+       (`CCactusCameraMotion*`), cinematics, collectibles, voices
+4. [ ] Mini-games `MG_01`…`MG_06`: Dreamboat ×2, Town (finding code), Butterfly, Dream building, Car Race
+       (`SET_CAMERA_MOTION_RACE`)
+5. [ ] Results/save/progression; `general.cfg` options page; controls rebinding
+
+Each feature gets a doc (`docs/<SYSTEM>.md`) and a `docs/TODO.md` row with its status, using the WoodyRE method:
+decompile → document the recipe → port → compare live with the tracer.
+
+### Phase 8: Platform, quality of life, releases
+
+- [ ] XInput/SDL game controllers, keyboard rebinding, per-user saves (`%LOCALAPPDATA%`)
+- [ ] Widescreen/HUD scaling options, texture-pack mods (WoodyRE `texpack.c`)
+- [ ] CI (GitHub Actions: Windows + Linux builds, no data), tagged releases
+- [ ] Linux/Steam Deck build (`build.sh`, SDL2 window/input + the Vulkan backend), with the disc reader working on image
+      files
+- [ ] Later / optional: other targets (the issue #6 reporter is working on a Vita port; coordinate rather than duplicate)
+
+---
+
+## 5. Risks
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| The 2007 engine diverges more from Woody than the strings suggest (C++ class hierarchy, new message ids) | Less reuse, slower Phases 3–7 | Diff early (Phase 3), trust the tracer over the docs |
+| D3D9 shader-path details (vertex declarations, texture stage states) | Visual mismatches | Log the D3D9 calls of the original with the tracer or an API proxy `d3d9.dll` in the local folder |
+| ~~NSIS script decoding~~ | — | Done (Python, `tools/disclib/nsis.py`); see docs/INSTALL.md |
+| Only one disc revision available (FR/Nordic) | Manifest covers one release | "Unverified" install mode; ask the community for the EN/DE/ES discs and Garfield/The Gift binaries |
+| Three render backends triple the renderer work | Slower Phase 5 | D3D11 first and complete; Vulkan only after the game is playable on D3D11; D3D9 kept minimal; a shared render interface with a closed pipeline list |
+| Matching D3D9-era look (fixed-function stages, alpha test, fog, gamma) on D3D11/Vulkan | Visual differences | Log the original's render states; screenshot comparisons against the original exe running in the same folder |
+| Original exe needs registry/admin for something not found yet | Side-by-side goal weakened | Per-user shim or launcher; never touch HKLM |
+| Licensing of reused code | — | GPL-3.0-or-later, provenance headers, never commit game data |
+
+## 6. Open questions
+
+- **Q1. Answered (2026-12-02): in the game itself.** Not through the installer, the cfg or the registry: the four
+  `Detect_<LANG>.exe` have identical code, and nothing reads cfg `+0x14c`, a leftover *The Gift* registry value. The game
+  object starts with language 1 = ENG and always loads `StrawData\common.eng` first (`0x40344d`, `0x403c38`, `0x403da0`).
+  A language screen at every start (`0x408e5c`) then switches the bank extension and the voice table to FRA/DAN/NOR. It is not stored
+  anywhere we have found yet (`game.sav` still to check). Details: [docs/SETUP.md](docs/SETUP.md) §3. This affects Q4, see Q7.
+- **Q2. Decided (2026-12-02):** the original keeps the name `Strawberry.exe` and the recomp is `StrawberryRE.exe`, if
+  Phase 1 confirms that works. A rename is the fallback only. *Confirmed live (2026-12-02): it runs under that name
+  with `StrawberryRE.exe` in the same folder.*
+- **Q3.** Does the original find its data through the HKLM key it reads (`0x409744`), or relative to its folder/CWD?
+  **Answered (2026-12-02): neither matters for the data.** The value read at `0x409744` (`ProgramDir`) is only the
+  **window class name** (`0x40974d`; without the key it is `"Strawberry"`). The game runs from a local folder with no
+  registry entries at all (step-4 test). It does find its files relative to the **working directory**, not the exe's
+  folder: started with another CWD it exits at once (live, 2026-12-02).
+- **Q4. Decided (2026-12-02):** install only the chosen language. *Replaced by Q7 (b).*
+- **Q6. Decided (2026-12-02):** renderer: D3D11 first, Vulkan as a goal, D3D9 only as a fallback (Goal 4, Phase 5).
+- **Q7. Decided (2026-12-02): (b).** The original always boots with `common.eng` and shows a language screen at every
+  start, so a one-language install other than English could not start. Every install now gets all four `common.*`
+  (~62 MB) and all four `Music\Title*.wav` (~21 MB, the first entry of each language's voice table), plus the voices
+  of `--lang` only (`--all-voices`: all). A missing voice WAV is silent: `CStream::Play` (`0x431010`) fails cleanly
+  (static), and a Danish new game on a `--lang fra` install played its first cutscene without voices or errors (live).
+  The other options were (a) only add `common.eng` and leave the other menu choices broken, and (c) install
+  everything (~+290 MB, as the original setup does). Details: [docs/SETUP.md](docs/SETUP.md) §3
+- **Q5.** Coordinate with WoodyRE's owner and the issue #6 reporter (format deltas, string dumps). The owner asked for
+  build-to-build differences
+
+## 7. First concrete steps
+
+1. ~~Phase 0 bootstrap (repo, licence, build script, WoodyRE reference clone).~~ Done 2026-12-02.
+2. ~~`tools/discscan.py`: MDS/MDF + ISO9660 + CAB + NSIS listing with SHA-1s.~~ Done 2026-12-02, plus `--extract`
+   and `--json`.
+3. ~~NSIS script decode → write `docs/INSTALL.md`.~~ Done 2026-12-02 (`discscan.py --script`).
+4. Manual Phase 1 test: copy the extracted files + app-local `d3dx9_29.dll` + a `general.cfg` from `Detect.exe` into a
+   folder and start `Strawberry.exe` on Win11. Record what breaks. *Result (2026-12-02): `Detect.exe` starts when
+   `general.cfg` is missing and writes it (340 bytes); the game then plays the videos with sound and stays black in full
+   screen after the logo → windowed shim (Phase 1 item 4). Prepared: `tools/devinstall.py --lang eng` builds
+   `game/` (316 files, 741 MB, nothing outside the folder). Still to do: run `Strawberry.exe` there, which starts
+   `Detect.exe` first because there is no `general.cfg` yet, and write down what happens.*
+5. ~~Start the C extractor (`src/disc/`).~~ Done 2026-12-02: `StrawberryRE.exe --install` reproduces `devinstall.py`
+   byte for byte from `Shortcake.mds`.
+6. ~~The `general.cfg` writer.~~ Done 2026-12-02 (`src/gencfg.c`, docs/SETUP.md). It also answered Q1 and reopened the
+   one-language install (Q7).
+7. ~~Settle Q7 and live-test `Strawberry.exe` with the generated cfg.~~ Done 2026-12-02: Q7 = (b), and a
+   `StrawberryRE.exe --install --lang fra` folder + the windowed shim plays without `Detect.exe` (docs/SETUP.md §3).
+8. ~~Embed the shim in `StrawberryRE.exe`.~~ Done 2026-12-02: installed by default, `--fullscreen` to leave it out.
+9. ~~A way to start the original with the right working directory.~~ Done 2026-12-02: `StrawberryRE.exe --play`
+   (also the no-argument start when an install is found), plus `SkipIntro` to skip the logo videos.
+10. Next: the first-start window (progress UI, language and window options), then Phase 2 (static analysis
+    baseline).
