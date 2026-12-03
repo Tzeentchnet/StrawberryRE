@@ -8,8 +8,8 @@ files go into this repository or its releases.
 *Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
 from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
 from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)), Phase 3 done (the C script VM gives the same
-message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 started (`.ins` read byte-exact,
-[docs/FORMAT_INS.md](docs/FORMAT_INS.md)). Assessment date: 2026-12-02.*
+message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 started (`.ins` and `.gel` read byte-exact,
+[docs/FORMAT_INS.md](docs/FORMAT_INS.md), [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md)). Assessment date: 2026-12-02.*
 
 ---
 
@@ -355,7 +355,10 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       place of the 16-byte triangle list (36 B/triangle, a subset kept when the `.hsm` option is on) and a 4-bit split
       in the instance id. Cross-check: `nslots == nobj` on all 16 levels; volume/collision ids match the code header on
       11 (5 levels have 1–24 more volumes in the code, as in Woody)
-- [ ] `.gel` (geometry + kd-tree): start from WoodyRE's docs, diff
+- [x] `.gel` (geometry + kd-tree): done 2026-12-03, [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md), `tools/gelparse.py`
+      reads all 16 files byte-exact and every WoodyRE invariant holds (kd-tree, sectors, neighbour links). No portals,
+      `0x00RRGGBB` vertex colours, stored kd count. All polygons of a level share one material value: the visible world
+      is in the `.ins` models, and the `.gel` is most likely collision + visibility only (to confirm)
 - [ ] `.col`, `.vis`, `.lit`: diff against `FORMAT_TEX_COL_VIS_LIT.md`
 - [ ] New: `.mat` (materials; the "rebuild material under NOTAPVS.EXE" error), `.hsm`, `.mb2`, `.std`, `.sts`
 - [ ] `.rck` + `common.<lang>` (fonts, 2D, sound banks, text)
@@ -494,4 +497,6 @@ decompile → document the recipe → port → compare live with the tracer.
     `tracecmp.py`, `typemap.py`, `src/ekovm.c`; the C VM matches the original's message stream on all 15 playable levels (`--level` warp, 2026-12-03).
 13. ~~Phase 4 starts with `.ins`.~~ Done 2026-12-03: `docs/FORMAT_INS.md`, `tools/insparse.py` (16/16 byte-exact,
     object counts match the code headers).
-14. Next: `.gel` (`0x413d50`), then `.hsm` (`0x41eae0`), which the `.ins` loader hands on to.
+14. ~~`.gel` (`0x413d50`).~~ Done 2026-12-03: `docs/FORMAT_GEL.md`, `tools/gelparse.py` (16/16 byte-exact).
+15. Next: `.hsm` (`0x41eae0`/`0x41eea0`, read after the `.ins`), `.mat` (the material table at `0x50c584` that the `.ins`
+    material ids index), then `.col`/`.vis`/`.lit`.
