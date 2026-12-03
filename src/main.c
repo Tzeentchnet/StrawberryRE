@@ -1,0 +1,349 @@
+/* main.c - StrawberryRE entry point.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Modes:
+ *   StrawberryRE.exe                              start the game (Phase 5+); for now: the original, as --play does,
+ *                                                 when an install is found, else says how to install
+ *   StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]
+ *                                                 start the original Strawberry.exe in DIR (default: this exe's folder
+ *                                                 if it holds one, else %LOCALAPPDATA%\StrawberryRE) with DIR as its
+ *                                                 working directory
+ *   StrawberryRE.exe --install <src> [--dest DIR] [--lang fra|eng|nor|dan] [--all-voices] [--print]
+ *                                                 [--fullscreen | --borderless] [--scale 1-4]
+ *                                                 install from a disc image, drive or folder (Phase 1)
+ *                                                 [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]
+ *                                                 [--skip-intro]
+ *   StrawberryRE.exe --config [DIR] [same cfg options]
+ *                                                 (re)write general.cfg for the original game
+ *   StrawberryRE.exe --verify [DIR]               check an install against its install.json (default: this exe's folder)
+ *   StrawberryRE.exe --list <src>                 list the disc and the Setup.exe payload with SHA-1s
+ *   StrawberryRE.exe --version
+ * Paths are wide everywhere (the install may sit under a user name the ANSI code page cannot spell). The GUI build
+ * attaches to the console it was started from, so the command-line modes print there too. */
+#include "install.h"
+#include "disc/disc.h"
+#include "gencfg.h"
+#include "version.h"
+#include <windows.h>
+#include <shellapi.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+static void put(DWORD which, const wchar_t *fmt, va_list ap)
+{
+    wchar_t buf[2048];
+    int n = _vsnwprintf(buf, 2047, fmt, ap);
+    if (n < 0) n = 2047;
+    buf[n] = 0;
+    HANDLE h = GetStdHandle(which);
+    if (!h || h == INVALID_HANDLE_VALUE) return;
+    DWORD mode, done;
+    if (GetConsoleMode(h, &mode)) {
+        WriteConsoleW(h, buf, (DWORD)n, &done, NULL);
+        return;
+    }
+    char u[6144];
+    int k = WideCharToMultiByte(CP_UTF8, 0, buf, n, u, sizeof u, NULL, NULL);
+    WriteFile(h, u, (DWORD)k, &done, NULL);
+}
+
+void say(const wchar_t *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    put(STD_OUTPUT_HANDLE, fmt, ap);
+    va_end(ap);
+}
+
+void say_err(const wchar_t *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    put(STD_ERROR_HANDLE, fmt, ap);
+    va_end(ap);
+}
+
+static void usage(void)
+{
+    say_err(L"StrawberryRE " STRAWBERRYRE_VERSION_W L"\n"
+            L"usage: StrawberryRE.exe --install <image|drive|folder> [--dest DIR] [--lang eng|fra|nor|dan]\n"
+            L"                [--all-voices] [--print] [--fullscreen | --borderless] [--scale 1-4]\n"
+            L"                [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]\n"
+            L"                [--skip-intro]\n"
+            L"       StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]\n"
+            L"       StrawberryRE.exe --config [DIR] [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]\n"
+            L"       StrawberryRE.exe --verify [DIR]\n"
+            L"       StrawberryRE.exe --list <image|drive|folder>\n"
+            L"       StrawberryRE.exe --version\n"
+            L"--install reads the disc directly (.mds/.mdf, .iso, .cue/.bin, .ccd/.img, a drive or a folder copy) and\n"
+            L"installs the original game into DIR (default %%LOCALAPPDATA%%\\StrawberryRE), with nothing written\n"
+            L"outside DIR. The game always starts in English and has its own language menu, so the text of all four\n"
+            L"languages is installed, but only the voices of --lang (about 70 MB each; --all-voices: all four).\n"
+            L"--lang also picks the language of Detect.exe and Print.exe.\n"
+            L"The original's full screen stays black on Windows 11, so --install also puts our windowed-mode shim\n"
+            L"(d3d9.dll + StrawberryRE.ini) next to it; --fullscreen leaves it out (and removes it from an earlier\n"
+            L"install), --borderless and --scale N set\n"
+            L"the window in a new StrawberryRE.ini. Strawberry.exe itself is never changed.\n"
+            L"It also writes general.cfg (the original's settings, so Detect.exe never has to run) unless DIR\n"
+            L"already has one; --config rewrites it. --mode is the game's resolution (default 1024x768 if the\n"
+            L"display lists it), --quality the graphic quality (default 1), --pad the controller (default\n"
+            L"keyboard, as the original setup).\n"
+            L"--skip-intro writes SkipIntro=1 in a new StrawberryRE.ini: the shim then skips the logo videos.\n"
+            L"--play starts the original Strawberry.exe in DIR (default: this exe's folder if it holds one, else\n"
+            L"%%LOCALAPPDATA%%\\StrawberryRE) with DIR as its working directory, which it needs: it finds its files\n"
+            L"relative to it. --skip-intro / --intro skip or play the logo videos for this run, whatever\n"
+            L"StrawberryRE.ini says (needs the windowed-mode shim); --wait waits for the game and returns its exit code.\n"
+            L"Started with no arguments, StrawberryRE.exe does the same as --play when it finds an install.\n");
+}
+
+static void exe_dir(wchar_t *out, DWORD n)
+{
+    DWORD k = GetModuleFileNameW(NULL, out, n);
+    if (!k || k >= n) {
+        wcscpy(out, L".");
+        return;
+    }
+    wchar_t *s = wcsrchr(out, L'\\');
+    if (s) *s = 0;
+}
+
+static int has_file(const wchar_t *dir, const wchar_t *name)
+{
+    wchar_t p[MAX_PATH + 64];
+    _snwprintf(p, MAX_PATH + 63, L"%ls\\%ls", dir, name);
+    p[MAX_PATH + 63] = 0;
+    DWORD a = GetFileAttributesW(p);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* where the original is: this exe's folder if Strawberry.exe is there, else %LOCALAPPDATA%\StrawberryRE (--install's
+ * default). 0 = found */
+static int find_install(wchar_t *dir, DWORD n)
+{
+    exe_dir(dir, n);
+    if (has_file(dir, L"Strawberry.exe")) return 0;
+    DWORD k = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, n - 20);
+    if (k && k < n - 20) {
+        wcscat(dir, L"\\StrawberryRE");
+        if (has_file(dir, L"Strawberry.exe")) return 0;
+    }
+    return -1;
+}
+
+/* --play: start the original Strawberry.exe in dir with dir as its working directory (started anywhere else it exits
+ * at once: it opens general.cfg and StrawData\ relative to the CWD; ROADMAP Q3). skip: -1 = as StrawberryRE.ini
+ * says, 0/1 = for this run only, through STRAWBERRYRE_SKIPINTRO, which the shim reads. Errors go to err. Returns 0 when
+ * started (or, with wait, the game's exit code), -1 on error. */
+static int play_original(const wchar_t *dir_in, int skip, int wait, wchar_t *err, size_t errn)
+{
+    wchar_t dir[MAX_PATH], exe[MAX_PATH + 32], cmd[MAX_PATH + 40];
+    if (!GetFullPathNameW(dir_in, MAX_PATH, dir, NULL)) wcsncpy(dir, dir_in, MAX_PATH - 1), dir[MAX_PATH - 1] = 0;
+    size_t dl = wcslen(dir);
+    while (dl > 3 && (dir[dl - 1] == L'\\' || dir[dl - 1] == L'/')) dir[--dl] = 0;
+    if (!has_file(dir, L"Strawberry.exe")) {
+        _snwprintf(err, errn, L"%ls has no Strawberry.exe: install it first with\n"
+                              L"StrawberryRE.exe --install <disc image, drive or folder> --dest \"%ls\"", dir, dir);
+        return -1;
+    }
+    if (!has_file(dir, L"general.cfg"))
+        say(L"%ls has no general.cfg: the game will start Detect.exe to write one (or run StrawberryRE.exe --config)\n",
+            dir);
+    if (skip >= 0) {
+        if (!has_file(dir, L"d3d9.dll"))
+            say(L"--%ls: needs the windowed-mode shim (d3d9.dll), which this folder does not have; ignored\n",
+                skip ? L"skip-intro" : L"intro");
+        SetEnvironmentVariableW(L"STRAWBERRYRE_SKIPINTRO", skip ? L"1" : L"0");
+    }
+    _snwprintf(exe, MAX_PATH + 31, L"%ls\\Strawberry.exe", dir);
+    exe[MAX_PATH + 31] = 0;
+    _snwprintf(cmd, MAX_PATH + 39, L"\"%ls\"", exe);
+    cmd[MAX_PATH + 39] = 0;
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof si);
+    si.cb = sizeof si;
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi)) {
+        _snwprintf(err, errn, L"%ls: cannot start it (error %lu)", exe, GetLastError());
+        return -1;
+    }
+    int rc = 0;
+    if (wait) {
+        DWORD code = 0;
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, &code);
+        rc = (int)code;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return rc;
+}
+
+/* --mode WxH, --quality 0-2, --pad keyboard|analog|digital: 1 = taken (i advanced), 0 = not a cfg option, -1 = bad */
+static int cfg_arg(gencfg_opts *c, int argc, wchar_t **argv, int *i)
+{
+    const wchar_t *a = argv[*i];
+    if (wcscmp(a, L"--mode") && wcscmp(a, L"--quality") && wcscmp(a, L"--pad")) return 0;
+    if (*i + 1 >= argc) {
+        say_err(L"%ls needs a value\n", a);
+        return -1;
+    }
+    const wchar_t *v = argv[++*i];
+    if (!wcscmp(a, L"--mode")) {
+        if (swscanf(v, L"%dx%d", &c->width, &c->height) != 2 || c->width < 640 || c->height < 480) {
+            say_err(L"--mode %ls: use WIDTHxHEIGHT, at least 640x480\n", v);
+            c->width = c->height = 0;
+            return -1;
+        }
+    } else if (!wcscmp(a, L"--quality")) {
+        if (v[0] < L'0' || v[0] > L'2' || v[1]) {
+            say_err(L"--quality %ls: use 0 (low), 1 (medium) or 2 (high)\n", v);
+            return -1;
+        }
+        c->quality = v[0] - L'0';
+    } else if ((c->pad = gencfg_parse_pad(v)) < 0) {
+        say_err(L"--pad %ls: use keyboard, analog or digital\n", v);
+        c->pad = GENCFG_PAD_KEYBOARD;
+        return -1;
+    }
+    return 1;
+}
+
+int main(void)
+{
+    if (!GetConsoleWindow()) AttachConsole(ATTACH_PARENT_PROCESS);
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return 1;
+    int rc = 0;
+    const wchar_t *mode = argc >= 2 ? argv[1] : NULL;
+    if (mode && !wcscmp(mode, L"--version")) {
+        say(L"StrawberryRE %ls\n", STRAWBERRYRE_VERSION_W);
+    } else if (mode && (!wcscmp(mode, L"--help") || !wcscmp(mode, L"-h") || !wcscmp(mode, L"/?"))) {
+        usage();
+    } else if (mode && !wcscmp(mode, L"--install")) {
+        install_opts o = {0};
+        o.cfg.quality = 1;
+        int k;
+        wchar_t dest[MAX_PATH] = L"";
+        char lang[8] = "";
+        rc = -1;
+        for (int i = 2; i < argc; i++) {
+            if (!wcscmp(argv[i], L"--dest") && i + 1 < argc) o.dest = argv[++i];
+            else if (!wcscmp(argv[i], L"--lang") && i + 1 < argc) {
+                WideCharToMultiByte(CP_UTF8, 0, argv[++i], -1, lang, sizeof lang, NULL, NULL);
+                _strlwr(lang);
+            } else if (!wcscmp(argv[i], L"--print")) o.print_exe = 1;
+            else if (!wcscmp(argv[i], L"--all-voices")) o.all_voices = 1;
+            else if (!wcscmp(argv[i], L"--fullscreen")) o.fullscreen = 1;
+            else if (!wcscmp(argv[i], L"--windowed")) o.fullscreen = 0;
+            else if (!wcscmp(argv[i], L"--borderless")) o.borderless = 1;
+            else if (!wcscmp(argv[i], L"--skip-intro")) o.skip_intro = 1;
+            else if (!wcscmp(argv[i], L"--scale") && i + 1 < argc) {
+                o.scale = _wtoi(argv[++i]);
+                if (o.scale < 1 || o.scale > 4) {
+                    say_err(L"--scale %ls: use 1, 2, 3 or 4\n", argv[i]);
+                    rc = 1;
+                }
+            }
+            else if ((k = cfg_arg(&o.cfg, argc, argv, &i)) != 0) {
+                if (k < 0) rc = 1;
+            }
+            else if (argv[i][0] != L'-' && !o.src) o.src = argv[i];
+            else {
+                say_err(L"--install: unexpected argument %ls\n", argv[i]);
+                rc = 1;
+            }
+        }
+        if (!o.src) {
+            usage();
+            rc = 1;
+        }
+        if (rc != 1) {
+            if (!o.dest) {
+                DWORD k = GetEnvironmentVariableW(L"LOCALAPPDATA", dest, MAX_PATH - 20);
+                if (!k || k >= MAX_PATH - 20) {
+                    say_err(L"LOCALAPPDATA is not set: give --dest\n");
+                    rc = 1;
+                } else {
+                    wcscat(dest, L"\\StrawberryRE");
+                    o.dest = dest;
+                }
+            }
+            o.lang = lang[0] ? lang : install_default_lang();
+            if (rc != 1) rc = install_run(&o);
+        }
+    } else if (mode && !wcscmp(mode, L"--play")) {
+        wchar_t dir[MAX_PATH] = L"", err[1024];
+        int skip = -1, wait = 0;
+        for (int i = 2; i < argc && rc == 0; i++) {
+            if (!wcscmp(argv[i], L"--skip-intro")) skip = 1;
+            else if (!wcscmp(argv[i], L"--intro")) skip = 0;
+            else if (!wcscmp(argv[i], L"--wait")) wait = 1;
+            else if (argv[i][0] != L'-' && !dir[0]) wcsncpy(dir, argv[i], MAX_PATH - 1), dir[MAX_PATH - 1] = 0;
+            else {
+                say_err(L"--play: unexpected argument %ls\n", argv[i]);
+                rc = 1;
+            }
+        }
+        if (!rc && !dir[0] && find_install(dir, MAX_PATH)) {
+            say_err(L"No install found next to this exe or in %%LOCALAPPDATA%%\\StrawberryRE: give the folder, or\n"
+                    L"install first with StrawberryRE.exe --install <disc image, drive or folder>\n");
+            rc = 1;
+        }
+        if (!rc) {
+            rc = play_original(dir, skip, wait, err, sizeof err / sizeof err[0]);
+            if (rc == -1) {
+                say_err(L"%ls\n", err);
+                rc = 1;
+            }
+        }
+    } else if (mode && !wcscmp(mode, L"--verify")) {
+        wchar_t dir[MAX_PATH];
+        if (argc >= 3) wcsncpy(dir, argv[2], MAX_PATH - 1), dir[MAX_PATH - 1] = 0;
+        else exe_dir(dir, MAX_PATH);
+        rc = install_verify(dir);
+    } else if (mode && !wcscmp(mode, L"--config")) {
+        gencfg_opts c = {0, 0, 1, GENCFG_PAD_KEYBOARD};
+        wchar_t dir[MAX_PATH] = L"";
+        for (int i = 2; i < argc && rc == 0; i++) {
+            int k = cfg_arg(&c, argc, argv, &i);
+            if (k < 0) rc = 1;
+            else if (k) continue;
+            else if (argv[i][0] != L'-' && !dir[0]) wcsncpy(dir, argv[i], MAX_PATH - 1), dir[MAX_PATH - 1] = 0;
+            else {
+                say_err(L"--config: unexpected argument %ls\n", argv[i]);
+                rc = 1;
+            }
+        }
+        if (!rc) {
+            if (!dir[0]) exe_dir(dir, MAX_PATH);
+            if (gencfg_write(dir, &c, 1)) {
+                say_err(L"%ls\n", disc_err);
+                rc = 1;
+            } else
+                say(L"%ls\\general.cfg written\n", dir);
+        }
+    } else if (mode && !wcscmp(mode, L"--list") && argc >= 3) {
+        rc = install_list(argv[2]);
+    } else if (mode) {
+        usage();
+        rc = 1;
+    } else {
+        /* no engine yet (ROADMAP Phase 5+): start the original when there is one */
+        wchar_t dir[MAX_PATH], err[1024];
+        if (find_install(dir, MAX_PATH))
+            MessageBoxW(NULL, L"StrawberryRE has no engine of its own yet, and found no install of the original game\n"
+                              L"next to it or in %LOCALAPPDATA%\\StrawberryRE.\n\n"
+                              L"To install it from your disc, run from a command prompt:\n"
+                              L"StrawberryRE.exe --install <disc image, drive or folder> [--dest DIR] [--lang eng|fra|nor|dan]",
+                        L"StrawberryRE", MB_OK | MB_ICONINFORMATION);
+        else if (play_original(dir, -1, 0, err, sizeof err / sizeof err[0]) == -1) {
+            MessageBoxW(NULL, err, L"StrawberryRE", MB_OK | MB_ICONERROR);
+            rc = 1;
+        }
+    }
+    LocalFree(argv);
+    return rc;
+}

@@ -1,0 +1,36 @@
+// strawberryre.rc - version info and manifest for StrawberryRE.exe.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The manifest asks for asInvoker (never an admin prompt: the project installs nothing system-wide), per-monitor DPI
+// awareness and UTF-8 as the process code page. No icon yet: the disc's STRAWBER.ICO is game art and stays out of the repo.
+// The windowed-mode shim for the original game (src/shim/d3d9_shim.c) is embedded as RCDATA: build.bat builds it first.
+#include <windows.h>
+#include "../src/version.h"
+#include "../src/resource.h"
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "strawberryre.manifest"
+
+IDR_D3D9_SHIM RCDATA "../build/original/d3d9.dll"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION    STRAWBERRYRE_VER_MAJOR, STRAWBERRYRE_VER_MINOR, STRAWBERRYRE_VER_PATCH, 0
+PRODUCTVERSION STRAWBERRYRE_VER_MAJOR, STRAWBERRYRE_VER_MINOR, STRAWBERRYRE_VER_PATCH, 0
+FILEOS         VOS_NT_WINDOWS32
+FILETYPE       VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "StrawberryRE - engine reimplementation (fan project, GPL-3.0-or-later)"
+            VALUE "FileVersion", STRAWBERRYRE_VERSION
+            VALUE "ProductName", "StrawberryRE"
+            VALUE "ProductVersion", STRAWBERRYRE_VERSION
+            VALUE "OriginalFilename", "StrawberryRE.exe"
+            VALUE "LegalCopyright", "GPL-3.0-or-later. Not affiliated with Eko Software or the rights holders."
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
