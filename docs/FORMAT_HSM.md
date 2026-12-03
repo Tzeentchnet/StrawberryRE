@@ -44,8 +44,8 @@ are skipped (`size − 16` bytes, `0x41f480`) until the next `MSH1`/`SKIP`/`EML1
   header and id at the end of each call, so each call starts with the header already read (`0x4efd88` id,
   `0x4efd8c` tag, `0x4efd90` size).
 - `SKIP`: the model has no `.hsm` mesh. There are 64 over the 16 levels (22 of them in MG_02): 44 models with no UV
-  groups at all (volume, marker and collision-only models) and 20 one-group models whose nodes are a mesh, a bbox and
-  markers (open point 2).
+  groups at all (volume, marker and collision-only models) and 20 one-group models whose only group has material
+  `0xFFFFFFFF`, "no material" (FORMAT_MAT.md §4): invisible meshes.
 
 ## 3. Mesh object (`model+0x6c`, the 0xa4-byte object of ctor `0x41eab0`)
 
@@ -94,7 +94,7 @@ palette in the pool at `+0xa0`.
 | Field | Meaning |
 |---|---|
 | `field4` | the `.ins` UV group's `field4` (1, 0xFFFFFFFF, or a power of two up to 0x100000) |
-| `material` | the `.ins` UV group's material (the level material table `0x50c584`) |
+| `material` | the `.ins` UV group's material (the level material table `0x50c584`, [FORMAT_MAT.md](FORMAT_MAT.md)) |
 | `first_vertex`, `nvertex` | the vertex range the pack's indices use (indices are absolute, not relative to the pack) |
 | `first_tri`, `ntri` | the triangle range in the index stream |
 | `k`, `node[k]` | bone palette: the slot in stream 0x21 picks `node[slot]`, a `.ins` node index (0 = root) |
@@ -108,7 +108,8 @@ exactly the model's UV groups in order, the `keep` groups included. A group is c
 more than 16 bones. Strawberry herself (model 0 in most levels, 145 nodes) has 12 packs for 8 groups. A run has either
 the group's triangle count or twice that. When doubled, every triangle is also there as its back face: the same three
 vertices with the opposite winding. The exporter reorders the triangles, so the back face is not always next to its
-front. There are 89 doubled groups over the 16 levels, most likely double-sided materials (open point 1). The
+front. There are 89 doubled groups over the 16 levels: exactly the groups whose material has the two-sided flag
+(`.mat` flags 0x08, FORMAT_MAT.md §3). The
 vertices are split per UV/normal/palette, so `nvert` does not match the `.ins` point count (it is higher in 544 meshes).
 
 ## 6. Checks (`python tools/hsmparse.py`, all 16 levels)
@@ -126,10 +127,8 @@ vertices are split per UV/normal/palette, so `nvert` does not match the `.ins` p
 
 ## 7. Open points
 
-1. Which groups are doubled: most likely a two-sided flag in the material (`.mat`, the next format).
-2. The 20 one-group models that are `SKIP`s. With the `.hsm` on, the `.ins` drops their only group (it has
-   `keep = 0`), so they have nothing to draw. Either they are never drawn, or something else (sprites, the `.std`/`.sts`)
-   draws them.
+1. *Answered:* the doubled groups are the two-sided materials (`.mat` flags 0x08). The exe never reads that flag.
+2. *Answered:* the 20 one-group `SKIP` models have no material (`0xFFFFFFFF`), so there is nothing to draw.
 3. What `keep ≠ 0` groups are for. They are in both files, so the CPU copy is probably kept for some effect
    (reflection, shadow or a dynamic UV), not instead of the GPU one.
 4. The vertex shader side: how the 9 `.vsh` (Phase 4, shaders) read the palette (`3 × slot` constant rows from the

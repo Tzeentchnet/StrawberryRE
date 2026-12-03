@@ -8,8 +8,9 @@ files go into this repository or its releases.
 *Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
 from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
 from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)), Phase 3 done (the C script VM gives the same
-message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 started (`.ins` and `.gel` read byte-exact,
-[docs/FORMAT_INS.md](docs/FORMAT_INS.md), [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md)). Assessment date: 2026-12-02.*
+message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 started (`.ins`, `.gel`, `.hsm` and `.mat` read byte-exact,
+[docs/FORMAT_INS.md](docs/FORMAT_INS.md), [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md),
+[docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md)). Assessment date: 2026-12-02.*
 
 ---
 
@@ -364,9 +365,14 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       object per `.ins` model: D3D9 vertex streams (position, normal, colour, UV, 2-bone weights, D3DCOLOR bone slots)
       and a u16 triangle list, cut into packs of at most 16 bones. Joined packs = the `.ins` UV groups in order, 89 of
       them doubled with back faces. Used only when the device has vs_1_1 (`Renderer+0x29`), else the `.ins` CPU path
+- [x] `.mat` (materials + textures, Woody's `.tex`): done 2026-12-03, [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md),
+      `tools/matparse.py` reads all 16 files byte-exact (`--png` exports a frame). Chunked (`MATF`/`MAT `/`TEX `),
+      8-bit palettized power-of-two textures with a BGRA palette, layers × frames per material. Material = blend mode
+      (opaque, alpha test, additive, alpha blend sorted into 100 layers, no-z-write), the two-sided flag (0x08: exactly
+      the 89 doubled `.hsm` groups; the exe never reads it), clock-driven frame animation (6 modes), the sky backdrop
+      and the face tags (3000 mouth, 3001/3002 eyes). Material id `0xFFFFFFFF` = none (the 20 one-group `.hsm` SKIPs)
 - [ ] `.col`, `.vis`, `.lit`: diff against `FORMAT_TEX_COL_VIS_LIT.md`
-- [ ] New: `.mat` (materials; the "rebuild material under NOTAPVS.EXE" error; likely holds the two-sided flag the
-      `.hsm` doubling follows), `.mb2`, `.std`, `.sts`
+- [ ] New: `.mb2`, `.std`, `.sts`
 - [ ] `.rck` + `common.<lang>` (fonts, 2D, sound banks, text)
 - [ ] `Mocap*.ani`: the format, and how it feeds the logical animation layer
 - [ ] `tools/export_gltf.py` + three.js viewer for visual checks
@@ -506,5 +512,7 @@ decompile → document the recipe → port → compare live with the tracer.
 14. ~~`.gel` (`0x413d50`).~~ Done 2026-12-03: `docs/FORMAT_GEL.md`, `tools/gelparse.py` (16/16 byte-exact).
 15. ~~`.hsm` (`0x41eae0`/`0x41eea0`).~~ Done 2026-12-03: `docs/FORMAT_HSM.md`, `tools/hsmparse.py` (16/16 byte-exact,
     packs match the `.ins` UV groups).
-16. Next: `.mat` (the material table at `0x50c584` that the `.ins` and `.hsm` material ids index), then
-    `.col`/`.vis`/`.lit`.
+16. ~~`.mat` (`0x431e00`, the material table at `0x50c584`).~~ Done 2026-12-03: `docs/FORMAT_MAT.md`,
+    `tools/matparse.py` (16/16 byte-exact; it also answered the `.hsm` doubled groups and SKIP models).
+17. Next: `.col` (`0x41e7e6`), `.vis` (`0x414477`) and `.lit` (`0x41f8f9`) against WoodyRE's
+    `FORMAT_TEX_COL_VIS_LIT.md`, then `.mb2`/`.std`/`.sts`.
