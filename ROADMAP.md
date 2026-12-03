@@ -8,9 +8,9 @@ files go into this repository or its releases.
 *Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
 from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
 from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)), Phase 3 done (the C script VM gives the same
-message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 started (`.ins`, `.gel`, `.hsm` and `.mat` read byte-exact,
+message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 started (`.ins`, `.gel`, `.hsm`, `.mat`, `.col`, `.vis` and `.lit` read byte-exact,
 [docs/FORMAT_INS.md](docs/FORMAT_INS.md), [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md),
-[docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md)). Assessment date: 2026-12-02.*
+[docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md), [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md)). Assessment date: 2026-12-02.*
 
 ---
 
@@ -371,11 +371,17 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       (opaque, alpha test, additive, alpha blend sorted into 100 layers, no-z-write), the two-sided flag (0x08: exactly
       the 89 doubled `.hsm` groups; the exe never reads it), clock-driven frame animation (6 modes), the sky backdrop
       and the face tags (3000 mouth, 3001/3002 eyes). Material id `0xFFFFFFFF` = none (the 20 one-group `.hsm` SKIPs)
-- [ ] `.col`, `.vis`, `.lit`: diff against `FORMAT_TEX_COL_VIS_LIT.md`
+- [x] `.col`, `.vis`, `.lit`: done 2026-12-03, [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md),
+      `tools/colvislit.py` reads all 16 levels byte-exact. `.col` is Woody's (phase masks included); `.vis` has the same
+      records but one per **sector**, keyed by the floor group under the viewer (no fallback entry); `.lit` is down to
+      one white light per level, whose file position is never used: the engine moves it next to the camera every
+      frame. `.ins` instances + cameras + lights fill the object table exactly on all 16 levels
 - [ ] New: `.mb2`, `.std`, `.sts`
 - [ ] `.rck` + `common.<lang>` (fonts, 2D, sound banks, text)
 - [ ] `Mocap*.ani`: the format, and how it feeds the logical animation layer
-- [ ] `tools/export_gltf.py` + three.js viewer for visual checks
+- [ ] `tools/export_gltf.py` for visual checks in **Blender** (no web viewer: decided 2026-12-03). glTF 2.0 with the
+      `.mat` textures, a headless Blender import + preview render (`blender -b --python`) as the check; test exports
+      go outside the repo
 - [ ] Shaders: disassemble the 9 PC `.vsh` (vs_1_1 asm) and write down the constant-register layout the exe sets
 
 ### Phase 5: Renderer
@@ -514,5 +520,6 @@ decompile → document the recipe → port → compare live with the tracer.
     packs match the `.ins` UV groups).
 16. ~~`.mat` (`0x431e00`, the material table at `0x50c584`).~~ Done 2026-12-03: `docs/FORMAT_MAT.md`,
     `tools/matparse.py` (16/16 byte-exact; it also answered the `.hsm` doubled groups and SKIP models).
-17. Next: `.col` (`0x41e7e6`), `.vis` (`0x414477`) and `.lit` (`0x41f8f9`) against WoodyRE's
-    `FORMAT_TEX_COL_VIS_LIT.md`, then `.mb2`/`.std`/`.sts`.
+17. ~~`.col` (`0x41c560`), `.vis` (`0x414420`), `.lit` (`0x41f880`).~~ Done 2026-12-03: `docs/FORMAT_COL_VIS_LIT.md`,
+    `tools/colvislit.py` (16/16 byte-exact).
+18. Next: `.mb2`/`.std`/`.sts`, then `tools/export_gltf.py` with a Blender import check.
