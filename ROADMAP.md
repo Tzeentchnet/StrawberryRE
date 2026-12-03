@@ -7,7 +7,8 @@ files go into this repository or its releases.
 
 *Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
 from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
-from that folder in a window, logo videos optional). Assessment date: 2026-12-02.*
+from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)).
+Assessment date: 2026-12-02.*
 
 ---
 
@@ -60,7 +61,8 @@ Contents of the NSIS payload (`SETUP.EXE`):
 - `Shaders\*.vsh`: 14 vertex shaders (9 PC: `straight`, `Lightsource`, `Skinned`, `SkinnedCartoon`, `2bones_skin`,
   `2bones_skin_vs1_1` (same bytes as `2bones_skin`), `billboard`, `deform`, `modifuv`; and 5 with `XBOX` in the name).
   `Strawberry.exe` names only 4 of them as files (`straight`, `2bones_skin`, `SkinnedCartoon`, `lightsource`); with
-  `D3DXAssembleShader` imported, the others may be inline strings or unused (Phase 4)
+  `D3DXAssembleShader` imported, the others may be inline strings or unused (Phase 4). *Answered (Phase 2): those 4
+  files plus 2 inline vs.1.1 programs; the other 5 PC shaders are never loaded (docs/ANALYSE.md §6.3)*
 - `Detect_{FRA,ENG,NOR,DAN}.exe`, `Setup.dll`, `dsetup.dll`: the configuration tool, one per language (MFC property sheet,
   same design as Woody's `Detect.exe`/`Setup.dll`; see WoodyRE `docs/SETUP.md`)
 - `Print_{FRA,ENG,NOR,DAN}.exe`: a bonus colouring-page printer (7.9 MB of bitmaps), optional
@@ -297,13 +299,28 @@ disc and Setup.exe payload with SHA-1s (all 34 + 26 match), and `--verify [DIR]`
 
 ### Phase 2: Static analysis baseline
 
-- [ ] Port WoodyRE's analysis tools to Strawberry: `disasm.py`, `funcinfo.py`, `string_refs.py`, `exe_strings.py`,
-      `exe_tables.py`, `classmap.py`, `coverage.py` (+ the HTML coverage map)
-- [ ] Use the assert/source-file strings (`CCactus*` class names, `C:\EkoProject\...cpp`) and the vtables to name
-      functions. Recognise MSVC6 CRT/STL functions and exclude them (the equivalent of Woody's "library above 0x480000")
-- [ ] Import table → subsystem map: D3D9 device/vertex declarations, DSound, DInput8, mmio, COM/DirectShow
-- [ ] `docs/ANALYSE.md`: memory map, globals, main loop, frame timing (WoodyRE: "several formulas are per frame, not per
-      second")
+*Done 2026-12-03: [docs/ANALYSE.md](docs/ANALYSE.md). Coverage 8.1 % of the game code named (from 2.0 %).*
+
+- [x] Port WoodyRE's analysis tools to Strawberry: `disasm.py`, `funcinfo.py`, `string_refs.py`, `exe_strings.py`,
+      `exe_tables.py`, `classmap.py`, `coverage.py` (+ the HTML coverage map). They share `tools/exelib.py`, which finds
+      functions from call targets, code pointers, immediates and padding, keeps switch tables and dinput8.lib's data
+      formats out of the code, and gives each C++ EH funclet to its function (3,842 functions: 2,856 game, 341 CRT,
+      645 funclets). New: `tools/comcalls.py` names the COM calls and lists the constant D3D9 states
+- [x] Use the assert/source-file strings (`CCactus*` class names, `C:\EkoProject\...cpp`) and the vtables to name
+      functions (`GAME_NAMES` in `exelib.py`; `classmap.py`: 158 vtables, 133 with a base, few named because few
+      strings name a class). The MSVC6 runtime is **`0x49dc20..0x4a9a90`, in the middle of the game code**; the 54
+      runtime functions the game calls are named (ANALYSE.md §2–3). No STL
+- [x] Import table → subsystem map: D3D9 device/vertex declarations, DSound, DInput8, mmio, COM/DirectShow
+      (`exe_tables.py imports`, `comcalls.py`: 524 device calls in 48 functions, the DirectShow video player, D3DX used
+      only for the font and shader assembly)
+- [x] `docs/ANALYSE.md`: memory map, globals, main loop, frame timing (WoodyRE: "several formulas are per frame, not per
+      second"). **Variable time step**: one update per frame, `dt` from QPC clamped to `(0, 0.1]` s, scaled by a game
+      speed; the game freezes when not in the foreground because the loop calls `WaitMessage` (by design)
+- Found on the way: the PC build loads only 4 `.vsh` files (`straight`, `lightsource`, `2bones_skin`, `SkinnedCartoon`)
+  plus 2 inline vs.1.1 programs, and no pixel shader (ANALYSE.md §6.3); `SetTypeInstance` is `0x404ea0` (messages
+  1200–1202); the VM dispatch is `0x4480b0` with 62 handler slots (§8, the Phase 3 starting points)
+- [ ] Not done: a D3D9 call logger in the shim for the dynamic side (resources, vertex declarations, the states set
+      from variables); planned with the Phase 3 tracer
 
 ### Phase 3: Script VM and message catalogue
 
@@ -454,5 +471,6 @@ decompile → document the recipe → port → compare live with the tracer.
    (also the no-argument start when an install is found), plus `SkipIntro` to skip the logo videos.
 10. ~~The first-start window (progress UI, language and window options).~~ Done 2026-12-02 (`src/setupui.c`,
     `--setup`).
-11. Next: Phase 2 (static analysis baseline): port WoodyRE's `disasm.py`/`funcinfo.py`/`string_refs.py` to
-    `Strawberry.exe` and start `docs/ANALYSE.md`.
+11. ~~Phase 2 (static analysis baseline).~~ Done 2026-12-03: the analysis tools and `docs/ANALYSE.md`.
+12. Next: Phase 3. Check the `code` file header against `VM::LoadCode` (`0x447b20`), map the 62 opcode handlers of
+    `0x4480f0` onto WoodyRE's VM.md, and port the tracer (`wtrace.py`) to `Strawberry.exe`.

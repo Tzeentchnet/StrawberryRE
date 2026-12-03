@@ -66,7 +66,9 @@ build.bat dev      out\strawberryre.exe (console build)
 The C compiler is [Zig](https://ziglang.org) 0.16.0. A `zig` on `PATH` or `pip install ziglang` is used if present, otherwise
 `build.bat` downloads the official build once into `tools\zig` and checks its SHA-256.
 
-The Python tools in `tools\` need Python 3.10 or later and nothing else.
+The Python tools in `tools\` need Python 3.10 or later. The disc and install tools need nothing else; the analysis tools
+for `Strawberry.exe` (`disasm.py`, `funcinfo.py`, `comcalls.py`, `coverage.py`, …; see [docs/ANALYSE.md](docs/ANALYSE.md))
+also need `pip install capstone pefile`.
 
 ## Developer layout
 
@@ -76,7 +78,8 @@ The Python tools in `tools\` need Python 3.10 or later and nothing else.
 | `tools\` | analysis and extraction tools (Python) | yes |
 | `docs\` | format and system notes | yes |
 | `extract\` | files unpacked from your disc (`tools\discscan.py --extract`) | **no** |
-| `game\` | an installed copy of the original game, for tracing | **no** |
+| `game\` | an installed copy of the original game, for tracing and for the analysis tools | **no** |
+| `out\` | dev builds and analysis output (`disasm_full.txt`, `coverage.html`, …: code and strings of the original) | **no** |
 | `ref\WoodyRE` | read-only reference checkout of WoodyRE (see [ref/README.md](ref/README.md)) | **no** |
 
 ## Licence
