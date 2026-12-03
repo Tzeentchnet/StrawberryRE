@@ -1,0 +1,15 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Strawberry Shortcake: The Sweet Dreams Game",
+  "system": "PC (Windows)",
+  "type": "port",
+  "original": [
+    { "region": "France / Nordic", "revision": "\"Charlotte aux Fraises\" disc, Strawberry.exe linked 2007-08-10 (FRA/ENG/NOR/DAN)", "sha1": "91893096da02be870caa3ed69d6550775e8de36e" }
+  ],
+  "project": "StrawberryRE",
+  "status": "in-progress",
+  "targets": ["Windows"],
+  "approach": "Engine reimplemented in C from the reverse-engineered Strawberry.exe (Eko Software's Cactus engine), following the method and tools of WoodyRE; an installer reads the disc image directly and installs nothing system-wide",
+  "tags": ["engine-rewrite", "platformer", "3d"],
+  "notes": "Early stage: see ROADMAP.md. The original Strawberry.exe is installed unmodified next to the reimplementation and serves as the reference for traces."
+}

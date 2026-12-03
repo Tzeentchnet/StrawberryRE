@@ -1,0 +1,77 @@
+# StrawberryRE
+
+A reimplementation of the engine of *Strawberry Shortcake: The Sweet Dreams Game* (PC, Eko Software, 2007), rebuilt by
+reverse engineering the original, following the method, tools and documentation of
+[WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from **your own disc**.
+
+> Unofficial fan project for preservation. Not affiliated with or endorsed by Eko Software or the owners of Strawberry
+> Shortcake. Strawberry Shortcake and related names are trademarks of their owners. You need your own copy of the original
+> game to play.
+
+**Status: early work.** Nothing playable yet. See [ROADMAP.md](ROADMAP.md) for the plan and what is done.
+
+## No game files here
+
+This repository and its releases contain **no game data**: no executables, levels, textures, sounds, videos or shaders from
+the disc. The installer (Phase 1) reads them from your own disc or disc image (`.mdf/.mds`, `.iso`, `.bin/.cue`, a mounted
+drive or a folder copy) and writes a local install. It installs nothing system-wide: no DirectX redistributable, no
+registry entries, no admin rights. The original `Strawberry.exe` is copied unmodified next to `StrawberryRE.exe`, so you
+can still run it.
+
+Supported disc so far: the French/Nordic "Charlotte aux Fraises" disc (French, English, Norwegian, Danish). Other editions
+should install in "unverified" mode. Hashes of other discs are welcome in an issue.
+
+## Installing the original game from your disc
+
+```
+StrawberryRE.exe --install <Shortcake.mds | image.iso | image.cue | E: | folder> [--dest DIR] [--lang eng|fra|nor|dan] [--all-voices] [--print]
+                 [--fullscreen | --borderless] [--scale 1-4] [--mode WxH] [--pad keyboard|analog|digital] [--skip-intro]
+StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]
+StrawberryRE.exe --verify [DIR]
+```
+
+`--install` reads the disc image directly (no mounting, no temporary copy of the 559 MB `DATA1.CAB`) and writes
+`Strawberry.exe`, `d3dx9_29.dll`, the shaders and the game data into `DIR` (default
+`%LOCALAPPDATA%\StrawberryRE`). The game asks for its language at every start, so the text of all four languages is
+installed, but only the voices of `--lang` (`--all-voices` for all four). It checks every file against the known disc's SHA-1s. It also writes the game's `general.cfg`
+(see [docs/SETUP.md](docs/SETUP.md); `--mode WxH`, `--pad analog`), so `Detect.exe` does not need to run. Then run
+`Strawberry.exe` there, with that folder as the working directory (it finds its files relative to it). On Windows 11 its full screen stays black after the logo videos, so `--install` also
+puts our windowed-mode shim next to it (`d3d9.dll` + `StrawberryRE.ini`, see ROADMAP Phase 1; `Strawberry.exe` itself is
+not changed). `--fullscreen` leaves it out. `--verify` re-checks an install against its
+`install.json`.
+
+`--play` starts the original with the right working directory (default folder: next to `StrawberryRE.exe`, else
+`%LOCALAPPDATA%\StrawberryRE`). Double-clicking `StrawberryRE.exe` does the same while the recomp has no engine of its
+own. The logo videos at start can be skipped: `SkipIntro=1` in `StrawberryRE.ini` (written by `--install --skip-intro`),
+or `--play --skip-intro` / `--intro` for one run. The game goes straight to its language screen, and the story videos
+later in the game still play. This needs the windowed-mode shim.
+
+## Building
+
+Windows 10/11, nothing to install first:
+
+```
+build.bat          StrawberryRE.exe
+build.bat dev      out\strawberryre.exe (console build)
+```
+
+The C compiler is [Zig](https://ziglang.org) 0.16.0. A `zig` on `PATH` or `pip install ziglang` is used if present, otherwise
+`build.bat` downloads the official build once into `tools\zig` and checks its SHA-256.
+
+The Python tools in `tools\` need Python 3.10 or later and nothing else.
+
+## Developer layout
+
+| Folder | What | In git |
+|---|---|---|
+| `src\` | the engine (C99) | yes |
+| `tools\` | analysis and extraction tools (Python) | yes |
+| `docs\` | format and system notes | yes |
+| `extract\` | files unpacked from your disc (`tools\discscan.py --extract`) | **no** |
+| `game\` | an installed copy of the original game, for tracing | **no** |
+| `ref\WoodyRE` | read-only reference checkout of WoodyRE (see [ref/README.md](ref/README.md)) | **no** |
+
+## Licence
+
+GPL-3.0-or-later (see [LICENSE](LICENSE)). Code derived from WoodyRE (GPL-3.0-or-later) keeps a provenance header naming
+the WoodyRE file and commit it comes from.

@@ -1,0 +1,38 @@
+# game files: never in the repo (you supply them from your own disc)
+extract/
+game/
+data/
+StrawData/
+*.mdf
+*.mds
+*.iso
+*.bin
+*.cue
+*.img
+*.ccd
+*.nrg
+*.cab
+*.CAB
+*.avi
+*.wav
+# reference checkouts (read-only, see ref/README.md)
+ref/*
+!ref/README.md
+# build output
+/StrawberryRE.exe
+*.pdb
+build/
+tools/zig/
+tools/dxc/
+# per-player files the game writes next to itself
+general.cfg
+game.sav
+SavePos.bin
+strawberryre.log
+install.json
+# developer scratch: dev builds, traces, screenshots, exports (may hold renders of game art)
+out/
+docs/disasm_*.txt
+__pycache__/
+*.pyc
+.venv/
