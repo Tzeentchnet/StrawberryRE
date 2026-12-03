@@ -8,7 +8,8 @@ files go into this repository or its releases.
 *Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
 from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
 from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)), Phase 3 done (the C script VM gives the same
-message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)). Assessment date: 2026-12-02.*
+message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 started (`.ins` read byte-exact,
+[docs/FORMAT_INS.md](docs/FORMAT_INS.md)). Assessment date: 2026-12-02.*
 
 ---
 
@@ -349,7 +350,12 @@ Done 2026-12-03; details in [docs/VM.md](docs/VM.md).
 
 All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyRE.
 
-- [ ] `.gel` (geometry + kd-tree), `.ins` (instances, skeletons, cameras, volumes): start from WoodyRE's docs, diff
+- [x] `.ins` (models, skeletons, instances, cameras, volumes): done 2026-12-03, [docs/FORMAT_INS.md](docs/FORMAT_INS.md),
+      `tools/insparse.py` reads all 16 files byte-exact. Woody's format with 3 new node fields, UV triangle groups in
+      place of the 16-byte triangle list (36 B/triangle, a subset kept when the `.hsm` option is on) and a 4-bit split
+      in the instance id. Cross-check: `nslots == nobj` on all 16 levels; volume/collision ids match the code header on
+      11 (5 levels have 1–24 more volumes in the code, as in Woody)
+- [ ] `.gel` (geometry + kd-tree): start from WoodyRE's docs, diff
 - [ ] `.col`, `.vis`, `.lit`: diff against `FORMAT_TEX_COL_VIS_LIT.md`
 - [ ] New: `.mat` (materials; the "rebuild material under NOTAPVS.EXE" error), `.hsm`, `.mb2`, `.std`, `.sts`
 - [ ] `.rck` + `common.<lang>` (fonts, 2D, sound banks, text)
@@ -486,5 +492,6 @@ decompile → document the recipe → port → compare live with the tracer.
 11. ~~Phase 2 (static analysis baseline).~~ Done 2026-12-03: the analysis tools and `docs/ANALYSE.md`.
 12. ~~Phase 3 (script VM and message catalogue).~~ Done 2026-12-03: `docs/VM.md`, `ekodisasm.py`, `vmtrace.py`,
     `tracecmp.py`, `typemap.py`, `src/ekovm.c`; the C VM matches the original's message stream on all 15 playable levels (`--level` warp, 2026-12-03).
-13. Next: Phase 4 (data formats), starting with `.ins`: the VM's object, volume and collision counts must match it
-    (`MainLoad` `0x406e30` checks objects = instances), which gives a first cross-check.
+13. ~~Phase 4 starts with `.ins`.~~ Done 2026-12-03: `docs/FORMAT_INS.md`, `tools/insparse.py` (16/16 byte-exact,
+    object counts match the code headers).
+14. Next: `.gel` (`0x413d50`), then `.hsm` (`0x41eae0`), which the `.ins` loader hands on to.

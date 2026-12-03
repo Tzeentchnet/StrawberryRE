@@ -1,0 +1,195 @@
+# File format `.ins` (level models and instances)
+
+Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). Read by `Strawberry.exe` at `0x41c700`
+(`LoadIns(stream, hsmPath)`), called from the level geometry constructor `0x41e500`, which opens `<lvl>.mb2`,
+`<lvl>.ins`, `<lvl>.hsm` and `<lvl>.col` in that order. Parser: `tools/insparse.py`. **All 16 level files are read
+byte-exact to EOF** (2026-12-03).
+
+The format is Woody Woodpecker's (WoodyRE `docs/FORMAT_INS.md`) with three changes: the node record has three more
+fields, the 16-byte triangle list is replaced by groups of UV triangles, and the top 4 bits of an instance id are split
+off. This document gives the whole layout. Sections marked *Woody* are unchanged from WoodyRE, which has more on the
+engine side (pose evaluation, rotation convention, volume tests).
+
+Conventions: little-endian, all counts `u32`, `f32` = IEEE single, `vec3` = 3 × f32. Node indices are 1-based: node 0
+is the model's root (not stored), node `k` is element `k−1` of the node array, −1 = none.
+
+## 1. File
+
+```
+u32  nslots          object table size, == nobj in the code header (passed to 0x414a70)
+u32  nmodels
+nmodels × MODEL      §2
+u32  ncameras
+ncameras × CAMERA    §5
+u32  trailer         always 0; read, unused
+```
+
+After the `.ins`, when the `.hsm` option is on (`[0x4ec378]+0x494` and `+0x29`) and `<lvl>.hsm` exists, the `.hsm`
+is read per model by `0x41eae0`/`0x41eea0` ("%s file corrupted"). That file is Phase 4's next item.
+
+## 2. MODEL (engine object 0x2474 bytes, ctor `0x43f600`) — *Woody*
+
+| Field | Engine | Meaning |
+|---|---|---|
+| u32 `B` | `S+0x60 = B−1`, `S+0x64` = node array (0x90 bytes/node) | nodes including the root |
+| u32 `A` | `S+8` | animations |
+| u32 | `S+0x10` | polygons (== §2.4 total) |
+| u32 | `S+0x18` | points (== §2.3 count); the level's largest is kept in `0x4efd84` |
+| A × {u32 nframes, u32 duration} | `S+0xc` | duration in 1/4096 s |
+| u32 | `S+0x68` | first top-level node |
+| u32 | `S+0x20` | bounding-box node (`B` when there is none) |
+| u32 n, n × u32 | `S+0x4c/0x50` | marker nodes (kind 0x20) |
+| u32 n, n × u32 | `S+0x24/0x28` | light nodes (kind 0x40) |
+| u32 n, n × u32 | `S+0x44/0x48` | volume nodes (kind 0x08) |
+| u32 n, n × u32 | `S+0x34/0x38` | hull nodes (kind 0x04) |
+| u32 n, n × u32 | `S+0x3c/0x40` | helper nodes (kind 0x10) |
+| u32 `npress` | `S+0x54` | press (collision) nodes (kind 0x01) |
+| u32 `ncol` | `S+0x5c` | collision ids per instance |
+| npress × u32 | `S+0x58` | press node list |
+| u32 n, n × u32 | `S+0x2c/0x30` | mesh nodes (kind 0x00) |
+| (B−1) × NODE | | §2.1 |
+| EXTRA LISTS | | §2.2 |
+| POINTS | | §2.3 |
+| POLYGONS | | §2.4 |
+| UV TRIANGLES | | §2.5 (new) |
+| INSTANCES | | §3 |
+
+Node kinds in the data, all 16 levels: mesh 12,002, hull 2,689, bbox 731, press 525, marker 1,007, volume 64. No light
+or helper node occurs, though the loader still reads them.
+
+### 2.1 NODE (engine 0x90 bytes)
+
+| Field | Engine | Meaning |
+|---|---|---|
+| u32 `id` | `N+0x24` | **new.** Usually the node's index; consecutive nodes can share it (1,026 times), e.g. 2–4 copies of the same mesh under one parent |
+| u32 `flags` | `N+0` | bits 0–7 kind, 8–15 type code, 16–31 sub-index (*Woody*) |
+| 4 × u32 `head` | `N+4..0x10` | **new.** Nearly always `{1, 1, mask, 0}`; `mask` always has exactly one bit set (1, 2, 4, … 0x80000000). `N+0x14..0x20` are zeroed |
+| var | | light (kind 0x40): f32 intensity (× const `0x4bb288`), u32 `0x00RRGGBB` (to a temporary list, copied per instance as 16 bytes at `inst+0x88`), u32 extra |
+| | | helper (0x10): f32 → `N+0x3c`, f32 → `N+0x38` (both stored as 1/x), u32 mode → `N+0x34` |
+| | | anything else (marker included): u32 `npolys` → `N+0x34` |
+| u32 `npoints` | `N+0x44` | points of this node (contiguous in the model's point list) |
+| vec3 `pivot` | (stack) | subtracted from the node's points at load |
+| 3 × u32 `tail` | `N+0x50..0x58` | **new.** Floats; equal to `pivot` on 15 % of the nodes, shared by siblings; meaning open |
+| u32 a, b, c | | track pool: `a` dwords of position frames, `b` dwords of rotation frames, `c` bytes of events |
+| pool | `N+0x7c` | only if a+b+c ≠ 0: `(a + b + c/4)` dwords |
+| A × {off, cnt} | `N+0x70` | only if a ≠ 0: position frames {t, x, y, z} |
+| A × {off, cnt} | `N+0x74` | only if b ≠ 0: rotation frames {t, qx, qy, qz, qw}; offsets relative to the rotation section |
+| A × {off, cnt} | `N+0x78` | only if c ≠ 0: events |
+| i32 | `N+0x80` | first child |
+| i32 | `N+0x84` | next sibling |
+
+The pool is the same as Woody's on disk, but the loader rewrites rotations: each 20-byte frame becomes a 12-byte
+runtime frame (`0x43f8e0`), so the pool is allocated as `a + 3·(b/5) + c/4` dwords and the rotation offsets become
+`off/5·3 + a`. Woody's 3-dword dummy-node rotation frames do not exist here: every rotation frame is 5 dwords, and `b` is
+a multiple of 5 in all files. No node has events (`c = 0` everywhere). `N+0x88 = −1`, `N+0x8c = 0`.
+
+### 2.2 EXTRA LISTS — *Woody*
+
+Count = hull nodes + 1 if the model has mesh, hull or press nodes. Each: `u32 node, u32 n, n × u32`. The loader's
+error for a bad entry names them: "Error while loading optimisation/shadow mesh of master mesh %d". Stored at the
+node's `+0x8c`.
+
+### 2.3 POINTS — *Woody*
+
+```
+u32 n
+n × vec3 position     made relative to the node's pivot
+n × vec3 normal       normalised at load
+n × vec3 colour       0..255
+```
+
+Engine points are 0x24 bytes (`S+0x1c`). A press node with 64 or more points logs "Too many vertex in a collision mesh
+(n°%d): max is 63."
+
+### 2.4 POLYGONS — *Woody*
+
+```
+u32 npolys_total, u32 nindices_total
+for each node with (flags & 0x70) == 0, in node order, npolys ×:
+    u32 material, u32 flags, u32 nverts, nverts × u32 index (into the model's point list)
+```
+
+A press-node face with more than 16 vertices logs an error. Strawberry's materials come from the `.mat` file, not a
+`.tex` (open, with `.mat`).
+
+### 2.5 UV TRIANGLES (new; replaces Woody's 16-byte triangle list)
+
+```
+u32 ngroups, u32 ntris          ntris = sum of the groups' counts
+u32 nkept_groups, u32 nkept_tris   the same, over the groups with keep ≠ 0
+ngroups × {
+    u32 material                bit 31 set: no material entry (checked against the level material table 0x50c584)
+    u32 field4                  1 in most groups, else a power of two or 0xFFFFFFFF
+    u32 keep
+    u32 n
+    n × { u32 i0, i1, i2; 6 × f32 uv }     36 bytes
+}
+```
+
+Engine side: a 0xa4-byte object at `S+0x6c` (ctor `0x41eab0`) with the group count, 20-byte group headers and 32-byte
+triangles (3 × u16 index, pad, 24 bytes of UVs). Which groups it keeps depends on the `.hsm` option:
+
+- option off, or no `.hsm`: every group;
+- option on and the `.hsm` exists: only groups with `keep ≠ 0` (the others are skipped, 36 bytes each), or none at all
+  when `nkept_groups = 0`.
+
+The file size does not depend on the branch. In the data, `keep` is 0 or 2, and only 7 of 2,208 groups have it set.
+
+Each material used by a group (or a polygon) whose texture has more than one frame is added once to a per-instance
+list of animated materials (`inst+0x120/0x124`, 16 bytes each; the stamp at `material+0x134` against `0x50c56c`).
+
+## 3. INSTANCES (engine object 0x160 bytes, ctor `0x4345b0`)
+
+```
+u32 ninstances                  -> S+0; up to 0x7ff are created before the loop, more one at a time
+per instance:
+    u32   unk0                  read, unused (0 in all files)
+    TRAJ  trajectory            §4 -> inst+0x8c
+    vec3  position              -> inst+0xc
+    4×f32 quaternion x,y,z,w    negated x,y,z, normalised, -> 3×3 matrix at inst+0x34..0x54
+    3×f32 scale                 -> inst+0x58..0x60 (1.0 on most instances; 1,700 are not uniform)
+    u32   id                    bits 0–27 -> inst+4; bits 28–31 -> inst+0xe8 (0 in all files)
+                                level object table [0x4eb1b8]+0x40 [id & 0xffffff] = inst
+    (nvol + ncol) × u32         -> inst+0x84: 0x03000000 | volume, then 0x07000000 | collision
+```
+
+The loader then sets `inst+0x14c = S`, `inst+8 = (flags & 0xc1) | 1`, looks up the world cell (`0x413a50`, "An object
+outside the world").
+
+## 4. Trajectory (`0x41c610`, 0x18 bytes) — *Woody*
+
+```
+u32 n                 0 -> no trajectory
+n × { u32 unk, f32 x, y, z }   -> T+0x14
+u32 closed            -> bit 16 of T+0
+```
+
+## 5. CAMERA (engine object 0x30 bytes, vtable `0x4bbeb8`)
+
+```
+vec3 position         -> cam+0xc
+u32  id               slot in the same object table as the instances
+TRAJ trajectory       read, then freed with "Polyligne non utilisee sur Camera (instance 0x%x)"
+```
+
+Cameras never keep a path in Strawberry (Woody switched to a path camera class).
+
+## 6. Cross-check with the `code` files
+
+`python tools/insparse.py` plus the code header (docs/VM.md §1), all 16 levels:
+
+- `nslots == nobj` everywhere, and the instances and cameras fill slots 1..nobj−1 without duplicates (slot 0 is filled
+  only in `LvlMenu` and `MG_04`).
+- Volume ids are `0..n−1` with no gaps, and so are collision ids. They match the code header's `nvol` and `ncol` on 11
+  levels. In 5 levels the code has more volumes than the `.ins` (Level_04 598/583, Level_05 455/431, Level_06 812/789,
+  Level_08 1012/1011, MG_02 28/27), and Level_06 has 48 collisions against 45. WoodyRE found the same in 6 Woody
+  levels. Those volumes may be defined elsewhere (`.col`?) or nowhere.
+
+## 7. Open points
+
+1. Node `id` (`N+0x24`), `head` (`N+4..0x10`, the one-bit mask) and `tail` (`N+0x50..0x58`): read by the renderer or
+   the animation code, not yet traced. The shared `id` on duplicate meshes and the one-bit mask suggest alternative
+   meshes (costumes, states) picked by a mask.
+2. UV group `field4` and `keep`, and what the `.hsm` adds.
+3. The extra volumes and collisions in the code headers (§6).
+4. Light and helper nodes do not occur; their fields are taken from the loader only.
