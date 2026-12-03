@@ -359,8 +359,14 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       reads all 16 files byte-exact and every WoodyRE invariant holds (kd-tree, sectors, neighbour links). No portals,
       `0x00RRGGBB` vertex colours, stored kd count. All polygons of a level share one material value: the visible world
       is in the `.ins` models, and the `.gel` is most likely collision + visibility only (to confirm)
+- [x] `.hsm` (hardware-skinned meshes): done 2026-12-03, [docs/FORMAT_HSM.md](docs/FORMAT_HSM.md),
+      `tools/hsmparse.py` reads all 16 files byte-exact. Chunked (`BML1`/`MSH1`/`SKIP`/`STR1`/`PCK1`/`EML1`), one
+      object per `.ins` model: D3D9 vertex streams (position, normal, colour, UV, 2-bone weights, D3DCOLOR bone slots)
+      and a u16 triangle list, cut into packs of at most 16 bones. Joined packs = the `.ins` UV groups in order, 89 of
+      them doubled with back faces. Used only when the device has vs_1_1 (`Renderer+0x29`), else the `.ins` CPU path
 - [ ] `.col`, `.vis`, `.lit`: diff against `FORMAT_TEX_COL_VIS_LIT.md`
-- [ ] New: `.mat` (materials; the "rebuild material under NOTAPVS.EXE" error), `.hsm`, `.mb2`, `.std`, `.sts`
+- [ ] New: `.mat` (materials; the "rebuild material under NOTAPVS.EXE" error; likely holds the two-sided flag the
+      `.hsm` doubling follows), `.mb2`, `.std`, `.sts`
 - [ ] `.rck` + `common.<lang>` (fonts, 2D, sound banks, text)
 - [ ] `Mocap*.ani`: the format, and how it feeds the logical animation layer
 - [ ] `tools/export_gltf.py` + three.js viewer for visual checks
@@ -498,5 +504,7 @@ decompile → document the recipe → port → compare live with the tracer.
 13. ~~Phase 4 starts with `.ins`.~~ Done 2026-12-03: `docs/FORMAT_INS.md`, `tools/insparse.py` (16/16 byte-exact,
     object counts match the code headers).
 14. ~~`.gel` (`0x413d50`).~~ Done 2026-12-03: `docs/FORMAT_GEL.md`, `tools/gelparse.py` (16/16 byte-exact).
-15. Next: `.hsm` (`0x41eae0`/`0x41eea0`, read after the `.ins`), `.mat` (the material table at `0x50c584` that the `.ins`
-    material ids index), then `.col`/`.vis`/`.lit`.
+15. ~~`.hsm` (`0x41eae0`/`0x41eea0`).~~ Done 2026-12-03: `docs/FORMAT_HSM.md`, `tools/hsmparse.py` (16/16 byte-exact,
+    packs match the `.ins` UV groups).
+16. Next: `.mat` (the material table at `0x50c584` that the `.ins` and `.hsm` material ids index), then
+    `.col`/`.vis`/`.lit`.

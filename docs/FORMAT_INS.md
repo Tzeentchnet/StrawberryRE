@@ -25,7 +25,7 @@ u32  trailer         always 0; read, unused
 ```
 
 After the `.ins`, when the `.hsm` option is on (`[0x4ec378]+0x494` and `+0x29`) and `<lvl>.hsm` exists, the `.hsm`
-is read per model by `0x41eae0`/`0x41eea0` ("%s file corrupted"). That file is Phase 4's next item.
+is read per model by `0x41eae0`/`0x41eea0` ("%s file corrupted"): see [FORMAT_HSM.md](FORMAT_HSM.md).
 
 ## 2. MODEL (engine object 0x2474 bytes, ctor `0x43f600`) — *Woody*
 
@@ -190,6 +190,7 @@ Cameras never keep a path in Strawberry (Woody switched to a path camera class).
 1. Node `id` (`N+0x24`), `head` (`N+4..0x10`, the one-bit mask) and `tail` (`N+0x50..0x58`): read by the renderer or
    the animation code, not yet traced. The shared `id` on duplicate meshes and the one-bit mask suggest alternative
    meshes (costumes, states) picked by a mask.
-2. UV group `field4` and `keep`, and what the `.hsm` adds.
+2. UV group `field4` and `keep`. The `.hsm` (FORMAT_HSM.md §5) holds every group, `keep` ones included, as GPU
+   batches with the same `field4` and material, some of them doubled with back faces.
 3. The extra volumes and collisions in the code headers (§6).
 4. Light and helper nodes do not occur; their fields are taken from the loader only.
