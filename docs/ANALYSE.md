@@ -256,9 +256,10 @@ Every pixel shader slot is empty, so `InitPixelShaders` creates nothing from fil
 `0x426bc0` and `0x4274b0`. This answers the ROADMAP §2.1 question: the PC build loads 4 `.vsh` files plus 2 inline
 programs, and `Skinned`, `billboard`, `deform`, `modifuv` and `2bones_skin_vs1_1` on the disc are never loaded.
 
-Constant registers (`SetVertexShaderConstantF`): every path sets `c0..c11` (12 registers: three 4×4 matrices),
-then per shader from `c12` (2 or 9 registers) or `c17` (the skinned path in `0x426650` sets `c0..c16` and then the
-bones from `c17`). The exact layout is Phase 4 work.
+Constant registers (`SetVertexShaderConstantF`): every path sets `c0..c11`, then per shader from `c12` (2 or 9
+registers) or `c17` (the skinned path in `0x426650` sets `c0..c16` and then the bones from `c17`). The layouts, the
+vertex declarations and what each program computes are in [FORMAT_VSH.md](FORMAT_VSH.md) (Phase 4): only the
+skinned path draws with shaders in the scenes probed.
 
 ## 7. Globals
 

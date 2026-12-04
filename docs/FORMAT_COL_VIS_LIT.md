@@ -115,8 +115,8 @@ There is no light in LvlMenu or MG_04 (12-byte files). Every other level has **e
   player (`this+0x9c`, position at `+0xc`) + 800. This is a key light that follows the camera, so the characters are
   always lit from the same side of the screen.
 - Readers through `0x41fdc0(i)` (light `i`): `0x424ec0`, `0x4252fa` (stores the position and `1/range`), `0x4267ea`
-  (position, `+0x40 × 1/128`), `0x4296d3`, `0x429768`, `0x446002`. These are the vertex-shader constant and CPU
-  lighting paths, to trace in Phase 4 (shaders) and Phase 5. `0x41fdd0(id)` finds a light by object id. Its only
+  (position, `+0x40 × 1/128`), `0x4296d3`, `0x429768`, `0x446002`. These are the vertex-shader constant paths
+  ([FORMAT_VSH.md](FORMAT_VSH.md) §4, §5) and the CPU lighting paths (Phase 5). `0x41fdd0(id)` finds a light by object id. Its only
   caller, `0x4358d6`, stores the result at instance `+0x12c`.
 
 ### 3.3 The object table

@@ -133,7 +133,8 @@ def fmt_record(dbg, rec):
     return '%u [%s]' % (mid, ', '.join(fmt_arg(x, strs) for x in w[2:2 + nargs]))
 
 
-def main():
+def main(argv=None, setup=None):
+    # setup(dbg, args), if given, runs before the game starts: other probes add their own breakpoints there
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser()
     ap.add_argument('gamedir', nargs='?', default=os.path.join(os.path.dirname(here), 'game'))
@@ -144,7 +145,7 @@ def main():
     ap.add_argument('--keys', default='')
     ap.add_argument('--allow-pause', action='store_true')
     ap.add_argument('--goto')
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     keys = []
     for item in a.keys.split():
         parts = item.split(':')
@@ -324,6 +325,8 @@ def main():
     names = {'CreateFileA': on_createfile, 'MessageBoxA': on_msgbox, 'LoadLibraryA': on_loadlib,
              'CreateProcessA': on_createproc, 'ExitProcess': on_exit}
     dbg.iat_bps.update({slot: names[n] for slot, n in IAT.items()})
+    if setup:
+        setup(dbg, a)
     try:
         dbg.run(a.seconds)
     except KeyboardInterrupt:

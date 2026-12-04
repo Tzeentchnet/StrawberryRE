@@ -405,7 +405,12 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       units, the instance quaternions, and `.hsm` vertices in bind-pose model space (Z-up models). `--anim` adds
       skeletons, skinning and the `Mocap*.ani` clips (checked: girls, Bat, Bird, DreamTank, Dreamboat). Still to
       add: the `.ins` inline animations, animated materials
-- [ ] Shaders: disassemble the 9 PC `.vsh` (vs_1_1 asm) and write down the constant-register layout the exe sets
+- [x] Shaders: done 2026-12-03, [docs/FORMAT_VSH.md](docs/FORMAT_VSH.md), `tools/vsconst.py` (a live probe of every
+      `SetVertexShaderConstantF` site). The exe loads 4 files + 2 inline programs; the register layouts of all of
+      them are written down and checked live in 7 scenes. **Only the skinned path draws with shaders there**:
+      `2bones_skin` (lit, mode 7) and `SkinnedCartoon` (mode 5: a half-Lambert coordinate into a code-made 2-band ramp
+      texture, which gives the cel look). The `straight`/`lightsource` and inline toon/outline paths run their setup but
+      no render node of their type was drawn, so no outline was seen; everything else is fixed function
 
 ### Phase 5: Renderer
 
@@ -420,9 +425,10 @@ graphics API directly.
 - [ ] **D3D11 backend** (`render_d3d11.c`, the default on Windows): feature level 11_0, with 10_0 as the lowest it
       accepts. Plain C through `COBJMACROS`; the headers come with Zig/mingw. Flip-model swap chain, any resolution or
       aspect ratio, borderless/exclusive full screen, vsync on/off, MSAA
-- [ ] **Shaders in HLSL, one source for every backend**: rewrite the 9 PC vs_1_1 programs (straight, Lightsource,
-      Skinned, SkinnedCartoon + outline, 2-bone skin, billboard, deform, modifuv) and add pixel shaders for the D3D9
-      fixed-function texture stages the original sets. Compiled to DXBC (D3D11, SM 4.0/5.0), SPIR-V (Vulkan) and
+- [ ] **Shaders in HLSL, one source for every backend**: rewrite the 6 programs the exe uses (docs/FORMAT_VSH.md:
+      `2bones_skin` and `SkinnedCartoon` first, as only they drew in the scenes probed; then `straight`, `lightsource` and
+      the inline toon/outline pair; `Skinned`, `billboard`, `deform`, `modifuv` are never loaded) and add pixel shaders
+      for the D3D9 fixed-function texture stages the original sets (the `MODULATE2X` chain and the toon ramp). Compiled to DXBC (D3D11, SM 4.0/5.0), SPIR-V (Vulkan) and
       SM 2.0/3.0 (D3D9 fallback)
 - [ ] Static world (`.gel` + `.mat` + `.lit`), visibility (`.vis` + kd-tree), skinned characters, cartoon outlines,
       particles, 2D/HUD, fonts (a glyph atlas from the `.rck`/system font in place of `D3DXCreateFont`)
@@ -554,4 +560,7 @@ decompile → document the recipe → port → compare live with the tracer.
     `blender_check.py --clips`.
 21. ~~`.rck`/`common.<lang>` (`0x427e50`).~~ Done 2026-12-03: `docs/FORMAT_RCK.md`, `tools/rckparse.py` (20/20
     byte-exact, all strings of the four languages decoded).
-22. Next: the 9 PC `.vsh` shaders and their constant registers, the last Phase 4 item.
+22. ~~The 9 PC `.vsh` shaders and their constant registers, the last Phase 4 item.~~ Done 2026-12-03:
+    `docs/FORMAT_VSH.md`, `tools/vsconst.py`. Phase 4 is complete.
+23. Next: Phase 5 starts with the render interface (`src/render/rhi.h`) and the shader toolchain in `build.bat`
+    (Phase 0's deferred item), with the two skinned programs of FORMAT_VSH.md §4 as the first HLSL.

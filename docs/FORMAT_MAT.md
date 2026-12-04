@@ -124,8 +124,9 @@ each animated material only once.
 
 A material's frames are consecutive objects. Frame *k* of layer *l* is `first + Σ_{i<l} nframes[i] + k`. The 3 extra
 objects after the file's frames are made by code: a 32×32 one (`0x431d50`, global `0x50c570`, also `0x50c578`) and two
-64×64 ones (`0x432a50` → `0x50c57c`, `0x432ce0` → `0x50c580`). They are most likely the shadow and effect textures
-(not traced).
+made with a size argument of 64 (`0x432a50` → `0x50c57c`, `0x432ce0` → `0x50c580`). `0x432ce0` ignores it and makes
+the 256×256 two-band **toon ramp** of `SkinnedCartoon` ([FORMAT_VSH.md](FORMAT_VSH.md) §7). `0x432a50` also passes
+256 to `CreateTexture`; it and the 32×32 one are most likely shadow/effect textures (not traced).
 
 Material ids in the `.ins` and `.hsm` with bit 31 set mean **no material**. They are skipped (`0x41d935`). The data
 has 20 such ids, all `0xFFFFFFFF` (19 in MG_02, 1 in MG_04). Each is the only UV group of its model, and those 20
