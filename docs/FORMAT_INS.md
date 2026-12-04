@@ -328,3 +328,33 @@ The differences come from code the viewer does not run:
 One class start is modelled: type 70 is hidden from its first tick (init `0x46c370` sets `+0x180`, tick `0x46c040`
 detaches it while it is set) until another class calls `0x46c550(0)` (`0x45f1d0`, `0x45f320`). That accounts for the
 91 type-70 objects of MG_02.
+
+
+## 10. Volumes: the player's volume test
+
+**Faces.** The loader (`0x41d553`) gives every polygon of a node a plane at `+0x08..+0x14` of its engine record
+(`{u32 material?, u32 n, f32 nx, ny, nz, d, n × u16 index}`, padded to 4 bytes). Over the vertex triples
+(v[j−1], v[j], v[j+1]), j = 1..n with wrap, the cross product (C − B) × (C − A) with the largest length above 0.01
+(`0x4bb28c`) is normalised, and d = −n·C. The points are those of §2.3 minus their node's pivot. A face with no such
+triple gets (1, 0, 0, 0). On a volume node (kind 8) the normals point out.
+
+**The test** (base vtable slot 20, `0x437fd0`). For each volume node k of the model (`S+0x44/0x48`) it inverts the
+node's posed world matrix (`0x4a9e60`: the transpose over s² when the instance scale `+0x58..+0x60` is uniform), moves
+the point into that frame and walks the faces until one has the point in front (distance > 0). Past all of them is
+inside. The VM volume is the instance's id k (`inst+0x84`, `0x03000000 | volume`), the actor the caller's id (`+4`).
+Inside and not listed in the volume (`0x449570`): enter (`0x449ab0`); inside and listed: in (`0x449af0`); outside and
+listed: leave (`0x449b30`). A detached owner (`+0x1c` = −1) is skipped, and the pose is refreshed first when it is
+stale (`+0x64` against `[[0x50d174]]`).
+
+**Who asks.** The player's update calls `0x479700(71)` (`0x452332`, `0x479640`, `0x47ee51`): the point is her feet
+`+0x240` plus 71 up, sent to `0x43cf50`. That looks up the sector under the point (`0x414330`) and calls slot 20 on
+each object of the sector's volume list (`+0x40/+0x44`, slots `& 0xffff`) whose `+8 & 0x1f` is 1, then on the
+objects of the global list `0x4eb1d4` (count `0x4ec214`); a stamp `+0x20` keeps each to one call a frame. So the engine
+reports her volumes once a frame (the `pvolenter`/`pvolin`/`pvolleave` events of `tools/vmtrace.py`).
+
+**In the viewer** (`player_volumes` in `src/view.c`) every attached instance with volume nodes is tested against her
+point, after init (her first frame is on the "confirm" screen, before the VM's first tick) and after each tick. She
+stands where the `.ins` puts her, dropped onto the `.gel` floor below (`gel_floor_group`): the original also snaps her
+start to the nearest "Way" path (`0x451690` → `0x46ec10`), 15 units away on Level_07, and the viewer does not move
+her. On Level_07 that gives the opening's volume 297, whose script then makes her run (331) as in the original; it also
+reports volume 530 at once, which the original enters 0.55 s into her run.

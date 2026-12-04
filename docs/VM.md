@@ -243,6 +243,17 @@ var] of type 190, and SENDNOW 9 [inst, anim, var], which writes GetAnimDuration(
 Level_01 cutscene waits a third of that between its clips, so a host that does not answer 9 runs all of them in one
 tick.
 
+Two more SENDNOWs are asked every tick on most levels (the references hold 38,624 of 482 and 85,463 of 1175):
+
+- 482 [obj, n, all], type 22's handler `0x464e80` (the "Collector bonus" list: 480 [obj] adds obj, 481 clears the list
+  and the count): n = the bonuses collected (`0x558738`), all = 1 when that equals the list's length (`0x55873c`) and is
+  not 0. Level_07's opening waits on it before it makes the player run (message 331).
+- 1175 [var, x], `0x44ad01`: var = `Input::Pressed(6)` (the action button), 1 or 0.
+
+`--view` answers both with 0: its player collects nothing and nobody presses anything. The player's own messages
+(325, 330, 331, 339, 368) are in [FORMAT_ANI.md](FORMAT_ANI.md) §9, and her volume events in
+[FORMAT_INS.md](FORMAT_INS.md) §10.
+
 ## 7. Engine → VM entry points
 
 These are the calls through which the engine changes VM state. The tracer logs them (`EV` lines), and `ekorun` replays

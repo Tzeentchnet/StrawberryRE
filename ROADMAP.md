@@ -475,9 +475,10 @@ graphics API directly.
       agrees with the original's on every listed object of the levels compared (FORMAT_INS.md §9). The mocap (`.ani`)
       clips play since 2026-12-04 (`src/level/ani.c`, the request controller in `anim.c`). Birds, bats and the player
       stand on request 0 of their controller, and type 190 plays the cutscene clips the scripts name. The pose equals
-      the original's uploads within 0.01 wherever the clip is known (FORMAT_ANI.md §8). Not drawn yet: the player's
-      own choice of clip and movement, the friends' clips (types 110 and 200), the objects the classes move themselves,
-      the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      the original's uploads within 0.01 wherever the clip is known (FORMAT_ANI.md §8). Since 2026-12-04 the player
+      chooses her clip as the original does (`src/player.c`: the scripts' walks, the stand, the fidgets, the hold of
+      message 310; FORMAT_ANI.md §9). Not drawn yet: her movement, the friends' clips (types 110 and 200), the objects
+      the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
@@ -676,3 +677,18 @@ decompile → document the recipe → port → compare live with the tracer.
     - Fixed: `world_free` used the object table after freeing it (step 31), so `--view` crashed on exit.
     - Still open: the fade alpha (`c6.w`), the shader-less paths of the non-skinned meshes (`0x444870`, `0x445a40`),
       the shadow volumes. Next: the player class (her movement, her choice of clip), then the friends.
+33. ~~The player's choice of clip.~~ Done 2026-12-04:
+    - `src/player.c` ports her frame's choice (`0x47c6c0` → `0x47c710` / `0x47d080`). Message 331 walks or runs her
+      for one frame (4 under 0.4 of `+0x198` = 400, 10 above), 330/325/339 set her speed and flags, and 368 her tool.
+      Standing 3 s gives a fidget picked by her tool from `rand()`, played until 3 s + twice its length.
+    - What holds her: the hold `+0x278`, 0.5 s at her start and n / 100 s by message 310, which the scripts send
+      while they steer her (FORMAT_ANI.md §9). Message 311 teleports her and makes her leave every volume.
+    - `--view` runs it with the level's code. SENDNOW 482 (the collector bonus) and 1175 (a key) are answered, and the
+      player's volume test (base slot 20, `0x437fd0`, the `.ins` volume nodes' face planes) sends the scripts their
+      enter and leave events (FORMAT_INS.md §10). `--anim-log FILE` logs her requests and picks.
+    - `tools/animcmp.py LEVEL` breaks on the original's choice and pick and compares the two timelines, aligned.
+      Level_07: 15 of 15, Garden 12 of 15, Level_06 11 of 14, in order and within 0.36 s until the `rand()` streams
+      give other picks. Each side's picks follow the formula from its own seed.
+    - Still different: her movement and what depends on it (Level_02's "Way" start, the volumes that end MG_02's
+      runs, Level_03's fall and release), her landing at the start, the first frame's request 1. Next: her movement
+      (the Way paths `0x451690`/`0x46ec10`, the steering, the jump and fall states `+0x5f8`), then the friends.

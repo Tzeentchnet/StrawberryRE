@@ -232,9 +232,10 @@ sides.
    (captured by the d3d9 shim, `tools/skincmp.py`) equal it for the `.ins`-animated props ([FORMAT_INS.md](FORMAT_INS.md)
    §8). The code that fills the per-instance array `0x426650` copies from is still not traced.
 4. *Answered (2026-12-04):* `Mocapint` and `Mocapfin` are the cutscene files the scripts load through type 190 (§8).
-5. The player's choice of request (her state machine: input, ground, tools, the idle fidgets 41..45 at priority 1010),
-   the flying requests 1 and 2 of types 100/101 (`+0x2f8`), and the friends' clips (type 110 `+0x9c` = `0x4d62ec`,
-   type 200's behaviour object at `+0x16c`, `0x47beb0`/`0x47bf60`).
+5. The player's choice of request: *standing, the scripts' walks and the idle fidgets answered (2026-12-04, §9)*. Still
+   open: her steered movement (input, the "Way" paths of `0x46ec10`, jumps and falls `+0x5f8`, the vehicles, the
+   tools), the flying requests 1 and 2 of types 100/101 (`+0x2f8`), and the friends' clips (type 110 `+0x9c` =
+   `0x4d62ec`, type 200's behaviour object at `+0x16c`, `0x47beb0`/`0x47bf60`).
 
 ## 8. Who plays which clip
 
@@ -286,8 +287,8 @@ speed 1 with sync.
 
 **Classes.** `SetTypeInstance` runs a new class object's init (slot 1), then its start (slot 2), then attaches it.
 
-- *Type 1, the player*: the `.ani` of `App+0x38`. Her tick picks requests from her state. The viewer has no player
-  logic, so it posts request 0 each tick, which is what most shots show.
+- *Type 1, the player*: the `.ani` of `App+0x38`. Her update picks a request each frame from her state (§9); the viewer
+  ports the part for a player nobody steers.
 - *Types 100 and 101* (bird `App+0x44`, bat `App+0x40`): the start `0x462360` posts 0. The tick's slot 51 (`0x462940`)
   posts 0 while perched (`+0x2f8` clear), and 1 or 2 while flying, depending on `0x4809b0` of the flight path
   (`+0x2e8`). Then it runs the controller with the tick's dt (`+0x2ac`). Type 102's slot 51 is the empty `0x406450`,
@@ -309,7 +310,83 @@ The scripts send no PlayAnim (1–4) with a mocap id; the handler `0x43a7d0` wou
 `.ani` (`0x435e70`).
 
 **What still differs at the shots.**
-- The player's fidgets and movement: Level_07 clip 31, MG_02 clip 4 (running) and MG_05 Mocapcar clip 6.
+- The player's steered movement: MG_05 Mocapcar clip 6. Level_07's clip 31 is fidget 43 and MG_02's clip 4 the scripts'
+  run (request 10), both chosen as the original does since §9; the fidget's pick depends on the `rand()` stream.
 - The friends' clips (Lemon on Level_03: clip 19).
 - On Level_01, the cutscene's start. The original's script sends the first 446 at VM time 10, after an engine event
   the viewer does not have, so the viewer's clips run 0.126 s ahead (same clips).
+
+
+## 9. The player's choice (`src/player.c`, 2026-12-04)
+
+Her frame update `0x451e10` (called once per rendered frame for each player by `0x4028b0`, before her objects' slot 3,
+whose clock `0x4438a0` sets `+0xe4`) ends in `0x47c6c0`. That posts one request to her controller (`+0x7dc`) and runs
+it (slot 5, with the frame's dt `+0x3ec`). It does nothing while the type-120 object `[0x5595e0]` exists and
+`0x46be00` says no, and with `+0x25c` = 2 it calls `0x47d3a0` instead (request 47). Otherwise `0x47d320` asks the jump
+and fall state `+0x5f8` (`0x44d020`): in state 2 with `+0x6e4` = 0 the ground function `0x47c710` chooses, in the other
+states `0x47cf10` (requests 20, 21–23, 25, 26, 11, 12). Only `0x47c710` can say "standing", and then `0x47d080`
+chooses.
+
+**Walks** (`0x47c710`). Message 331 [player, speed] sets `+0x2a0` = speed and `+0x2a4` = 1 for one frame (`0x454621`);
+the end of each update clears `+0x2a0`, `+0x2a4`, `+0x29e` and `+0x29d` (`0x452ded`), so the scripts send it every
+tick of a DURING (98–1,385 times a level in the references). With `+0x2a4`: request 52 with `+0xd18`, 8 with
+`+0xd30` > 0, 6 with `+0x29e` (message 339), else 4 when |speed| / `+0x198` < 0.4 and 10 above. `+0x198` is 400 live
+(its writer is not traced), so the scripts' 150 walks and their 400 and 600 run. Without `+0x2a4`, the sub-state
+`+0x658` decides; 0 (on the ground, nothing in hand) means standing. Message 330 [player, speed] sets the speed alone
+(on the ground, not carrying); 325 and 339 set `+0x29d` and `+0x29e`; 368 [player, k] selects her tool:
+`+0xba8` = k + 1 for k ≤ 3, else 0.
+
+**Standing** (`0x47d080`). `+0x270` counts the seconds; it is reset (`0x47d310`) whenever she is not standing, by her
+start, and by the tools (`0x454150`). The frame that takes it past 3 s draws `rand() % 3` (0 queues voice 0x6f through
+`0x456200`) and picks the fidget `+0x7f8` by her tool `+0xba8` with `0x41ffd0` (`rand() % n`):
+
+| tool | draw | fidget (request 41 + it) |
+|---|---|---|
+| 1 | `rand() % 2` | 0 → 1, 1 → 2 |
+| 2 | `rand() % 4` | 1 → 1, 2 → 2, else 3 |
+| 3 | `rand() % 4` | 1 → 1, 2 → 2, else 4 |
+| 4 | `rand() % 3` | 0, 1, 2 |
+| other | none | unchanged (0 from the ctor) |
+
+From then on each frame posts 41 + fidget (clips 29, 30, 31, 49, 50, priority 1010, played once and then the stand,
+clip 0), until `+0x270` reaches 3 + twice the fidget's length at its speed (`0x435bf0`); then the count starts over.
+Under 3 s, and whenever something holds her, it posts 0 (the stand, priority 1100), or 1 with `+0x29e`, or 48 with
+`+0xd18` (through the identity map `0x47d3c0`). What holds her: `[0x5349b4]+8` (messages 1172 and 1173 of the
+1000-range handler set and clear it; no level sends them), `+0x29e`, `+0xd18`, `+0xd30` > 0, and the hold `+0x278`.
+Her start sets the hold to 0.5 and her update counts it down while the game runs (`0x452019`), so no fidget comes in
+the level's first half second. Message 310 [player, n] (`0x4547f2`) sets it to n / 100 s, forced (`0x454b30` →
+`0x4541d0`, which otherwise only raises it): the scripts hold her with 10000 or 999999 while they steer her and
+release her with −1. The count `+0x270` goes on while she is held, so the 3 s are usually long past at the release:
+no pick then, she plays the fidget picked last (41 from the ctor's 0) until the count reaches 3 + twice its length,
+which may be at once (a fidget of a few frames, Level_06), and the first pick comes 3 s later. The tool is 1 from the ctor, or 0 when the save's progress `App+0x3f0` is at most 2 and
+`App+0x3f4` is not set (`0x4509c9`); the viewer's `--early-save` gives 0.
+
+So the pattern is: the stand for 3 s, a fidget, the stand again for the fidget's length plus 3 s, a new pick. On
+Level_07 (tool 1) the picks alternate between clip 30 (2.43 s, a period of 7.87 s) and clip 31 (5.20 s, 13.41 s).
+
+**Message 311** [player, inst, mode] (`0x45464c`) puts her at the instance (mode 0–2; 3 does nothing, others log
+"Unknow teleportation mode !"), then she leaves every volume (`0x449730`): the scripts waiting on a leave start her
+runs (MG_02). The viewer moves her feet there and calls `eko_actor_leave_all`.
+
+**Checked** with `python tools/animcmp.py LEVEL`. It runs the original with breakpoints on `0x47c6c0` (the request
+playing, controller `+0x50`, whenever it changes) and on the pick (`0x47d126`, the `rand()` seed), then `--view LEVEL
+--time S --anim-log FILE`, which logs the same from `src/player.c`. Both sides' picks follow the table from their own
+seeds. The seeds differ: the engine draws from the same `rand()` between frames (63 callers of `0x41ffc0` alone), so
+the original's stream depends on its frame rate. On Level_07 the 15 requests of 60 s come in the same order and within
+0.13 s until the first pick that differs. The original's idle count starts on the level's "confirm" screen (her
+update runs while the VM is paused; 2.1 s in the run above), which the viewer does not have; there she had a
+scripted run before her first fidget anyway. The two timelines are aligned by kind (`difflib`), so a request one side
+lacks shifts the rest instead of failing it. With 310 and 311, 60 s of six levels:
+
+| level | same kind, in order | first difference |
+|---|---|---|
+| Level_07 | 15 of 15 | the picks (rand stream), times within 0.13 s |
+| Garden | 12 of 15 | the first frame's request 1; then within 0.36 s until the picks differ |
+| Level_06 | 11 of 14 | her landing (request 0 at t = 0); then within 0.30 s until the picks differ |
+| Level_02 | 9 of 15 | her steered start (10, 47, 27, 10: a "Way" path); the idle after it 3.9 s early |
+| MG_02 | 10 of 17 | her runs end when she reaches a volume, and the viewer does not move her |
+| Level_03 | 1 of 29 | she falls and runs before the release (20, 21, 23, 10); the viewer holds her 60 s |
+
+Not ported: her landing at the start (the fall state resets the controller, `0x44ce59`, so the stand restarts at
+t = 0.2 s on Level_07); the first frame's request 1 (`+0x29e` is 173 before the first update clears it); everything she
+does when steered: her movement (so the volumes she reaches), the "Way" paths, the jump and fall states.

@@ -3,6 +3,7 @@
  * byte, so a short or long file is an error.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "level.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,16 +64,46 @@ void ins_free(Ins *s)
     if (s->model)
         for (uint32_t i = 0; i < s->nmodel; i++) {
             for (uint32_t k = 0; s->model[i].node && k < s->model[i].nnode; k++) {
+                free(s->model[i].node[k].face);
                 free(s->model[i].node[k].pool);
                 free(s->model[i].node[k].pos_track);
                 free(s->model[i].node[k].rot_track);
             }
             free(s->model[i].node);
             free(s->model[i].anim);
+            for (uint32_t k = 0; s->model[i].inst && k < s->model[i].ninst; k++) free(s->model[i].inst[k].vol);
             free(s->model[i].inst);
+            free(s->model[i].volnode);
         }
     free(s->model);
     memset(s, 0, sizeof *s);
+}
+
+/* 0x41d553: a face's plane. Over the triples (v[j-1], v[j], v[j+1]) of its vertices, j = 1..n with wrap, the cross
+ * product (C - B) x (C - A) with the largest length above 0.01 (0x4bb28c) gives the normal, and the plane passes
+ * through that triple's C. No such triple: (1, 0, 0, 0) */
+static void face_plane(const float *pt, const uint32_t *idx, uint32_t n, float out[4])
+{
+    const float *ba = NULL, *bb = NULL, *bc = NULL;
+    double best = 0;
+    for (uint32_t j = 1; j <= n && n >= 3; j++) {
+        const float *A = pt + 3 * idx[j - 1], *B = pt + 3 * idx[j % n], *C = pt + 3 * idx[(j + 1) % n];
+        double ux = (double)C[0] - B[0], uy = (double)C[1] - B[1], uz = (double)C[2] - B[2];
+        double vx = (double)C[0] - A[0], vy = (double)C[1] - A[1], vz = (double)C[2] - A[2];
+        float x = (float)(uy * vz - uz * vy), y = (float)(uz * vx - ux * vz);
+        double z = ux * vy - uy * vx, len = sqrt((double)x * x + (double)y * y + z * z);
+        if ((!bc || len > best) && len > 0.01f) best = len, ba = A, bb = B, bc = C;
+    }
+    if (!bc) {
+        out[0] = 1, out[1] = out[2] = out[3] = 0;
+        return;
+    }
+    double ux = (double)bc[0] - bb[0], uy = (double)bc[1] - bb[1], uz = (double)bc[2] - bb[2];
+    double vx = (double)bc[0] - ba[0], vy = (double)bc[1] - ba[1], vz = (double)bc[2] - ba[2];
+    float x = (float)(uy * vz - uz * vy), y = (float)(uz * vx - ux * vz);
+    double z = ux * vy - uy * vx, len = sqrt((double)x * x + (double)y * y + z * z);
+    out[0] = (float)(x / len), out[1] = (float)(y / len), out[2] = (float)(z / len);
+    out[3] = (float)-((double)out[0] * bc[0] + (double)out[1] * bc[1] + (double)out[2] * bc[2]);
 }
 
 static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
@@ -92,7 +123,10 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     m->bbox = u32(r);                         /* bounding-box node (S+0x20) */
     skip_list(r);                             /* markers */
     skip_list(r);                             /* lights */
-    uint32_t nvol = skip_list(r);
+    uint32_t nvol = m->nvol = u32(r);
+    if (r->bad || nvol > (r->n - r->o) / 4) return "bad volume list";
+    if (!(m->volnode = malloc((nvol ? nvol : 1) * sizeof *m->volnode))) return "out of memory";
+    for (uint32_t i = 0; i < nvol; i++) m->volnode[i] = u32(r);
     uint32_t nhull = m->nhull = skip_list(r);
     skip_list(r);                             /* helpers */
     uint32_t npress = u32(r), ncol = u32(r);
@@ -173,17 +207,45 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
                 m->bbox_pt[i][c] = f - b->pivot[c];
             }
     }
+    float *pt = NULL;   /* the volume nodes' faces need the points, made relative to their node's pivot (0x41d306) */
+    for (uint32_t i = 0; i < nvol; i++) {
+        if (m->volnode[i] < 1 || m->volnode[i] > m->nnode) return "bad volume node";
+        if (!pt) {
+            if (!need(r, 12 * (uint64_t)npt) || !(pt = malloc(12 * ((size_t)npt + 1)))) return "out of memory";
+            memcpy(pt, r->p + r->o, 12 * (size_t)npt);
+            for (uint32_t k = 0, o = 0; k < m->nnode; o += m->node[k].npoints, k++)
+                for (uint32_t q = o; q < o + m->node[k].npoints && q < npt; q++)
+                    for (int c = 0; c < 3; c++) pt[3 * q + c] -= m->node[k].pivot[c];
+        }
+    }
     skip(r, 36 * (uint64_t)npt);
     u32(r);                                   /* polygons */
     u32(r);                                   /* their indices */
     for (uint32_t k = 0; k < m->nnode && !r->bad; k++) {
-        if (m->node[k].flags & 0x70) continue;
+        InsNode *n = &m->node[k];
+        if (n->flags & 0x70) continue;
+        int vol = (n->flags & 0xff) == 8 && pt;
+        if (vol && np[k] && !(n->face = calloc(np[k], sizeof *n->face))) {
+            free(pt);
+            return "out of memory";
+        }
         for (uint32_t p = 0; p < np[k] && !r->bad; p++) {
             u32(r);                           /* material */
             u32(r);                           /* flags */
-            skip_list(r);                     /* indices */
+            uint32_t nv = u32(r);
+            if (!need(r, 4 * (uint64_t)nv)) break;
+            uint32_t *ix = vol && nv ? malloc(4 * (size_t)nv) : NULL;
+            if (ix) {
+                uint32_t ok = 1;
+                memcpy(ix, r->p + r->o, 4 * (size_t)nv);
+                for (uint32_t e = 0; e < nv; e++) ok &= ix[e] < npt;
+                if (ok) face_plane(pt, ix, nv, n->face[n->nface++]);
+                free(ix);
+            }
+            r->o += 4 * (size_t)nv;
         }
     }
+    free(pt);
     uint32_t ngroups = u32(r);                /* UV triangle groups */
     skip(r, 12);
     for (uint32_t g = 0; g < ngroups && !r->bad; g++) {
@@ -204,7 +266,11 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
         for (int k = 0; k < 4; k++) s->quat[k] = f32(r);
         for (int k = 0; k < 3; k++) s->scale[k] = f32(r);
         s->id = u32(r) & 0x0fffffffu;
-        skip(r, 4 * ((uint64_t)nvol + ncol)); /* volume and collision ids */
+        if (nvol) {                           /* volume ids, then collision ids */
+            if (!need(r, 4 * (uint64_t)nvol) || !(s->vol = malloc(4 * (size_t)nvol))) return "bad volume ids";
+            for (uint32_t k = 0; k < nvol; k++) s->vol[k] = u32(r);
+        }
+        skip(r, 4 * (uint64_t)ncol);
     }
     return r->bad ? "truncated instance" : NULL;
 }

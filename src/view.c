@@ -10,11 +10,15 @@
  * the group table lets them be seen from that floor group. The level's own code opens that table in its first ticks,
  * so the viewer runs it in the C VM (script_start). A camera over no floor has no entry: the original then draws no
  * world, the viewer draws all of it. FORMAT_COL_VIS_LIT.md §2.1.
- * The code keeps running while the viewer is open, 100 ticks a second, with nothing from the engine (no player, no
- * volumes): the instances play the animations its PlayAnim messages (1..5, 7, 8) start. --time S runs it S seconds
- * before the first frame. The mocap (.ani) clips are played where a class or the code picks them (FORMAT_ANI.md §8):
- * birds and bats (types 100, 101) and the player stand on request 0 of their animation controller, and type 190
+ * The code keeps running while the viewer is open, 100 ticks a second: the instances play the animations its PlayAnim
+ * messages (1..5, 7, 8) start. --time S runs it S seconds before the first frame. Of the engine it gets the player's
+ * volume events, for a player who stands where she starts (player_volumes, FORMAT_INS.md §10), and the answers to
+ * the SENDNOWs 9, 482, 1175 and 1181. The mocap (.ani) clips are played where a class or the code picks them
+ * (FORMAT_ANI.md §8): birds and bats (types 100, 101) stand on request 0 of their animation controller, the player
+ * chooses hers as src/player.c does (the scripts' walks, standing, her idle fidgets; FORMAT_ANI.md §9), and type 190
  * plays the clips the scripts name (445..447). Not drawn yet: the other classes' clips (the friends, types 110/200).
+ * --anim-log FILE runs the code and the classes for --time S without a window and logs the player's requests, picks
+ * and volume changes (tools/animcmp.py).
  * The characters are drawn as the original draws them (FORMAT_VSH.md §4.4): objects whose +0x128 has 0x20 go through
  * SkinnedCartoon and the toon ramp, lit by the key light that follows the camera when they ask for lights (0x41).
  * SPDX-License-Identifier: GPL-3.0-or-later */
@@ -31,6 +35,7 @@
 #include "ekovm.h"
 #include "png.h"
 #include "parallax.h"
+#include "player.h"
 #include "level/level.h"
 #include "render/rhi.h"
 
@@ -158,10 +163,19 @@ typedef struct {
     uint32_t nlight;     /* the .lit's light count; only light 0 is ever placed (FORMAT_COL_VIS_LIT.md §3.2) */
     float light[3], light_range;   /* light 0: +0xc position, +0x34 range */
     int light_fixed;     /* level index 3 (MG_02): 0x402df0 leaves light 0 where the load put it */
+    Player player;       /* the type-1 object's state (src/player.c); one player at most (0x404ea0) */
+    int32_t player_slot; /* her object slot, -1 = none */
+    uint32_t player_id;  /* her instance id (inst+4), the actor of her volume events */
+    float player_feet[3];/* +0x240: her .ins position dropped onto the .gel floor below it (she lands there at the
+                          * start, and where message 311 puts her); her own moves are not ported */
+    int early_save;      /* --early-save: her tool starts at 0 (progress <= 2, 0x4509c9) */
+    FILE *animlog;       /* --anim-log: her requests (REQ time req) and fidget picks (PICK time seed tool) */
+    int32_t logged_req;
 } World;
 
 static void world_free(RhiDevice *dev, World *w)
 {
+    if (w->animlog) fclose(w->animlog), w->animlog = NULL;
     if (w->batch)
         for (uint32_t i = 0; i < w->sts.nbatch; i++) {
             rhi_buffer_destroy(dev, w->batch[i].vb);
@@ -600,6 +614,17 @@ static const AnimDesc flyer_anims[] = {   /* 0: perched (0x462940), 1 and 2: fly
     { { 1001, 1001, 1001, 1001 }, 1000, 1.0f, 1 },
 };
 
+/* her feet at pos dropped onto the .gel floor below it (she lands there): the start and the teleport 311 */
+static void player_place(World *w, const float pos[3])
+{
+    memcpy(w->player_feet, pos, sizeof w->player_feet);
+    int32_t poly = -1;
+    if (w->gel.ncell && gel_floor_group(&w->gel, pos, &poly) >= 0 && poly >= 0) {
+        const float *pl = w->gel.poly[poly].plane;
+        if (pl[1] > 0) w->player_feet[1] = -(pl[0] * pos[0] + pl[2] * pos[2] + pl[3]) / pl[1];
+    }
+}
+
 /* SetTypeInstance 0x404ea0 for the classes that play mocap: the case binds the file (type 1: App+0x38, 100: +0x44,
  * 101: +0x40), the init (slot 1) makes the controller and the start (slot 2) posts the first request. The player's
  * controller is made in 0x451710 (+0x7dc), that of 100 and 101 in 0x462230 (+0x32c); 0x462360 posts request 0 */
@@ -616,23 +641,115 @@ static void class_start(World *w, Obj *o)
     const char *f = app_ani(w->level, off);
     if (f) obj_set_ani(w, o, ani_get(w, f));
     if (!(o->ctl = malloc(sizeof *o->ctl))) return;
-    if (o->type == 1) anim_ctl_init(o->ctl, player_anims, sizeof player_anims / sizeof player_anims[0]);
-    else anim_ctl_init(o->ctl, flyer_anims, sizeof flyer_anims / sizeof flyer_anims[0]);
+    if (o->type == 1) {
+        anim_ctl_init(o->ctl, player_anims, sizeof player_anims / sizeof player_anims[0]);
+        player_init(&w->player, w->early_save);   /* the ctor 0x4505a0, then the start 0x4513c0 */
+        player_start(&w->player);
+        w->player_slot = (int32_t)(o - w->obj);
+        w->logged_req = -2;
+        const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+        w->player_id = in->id;
+        player_place(w, in->pos);
+    } else
+        anim_ctl_init(o->ctl, flyer_anims, sizeof flyer_anims / sizeof flyer_anims[0]);
     anim_ctl_post(o->ctl, 0);
 }
 
 /* The classes' share of a tick (dt = 1/100 s). Types 100 and 101 (0x462940, slot 51 from their tick 0x463a90) post
  * request 0 while perched (+0x2f8 clear), 1 or 2 when flying; nothing here makes them fly, so they stay on 0. The
- * player's choice comes from her state machine (input, ground, the tools), not ported: she stands on request 0,
- * which is the clip the original shows at the shot on most levels (FORMAT_ANI.md §8). Then the controller runs */
+ * player's request comes from src/player.c: the scripts' walks, standing and her idle fidgets (FORMAT_ANI.md §9);
+ * the original runs it once a rendered frame, the viewer once a tick. Then the controller runs */
 static void class_tick(World *w, float now)
 {
     if (!w->obj) return;
     for (uint32_t i = 0; i < w->ins.nslots; i++) {
         Obj *o = &w->obj[i];
         if (!o->ctl || o->model < 0) continue;
-        anim_ctl_post(o->ctl, 0);
-        anim_ctl_tick(o->ctl, &w->astate[o->model][o->inst], &w->ins.model[o->model], 0.01f, now);
+        InsAnimState *st = &w->astate[o->model][o->inst];
+        const InsModel *md = &w->ins.model[o->model];
+        int me = o->type == 1 && (int32_t)i == w->player_slot;
+        int32_t t = (int32_t)lroundf(now * 100);
+        int32_t picked = me ? w->player.picked : -1;
+        if (me) player_update(&w->player, o->ctl, st, md, 0.01f, t);
+        else anim_ctl_post(o->ctl, 0);
+        anim_ctl_tick(o->ctl, st, md, 0.01f, now);
+        {   /* then the object's tick (slot 3, 0x434950) runs the clock 0x4438a0, which sets +0xe4 for the next
+             * choice: 0x4028b0 updates the player (0x451e10) before her objects' slot 3 */
+            int a;
+            float f;
+            anim_clock(st, md, now, &a, &f);
+        }
+        if (me && w->animlog) {
+            if (w->player.picked != picked)
+                fprintf(w->animlog, "PICK %d %08x %d\n", t, w->player.pick_seed, w->player.tool);
+            if (o->ctl->cur != w->logged_req) fprintf(w->animlog, "REQ %d %d\n", t, o->ctl->cur);
+            w->logged_req = o->ctl->cur;
+        }
+    }
+}
+
+/* The player's volumes (0x479700 from her update): the point 71 units above her feet (+0x240) goes to 0x43cf50, which
+ * calls slot 20 (0x437fd0) of every volume owner listed in the sector under the point. That moves the point into the
+ * frame of each volume node (the inverse of the node's posed matrix, 0x4a9e60) and counts the faces it is behind
+ * (distance <= 0, stopping at the first it is in front of); behind all of them is inside. Inside and not yet listed in
+ * the VM's volume: enter; inside and listed: in; outside and listed: leave (0x449ab0, 0x449af0, 0x449b30). Detached
+ * owners are skipped (+0x1c = -1). The viewer tests every attached instance with volume nodes */
+static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame);
+
+static int mat34_inverse(const Mat34 *a, Mat34 *o)
+{
+    const float (*m)[4] = a->m;
+    double c00 = (double)m[1][1] * m[2][2] - (double)m[1][2] * m[2][1];
+    double c01 = (double)m[1][2] * m[2][0] - (double)m[1][0] * m[2][2];
+    double c02 = (double)m[1][0] * m[2][1] - (double)m[1][1] * m[2][0];
+    double det = m[0][0] * c00 + m[0][1] * c01 + m[0][2] * c02;
+    if (fabs(det) < 1e-12) return -1;
+    double inv[3][3] = {
+        { c00, (double)m[0][2] * m[2][1] - (double)m[0][1] * m[2][2], (double)m[0][1] * m[1][2] - (double)m[0][2] * m[1][1] },
+        { c01, (double)m[0][0] * m[2][2] - (double)m[0][2] * m[2][0], (double)m[0][2] * m[1][0] - (double)m[0][0] * m[1][2] },
+        { c02, (double)m[0][1] * m[2][0] - (double)m[0][0] * m[2][1], (double)m[0][0] * m[1][1] - (double)m[0][1] * m[1][0] },
+    };
+    for (int r = 0; r < 3; r++) {
+        double t = 0;
+        for (int c = 0; c < 3; c++) {
+            o->m[r][c] = (float)(inv[r][c] / det);
+            t += inv[r][c] / det * m[c][3];
+        }
+        o->m[r][3] = (float)-t;
+    }
+    return 0;
+}
+
+static void player_volumes(World *w, EkoVM *vm, float now)
+{
+    if (!vm || !w->obj || !w->pose || !w->astate || w->player_slot < 0) return;
+    float pt[3] = { w->player_feet[0], w->player_feet[1] + 71.0f, w->player_feet[2] };   /* 0x428e0000 */
+    for (uint32_t i = 0; i < w->ins.nslots; i++) {
+        Obj *o = &w->obj[i];
+        if (o->model < 0 || o->sector < 0) continue;
+        const InsModel *md = &w->ins.model[o->model];
+        const InsInstance *in = &md->inst[o->inst];
+        if (!md->nvol || !in->vol) continue;
+        int anim;
+        float frame;
+        obj_pose(w, o, now, &anim, &frame);
+        for (uint32_t v = 0; v < md->nvol; v++) {
+            const InsNode *n = &md->node[md->volnode[v] - 1];
+            Mat34 inv;
+            if (mat34_inverse(&w->pose[md->volnode[v]], &inv)) continue;
+            float q[3];
+            for (int r = 0; r < 3; r++)
+                q[r] = inv.m[r][0] * pt[0] + inv.m[r][1] * pt[1] + inv.m[r][2] * pt[2] + inv.m[r][3];
+            uint32_t k = 0;
+            while (k < n->nface && !(n->face[k][0] * q[0] + n->face[k][1] * q[1] + n->face[k][2] * q[2] + n->face[k][3] > 0))
+                k++;
+            int inside = k == n->nface, had = eko_vol_has_actor_f1(vm, in->vol[v], w->player_id);
+            if (inside && had) eko_vol_perso_in(vm, in->vol[v], w->player_id);
+            else if (inside) eko_vol_perso_enter(vm, in->vol[v], w->player_id);
+            else if (had) eko_vol_perso_leave(vm, in->vol[v], w->player_id);
+            if (w->animlog && inside != had)
+                fprintf(w->animlog, "VOL %d %s %u\n", (int)lroundf(now * 100), inside ? "enter" : "leave", in->vol[v]);
+        }
     }
 }
 
@@ -727,6 +844,17 @@ static void script_drain(World *w, Script *sc)
                 obj_detach(w, m->args[1] & 0xffffff);
             }
             break;
+        case 311:   /* [player, inst, mode 0..2] (0x45464c .. 0x4547b1): she is put at inst, leaves every volume
+                     * (0x449730, so the scripts waiting on a leave run) and enters them anew from there */
+            if (o->type == 1 && (int32_t)slot == w->player_slot && m->nargs >= 3 && m->args[2] <= 2 && b &&
+                b->model >= 0) {
+                player_place(w, w->ins.model[b->model].inst[b->inst].pos);
+                eko_actor_leave_all(vm, w->player_id);
+            }
+            break;
+        case 310: case 325: case 330: case 331: case 339: case 368:   /* her hold, walk, speed, flags, tool */
+            if (o->type == 1 && (int32_t)slot == w->player_slot) player_msg(&w->player, m->id, m->args, m->nargs);
+            break;
         case 495:   /* [player, kind 0..3, obj] (0x454904): one of her four tools (+0xc98, +0xc7c, +0xcb8), detached */
             if (o->type == 1 && m->nargs >= 3 && msg_obj(w, m->args[2])) obj_detach(w, m->args[2] & 0xffffff);
             break;
@@ -809,11 +937,20 @@ static void script_free(Script *sc)
  * - 9 [inst, anim, var] (0x43a7d0 case 9, 0x43aab3): var = GetAnimDuration(anim) x 100, truncated; the cutscene of
  *   Level_01 waits a third of that between its clips. An id the instance cannot play logs "L'anim %d n'existe pas
  *   dans cet objet..." and leaves var alone; the original lets anim = nanim through (one past the table), not
- *   followed here */
+ *   followed here;
+ * - 482 [obj, n, all] (type 22, the "Collector bonus" list, 0x464e80): n = the bonuses collected (0x558738), all = 1
+ *   when that equals the list's count (480 adds, 481 clears) and is not 0. The viewer's player collects nothing: 0, 0.
+ *   Level_07's opening waits on it before it makes her run (message 331);
+ * - 1175 [var, x] (0x44ad01): var = Input::Pressed(6), the action button; no input here, 0 */
 static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
 {
     Script *sc = user;
     if (m->id == 1181 && m->nargs >= 1) eko_set_var(vm, m->args[0], sc->difficulty);
+    if (m->id == 482 && m->nargs >= 3) {
+        eko_set_var(vm, m->args[1], 0);
+        eko_set_var(vm, m->args[2], 0);
+    }
+    if (m->id == 1175 && m->nargs >= 1) eko_set_var(vm, m->args[0], 0);
     if (m->id == 9 && m->nargs >= 3 && sc->w && sc->w->astate) {
         World *w = sc->w;
         uint32_t slot = m->args[0] & 0xffffff;
@@ -851,6 +988,7 @@ static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wcha
     eko_init_pass1(sc->vm);
     eko_msg_reset(sc->vm);
     while (eko_init_next(sc->vm)) script_drain(w, sc);
+    player_volumes(w, sc->vm, 0);   /* her first frame: the level's "confirm" screen, before the first tick */
     return 0;
 }
 
@@ -864,6 +1002,7 @@ static void script_run(World *w, Script *sc, int32_t t)
         eko_tick(sc->vm);
         script_drain(w, sc);
         class_tick(w, sc->vm->time * 0.01f);
+        player_volumes(w, sc->vm, sc->vm->time * 0.01f);   /* for the next tick, as the original's frame */
     }
 }
 
@@ -1090,6 +1229,8 @@ static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame)
     const InsModel *md = &w->ins.model[o->model];
     Mat34 base;
     instance_rows(&md->inst[o->inst], base.m);
+    if (o->type == 1 && (int32_t)(o - w->obj) == w->player_slot)   /* she stands on the floor (player_feet) */
+        for (int r = 0; r < 3; r++) base.m[r][3] = w->player_feet[r];
     anim_clock(&w->astate[o->model][o->inst], md, now, anim, frame);
     anim_pose(&w->astate[o->model][o->inst], md, &w->names, *anim, *frame, &base, w->pose);
 }
@@ -1351,9 +1492,9 @@ static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
 int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 {
     const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *visdump = NULL, *skindump = NULL,
-                  *objdump = NULL;
+                  *objdump = NULL, *animlog = NULL;
     float vispos[3];
-    int have_vispos = 0, use_vis = 1, difficulty = 0;
+    int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
@@ -1372,6 +1513,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--time") && i + 1 < argc) pre_time = (float)_wtof(argv[++i]);
         else if (!wcscmp(a, L"--skin-dump") && i + 1 < argc) skindump = argv[++i];   /* the palettes of frame 3 */
         else if (!wcscmp(a, L"--obj-dump") && i + 1 < argc) objdump = argv[++i];     /* the object list of frame 3 */
+        else if (!wcscmp(a, L"--anim-log") && i + 1 < argc) animlog = argv[++i];   /* the player's requests; no window */
+        else if (!wcscmp(a, L"--early-save")) early_save = 1;
         else if (!wcscmp(a, L"--difficulty") && i + 1 < argc) {   /* 0..4, what the scripts ask with 1181 */
             difficulty = _wtoi(argv[++i]);
             if (difficulty < 0 || difficulty > 4) {
@@ -1427,7 +1570,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models]\n"
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
-                L"                [--obj-dump FILE] [--difficulty 0..4] [--debug]\n"
+                L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
+                L"                [--debug]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
         return 1;
     }
@@ -1435,6 +1579,12 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     World w;
     memset(&w, 0, sizeof w);
     w.sky = -1;
+    w.player_slot = -1;
+    w.early_save = early_save;
+    if (animlog && !(w.animlog = _wfopen(animlog, L"w"))) {
+        say_err(L"%ls: cannot write\n", animlog);
+        return 1;
+    }
     wchar_t path[MAX_PATH * 2];
     char err[512];
     _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.mat", gamedir, level, level);
@@ -1523,6 +1673,14 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                     w.gel.nsect, sc.vis_applied);
             while (sc.vm->time < (int32_t)(pre_time * 100)) script_run(&w, &sc, (int32_t)(pre_time * 100));
         }
+    }
+    if (w.animlog) {   /* --anim-log: the level's code and the classes only, no window */
+        fclose(w.animlog);
+        w.animlog = NULL;
+        say(L"%ls written (%.2f s of the level's code)\n", animlog, sc.vm ? sc.vm->time * 0.01f : 0);
+        script_free(&sc);
+        world_free(NULL, &w);
+        return 0;
     }
     int32_t tick0 = sc.vm ? sc.vm->time : 0;   /* the viewer's clock starts there */
 

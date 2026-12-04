@@ -21,6 +21,7 @@ const char *eko_opcode_names[EKO_NUM_OPS] = {
 static uint32_t g_holdrand = 1;
 uint32_t crt_rand(void) { g_holdrand = g_holdrand * 214013u + 2531011u; return (g_holdrand >> 16) & 0x7fff; }   /* 0x49ec88 */
 void crt_srand(uint32_t seed) { g_holdrand = seed; }                                                             /* 0x49ec7e */
+uint32_t crt_rand_seed(void) { return g_holdrand; }                                                             /* 0x4d2470 */
 
 static void warn(EkoVM *vm, const char *s) { if (vm->on_warn) vm->on_warn(vm, s, vm->user); }
 

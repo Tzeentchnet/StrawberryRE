@@ -379,6 +379,15 @@ static const AnimDesc *ctl_desc(const AnimCtl *c, int32_t r)   /* slot 3: table 
     return r >= 0 && (uint32_t)r < c->ntable ? &c->table[r] : NULL;
 }
 
+/* 0x435bf0: the length in seconds of animation k (0..3) of request r at its speed, 0 when the instance cannot play
+ * it (0x435e70). Returned on the x87 stack, so the caller keeps the double */
+double anim_ctl_len(const AnimCtl *c, const InsAnimState *s, const InsModel *m, int32_t r, int k)
+{
+    const AnimDesc *d = ctl_desc(c, r);
+    if (!d || k < 0 || k > 3 || !anim_valid(s, m, d->anim[k])) return 0;
+    return (double)anim_len(s, m, d->anim[k]) / d->speed;
+}
+
 /* 0x4359e0. A pause (+0x48) counts down and then sets its speed. Otherwise the pending requests are taken from the
  * last posted to the first; the first with the highest priority (above 0) wins. Nothing changes when it is the one
  * playing, or when the one playing has the higher priority and does not loop (+0xe4). The winner's four animations

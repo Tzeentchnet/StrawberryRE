@@ -14,5 +14,6 @@
 
 uint32_t crt_rand(void);          /* 0x49ec88: 0..32767 */
 void crt_srand(uint32_t seed);    /* 0x49ec7e */
+uint32_t crt_rand_seed(void);     /* the seed (holdrand) as it is now, for logs */
 
 #endif

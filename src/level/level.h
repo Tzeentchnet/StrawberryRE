@@ -90,6 +90,8 @@ typedef struct {
     const float *rot;       /* {t, qx, qy, qz, qw} frames, NULL = none (N+0x74); the file's 20-byte form */
     InsTrack *pos_track, *rot_track;   /* per animation, NULL when the node has no such keys */
     float *pool;            /* owns pos and rot */
+    uint32_t nface;         /* volume nodes (kind 8): the faces' planes, nx ny nz d in the node's frame (the loader's */
+    float (*face)[4];       /* 0x41d553: points minus the pivot); inside = every plane's distance <= 0 (0x437fd0) */
 } InsNode;
 
 typedef struct {
@@ -97,6 +99,7 @@ typedef struct {
     float quat[4];          /* x, y, z, w as in the file; the engine negates x, y, z for its row-vector matrix */
     float scale[3];
     uint32_t id;            /* bits 0..27 (inst+4); the object table slot is id & 0xffffff */
+    uint32_t *vol;          /* inst+0x84: per volume node of the model, its VM volume 0x03000000 | id; NULL = none */
 } InsInstance;
 
 typedef struct {
@@ -111,6 +114,8 @@ typedef struct {
     uint32_t first_top;     /* S+0x68: the first top-level node, where the pose walk starts */
     uint32_t bbox;          /* S+0x20: the bounding-box node (kind 2), nnode + 1 = none */
     uint32_t nmesh, nhull;  /* S+0x2c, S+0x34: the cull 0x435590 passes a model with neither at once */
+    uint32_t nvol;          /* S+0x44: the volume nodes (kind 8), 1-based node numbers in volnode (S+0x48) */
+    uint32_t *volnode;
     float bbox_pt[8][3];    /* the bbox node's points, minus its pivot as the loader leaves them (S+0x1c) */
     InsNode *node;
     uint32_t ninst;
@@ -195,6 +200,8 @@ void anim_ctl_init(AnimCtl *c, const AnimDesc *table, uint32_t ntable);   /* 0x4
 void anim_ctl_post(AnimCtl *c, int32_t req);                               /* slot 4, 0x480a30 -> 0x435bc0 */
 /* slot 5, 0x4359e0: dt seconds of the class's tick; now = the clock's time */
 void anim_ctl_tick(AnimCtl *c, InsAnimState *s, const InsModel *m, float dt, float now);
+/* 0x435bf0: the length of animation k of request r at the request's speed, in seconds; 0 when it cannot play */
+double anim_ctl_len(const AnimCtl *c, const InsAnimState *s, const InsModel *m, int32_t r, int k);
 
 /* 0x43e1c0 from base (the instance's world matrix) at frame of anim: out[k] = node k's matrix, out[0] = base;
  * out has room for nnode + 1 */
