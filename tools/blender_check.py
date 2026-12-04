@@ -2,6 +2,7 @@
 
   blender -b --factory-startup --python tools/blender_check.py -- LEVEL.gltf [--views top,persp,...] [--res 1280x720]
           [--only world|models] [--focus NAME] [--no-blend]
+  blender -b --factory-startup --python tools/blender_check.py -- MODEL_ANI.gltf --clips 0,3,14 [--at 0.5]
 
 Imports the glTF, makes every material show texture x vertex colour x 2 as emission (the .sts/.hsm colours are baked
 lighting; the D3D9 path modulates them, most likely 2x, to check in Phase 5), then renders one PNG per view next to
@@ -9,6 +10,8 @@ the glTF (LEVEL_<view>.png) and saves LEVEL.blend there for a closer look in the
 Views: top (orthographic, whole level), persp (3/4 view of the whole level), models (3/4 view of the models only),
 focus (3/4 view of the objects whose name starts with --focus NAME, e.g. model0_ for the player character; only those
 objects are rendered in that view).
+--clips (for export_gltf.py --anim files): renders the bind pose (<base>_rest.png) and each listed clip (glTF
+animation index) at --at times its length (<base>_clipNN.png), all from one camera framed on the bind pose.
 """
 import math
 import os
@@ -20,7 +23,8 @@ from mathutils import Vector
 
 def args():
     a = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    opt = {'gltf': None, 'views': 'top,persp', 'res': '1280x720', 'only': None, 'blend': True, 'focus': None}
+    opt = {'gltf': None, 'views': 'top,persp', 'res': '1280x720', 'only': None, 'blend': True, 'focus': None,
+           'clips': None, 'at': 0.5}
     i = 0
     while i < len(a):
         if a[i] == '--views':
@@ -31,6 +35,10 @@ def args():
             opt['only'] = a[i + 1]; i += 1
         elif a[i] == '--focus':
             opt['focus'] = a[i + 1]; i += 1
+        elif a[i] == '--clips':
+            opt['clips'] = [int(x) for x in a[i + 1].split(',')]; i += 1
+        elif a[i] == '--at':
+            opt['at'] = float(a[i + 1]); i += 1
         elif a[i] == '--no-blend':
             opt['blend'] = False
         else:
@@ -91,6 +99,48 @@ def under(obj, name_prefix):
     return False
 
 
+def set_action(arm, act):
+    ad = arm.animation_data or arm.animation_data_create()
+    ad.action = act
+    if act is not None and hasattr(ad, 'action_slot') and act.slots:
+        ad.action_slot = act.slots[0]
+
+
+def render_clips(opt, scene, cam, cam_data, meshes, out_base, w, h):
+    arm = next(o for o in scene.objects if o.type == 'ARMATURE')
+    ad = arm.animation_data
+    if ad is not None:
+        for t in list(ad.nla_tracks):                       # the importer stacks the other clips as NLA tracks
+            ad.nla_tracks.remove(t)
+    acts = sorted(bpy.data.actions, key=lambda a: a.name)
+    set_action(arm, None)
+    for pb in arm.pose.bones:
+        pb.matrix_basis.identity()
+    bpy.context.view_layer.update()
+    lo, hi = bounds(meshes)
+    centre, radius = (lo + hi) / 2, max((hi - lo).length / 2, 0.1)
+    cam_data.type, cam_data.lens = 'PERSP', 35
+    direction = Vector((math.cos(math.radians(70)), math.sin(math.radians(70)), 0.3)).normalized()
+    cam.location = centre + direction * radius * 1.9
+    cam.rotation_euler = (centre - cam.location).to_track_quat('-Z', 'Y').to_euler()
+    cam_data.clip_start = radius * 0.001
+    shots = [('rest', None)] + [('clip%02d' % c, c) for c in opt['clips']]
+    for tag, c in shots:
+        if c is not None:
+            act = next((a for a in acts if a.name.startswith('clip%02d' % c)), None)
+            if act is None:
+                print('blender_check: no action for clip', c)
+                continue
+            set_action(arm, act)
+            f0, f1 = act.frame_range
+            scene.frame_set(int(round(f0 + (f1 - f0) * opt['at'])))
+        else:
+            scene.frame_set(0)
+        scene.render.filepath = '%s_%s.png' % (out_base, tag)
+        bpy.ops.render.render(write_still=True)
+        print('blender_check: wrote', scene.render.filepath, '' if c is None else act.name)
+
+
 def main():
     opt = args()
     path = os.path.abspath(opt['gltf'])
@@ -134,7 +184,10 @@ def main():
     scene.camera = cam
     cam_data.clip_end = 100000.0
 
-    for view in opt['views'].split(','):
+    if opt['clips'] is not None:
+        render_clips(opt, scene, cam, cam_data, meshes, out_base, w, h)
+        opt['views'] = ''
+    for view in filter(None, opt['views'].split(',')):
         objs = model_objs if view == 'models' else (world_objs or meshes)
         hidden = []
         if view == 'focus':

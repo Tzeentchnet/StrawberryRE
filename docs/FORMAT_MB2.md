@@ -40,8 +40,8 @@ All readers go through `0x4efd80 → +0xf4[node+0x24]`:
 - **Whole name, `0x43f800`** (model method, only caller `0x435900`): for each node of the model (`+0x60` nodes, stride
   0x90), `strcmp` its name with each string of a list (`list+0x10` count, `list+0x14` pointers). It sets
   `node+0x28` = the index of the match, or −1. `0x435900(inst, list)` (9 callers) stores the list at instance `+0x94`
-  first. This binds a model's bones to an animation set by name, most likely the `Mocap*.ani` tracks (the next Phase 4
-  format, to confirm there);
+  first. This binds a model's bones by name to the tracks of a `Mocap*.ani` (the list is the `.ani` object: `+0x10` track
+  count, `+0x14` names; confirmed in [FORMAT_ANI.md](FORMAT_ANI.md) §4);
 - first character `'~'` (`0x7e`): `0x436381`, `0x436bd1` (in `0x436260`), `0x43e228`, `0x43e769` (in `0x43e1c0`),
   `0x443d9a`, `0x443f70`. This is the animation/pose code, which skips or handles the offset nodes separately;
 - first character `'¤'` (`0xa4`): `0x43e2ee` (in `0x43e1c0`): the bbox node.

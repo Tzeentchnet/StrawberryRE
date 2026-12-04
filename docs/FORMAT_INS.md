@@ -69,7 +69,7 @@ or helper node occurs, though the loader still reads them.
 | | | anything else (marker included): u32 `npolys` → `N+0x34` |
 | u32 `npoints` | `N+0x44` | points of this node (contiguous in the model's point list) |
 | vec3 `pivot` | (stack) | subtracted from the node's points at load |
-| 3 × u32 `tail` | `N+0x50..0x58` | **new.** Floats; equal to `pivot` on 15 % of the nodes, shared by siblings; meaning open |
+| 3 × u32 `tail` | `N+0x50..0x58` | **new.** Floats: the node's joint position in model space in the bind pose (bind rotations are identity), used by the mocap pose for nodes without position keys ([FORMAT_ANI.md](FORMAT_ANI.md) §4). Equal to `pivot` on 15 % of the nodes |
 | u32 a, b, c | | track pool: `a` dwords of position frames, `b` dwords of rotation frames, `c` bytes of events |
 | pool | `N+0x7c` | only if a+b+c ≠ 0: `(a + b + c/4)` dwords |
 | A × {off, cnt} | `N+0x70` | only if a ≠ 0: position frames {t, x, y, z} |
@@ -191,8 +191,8 @@ Cameras never keep a path in Strawberry (Woody switched to a path camera class).
 
 1. *Partly answered:* node `id` (`N+0x24`) is the index of the node's name in the `.mb2` ([FORMAT_MB2.md](FORMAT_MB2.md)).
    The ids are exactly `1 … count − 1` on all 16 levels. The duplicate ids are several collision hulls of one bone
-   (`@R_Ankle` × 4), not alternative meshes. Still open: `head` (`N+4..0x10`, the one-bit mask) and `tail`
-   (`N+0x50..0x58`).
+   (`@R_Ankle` × 4), not alternative meshes. `tail` (`N+0x50..0x58`) is the bind-pose joint position ([FORMAT_ANI.md](FORMAT_ANI.md) §4). Still open: `head`
+   (`N+4..0x10`, the one-bit mask).
 2. UV group `field4` and `keep`. The group material indexes the `.mat` table ([FORMAT_MAT.md](FORMAT_MAT.md));
    `0xFFFFFFFF` = no material. The `.hsm` (FORMAT_HSM.md §5) holds every group, `keep` ones included, as GPU
    batches with the same `field4` and material, some of them doubled with back faces.

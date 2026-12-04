@@ -12,11 +12,16 @@ Conversions (open points; the Blender check is how they get confirmed):
   - units: the file units are taken as centimetres (scale 0.01 to metres, --scale to change);
   - instance rotation: the file quaternion (x, y, z, w) is applied as is (the engine negates x, y, z and builds a
     row-vector matrix, which is the same rotation), then mirrored with z: (-x, -y, z, w);
-  - .hsm vertices are taken as being in model space in the bind pose (no skinning is applied).
+  - .hsm vertices are in model space in the bind pose (no skinning is applied in the level export).
+
+--anim writes instead one file per model bound to a Mocap*.ani (docs/FORMAT_ANI.md): every .ins node a joint (bind
+pose = identity rotations at the node 'tail' positions), the .hsm mesh skinned by its pack palettes, and every clip
+as a glTF animation sampled from the engine's pose walk (aniparse.pose, 0x43e730) at the clip's key times.
 
 Use:  python tools/export_gltf.py LEVEL [LEVEL ...] [--out DIR] [--no-models] [--no-world] [--scale S]
+      python tools/export_gltf.py LEVEL --anim [--model N ...]
       LEVEL = a folder name under game/StrawData (Garden, Level_01, ...) or all
-Writes DIR/<LEVEL>.gltf + DIR/<LEVEL>.bin + DIR/tex/*.png.
+Writes DIR/<LEVEL>.gltf + DIR/<LEVEL>.bin + DIR/tex/*.png; with --anim DIR/<LEVEL>/anim/<model>_<ani>.gltf.
 """
 import argparse
 import array
@@ -28,6 +33,7 @@ import sys
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import aniparse   # noqa: E402
 import hsmparse   # noqa: E402
 import insparse   # noqa: E402
 import matparse   # noqa: E402
@@ -67,13 +73,15 @@ class Gltf:
     def _view(self, data, target):
         while len(self.bin) % 4:
             self.bin.append(0)
-        self.j['bufferViews'].append({'buffer': 0, 'byteOffset': len(self.bin), 'byteLength': len(data),
-                                      'target': target})
+        view = {'buffer': 0, 'byteOffset': len(self.bin), 'byteLength': len(data)}
+        if target is not None:
+            view['target'] = target
+        self.j['bufferViews'].append(view)
         self.bin += data
         return len(self.j['bufferViews']) - 1
 
     def accessor(self, values, ctype, atype, target, normalized=False, minmax=False):
-        ncomp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[atype]
+        ncomp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}[atype]
         code = {FLOAT: 'f', USHORT: 'H', UINT: 'I', UBYTE: 'B'}[ctype]
         arr = array.array(code, values)
         acc = {'bufferView': self._view(arr.tobytes(), target), 'componentType': ctype,
@@ -225,6 +233,184 @@ def export_models(g, ins, hsm, names, mats, scale):
     return root
 
 
+def _quat_from_matrix(m):
+    """3x3 column-vector rotation -> glTF quaternion (x, y, z, w)."""
+    t = m[0][0] + m[1][1] + m[2][2]
+    if t > 0:
+        s = math.sqrt(t + 1.0) * 2
+        q = ((m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s, 0.25 * s)
+    elif m[0][0] > m[1][1] and m[0][0] > m[2][2]:
+        s = math.sqrt(1.0 + m[0][0] - m[1][1] - m[2][2]) * 2
+        q = (0.25 * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s, (m[2][1] - m[1][2]) / s)
+    elif m[1][1] > m[2][2]:
+        s = math.sqrt(1.0 + m[1][1] - m[0][0] - m[2][2]) * 2
+        q = ((m[0][1] + m[1][0]) / s, 0.25 * s, (m[1][2] + m[2][1]) / s, (m[0][2] - m[2][0]) / s)
+    else:
+        s = math.sqrt(1.0 + m[2][2] - m[0][0] - m[1][1]) * 2
+        q = ((m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25 * s, (m[1][0] - m[0][1]) / s)
+    n = math.sqrt(sum(c * c for c in q)) or 1.0
+    return [c / n for c in q]
+
+
+def _to_gltf(mat, scale):
+    """Engine model-space matrix (row-vector R, t) -> glTF column-vector (A, t): z mirrored, units scaled."""
+    R, t = mat
+    G = (1, 1, -1)
+    A = [[G[r] * R[c][r] * G[c] for c in range(3)] for r in range(3)]
+    return A, [t[0] * scale, t[1] * scale, -t[2] * scale]
+
+
+def _local(parent, child):
+    """glTF local transform of child under parent (both world, rotation orthonormal): (quat, translation)."""
+    Ap, tp = parent
+    Ac, tc = child
+    A = [[sum(Ap[k][r] * Ac[k][c] for k in range(3)) for c in range(3)] for r in range(3)]   # Ap^T Ac
+    d = [tc[k] - tp[k] for k in range(3)]
+    t = [sum(Ap[k][r] * d[k] for k in range(3)) for r in range(3)]                           # Ap^T (tc - tp)
+    return _quat_from_matrix(A), t
+
+
+def pick_ani(model, names, anis):
+    """The .ani a model binds to best: the highest share of the file's tracks found among the model's node names
+    (ties: more tracks). None under 90 %. The engine picks per instance class (aniparse.LEVEL_FILES slots)."""
+    nn = {names[nd['id']] for nd in model['nodes']}
+    best = None
+    for stem, a in anis.items():
+        k = len(set(a['names']) & nn)
+        key = (k / len(a['names']), len(a['names']))
+        if key[0] >= 0.9 and (best is None or key > best[0]):
+            best = (key, stem)
+    return best and best[1]
+
+
+def export_animated(g, model, obj, names, a, mats, scale, label):
+    """One model at the origin with its skeleton (every .ins node a joint), the .hsm mesh skinned to it and every
+    clip of the .ani as a glTF animation (docs/FORMAT_ANI.md 5). Bind pose: identity rotations, joints at the node
+    'tail' positions; '~' nodes pass their parent's transform through."""
+    nodes = model['nodes']
+    nn = len(nodes)
+
+    def nm(i):
+        return names[nodes[i - 1]['id']]
+
+    # bind (world) of every node: translate(tail), '~' and dummy nodes take their parent's
+    ident = [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]
+    bind = {0: (ident, (0.0, 0.0, 0.0))}
+
+    def bwalk(i, parent):
+        while i != -1:
+            nd = nodes[i - 1]
+            pas = nm(i).startswith('~') or nd['flags'] & 0x80
+            bind[i] = parent if pas else (ident, aniparse.f32s(nd['tail']))
+            bwalk(nd['first_child'], bind[i])
+            i = nd['next_sibling']
+    bwalk(model['first_top_node'], bind[0])
+    for i in range(1, nn + 1):
+        bind.setdefault(i, bind[0])
+    gbind = {i: _to_gltf(m, scale) for i, m in bind.items()}
+    parent = {i: (nodes[i - 1]['parent'] if nodes[i - 1]['parent'] not in (-1,) else 0) for i in range(1, nn + 1)}
+
+    # joints: glTF node per .ins node, hierarchy as in the .ins, under a root that stands the Z-up model up
+    s2 = math.sqrt(0.5)
+    root = g.node(name=label, rotation=[s2, 0.0, 0.0, s2], children=[])
+    jnode = {0: g.node(name='%s_root' % label, children=[])}
+    g.j['nodes'][root]['children'].append(jnode[0])
+    for i in range(1, nn + 1):
+        q, t = _local(gbind[parent[i]], gbind[i])
+        jnode[i] = g.node(name=nm(i) or 'node%d' % i, translation=t, rotation=q)
+    for i in range(1, nn + 1):
+        g.j['nodes'][jnode[parent[i]]].setdefault('children', []).append(jnode[i])
+    joints = [jnode[i] for i in range(nn + 1)]
+    ibm = []
+    for i in range(nn + 1):
+        A, t = gbind[i]                       # rotation is identity in the bind pose
+        ibm += [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -t[0], -t[1], -t[2], 1]
+    g.j.setdefault('skins', []).append({'name': label, 'joints': joints, 'skeleton': jnode[0],
+                                        'inverseBindMatrices': g.accessor(ibm, FLOAT, 'MAT4', None)})
+    skin = len(g.j['skins']) - 1
+
+    # skinned mesh: JOINTS_0 = palette node of each slot (D3DCOLOR byte order), WEIGHTS_0 from stream 0x20
+    mesh = hsm_mesh(g, obj, mats, scale, label)
+    W = hsmparse.stream_values(hsmparse.stream(obj, 0x0020))
+    S = hsmparse.stream(obj, 0x0021)['data']
+    nv = len(W) // 4
+    J = [0] * (4 * nv)
+    for p in obj['packs']:
+        pal = p['palette']
+        for v in range(p['first_vertex'], p['first_vertex'] + p['nvertex']):
+            for k, b in enumerate((2, 1, 0, 3)):
+                if W[4 * v + k]:
+                    J[4 * v + k] = pal[S[4 * v + b]]
+    ja = g.accessor(J, USHORT, 'VEC4', ARRAY_BUFFER)
+    wa = g.accessor(list(W), FLOAT, 'VEC4', ARRAY_BUFFER)
+    for prim in g.j['meshes'][mesh]['primitives']:
+        prim['attributes']['JOINTS_0'] = ja
+        prim['attributes']['WEIGHTS_0'] = wa
+    g.j['nodes'][root]['children'].append(g.node(name=label + '_mesh', mesh=mesh, skin=skin))
+
+    # clips: sample the engine's pose at each key time, store glTF local TRS of every joint that moves
+    binding = aniparse.bind_tracks(a, model, names)
+    anims = []
+    for ci, c in enumerate(a['clips']):
+        times = [k / a['fps'] for k in range(c['nframes'] - 1)]
+        if c['last'] >= aniparse.LAST_MIN:
+            times.append(c['duration'])
+        poses = [aniparse.pose(a, ci, t, model, names, binding) for t in times]
+        tacc = g.accessor(times, FLOAT, 'SCALAR', None, minmax=True)
+        samplers, channels = [], []
+        for i in range(1, nn + 1):
+            loc = []
+            for P in poses:
+                w = {j: _to_gltf(P.get(j, bind[j]), scale) for j in (i, parent[i])}
+                loc.append(_local(w[parent[i]], w[i]))
+            rest = _local(gbind[parent[i]], gbind[i])
+            moves = any(max(abs(u - v) for u, v in zip(q + t, rest[0] + rest[1])) > 1e-5 for q, t in loc)
+            if not moves:
+                continue
+            for path, vals, typ in (('rotation', [x for q, _ in loc for x in q], 'VEC4'),
+                                    ('translation', [x for _, t in loc for x in t], 'VEC3')):
+                samplers.append({'input': tacc, 'output': g.accessor(vals, FLOAT, typ, None),
+                                 'interpolation': 'LINEAR'})
+                channels.append({'sampler': len(samplers) - 1, 'target': {'node': jnode[i], 'path': path}})
+        anims.append({'name': 'clip%02d_anim%d' % (ci, aniparse.MOCAP_BASE + ci), 'samplers': samplers,
+                      'channels': channels})
+    g.j.setdefault('animations', []).extend(anims)
+    return root
+
+
+def export_level_anim(level, out_dir, scale, only=None):
+    """Every model of LEVEL that binds to one of the level's .ani files: OUT/anim/<model>_<ani>.gltf."""
+    d = os.path.join('game', 'StrawData', level)
+    rd = lambda ext: open(os.path.join(d, level + ext), 'rb').read()   # noqa: E731
+    ins = insparse.parse_ins(rd('.ins'))
+    hsm = hsmparse.parse_hsm(rd('.hsm'))
+    names = mb2parse.parse_mb2(rd('.mb2'))['names']
+    mat = matparse.parse_mat(rd('.mat'))
+    anis = {s: aniparse.parse_ani(open(aniparse.find_ani(s), 'rb').read())
+            for s in set(aniparse.LEVEL_FILES.get(level, {}).values())}
+    out = os.path.join(out_dir, 'anim')
+    os.makedirs(out, exist_ok=True)
+    paths = []
+    for mi, model in enumerate(ins['models']):
+        obj = hsm['objects'][mi] if mi < len(hsm['objects']) else None
+        if obj is None or obj['skip'] or (only is not None and mi not in only):
+            continue
+        stem = pick_ani(model, names, anis)
+        if stem is None:
+            continue
+        top = names[model['nodes'][0]['id']] if model['nodes'] else ''
+        label = 'model%d_%s' % (mi, top)
+        g = Gltf()
+        mats = Materials(g, mat, out, level)
+        g.j['scenes'][0]['nodes'].append(export_animated(g, model, obj, names, anis[stem], mats, scale, label))
+        path = os.path.join(out, '%s_%s.gltf' % (label, stem))
+        g.save(path)
+        print('%s: %s + %s: %d joints, %d clips, %.1f MB -> %s' % (
+            level, label, stem, len(model['nodes']) + 1, len(anis[stem]['clips']), len(g.bin) / 1e6, path))
+        paths.append(path)
+    return paths
+
+
 def export_level(level, out_dir, scale, world=True, models=True):
     d = os.path.join('game', 'StrawData', level)
     rd = lambda ext: open(os.path.join(d, level + ext), 'rb').read()   # noqa: E731
@@ -255,12 +441,18 @@ def main(argv):
     ap.add_argument('--scale', type=float, default=0.01)
     ap.add_argument('--no-world', action='store_true')
     ap.add_argument('--no-models', action='store_true')
+    ap.add_argument('--anim', action='store_true',
+                    help='instead: every model bound to a Mocap*.ani, skinned with all its clips, to OUT/LEVEL/anim/')
+    ap.add_argument('--model', type=int, action='append', help='with --anim: only these model indices')
     a = ap.parse_args(argv[1:])
     levels = a.levels
     if levels == ['all']:
         levels = sorted(n for n in os.listdir(os.path.join('game', 'StrawData'))
                         if os.path.exists(os.path.join('game', 'StrawData', n, n + '.sts')))
     for lv in levels:
+        if a.anim:
+            export_level_anim(lv, os.path.join(a.out, lv), a.scale, a.model)
+            continue
         export_level(lv, os.path.join(a.out, lv), a.scale, not a.no_world, not a.no_models)
     return 0
 

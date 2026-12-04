@@ -70,18 +70,19 @@ The C compiler is [Zig](https://ziglang.org) 0.16.0. A `zig` on `PATH` or `pip i
 The Python tools in `tools\` need Python 3.10 or later. The disc and install tools need nothing else; the analysis tools
 for `Strawberry.exe` (`disasm.py`, `funcinfo.py`, `comcalls.py`, `coverage.py`, …; see [docs/ANALYSE.md](docs/ANALYSE.md))
 also need `pip install capstone pefile`. The script VM tools (`ekodisasm.py`, `vmtrace.py`, `tracecmp.py`, `typemap.py`)
-are described in [docs/VM.md](docs/VM.md). The data-format parsers (`insparse.py`, `gelparse.py`, `hsmparse.py`, `matparse.py`, `colvislit.py`, `stsparse.py`, `mb2parse.py`, …) are described in `docs/FORMAT_*.md`
+are described in [docs/VM.md](docs/VM.md). The data-format parsers (`insparse.py`, `gelparse.py`, `hsmparse.py`, `matparse.py`, `colvislit.py`, `stsparse.py`, `mb2parse.py`, `aniparse.py`, …) are described in `docs/FORMAT_*.md`
 ([docs/FORMAT_INS.md](docs/FORMAT_INS.md), [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md),
 [docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md),
 [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md), [docs/FORMAT_STS.md](docs/FORMAT_STS.md),
-[docs/FORMAT_MB2.md](docs/FORMAT_MB2.md)).
+[docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md)).
 
 Visual checks use [Blender](https://www.blender.org) (5.x). `python tools/export_gltf.py Garden` (or `all`) writes a
 level as glTF 2.0 with its textures to `e:/tests/strawberry/Garden/` (`--out DIR` to change; never inside the
 repository, since it is game data). Then
 `blender -b --factory-startup --python tools/blender_check.py -- e:/tests/strawberry/Garden/Garden.gltf --views top,persp`
 renders preview PNGs next to it and saves a `.blend` to open in the Blender UI (`--views focus --focus model0_` frames
-one model).
+one model). `python tools/export_gltf.py Garden --anim` writes each animated model with its skeleton and
+`Mocap*.ani` clips to `.../Garden/anim/`, and `blender_check.py FILE --clips 0,2,15` renders the bind pose and those clips.
 
 ## Developer layout
 

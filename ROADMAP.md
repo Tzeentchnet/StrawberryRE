@@ -8,10 +8,10 @@ files go into this repository or its releases.
 *Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
 from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
 from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)), Phase 3 done (the C script VM gives the same
-message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 well along (every level file but the `.rck` read byte-exact,
+message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 well along (every level file but the `.rck`, and the `Mocap*.ani`, read byte-exact,
 [docs/FORMAT_INS.md](docs/FORMAT_INS.md), [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md),
 [docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md), [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md),
-[docs/FORMAT_STS.md](docs/FORMAT_STS.md), [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md)). Assessment date: 2026-12-02.*
+[docs/FORMAT_STS.md](docs/FORMAT_STS.md), [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md)). Assessment date: 2026-12-02.*
 
 ---
 
@@ -386,14 +386,20 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       `@` (= the hull nodes), `¤OptiObjet` (= the bbox nodes). `0x43f800` binds the nodes by name to an animation
       set's track names (`node+0x28`), the way in for `Mocap*.ani`
 - [ ] `.rck` + `common.<lang>` (fonts, 2D, sound banks, text)
-- [ ] `Mocap*.ani`: the format, and how it feeds the logical animation layer
+- [x] `Mocap*.ani`: done 2026-12-03, [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md), `tools/aniparse.py` reads all 11
+      byte-exact. Chunked (`BNAM`/`ANIH`/`ANIM`/`KEYS`/`CSTM`): named tracks, clips at 50 fps (MocapCha 30), 8-byte
+      packed quaternions (3 × 21 bits) + metre positions, per-clip timed events. Animation id 1000 + clip; tracks bind
+      to nodes by `.mb2` name (`0x43f800`) and hold model-space transforms relative to a T-pose bind pose whose joints
+      are the `.ins` node `tail` positions (that field answered). `LoadMocap` `0x406ff0` picks the files per level;
+      `Mocapfin`/`Mocapint` are never loaded. Open: what the `CSTM` event types do
 - [x] Visual checks in **Blender** (no web viewer: decided 2026-12-03): done 2026-12-03. `tools/export_gltf.py`
       writes glTF 2.0 (the `.sts` world per `.gel` group, the `.hsm` models at their `.ins` instances, `.mat` textures
       as PNG, `.mb2` names) to `e:/tests/strawberry/<LEVEL>/` by default, never into the repo. `tools/blender_check.py`
       imports it headless, shows texture × vertex colour × 2 as emission, renders `top`/`persp`/`models`/`focus`
       PNGs and saves a `.blend`. All 16 levels import and look right. It confirmed D3D→glTF as z-mirror, centimetre
-      units, the instance quaternions, and `.hsm` vertices in bind-pose model space (Z-up models). Still to add:
-      skeletons + skinning, `Mocap*.ani` clips, animated materials
+      units, the instance quaternions, and `.hsm` vertices in bind-pose model space (Z-up models). `--anim` adds
+      skeletons, skinning and the `Mocap*.ani` clips (checked: girls, Bat, Bird, DreamTank, Dreamboat). Still to
+      add: the `.ins` inline animations, animated materials
 - [ ] Shaders: disassemble the 9 PC `.vsh` (vs_1_1 asm) and write down the constant-register layout the exe sets
 
 ### Phase 5: Renderer
@@ -538,5 +544,7 @@ decompile → document the recipe → port → compare live with the tracer.
     `docs/FORMAT_MB2.md`, `tools/stsparse.py`, `tools/mb2parse.py` (all byte-exact).
 19. ~~`tools/export_gltf.py` + headless Blender check.~~ Done 2026-12-03: `tools/export_gltf.py`,
     `tools/blender_check.py`; all 16 levels import and render.
-20. Next: `Mocap*.ani` (through the `0x43f800` name binding), with skeletons and clips added to the glTF export, then
-    `.rck`/`common.<lang>`.
+20. ~~`Mocap*.ani` (through the `0x43f800` name binding), with skeletons and clips in the glTF export.~~ Done
+    2026-12-03: `docs/FORMAT_ANI.md`, `tools/aniparse.py` (11/11 byte-exact), `export_gltf.py --anim`,
+    `blender_check.py --clips`.
+21. Next: `.rck`/`common.<lang>`.

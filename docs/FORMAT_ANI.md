@@ -1,0 +1,232 @@
+# File format `Mocap*.ani` (motion-capture clips)
+
+Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). New in Strawberry: skeletal animation clips shared by all
+levels, kept apart from the `.ins` (whose inline keyframes are Woody's). Parser: `tools/aniparse.py`. **All 11 files
+are read byte-exact to EOF, and every check below passes** (2026-12-03). The clips were checked visually in Blender
+on the skinned `.hsm` models (§6).
+
+## 1. Loading
+
+`LoadMocap` (`0x406ff0`, called from `App::EnterLevel` `0x406760`) builds `\StrawData\<name>` and loads each file
+with `0x421130` into a slot of the `App` object (`0x4d554c`). The level index (`[0x534cf0]+0x3f0`, docs/VM.md §9.1)
+selects the files through the jump table `0x407600`:
+
+| Levels | `+0x38` | `+0x3c` | `+0x40` | `+0x44` | `+0x48` | `+0x4c` | `+0x50` |
+|---|---|---|---|---|---|---|---|
+| Level_01…08, MG_02, Garden | MocapCha | MocapChb | Mocapbat | Mocapbir | MocapSbu | | MocapCha |
+| MG_01, MG_06 | Mocapdre | | | | | | MocapCha |
+| MG_03 | Mocapbut | | | | | | MocapCha |
+| MG_04 | MocapCha | MocapChb | | | | Mocaptan | MocapCha |
+| MG_05 | Mocapcar | Mocapbat | Mocapbir | MocapSbu | | | MocapCha |
+| LvlMenu | — | | | | | | |
+
+A level index above 17 logs "Fichier de mocap no definis pour ce niveau...". `MocapSbu` is loaded whenever
+`Mocapbat` or `Mocapbir` is. When `+0x38` is `MocapCha` it is the same object as `+0x50`. The other slots load the
+files again on each level (no cache).
+
+**`Mocapfin.ani` and `Mocapint.ani` are never loaded**: the exe has no string for them. They have the same 65-track
+skeleton as `MocapCha` (girls), at 50 fps, 12 clips each (68 s and 87 s), most likely intro and ending cutscenes that
+were cut or replaced by the AVIs.
+
+An instance gets its file through `0x435900(inst, ani)` (stores it at `inst+0x94`, then binds the nodes, §4).
+In `SetTypeInstance` (`0x404ea0`): type 1 (the player) → `+0x38`, type 100 → `+0x44` (bird), type 101 → `+0x40`
+(bat). The other callers are class methods: `0x454230` (`+0x3c`, and copies another instance's `+0x94`),
+`0x457490` (`+0x44`), `0x45c7c0` (`+0x50`), `0x45cfc0` (`+0x40` or `+0x44`), `0x45e3d0` and `0x4626e0` (`+0x48`),
+`0x46b060` (`+0x4c`), `0x468c30` (copies).
+
+## 2. Layout
+
+Every chunk is `char tag[4], u32 size, size bytes`, and the five chunks always come in this order. The loader reads
+them in sequence with no tag checks (`0x447140`; `CSTM` through `0x4213d0`).
+
+```
+'BNAM' size     u32 ntracks                                         -> ani+0x10
+                ntracks × { u32 len, len bytes (NUL counted) }      -> ani+0x14[i]; pool = size − 4·ntracks − 4
+'ANIH' size     f32 fps                                             -> ani+0x0c (50; MocapCha 30)
+                u32 nclips                                          -> ani+0x18
+                nclips × { u32 nframes, f32 last, f32 duration }    -> ani+0x1c (12 bytes each)
+'ANIM' size     nclips × ntracks × u32 entry                        -> ani+0x20, index clip·ntracks + track
+'KEYS' size     key data                                            -> ani+0x24
+'CSTM' size     u32 pool                                            sum of the clip block sizes (alloc 2 × pool)
+                nclips × { 'CMKL', u32 len, len bytes }             -> ani+0x28[clip]
+```
+
+The engine object is 0x30 bytes (ctor `0x421090`, dtor `0x4210c0`); the global `0x4efea4` holds the last one loaded.
+`0x4213d0` stops quietly when the 8 bytes after `KEYS` are `67 45 23 01 ef cd ab 89`, which no file has.
+
+Unlike the `.mb2`, name 0 is a real track. The names are bone names of the 3ds Max scene (`Pelvis`, `L_UpperArm`,
+`BackHair_03`, …), unique within a file.
+
+### 2.1 `ANIH` clips
+
+`duration = (nframes − 2) / fps + last` in every clip. Frames `0 … nframes − 2` are `1/fps` apart, and the last frame
+follows `last` seconds after frame `nframes − 2`. `last` is 0 (to float precision) in many clips, and then the last
+frame is never shown (§3.3). `GetAnimDuration` (`0x435920`) returns `duration` for mocap ids.
+
+### 2.2 `ANIM` entries
+
+| Bits | Meaning |
+|---|---|
+| 0 | position keys present |
+| 1 | rotation keys present |
+| 2–7 | 0 |
+| 8–31 | byte offset into `KEYS` |
+
+In the data the flags are 3 (rotation + position), 2 (rotation only) or 0 (no data: 256 entries, all in `MocapCha`).
+Position without rotation never occurs. The tracks with data are packed in clip-major, track order with no gaps. A
+track without data holds the running offset.
+
+### 2.3 `KEYS`
+
+Per track with data: `nframes × 8` bytes of rotations, then (flag 0) `nframes × 12` bytes of positions
+(`f32 x, y, z`, metres in the file's Y-up space).
+
+Rotation key (`0x4218f0`): two little-endian u32 `a`, `b` hold three signed 21-bit components; `w` is rebuilt.
+
+```
+x = sext21(a >> 11)
+y = sext21(((a & 0x7ff) << 10) | (b >> 22))
+z = sext21(b & 0x1fffff)
+x, y, z  ×= 2^-19                       (0x4bb250 / 0x4bbf68 = 1/524288)
+w = sqrt(1 − x² − y² − z²)              (no fabs: w ≥ 0; |xyz| ≤ 1 in every key)
+```
+
+The `.ins` runtime frames use another packing (`0x43f8e0`: 24-bit magnitudes, sign bits, a time split in 6-bit
+pieces), but both samplers return the same `{x, y, z, w}` to the pose code.
+
+### 2.4 `CSTM` events
+
+Each clip block (`CMKL`) is:
+
+```
+u32 n
+n × { f32 time, u16 offset, u16 type }      sorted by time
+records                                      at block + 4 + offset
+```
+
+Record sizes by type, from the data: 0 → 24 bytes, 1 → 20, 6 → 4, 7 → 12. 9 of the 11 files have events (243 in
+total, 155 of them in `Mocapfin`/`Mocapint`). Common shapes:
+
+- type 1: `{0 or 3, 3, 1.0, 1.0, 500.0}`, in walk/run clips at the footfalls (most likely a footstep sound: volume,
+  pitch, distance);
+- type 0: `{id, f32, f32, 100.0, f32, 500.0}` (e.g. `MocapSbu` clip 1: id 0x6c four times), a sound with near/far
+  distances;
+- type 7: `{u32, f32, u32}`, often in pairs `{3,0,0}` / `{4,0,0}` (start/stop?);
+- type 6: one u32.
+
+**Dispatch** (`0x435200`, per frame for ids ≥ 1000; `0x4aa350` does the work): every event with `t0 ≤ time < t1` of the
+current clip is sent to slot 0 of the instance's listener interface at `inst+0x30` (virtual base), as
+`{clip, time, type, record*}`. When the clip changed, or when a looping clip wrapped, the old clip's window runs up to
+t = 1000.0 and the new one from 0. What each type does is up to the receiving class (open, §7).
+
+## 3. Sampling
+
+A clip is selected by animation id `1000 + clip` (`0x43de80`: `id ≥ 1000` sets `[0x50d35c] = 1`,
+`[0x50d350] = inst+0x94`, `[0x50d354] = id − 1000`). The per-node samplers `0x43f1d0` (rotation) and `0x43ec80`
+(position) then call `0x4214c0` / `0x4217d0` with the node's bound track (`node+0x28`) instead of the `.ins` keys.
+`0x435e70` accepts ids `1000 … 1000 + nclips − 1`. "ComputeBase" (root motion, `0x4373e0`) and the cinematic camera
+(`0x410670`) refuse mocap ids.
+
+### 3.1 Frame and fraction (both samplers)
+
+```
+f = floor(t · fps)
+r = (t − f / fps) · fps                      f < nframes − 2
+r = (t − f / fps) / last                     f = nframes − 2; r = 0 when last < 0.0016 (0x4bbf70)
+```
+
+There is no clamping: the caller keeps `t ≤ duration`. A track without the flag returns −1 (no data).
+
+### 3.2 Rotation (`0x4214c0`)
+
+`q0`, `q1` = keys `f`, `f + 1`; `d = q0·q1`:
+
+- `d > 0.999`: `(1 − r)·q0 + r·q1` (not normalised);
+- `d < −0.999`: `(1 − r)·q0 − r·q1`;
+- else a slerp on the shorter arc: `q1` is negated when `|q0 − q1|² > |q0 + q1|²`, then
+  `θ = atan2(√|1 − d²|, d)`, `sin((1 − r)θ)/sinθ · q0 + sin(rθ)/sinθ · q1`.
+
+Unlike Woody's `.ins` slerp (no sign flip, PERSO_MOVE.md §6.6 of WoodyRE), this one takes the short way.
+
+### 3.3 Position (`0x4217d0`)
+
+Keys at `offset + (rotation ? 8·nframes : 0) + 12·f`: `(1 − r)·p0 + r·p1`, **× 100** (`0x4bb258`), metres to the
+engine's centimetres.
+
+## 4. Binding and pose
+
+**Binding** (`0x43f800`, from `0x435900`): for each node of the model, `node+0x28` = the index of the track whose name
+equals the node's `.mb2` name ([FORMAT_MB2.md](FORMAT_MB2.md) §3), else −1. `python tools/aniparse.py --bind` lists the
+matches per level:
+
+| File | Tracks | Binds to |
+|---|---|---|
+| MocapCha | 70 | the six girls (`Charlotte`, `Ginger`, `Orange`, `Lemon`, `Raspberry`, `Angel`): 65 of 70 names. `L_Foot`, `R_Foot`, `L_Hand`, `R_Hand`, `HandBag` have no node; the `DreamTank` models of MG_04 also match 65 |
+| MocapChb | 3 | `SmallButterfly`, `CharlotteButterfly`, `Butterfly` (3/3) |
+| MocapSbu | 5 | `SmallButterfly`, `Butterfly` (5/5) |
+| Mocapbat | 16 | `Bat` (16/16) |
+| Mocapbir | 19 | `Bird` (19/19) |
+| Mocapbut | 37 | MG_03 `?_Butterfly` (37/37) |
+| Mocapcar | 25 | MG_05 `?_Car` (25/25) |
+| Mocapdre | 17 | MG_01/MG_06 `Dreamboat` (17/17) |
+| Mocaptan | 66 | MG_04 `?_DreamTank` (66/66) |
+
+**Pose** (`0x43e730`, walked from the model's first top node with the instance base as parent). Mocap tracks hold
+**model-space** transforms: the result does not depend on the parent's animated transform, except for the nodes that
+have no position key. For each node, through first child / next sibling (`node+0x80/+0x84`, parent `+0x88`):
+
+- a node whose name starts with `~` passes the parent matrix to its children unchanged (it is skipped); a kind 0x80
+  node is skipped with its subtree;
+- rotation `R` = the track quaternion turned into a row-vector matrix from `(−x, −y, −z, w)` with the y and z axes
+  exchanged (`0x43e9a7`, written out in `aniparse.quat_matrix`); no track: the parent's rotation;
+- translation `t` = the track position mapped `(x, y, z) → (−x, −z, y)` (file Y-up → model Z-up); no position key:
+  `parent.t + (tail − ancestor.tail) · parent.R`, where `ancestor` is the nearest non-`~` parent and `tail` is the
+  `.ins` node field `N+0x50..0x58` ([FORMAT_INS.md](FORMAT_INS.md) §2.1); no parent either: 0;
+- a node with no track and no parent keeps the parent matrix.
+
+The mapping file → model space is a mirror (det −1), and the rotation is the conjugate of the stored quaternion (the
+"conjugated quaternion" of WoodyRE's FORMAT_INS.md). Together they give a proper rotation: every posed matrix has
+det +1.
+
+**The bind pose.** This settles the `.ins` node `tail`: it is the node's **joint position in model space in the bind
+pose**, and every bind rotation is identity. At frame 0 of MocapCha clip 0 the posed joints of Garden's `Charlotte`
+are within 1–8 cm of their `tail` values, except the arms: the bind pose is a T-pose (hands at x = ±57, z = 95) and the
+idle clip has them down. So the `.ani` rotations are model-space rotations relative to the bind pose, and the skinning
+matrix of a bone is `M_pose · translate(−tail)`, which matches the `.hsm` vertices being in bind-pose model space
+([FORMAT_HSM.md](FORMAT_HSM.md) §7.5).
+
+## 5. Checks (`python tools/aniparse.py`, all 11 files)
+
+- the chunks are `BNAM ANIH ANIM KEYS CSTM` and end at EOF; each chunk is read exactly;
+- the names are NUL-terminated and unique;
+- `ANIH` = 8 + 12·nclips, `ANIM` = 4·nclips·ntracks; `duration = (nframes − 2)/fps + last` in every clip;
+- flags are 0, 2 or 3; offsets are packed in order and use all of `KEYS`;
+- every rotation key has `x² + y² + z² ≤ 1`;
+- `CSTM` pool = sum of the clip blocks, every block tagged `CMKL`, events sorted, types in {0, 1, 6, 7}.
+
+`--dump FILE` lists the tracks, clips and events; `--bind` lists the bindings per level.
+
+## 6. glTF export and Blender check
+
+`python tools/export_gltf.py LEVEL --anim` writes `<out>/<LEVEL>/anim/<model>_<ani>.gltf` for every model whose best
+`.ani` (by share of matched track names, at least 90 %) is loaded on that level:
+
+- every `.ins` node is a joint, in the `.ins` hierarchy; bind = identity rotation at `tail` (pass-through nodes take
+  their parent's), inverse bind = `translate(−tail)`;
+- the `.hsm` mesh is skinned with `JOINTS_0` = the pack palette node of each slot and `WEIGHTS_0` from stream 0x20;
+- each clip is a glTF animation (`clipNN_anim<1000+NN>`), with keys at the clip's key times, computed with
+  `aniparse.pose` (the engine's walk above) and stored as local joint transforms.
+
+`tools/blender_check.py FILE --clips 0,2,15 [--at 0.5]` renders the bind pose and the listed clips. Checked
+(2026-12-03): Charlotte (T-pose bind; idle, walk, sit, point), Bat (wing flap), Bird (wings folding), C_DreamTank (the
+girl ducks into the tank), Dreamboat (sail and oars). The meshes deform cleanly and left/right bones are on the correct
+sides.
+
+## 7. Open points
+
+1. What each `CSTM` event type does: the listener at `inst+0x30` slot 0, per class (sound ids, footstep surfaces).
+2. `inst+0x90` set: the pose takes rotation and position from `0x441f70` instead (blending between two clips, or an
+   override), not traced.
+3. The `.hsm` palette upload (`0x426650` copies 3×4 matrices from a per-instance array): confirm in the code that it
+   is `M_pose · translate(−tail)`. The Blender check shows it is, but the exe side is not traced.
+4. Whether `Mocapfin`/`Mocapint` are reachable from anything (the script VM, a debug path).

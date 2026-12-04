@@ -135,4 +135,6 @@ vertices are split per UV/normal/palette, so `nvert` does not match the `.ins` p
    D3DCOLOR stream is the usual vs_1_1 trick), the normal and the colour stream.
 5. *Seen in Blender (2026-12-03, `tools/export_gltf.py`):* the positions are the bind pose in model space, not
    bone-local: the meshes come out whole without skinning. Models are Z-up (3ds Max; Charlotte is 171 units tall
-   along z), and the `.ins` instance rotation stands them up in the Y-up world.
+   along z), and the `.ins` instance rotation stands them up in the Y-up world. The bind pose has identity rotations
+   with the joints at the `.ins` node `tail` positions, so a bone's skin matrix is `M_pose · translate(−tail)`;
+   skinned with the `.ani` clips in Blender ([FORMAT_ANI.md](FORMAT_ANI.md) §6).
