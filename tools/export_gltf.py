@@ -8,10 +8,13 @@ Uses the format parsers in tools/: the world from the .sts (docs/FORMAT_STS.md),
 Never write the output into the repository: it is game data. Default output folder: e:/tests/strawberry/<LEVEL>/.
 
 Conversions (open points; the Blender check is how they get confirmed):
-  - D3D left-handed, y up -> glTF right-handed, y up: z is negated and every triangle's winding is reversed;
+  - axes: none changed. The game's camera is mirrored for D3D (right = forward x up, docs/RENDER_STATES.md §7): it
+    reads the data as right-handed, y up, as glTF does, and its front faces (CULL_CW under that camera) are the
+    counter-clockwise ones, as in glTF. Checked 2026-12-03 against a screenshot of the original
+    (tools/shotcmp.py). Exports before that negated z and were the mirror image of the game;
   - units: the file units are taken as centimetres (scale 0.01 to metres, --scale to change);
   - instance rotation: the file quaternion (x, y, z, w) is applied as is (the engine negates x, y, z and builds a
-    row-vector matrix, which is the same rotation), then mirrored with z: (-x, -y, z, w);
+    row-vector matrix, which is the same rotation);
   - .hsm vertices are in model space in the bind pose (no skinning is applied in the level export).
 
 --anim writes instead one file per model bound to a Mocap*.ani (docs/FORMAT_ANI.md): every .ins node a joint (bind
@@ -95,7 +98,7 @@ class Gltf:
         return len(self.j['accessors']) - 1
 
     def primitive(self, pos, tris, uv=None, colour=None, normal=None, material=None):
-        """pos: flat floats (already converted), tris: flat indices (already rewound), colour: flat RGBA bytes."""
+        """pos: flat floats (already converted), tris: flat indices (file winding), colour: flat RGBA bytes."""
         attrs = {'POSITION': self.accessor(pos, FLOAT, 'VEC3', ARRAY_BUFFER, minmax=True)}
         if normal is not None:
             attrs['NORMAL'] = self.accessor(normal, FLOAT, 'VEC3', ARRAY_BUFFER)
@@ -173,10 +176,10 @@ def export_world(g, sts, mats, scale):
     for bi, bt in enumerate(sts['batches']):
         prims = []
         for sub in bt['subs']:
-            pos = [v for (x, y, z) in sub['pos'] for v in (x * scale, y * scale, -z * scale)]
+            pos = [v for (x, y, z) in sub['pos'] for v in (x * scale, y * scale, z * scale)]
             uv = [v for t in sub['uv'] for v in t]
             col = [b for c in sub['colour'] for b in d3d_rgba(stsparse.d3dcolor(c))]
-            tris = [i for s in sub['strips'] for (a, b, c) in stsparse.triangles(s) for i in (a, c, b)]
+            tris = [i for s in sub['strips'] for t in stsparse.triangles(s) for i in t]
             if tris:
                 prims.append(g.primitive(pos, tris, uv, col, material=mats.get(sub['material'])))
         if prims:
@@ -192,8 +195,8 @@ def hsm_mesh(g, obj, mats, scale, name):
     UV = list(v(hsmparse.stream(obj, 0x0012)))
     C = hsmparse.stream(obj, 0x0010)['data']
     T = v(hsmparse.stream(obj, 0x1000))
-    pos = [P[i] * scale * (-1 if i % 3 == 2 else 1) for i in range(len(P))]
-    nrm = [N[i] * (-1 if i % 3 == 2 else 1) for i in range(len(N))]
+    pos = [c * scale for c in P]
+    nrm = list(N)
     col = bytearray(len(C))     # D3DCOLOR in memory is B, G, R, A
     col[0::4], col[1::4], col[2::4], col[3::4] = C[2::4], C[1::4], C[0::4], C[3::4]
     by_mat = {}
@@ -201,7 +204,7 @@ def hsm_mesh(g, obj, mats, scale, name):
         t = T[3 * p['first_tri']:3 * (p['first_tri'] + p['ntri'])]
         lst = by_mat.setdefault(p['material'], [])
         for k in range(0, len(t), 3):
-            lst += (t[k], t[k + 2], t[k + 1])
+            lst += (t[k], t[k + 1], t[k + 2])
     prims = []
     for mid, tris in by_mat.items():
         # glTF wants each primitive's vertices to be referenced through its own accessors; sharing the full
@@ -227,8 +230,8 @@ def export_models(g, ins, hsm, names, mats, scale):
             n = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw) or 1.0
             g.j['nodes'][root]['children'].append(g.node(
                 name='%s_i%d' % (label, inst['index']), mesh=mesh,
-                translation=[x * scale, y * scale, -z * scale],
-                rotation=[-qx / n, -qy / n, qz / n, qw / n],
+                translation=[x * scale, y * scale, z * scale],
+                rotation=[qx / n, qy / n, qz / n, qw / n],
                 scale=list(inst['scale']), extras={'slot': inst['index']}))
     return root
 
@@ -253,11 +256,10 @@ def _quat_from_matrix(m):
 
 
 def _to_gltf(mat, scale):
-    """Engine model-space matrix (row-vector R, t) -> glTF column-vector (A, t): z mirrored, units scaled."""
+    """Engine model-space matrix (row-vector R, t) -> glTF column-vector (A = R transposed, t): units scaled."""
     R, t = mat
-    G = (1, 1, -1)
-    A = [[G[r] * R[c][r] * G[c] for c in range(3)] for r in range(3)]
-    return A, [t[0] * scale, t[1] * scale, -t[2] * scale]
+    A = [[R[c][r] for c in range(3)] for r in range(3)]
+    return A, [t[0] * scale, t[1] * scale, t[2] * scale]
 
 
 def _local(parent, child):
@@ -311,8 +313,9 @@ def export_animated(g, model, obj, names, a, mats, scale, label):
     parent = {i: (nodes[i - 1]['parent'] if nodes[i - 1]['parent'] not in (-1,) else 0) for i in range(1, nn + 1)}
 
     # joints: glTF node per .ins node, hierarchy as in the .ins, under a root that stands the Z-up model up
+    # (-90 degrees about x: z -> y)
     s2 = math.sqrt(0.5)
-    root = g.node(name=label, rotation=[s2, 0.0, 0.0, s2], children=[])
+    root = g.node(name=label, rotation=[-s2, 0.0, 0.0, s2], children=[])
     jnode = {0: g.node(name='%s_root' % label, children=[])}
     g.j['nodes'][root]['children'].append(jnode[0])
     for i in range(1, nn + 1):

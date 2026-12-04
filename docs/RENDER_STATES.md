@@ -211,10 +211,19 @@ The view × projection, row vectors, was:
 - The camera here is at (−2286, 203, 1248), yaw −124.6°, level (pitch 0). `--view Garden --cam
   -2286,203,1248,-124.6,0` shows the same view.
 
-Consequence for the Blender exports (Phase 4): `tools/export_gltf.py` treats the data as left-handed and negates z
-for glTF, which is right-handed. The game's own camera treats the data as right-handed. So the exports are probably
-a mirror image of what the player sees. This still needs checking against a screenshot of the original before the
-exporter changes (§8).
+**Checked against the original's own picture** (2026-12-03). The d3d9 shim takes a screenshot together with the
+camera of that frame (`src/shim/shot.c`: F12 with `[Original] Shot=1`, or `STRAWBERRYRE_SHOT=<file.png>`).
+`tools/shotcmp.py --level Garden` warps there, asks for one and runs `--view --shot` with the camera from the `.txt`.
+The camera is read back with `GetTransform` at the frame's first fixed-function draw of the world pass. Its
+VIEW × PROJECTION, taken apart, gave the same figures as the shader constants above: mirrored, no roll, 55.41°
+vertical, near 6.0, far 694 m (69 430 units). The static world in `--view` lines up with the original's picture, with
+the same left and right. In a right-handed scene, right = forward × up is the normal camera. So **the data is
+right-handed, y up**, as in glTF, and front faces are counter-clockwise on screen.
+
+Consequence for the Blender exports (Phase 4): `tools/export_gltf.py` treated the data as left-handed and negated z,
+so every export until 2026-12-03 was a mirror image of the game. It now keeps the axes and the file winding (and the
+`--anim` root turns Z-up models up by −90° about x). `tools/blender_check.py --game-cam orig_<LEVEL>.png.txt`
+renders the export from the original's camera. On Garden it lays over the screenshot.
 
 ## 8. Open
 
@@ -224,5 +233,4 @@ exporter changes (§8).
 3. What triggers the downsample chain (§6), and whether `Renderer+0x38` ever flips, which would make the two main
    targets ping-pong.
 4. Which materials or instance flags give the skinned `*_A` / `*_ALPHAONLY` / `*_2S` variants.
-5. A screenshot of the original from the shim (it has none yet), to compare with `--view --shot` at the same camera
-   and to settle the mirror question for `export_gltf.py` (§7).
+5. ~~A screenshot of the original from the shim.~~ Done 2026-12-03 (§7).

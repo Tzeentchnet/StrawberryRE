@@ -60,6 +60,11 @@ later in the game still play. This needs the windowed-mode shim.
 WASD move, Q/E go down/up, Shift is faster. C prints the camera as a `--cam` value, F12 saves a PNG, F11 or Alt+Enter
 toggles borderless full screen. `--shot FILE.png` saves one frame and exits.
 
+To compare with the original: `Shot=1` in the `[Original]` section of `StrawberryRE.ini` makes F12 in
+`Strawberry.exe` save `shots\orig_NNNN.png`. Each picture gets a `.txt` with that frame's camera and the `--view`
+arguments that show the same view. `python tools/shotcmp.py --level Garden` does both runs and puts the two pictures
+side by side in `out\shots`.
+
 ## Building
 
 Windows 10/11, nothing to install first:

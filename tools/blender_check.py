@@ -3,6 +3,7 @@
   blender -b --factory-startup --python tools/blender_check.py -- LEVEL.gltf [--views top,persp,...] [--res 1280x720]
           [--only world|models] [--focus NAME] [--no-blend]
   blender -b --factory-startup --python tools/blender_check.py -- MODEL_ANI.gltf --clips 0,3,14 [--at 0.5]
+  blender -b --factory-startup --python tools/blender_check.py -- LEVEL.gltf --game-cam orig_LEVEL.png.txt
 
 Imports the glTF, makes every material show texture x vertex colour x 2 as emission (the .sts/.hsm colours are baked
 lighting; the D3D9 path modulates them, most likely 2x, to check in Phase 5), then renders one PNG per view next to
@@ -12,19 +13,22 @@ focus (3/4 view of the objects whose name starts with --focus NAME, e.g. model0_
 objects are rendered in that view).
 --clips (for export_gltf.py --anim files): renders the bind pose (<base>_rest.png) and each listed clip (glTF
 animation index) at --at times its length (<base>_clipNN.png), all from one camera framed on the bind pose.
+--game-cam: the camera of a screenshot of the original (the .txt the d3d9 shim writes, tools/shotcmp.py): renders
+LEVEL_game.png at that picture's size, eye, direction and field of view, to lay over the screenshot (--scale is
+the export's, default 0.01).
 """
 import math
 import os
 import sys
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 
 def args():
     a = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     opt = {'gltf': None, 'views': 'top,persp', 'res': '1280x720', 'only': None, 'blend': True, 'focus': None,
-           'clips': None, 'at': 0.5}
+           'clips': None, 'at': 0.5, 'game_cam': None, 'scale': 0.01}
     i = 0
     while i < len(a):
         if a[i] == '--views':
@@ -39,6 +43,10 @@ def args():
             opt['clips'] = [int(x) for x in a[i + 1].split(',')]; i += 1
         elif a[i] == '--at':
             opt['at'] = float(a[i + 1]); i += 1
+        elif a[i] == '--game-cam':
+            opt['game_cam'] = a[i + 1]; i += 1
+        elif a[i] == '--scale':
+            opt['scale'] = float(a[i + 1]); i += 1
         elif a[i] == '--no-blend':
             opt['blend'] = False
         else:
@@ -104,6 +112,32 @@ def set_action(arm, act):
     ad.action = act
     if act is not None and hasattr(ad, 'action_slot') and act.slots:
         ad.action_slot = act.slots[0]
+
+
+def game_camera(opt, scene, cam, cam_data):
+    """Place the camera as the original's, from the shim's .txt: right/up/forward and eye are in the game's axes,
+    which glTF keeps (export_gltf.py); the glTF importer maps (x, y, z) to Blender's (x, -z, y)."""
+    c = {}
+    with open(opt['game_cam'], encoding='utf-8') as f:
+        for line in f:
+            if not line.startswith('#') and line.strip():
+                k, _, v = line.strip().partition(' ')
+                c[k] = v
+    if 'eye' not in c:
+        raise SystemExit('blender_check: %s has no camera' % opt['game_cam'])
+    vec = {k: [float(x) for x in c[k].split()] for k in ('eye', 'right', 'up', 'forward')}
+
+    def b(v):
+        return Vector((v[0], -v[2], v[1]))
+    rot = Matrix((b(vec['right']), b(vec['up']), -b(vec['forward']))).transposed()   # columns: camera x, y, z
+    cam.matrix_world = Matrix.Translation(b(vec['eye']) * opt['scale']) @ rot.to_4x4()
+    cam_data.type = 'PERSP'
+    cam_data.sensor_fit = 'VERTICAL'
+    cam_data.angle_y = math.radians(float(c['fovy']))
+    cam_data.clip_start = float(c['znear']) * opt['scale']
+    cam_data.clip_end = float(c['zfar']) * opt['scale']
+    w, h = (int(v) for v in c['image'].split('x'))
+    scene.render.resolution_x, scene.render.resolution_y = w, h
 
 
 def render_clips(opt, scene, cam, cam_data, meshes, out_base, w, h):
@@ -186,6 +220,12 @@ def main():
 
     if opt['clips'] is not None:
         render_clips(opt, scene, cam, cam_data, meshes, out_base, w, h)
+        opt['views'] = ''
+    if opt['game_cam']:
+        game_camera(opt, scene, cam, cam_data)
+        scene.render.filepath = out_base + '_game.png'
+        bpy.ops.render.render(write_still=True)
+        print('blender_check: wrote', scene.render.filepath)
         opt['views'] = ''
     for view in filter(None, opt['views'].split(',')):
         objs = model_objs if view == 'models' else (world_objs or meshes)

@@ -14,7 +14,8 @@ message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.m
 [docs/FORMAT_STS.md](docs/FORMAT_STS.md), [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md),
 [docs/FORMAT_RCK.md](docs/FORMAT_RCK.md), [docs/FORMAT_VSH.md](docs/FORMAT_VSH.md)), Phase 5 started (the render interface with
 its closed list of 32 pipelines measured on every level, [docs/RENDER_STATES.md](docs/RENDER_STATES.md); the HLSL
-shader toolchain; the D3D11 backend, and `StrawberryRE.exe --view LEVEL` drawing the static world of all 16 levels).
+shader toolchain; the D3D11 backend, and `StrawberryRE.exe --view LEVEL` drawing the static world of all 16 levels,
+checked against screenshots of the original from the shim).
 Assessment date: 2026-12-02.*
 
 ---
@@ -406,10 +407,11 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       writes glTF 2.0 (the `.sts` world per `.gel` group, the `.hsm` models at their `.ins` instances, `.mat` textures
       as PNG, `.mb2` names) to `e:/tests/strawberry/<LEVEL>/` by default, never into the repo. `tools/blender_check.py`
       imports it headless, shows texture × vertex colour × 2 as emission, renders `top`/`persp`/`models`/`focus`
-      PNGs and saves a `.blend`. All 16 levels import and look right. It confirmed D3D→glTF as z-mirror, centimetre
-      units, the instance quaternions, and `.hsm` vertices in bind-pose model space (Z-up models). `--anim` adds
+      PNGs and saves a `.blend`. All 16 levels import and look right. It confirmed centimetre units, the instance quaternions, and `.hsm` vertices in bind-pose model space (Z-up models). `--anim` adds
       skeletons, skinning and the `Mocap*.ani` clips (checked: girls, Bat, Bird, DreamTank, Dreamboat). Still to
-      add: the `.ins` inline animations, animated materials
+      add: the `.ins` inline animations, animated materials. *Corrected 2026-12-03: the exports negated z, but a
+      screenshot of the original showed the data is right-handed, y up, as glTF (RENDER_STATES.md §7). They now keep
+      the axes, and `blender_check.py --game-cam` renders from the original's camera to lay over its screenshot*
 - [x] Shaders: done 2026-12-03, [docs/FORMAT_VSH.md](docs/FORMAT_VSH.md), `tools/vsconst.py` (a live probe of every
       `SetVertexShaderConstantF` site). The exe loads 4 files + 2 inline programs; the register layouts of all of
       them are written down and checked live in 7 scenes. **Only the skinned path draws with shaders there**:
@@ -593,7 +595,10 @@ decompile → document the recipe → port → compare live with the tracer.
     2026-12-03 for the static world: `src/render/render_d3d11.c`, `src/level/sts.c` + `mat.c`, `src/view.c`. The
     camera and projection come from the live `c0..c3` (mirrored, 70° across at 4:3, near plane about 6 cm;
     RENDER_STATES.md §7).
-25. Next: a screenshot hook in the d3d9 shim, so the original and `--view --shot` can be compared at the same camera.
-    That settles the mirror question for `export_gltf.py`. Then the sky backdrop (`0x40a5c0`, FORMAT_MAT.md open
-    point 3), the `.hsm` instances in bind pose (`.ins` + `.hsm` loaders in C), and `.vis` culling. The shadow pass
-    and the unbound textures (RENDER_STATES.md §4.1/4.2) come after that.
+25. ~~A screenshot hook in the d3d9 shim, so the original and `--view --shot` can be compared at the same camera.~~
+    Done 2026-12-03: `src/shim/shot.c` (F12 / `Shot=1` / `STRAWBERRYRE_SHOT`) writes the picture and its camera;
+    `tools/shotcmp.py --level L` takes both pictures side by side. On Garden the static world lines up. The data is
+    right-handed, so `export_gltf.py` no longer mirrors z (RENDER_STATES.md §7).
+26. Next: the sky backdrop (`0x40a5c0`, FORMAT_MAT.md open point 3), the `.hsm` instances in bind pose (`.ins` +
+    `.hsm` loaders in C), and `.vis` culling, each checked with `shotcmp.py`. The shadow pass and the unbound textures
+    (RENDER_STATES.md §4.1/4.2) come after that.
