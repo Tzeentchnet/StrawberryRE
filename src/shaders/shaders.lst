@@ -10,6 +10,8 @@ game.hlsl ps_stage0  ps_4_0 sm4_ps_stage0
 game.hlsl ps_stage0  ps_4_0 sm4_ps_stage0_at    ALPHATEST
 game.hlsl ps_stage0  ps_4_0 sm4_ps_white        NOTEX
 game.hlsl ps_cartoon ps_4_0 sm4_ps_cartoon
+game.hlsl vs_blit    vs_4_0 sm4_vs_blit
+game.hlsl ps_blit    ps_4_0 sm4_ps_blit
 
 game.hlsl vs_skin2   vs_2_0 sm2_vs_skin2
 game.hlsl vs_cartoon vs_2_0 sm2_vs_cartoon

@@ -36,6 +36,7 @@ StrawberryRE.exe --install <Shortcake.mds | image.iso | image.cue | E: | folder>
                  [--fullscreen | --borderless] [--scale 1-4] [--mode WxH] [--pad keyboard|analog|digital] [--skip-intro]
 StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]
 StrawberryRE.exe --verify [DIR]
+StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png]
 ```
 
 `--install` reads the disc image directly (no mounting, no temporary copy of the 559 MB `DATA1.CAB`) and writes
@@ -53,6 +54,11 @@ not changed). `--fullscreen` leaves it out. `--verify` re-checks an install agai
 own. The logo videos at start can be skipped: `SkipIntro=1` in `StrawberryRE.ini` (written by `--install --skip-intro`),
 or `--play --skip-intro` / `--intro` for one run. The game goes straight to its language screen, and the story videos
 later in the game still play. This needs the windowed-mode shim.
+
+`--view LEVEL` (`Garden`, `Level_01`…`08`, `LvlMenu`, `MG_01`…`06`) is the first piece of the recomp's own renderer
+(D3D11). It draws the level's static world from the installed data. Right mouse drag or the arrow keys look around;
+WASD move, Q/E go down/up, Shift is faster. C prints the camera as a `--cam` value, F12 saves a PNG, F11 or Alt+Enter
+toggles borderless full screen. `--shot FILE.png` saves one frame and exits.
 
 ## Building
 

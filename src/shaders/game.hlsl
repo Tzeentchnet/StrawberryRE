@@ -199,3 +199,23 @@ float4 ps_cartoon(PIn i) : SV_Target
     c.rgb = saturate(2 * SAMPLE1(i.uv1).rgb * c.rgb);   // stage 1: MODULATE2X(TEXTURE = ramp, CURRENT); alpha DISABLE
     return c;
 }
+
+// ---- present: the main off-screen target scaled onto the window (rhi_present; the original StretchRects it,
+// 0x41a440). One triangle that covers the viewport, made from SV_VertexID: no vertex buffer. SM 4 only. ----
+#ifdef SM4
+struct BlitOut {
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+BlitOut vs_blit(uint id : SV_VertexID)
+{
+    BlitOut o;
+    float2 t = float2((id << 1) & 2, id & 2);
+    o.pos = float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
+    o.uv = t;
+    return o;
+}
+
+float4 ps_blit(BlitOut i) : SV_Target { return float4(Tex0.Sample(Samp0, i.uv).rgb, 1); }
+#endif

@@ -1,0 +1,563 @@
+/* view.c - StrawberryRE.exe --view LEVEL: the first thing drawn through the render interface (ROADMAP Phase 5). It
+ * loads a level's .mat and .sts and draws the static world as the original's world pass does (0x4208b0 opaque, then
+ * 0x420c20 blended, FORMAT_STS.md §3), with a free camera. --shot writes the main target as a PNG and exits, for
+ * comparing with the original in the same folder and between backends.
+ * Not drawn yet: the sky backdrop (0x40a5c0), the .hsm instances, the .vis culling (every batch is drawn).
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+#include "view.h"
+#include "level/level.h"
+#include "render/rhi.h"
+
+void say(const wchar_t *fmt, ...);
+void say_err(const wchar_t *fmt, ...);
+
+typedef struct { float m[4][4]; } Mat4;   /* row vectors, as D3DX */
+
+static Mat4 mul(const Mat4 *a, const Mat4 *b)
+{
+    Mat4 r;
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            r.m[i][j] = a->m[i][0] * b->m[0][j] + a->m[i][1] * b->m[1][j] + a->m[i][2] * b->m[2][j] +
+                        a->m[i][3] * b->m[3][j];
+    return r;
+}
+
+/* The camera of the original is mirrored: live, its view x projection (c0..c3 of 0x426650, tools/vsconst.py on
+ * Garden) has a negative determinant, with right = forward x up. That is why the world draws with CULL_CW where D3D9
+ * defaults to CCW. The same basis is used here, so the picture and the winding match the original. */
+static Mat4 view_matrix(const float eye[3], float yaw, float pitch)
+{
+    float f[3] = { cosf(pitch) * sinf(yaw), sinf(pitch), cosf(pitch) * cosf(yaw) };
+    float r[3] = { -cosf(yaw), 0, sinf(yaw) };                      /* forward x up, normalised */
+    float u[3] = { r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0] };   /* r x f */
+    Mat4 v = { { { r[0], u[0], f[0], 0 }, { r[1], u[1], f[1], 0 }, { r[2], u[2], f[2], 0 }, { 0, 0, 0, 1 } } };
+    v.m[3][0] = -(r[0] * eye[0] + r[1] * eye[1] + r[2] * eye[2]);
+    v.m[3][1] = -(u[0] * eye[0] + u[1] * eye[1] + u[2] * eye[2]);
+    v.m[3][2] = -(f[0] * eye[0] + f[1] * eye[1] + f[2] * eye[2]);
+    return v;
+}
+
+/* D3DXMatrixPerspectiveFovLH */
+static Mat4 proj_matrix(float fovy, float aspect, float zn, float zf)
+{
+    float ys = 1 / tanf(fovy / 2), xs = ys / aspect;
+    Mat4 p = { { { xs, 0, 0, 0 }, { 0, ys, 0, 0 }, { 0, 0, zf / (zf - zn), 1 }, { 0, 0, -zn * zf / (zf - zn), 0 } } };
+    return p;
+}
+
+/* ---- PNG (stored deflate: big, but no compressor to carry) ---- */
+static uint32_t crc_table[256];
+
+static uint32_t crc32_of(uint32_t c, const unsigned char *p, size_t n)
+{
+    if (!crc_table[1])
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t k = i;
+            for (int j = 0; j < 8; j++) k = k & 1 ? 0xEDB88320u ^ (k >> 1) : k >> 1;
+            crc_table[i] = k;
+        }
+    c = ~c;
+    while (n--) c = crc_table[(c ^ *p++) & 255] ^ (c >> 8);
+    return ~c;
+}
+
+static void put_be(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)(v >> 24), p[1] = (unsigned char)(v >> 16), p[2] = (unsigned char)(v >> 8),
+    p[3] = (unsigned char)v;
+}
+
+static void chunk(FILE *f, const char *type, const unsigned char *data, uint32_t n)
+{
+    unsigned char h[8];
+    put_be(h, n);
+    memcpy(h + 4, type, 4);
+    fwrite(h, 1, 8, f);
+    if (n) fwrite(data, 1, n, f);
+    uint32_t c = crc32_of(crc32_of(0, (const unsigned char *)type, 4), data, n);
+    put_be(h, c);
+    fwrite(h, 1, 4, f);
+}
+
+static int write_png(const wchar_t *path, const uint32_t *bgra, int w, int h)
+{
+    size_t row = (size_t)w * 3 + 1, raw_n = row * h;
+    unsigned char *raw = malloc(raw_n);
+    size_t nblk = (raw_n + 65534) / 65535, z_n = 2 + raw_n + nblk * 5 + 4;
+    unsigned char *z = malloc(z_n);
+    if (!raw || !z) {
+        free(raw);
+        free(z);
+        return -1;
+    }
+    for (int y = 0; y < h; y++) {
+        unsigned char *o = raw + row * y;
+        *o++ = 0;
+        for (int x = 0; x < w; x++) {
+            uint32_t c = bgra[(size_t)y * w + x];
+            *o++ = (unsigned char)(c >> 16), *o++ = (unsigned char)(c >> 8), *o++ = (unsigned char)c;
+        }
+    }
+    size_t o = 0;
+    z[o++] = 0x78, z[o++] = 0x01;
+    uint32_t s1 = 1, s2 = 0;
+    for (size_t i = 0; i < raw_n; i++) s1 = (s1 + raw[i]) % 65521, s2 = (s2 + s1) % 65521;
+    for (size_t at = 0; at < raw_n; at += 65535) {
+        size_t n = raw_n - at < 65535 ? raw_n - at : 65535;
+        z[o++] = at + n == raw_n;
+        z[o++] = (unsigned char)n, z[o++] = (unsigned char)(n >> 8);
+        z[o++] = (unsigned char)~n, z[o++] = (unsigned char)(~n >> 8);
+        memcpy(z + o, raw + at, n);
+        o += n;
+    }
+    put_be(z + o, (s2 << 16) | s1);
+    o += 4;
+    FILE *f = _wfopen(path, L"wb");
+    if (!f) {
+        free(raw);
+        free(z);
+        return -1;
+    }
+    static const unsigned char sig[8] = { 0x89, 'P', 'N', 'G', 13, 10, 26, 10 };
+    unsigned char ihdr[13];
+    put_be(ihdr, (uint32_t)w);
+    put_be(ihdr + 4, (uint32_t)h);
+    ihdr[8] = 8, ihdr[9] = 2, ihdr[10] = ihdr[11] = ihdr[12] = 0;   /* 8-bit RGB */
+    fwrite(sig, 1, 8, f);
+    chunk(f, "IHDR", ihdr, 13);
+    chunk(f, "IDAT", z, (uint32_t)o);
+    chunk(f, "IEND", NULL, 0);
+    int rc = ferror(f) ? -1 : 0;
+    fclose(f);
+    free(raw);
+    free(z);
+    return rc;
+}
+
+/* ---- the level on the GPU ---- */
+typedef struct {
+    RhiBuffer *vb, *ib;
+} GpuBatch;
+
+typedef struct {
+    Sts sts;
+    Mat mat;
+    GpuBatch *batch;
+    RhiTexture **tex;    /* per .mat frame; NULL when no world sub uses it */
+    int warned_add;
+} World;
+
+static void world_free(RhiDevice *dev, World *w)
+{
+    if (w->batch)
+        for (uint32_t i = 0; i < w->sts.nbatch; i++) {
+            rhi_buffer_destroy(dev, w->batch[i].vb);
+            rhi_buffer_destroy(dev, w->batch[i].ib);
+        }
+    if (w->tex)
+        for (uint32_t i = 0; i < w->mat.nframe; i++) rhi_texture_destroy(dev, w->tex[i]);
+    free(w->batch);
+    free(w->tex);
+    sts_free(&w->sts);
+    mat_free(&w->mat);
+}
+
+static int world_upload(RhiDevice *dev, World *w)
+{
+    w->batch = calloc(w->sts.nbatch ? w->sts.nbatch : 1, sizeof *w->batch);
+    w->tex = calloc(w->mat.nframe ? w->mat.nframe : 1, sizeof *w->tex);
+    if (!w->batch || !w->tex) return -1;
+    for (uint32_t i = 0; i < w->sts.nbatch; i++) {
+        StsBatch *b = &w->sts.batch[i];
+        if (!b->nvert || !b->nindex) continue;
+        w->batch[i].vb = rhi_buffer_create(dev, RHI_BUF_VERTEX, b->nvert * sizeof *b->verts, b->verts, 0);
+        w->batch[i].ib = rhi_buffer_create(dev, RHI_BUF_INDEX16, b->nindex * sizeof *b->index, b->index, 0);
+        if (!w->batch[i].vb || !w->batch[i].ib) return -1;
+        for (uint32_t s = 0; s < b->nsub; s++) {
+            uint32_t mi = b->subs[s].material;
+            if (mi >= w->mat.nmat) continue;
+            const Material *m = &w->mat.mat[mi];
+            uint32_t total = 0;
+            for (uint32_t l = 0; l < m->nlayers; l++) total += m->nframes[l];
+            for (uint32_t k = 0; k < total; k++) {
+                uint32_t fi = m->first + k;
+                const MatFrame *f = &w->mat.frame[fi];
+                if (w->tex[fi] || !f->bgra) continue;
+                const void *lv = f->bgra;
+                if (!(w->tex[fi] = rhi_texture_create(dev, (int)f->w, (int)f->h, 1, &lv))) return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* 0x431a80: the frame of layer 0 an animated material shows at time t (FORMAT_MAT.md §5); frame 0 otherwise */
+static uint32_t material_frame(const Material *m, double t)
+{
+    uint32_t n = m->nframes[0];
+    if (!(m->flags & MAT_FLAG_ANIMATED) || n < 2) return m->first;
+    float d;
+    memcpy(&d, &m->b[2], 4);
+    if (!(d > 0)) return m->first;
+    double x = t / d, fr = x - floor(x);
+    long k;
+    switch (m->b[1]) {
+    case 1: k = x >= 1 ? (long)n - 1 : (long)(x * n); break;
+    case 2: k = x >= 1 ? 0 : (long)((1 - x) * n); break;
+    case 3:
+    case 6: {
+        double u = m->b[1] == 3 ? (x >= 1 ? 0 : x) : fr;
+        k = (long)(u * (2 * n - 1));
+        if (k >= (long)n) k = 2 * (long)n - 1 - k;
+        break;
+    }
+    case 4: k = (long)(fr * n); break;
+    case 5: k = (long)((1 - fr) * n); break;
+    default: k = 0;
+    }
+    if (k < 0) k = 0;
+    if (k >= (long)n) k = (long)n - 1;
+    return m->first + (uint32_t)k;
+}
+
+static void draw_sub(RhiDevice *dev, World *w, uint32_t bi, const StsSub *s, RhiPipeline p, double t)
+{
+    const Material *m = &w->mat.mat[s->material];
+    (void)bi;
+    rhi_set_pipeline(dev, p);
+    rhi_set_texture(dev, 0, w->tex[material_frame(m, t)]);
+    rhi_draw_indexed(dev, RHI_TRIANGLES, s->first_index, s->nindex, s->base_vertex);
+}
+
+static void bind_batch(RhiDevice *dev, World *w, uint32_t bi)
+{
+    static const uint32_t stride = sizeof(StsVertex), off = 0;
+    rhi_set_vertex_buffers(dev, 1, &w->batch[bi].vb, &stride, &off);
+    rhi_set_index_buffer(dev, w->batch[bi].ib, 0);
+}
+
+/* 0x4208b0 (opaque and alpha-tested subs) then 0x420c20 (blended subs in 100 layers, additive before alpha) */
+static void draw_world(RhiDevice *dev, World *w, double t)
+{
+    for (uint32_t bi = 0; bi < w->sts.nbatch; bi++) {
+        const StsBatch *b = &w->sts.batch[bi];
+        if (!w->batch[bi].vb) continue;
+        bind_batch(dev, w, bi);
+        for (uint32_t si = 0; si < b->nsub; si++) {
+            const StsSub *s = &b->subs[si];
+            if (s->material >= w->mat.nmat || !s->nindex) continue;
+            uint32_t mode = w->mat.mat[s->material].mode;
+            if (mode & MAT_MODE_BACKDROP) continue;   /* the sky pass draws it */
+            mode &= 0xF;
+            if (mode == MAT_MODE_ADD || mode == MAT_MODE_BLEND) continue;
+            draw_sub(dev, w, bi, s, mode == MAT_MODE_ALPHATEST ? RHI_PIPE_WORLD_AT : RHI_PIPE_WORLD, t);
+        }
+    }
+    for (int layer = 0; layer < 100; layer++)
+        for (int pass = 0; pass < 2; pass++) {
+            uint32_t want = pass ? MAT_MODE_BLEND : MAT_MODE_ADD;
+            for (uint32_t bi = 0; bi < w->sts.nbatch; bi++) {
+                const StsBatch *b = &w->sts.batch[bi];
+                int bound = 0;
+                if (!w->batch[bi].vb) continue;
+                for (uint32_t si = 0; si < b->nsub; si++) {
+                    const StsSub *s = &b->subs[si];
+                    if (s->material >= w->mat.nmat || !s->nindex) continue;
+                    const Material *m = &w->mat.mat[s->material];
+                    int l = m->a[0] > 99 ? 99 : (int)m->a[0];
+                    if ((m->mode & MAT_MODE_BACKDROP) || (m->mode & 0xF) != want || l != layer) continue;
+                    if (want == MAT_MODE_ADD) {   /* no world material is additive, so the list has no WORLD_ADD */
+                        if (!w->warned_add) say_err(L"view: material %u is additive: not in the pipeline list\n",
+                                                    s->material);
+                        w->warned_add = 1;
+                        continue;
+                    }
+                    if (!bound) bind_batch(dev, w, bi), bound = 1;
+                    draw_sub(dev, w, bi, s, m->a[1] ? RHI_PIPE_WORLD_BLEND : RHI_PIPE_WORLD_BLEND_ZWRITE, t);
+                }
+            }
+        }
+}
+
+/* ---- window ---- */
+typedef struct {
+    RhiDevice *dev;
+    int keys[256];
+    int look;           /* right button held */
+    POINT last;
+    float dyaw, dpitch;
+    int quit, borderless, shot_key;
+    WINDOWPLACEMENT place;
+} Ui;
+
+static Ui ui;
+
+static void toggle_borderless(HWND h)
+{
+    DWORD st = (DWORD)GetWindowLongW(h, GWL_STYLE);
+    if (!ui.borderless) {
+        MONITORINFO mi;
+        memset(&mi, 0, sizeof mi);
+        mi.cbSize = sizeof mi;
+        if (!GetWindowPlacement(h, &ui.place) || !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY), &mi))
+            return;
+        SetWindowLongW(h, GWL_STYLE, (LONG)(st & ~WS_OVERLAPPEDWINDOW));
+        SetWindowPos(h, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    } else {
+        SetWindowLongW(h, GWL_STYLE, (LONG)(st | WS_OVERLAPPEDWINDOW));
+        SetWindowPlacement(h, &ui.place);
+        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
+                     SWP_FRAMECHANGED);
+    }
+    ui.borderless = !ui.borderless;
+}
+
+static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_CLOSE: ui.quit = 1; return 0;
+    case WM_SIZE:
+        if (ui.dev && wp != SIZE_MINIMIZED) rhi_resize(ui.dev, LOWORD(lp), HIWORD(lp));
+        return 0;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+        if (wp == VK_ESCAPE) ui.quit = 1;
+        else if (wp == VK_F11 || (wp == VK_RETURN && (lp & (1 << 29)))) toggle_borderless(h);
+        else if (wp == VK_F12) ui.shot_key = 1;
+        if (wp < 256) ui.keys[wp] = 1;
+        if (msg == WM_SYSKEYDOWN && wp != VK_F4) return 0;
+        break;
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+        if (wp < 256) ui.keys[wp] = 0;
+        break;
+    case WM_KILLFOCUS: memset(ui.keys, 0, sizeof ui.keys); ui.look = 0; ReleaseCapture(); break;
+    case WM_RBUTTONDOWN:
+        ui.look = 1;
+        GetCursorPos(&ui.last);
+        SetCapture(h);
+        return 0;
+    case WM_RBUTTONUP: ui.look = 0; ReleaseCapture(); return 0;
+    case WM_MOUSEMOVE:
+        if (ui.look) {
+            POINT p;
+            GetCursorPos(&p);
+            ui.dyaw += (float)(p.x - ui.last.x) * 0.004f;
+            ui.dpitch -= (float)(p.y - ui.last.y) * 0.004f;
+            ui.last = p;
+        }
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
+{
+    float y, p;
+    if (swscanf(s, L"%f,%f,%f,%f,%f", &eye[0], &eye[1], &eye[2], &y, &p) != 5) return -1;
+    *yaw = y * 3.14159265f / 180;
+    *pitch = p * 3.14159265f / 180;
+    return 0;
+}
+
+int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
+{
+    const wchar_t *level = NULL, *shot = NULL, *cam = NULL;
+    int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0;
+    float fov = 55.41f;   /* the original: 70 degrees across at 4:3 (xs = 1.428, ys = 1.904 live) */
+    for (int i = 0; i < argc; i++) {
+        const wchar_t *a = argv[i];
+        if (!wcscmp(a, L"--size") && i + 1 < argc) {
+            if (swscanf(argv[++i], L"%dx%d", &rw, &rh) != 2 || rw < 64 || rh < 64 || rw > 8192 || rh > 8192) {
+                say_err(L"--size %ls: use WIDTHxHEIGHT\n", argv[i]);
+                return 1;
+            }
+        } else if (!wcscmp(a, L"--msaa") && i + 1 < argc) msaa = _wtoi(argv[++i]);
+        else if (!wcscmp(a, L"--fov") && i + 1 < argc) fov = (float)_wtof(argv[++i]);
+        else if (!wcscmp(a, L"--no-vsync")) vsync = 0;
+        else if (!wcscmp(a, L"--debug")) debug = 1;
+        else if (!wcscmp(a, L"--shot") && i + 1 < argc) shot = argv[++i];
+        else if (!wcscmp(a, L"--cam") && i + 1 < argc) cam = argv[++i];
+        else if (a[0] != L'-' && !level) level = a;
+        else {
+            say_err(L"--view: unexpected argument %ls\n", a);
+            return 1;
+        }
+    }
+    if (!level) {
+        say_err(L"usage: StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
+                L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--debug]\n"
+                L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
+        return 1;
+    }
+
+    World w;
+    memset(&w, 0, sizeof w);
+    wchar_t path[MAX_PATH * 2];
+    char err[512];
+    _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.mat", gamedir, level, level);
+    path[MAX_PATH * 2 - 1] = 0;
+    if (mat_load(path, &w.mat, err, sizeof err)) {
+        say_err(L"%ls: %hs\n", path, err);
+        return 1;
+    }
+    _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.sts", gamedir, level, level);
+    if (sts_load(path, &w.sts, err, sizeof err)) {
+        say_err(L"%ls: %hs\n", path, err);
+        mat_free(&w.mat);
+        return 1;
+    }
+
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof wc);
+    wc.cbSize = sizeof wc;
+    wc.lpfnWndProc = wndproc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    wc.lpszClassName = L"StrawberryREView";
+    RegisterClassExW(&wc);
+    RECT r = { 0, 0, rw, rh };
+    AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"StrawberryRE", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                                CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
+    if (!hwnd) {
+        say_err(L"cannot create the window\n");
+        world_free(NULL, &w);
+        return 1;
+    }
+    RhiDesc rd = { RHI_BACKEND_AUTO, hwnd, rw, rh, vsync && !shot, msaa, debug };
+    RhiDevice *dev = rhi_create(&rd);
+    if (!dev) {
+        say_err(L"no renderer: %hs\n", rhi_error());
+        DestroyWindow(hwnd);
+        world_free(NULL, &w);
+        return 1;
+    }
+    memset(&ui, 0, sizeof ui);
+    ui.dev = dev;
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    if (world_upload(dev, &w)) {
+        say_err(L"upload failed: %hs\n", rhi_error());
+        world_free(dev, &w);
+        rhi_destroy(dev);
+        DestroyWindow(hwnd);
+        return 1;
+    }
+    uint64_t nsub = 0, ntri = 0;
+    for (uint32_t i = 0; i < w.sts.nbatch; i++) {
+        nsub += w.sts.batch[i].nsub;
+        ntri += w.sts.batch[i].nindex / 3;
+    }
+    say(L"%ls: %u batches, %llu subs, %llu triangles, %u materials; %hs\n", level, w.sts.nbatch,
+        (unsigned long long)nsub, (unsigned long long)ntri, w.mat.nmat, rhi_backend_name(dev));
+
+    /* the camera: given, or at a corner of the world above the ground, looking at its middle */
+    float eye[3], yaw, pitch, size = 0;
+    for (int k = 0; k < 3; k++) size += (w.sts.hi[k] - w.sts.lo[k]) * (w.sts.hi[k] - w.sts.lo[k]);
+    size = sqrtf(size);
+    if (!cam || parse_cam(cam, eye, &yaw, &pitch)) {
+        if (cam) say_err(L"--cam %ls: use X,Y,Z,YAW,PITCH (degrees); ignored\n", cam);
+        float mid[3];
+        for (int k = 0; k < 3; k++) mid[k] = (w.sts.lo[k] + w.sts.hi[k]) / 2;
+        eye[0] = w.sts.lo[0];
+        eye[1] = w.sts.hi[1];
+        eye[2] = w.sts.lo[2];
+        float dx = mid[0] - eye[0], dy = mid[1] - eye[1], dz = mid[2] - eye[2];
+        yaw = atan2f(dx, dz);
+        pitch = atan2f(dy, sqrtf(dx * dx + dz * dz));
+    }
+    float speed = size / 20;   /* world units (cm) a second */
+
+    LARGE_INTEGER freq, t0, last;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&t0);
+    last = t0;
+    int frame = 0, rc = 0, nshot = 0, fps_frames = 0;
+    double fps_t = 0;
+    uint32_t *pixels = malloc((size_t)rw * rh * 4);
+    while (!ui.quit) {
+        MSG msg;
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (ui.quit) break;
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        double t = (double)(now.QuadPart - t0.QuadPart) / freq.QuadPart;
+        float dt = (float)((double)(now.QuadPart - last.QuadPart) / freq.QuadPart);
+        last = now;
+        if (dt > 0.1f) dt = 0.1f;
+
+        /* free camera: right drag or arrows to look, WASD to move, Q/E down/up, Shift faster, C prints it */
+        yaw += ui.dyaw + (ui.keys[VK_RIGHT] - ui.keys[VK_LEFT]) * 1.5f * dt;
+        pitch += ui.dpitch + (ui.keys[VK_UP] - ui.keys[VK_DOWN]) * 1.5f * dt;
+        ui.dyaw = ui.dpitch = 0;
+        if (pitch > 1.55f) pitch = 1.55f;
+        if (pitch < -1.55f) pitch = -1.55f;
+        float sp = speed * dt * (ui.keys[VK_SHIFT] ? 5.0f : 1.0f);
+        float fw = (float)(ui.keys['W'] - ui.keys['S']), st = (float)(ui.keys['D'] - ui.keys['A']),
+              up = (float)(ui.keys['E'] - ui.keys['Q']);
+        eye[0] += sp * (fw * cosf(pitch) * sinf(yaw) - st * cosf(yaw));   /* right = (-cos yaw, 0, sin yaw) */
+        eye[1] += sp * (fw * sinf(pitch) + up);
+        eye[2] += sp * (fw * cosf(pitch) * cosf(yaw) + st * sinf(yaw));
+        if (ui.keys['C']) {
+            say(L"--cam %.0f,%.0f,%.0f,%.1f,%.1f\n", eye[0], eye[1], eye[2], yaw * 180 / 3.14159265f,
+                pitch * 180 / 3.14159265f);
+            ui.keys['C'] = 0;
+        }
+
+        /* near 6 cm as measured; the far plane covers the whole level (the original's is about 700 m) */
+        Mat4 v = view_matrix(eye, yaw, pitch), p = proj_matrix(fov * 3.14159265f / 180, (float)rw / rh, 6,
+                                                               size * 2 > 70000 ? size * 2 : 70000);
+        Mat4 vp = mul(&v, &p);
+
+        rhi_begin_frame(dev);
+        rhi_clear(dev, RHI_CLEAR_COLOR | RHI_CLEAR_DEPTH | RHI_CLEAR_STENCIL, 0xFF8098B0u, 1, 0);
+        rhi_set_constants(dev, 1, &vp, sizeof vp);
+        draw_world(dev, &w, t);
+
+        frame++;
+        if ((shot && frame == 3) || ui.shot_key) {
+            wchar_t name[MAX_PATH];
+            if (shot) wcsncpy(name, shot, MAX_PATH - 1), name[MAX_PATH - 1] = 0;
+            else _snwprintf(name, MAX_PATH - 1, L"view_%ls_%d.png", level, ++nshot), name[MAX_PATH - 1] = 0;
+            ui.shot_key = 0;
+            if (!pixels || rhi_read_pixels(dev, pixels) || write_png(name, pixels, rw, rh)) {
+                say_err(L"%ls: cannot write the screenshot (%hs)\n", name, rhi_error());
+                rc = 1;
+            } else
+                say(L"%ls written\n", name);
+            if (shot) ui.quit = 1;
+        }
+        rhi_present(dev);
+
+        fps_frames++;
+        if (t - fps_t >= 0.5) {
+            wchar_t title[256];
+            _snwprintf(title, 255, L"StrawberryRE --view %ls - %hs - %.0f fps", level, rhi_backend_name(dev),
+                       fps_frames / (t - fps_t));
+            title[255] = 0;
+            SetWindowTextW(hwnd, title);
+            fps_t = t;
+            fps_frames = 0;
+        }
+    }
+    free(pixels);
+    world_free(dev, &w);
+    ui.dev = NULL;
+    rhi_destroy(dev);
+    DestroyWindow(hwnd);
+    return rc;
+}

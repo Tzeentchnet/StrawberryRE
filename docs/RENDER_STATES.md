@@ -188,7 +188,35 @@ Seen in the code (ANALYSE.md §6.2, `comcalls.py --states`), but not in any draw
 `rhi.h` leaves them out, and its comments name them. When a log needs one, `--check` says so, and the list grows by
 that entry.
 
-## 7. Open
+## 7. The camera
+
+Measured live on Garden at the warp point (`tools/vsconst.py --level Garden`, the `c0..c3` that `0x426650` uploads).
+The view × projection, row vectors, was:
+
+```
+ 0.811531   0         -0.822934  -0.822863
+ 0          1.9042     0          0
+-1.17517    0         -0.568289  -0.56824
+ 3321.61   -386.007   -1178.03   -1171.92
+```
+
+- **The camera is mirrored.** The determinant is −16.3. A D3DX `LookAtLH` × `PerspectiveFovLH` camera has a positive
+  one. The camera's right axis (column 0) is forward × up, (0.568, 0, −0.823), not up × forward. Read as a
+  left-handed D3D scene, the picture is flipped left to right. That is why the world and the skinned meshes draw with
+  `CULL_CW` where D3D9's default is `CCW`: the mirror turns the winding round. A standard LH camera with these
+  pipelines shows every hill from the inside (seen in `--view` before the fix). `src/view.c` builds the same mirrored
+  basis.
+- **Projection:** `xs` = 1.428 and `ys` = 1.904, so 70° across at 4:3 (55.4° vertical). The near plane is about
+  6 cm. The far plane is about 700 m, from `zf / (zf − zn)` = 1.0000863, which these figures only give roughly.
+- The camera here is at (−2286, 203, 1248), yaw −124.6°, level (pitch 0). `--view Garden --cam
+  -2286,203,1248,-124.6,0` shows the same view.
+
+Consequence for the Blender exports (Phase 4): `tools/export_gltf.py` treats the data as left-handed and negates z
+for glTF, which is right-handed. The game's own camera treats the data as right-handed. So the exports are probably
+a mirror image of what the player sees. This still needs checking against a screenshot of the original before the
+exporter changes (§8).
+
+## 8. Open
 
 1. Cutscenes, story videos with 3D overlays, and the later parts of each level were not probed. Running
    `rstates.py run` with `vmtrace.py --keys` input would reach more.
@@ -196,3 +224,5 @@ that entry.
 3. What triggers the downsample chain (§6), and whether `Renderer+0x38` ever flips, which would make the two main
    targets ping-pong.
 4. Which materials or instance flags give the skinned `*_A` / `*_ALPHAONLY` / `*_2S` variants.
+5. A screenshot of the original from the shim (it has none yet), to compare with `--view --shot` at the same camera
+   and to settle the mirror question for `export_gltf.py` (§7).

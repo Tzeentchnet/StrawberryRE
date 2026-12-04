@@ -18,6 +18,9 @@
  *                                                 (re)write general.cfg for the original game
  *   StrawberryRE.exe --verify [DIR]               check an install against its install.json (default: this exe's folder)
  *   StrawberryRE.exe --list <src>                 list the disc and the Setup.exe payload with SHA-1s
+ *   StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png]
+ *                                                 draw a level's static world through the renderer (Phase 5,
+ *                                                 src/view.c); GAME defaults as for --play, then .\game
  *   StrawberryRE.exe --version
  * Paths are wide everywhere (the install may sit under a user name the ANSI code page cannot spell). The GUI build
  * attaches to the console it was started from, so the command-line modes print there too. */
@@ -25,11 +28,13 @@
 #include "setupui.h"
 #include "disc/disc.h"
 #include "gencfg.h"
+#include "view.h"
 #include "version.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -84,6 +89,8 @@ static void usage(void)
             L"       StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]\n"
             L"       StrawberryRE.exe --config [DIR] [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]\n"
             L"       StrawberryRE.exe --verify [DIR]\n"
+            L"       StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
+            L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--debug]\n"
             L"       StrawberryRE.exe --list <image|drive|folder>\n"
             L"       StrawberryRE.exe --version\n"
             L"--install reads the disc directly (.mds/.mdf, .iso, .cue/.bin, .ccd/.img, a drive or a folder copy) and\n"
@@ -354,6 +361,25 @@ int main(void)
             } else
                 say(L"%ls\\general.cfg written\n", dir);
         }
+    } else if (mode && !wcscmp(mode, L"--view")) {
+        /* the game folder: --dir, else where --play looks, else .\game (the developer layout) */
+        wchar_t dir[MAX_PATH] = L"";
+        wchar_t **rest = malloc(sizeof *rest * (size_t)argc);
+        int n = 0;
+        for (int i = 2; rest && i < argc; i++) {
+            if (!wcscmp(argv[i], L"--dir") && i + 1 < argc) wcsncpy(dir, argv[++i], MAX_PATH - 1);
+            else rest[n++] = argv[i];
+        }
+        dir[MAX_PATH - 1] = 0;
+        if (!dir[0] && find_install(dir, MAX_PATH)) {
+            GetFullPathNameW(L"game", MAX_PATH, dir, NULL);
+            if (!has_file(dir, L"Strawberry.exe")) {
+                say_err(L"No install found: give the game folder with --dir\n");
+                dir[0] = 0;
+            }
+        }
+        rc = rest && dir[0] ? view_run(dir, n, rest) : 1;
+        free(rest);
     } else if (mode && !wcscmp(mode, L"--list") && argc >= 3) {
         rc = install_list(argv[2]);
     } else if (mode) {

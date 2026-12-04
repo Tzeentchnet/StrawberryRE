@@ -140,7 +140,9 @@ void rhi_clear(RhiDevice *dev, int what, uint32_t bgra, float depth, uint8_t ste
 void rhi_set_viewport(RhiDevice *dev, int x, int y, int w, int h, float zmin, float zmax);
 
 void rhi_set_pipeline(RhiDevice *dev, RhiPipeline p);
-void rhi_set_constants(RhiDevice *dev, int slot, const void *data, size_t size);   /* slot 0 skin, 1 fixed */
+/* slot 0 = the skin block (c0..c64), slot 1 = the fixed block: the caller gives WVP (4 rows, 64 bytes); the backend
+ * fills ScreenToClip from the current viewport, with its own half-pixel shift */
+void rhi_set_constants(RhiDevice *dev, int slot, const void *data, size_t size);
 void rhi_set_texture(RhiDevice *dev, int stage, RhiTexture *t);   /* stage 0..1; NULL = none (RHI_PS_WHITE) */
 void rhi_set_vertex_buffers(RhiDevice *dev, int n, RhiBuffer *const *b, const uint32_t *strides,
                             const uint32_t *offsets);
@@ -149,9 +151,14 @@ void rhi_set_index_buffer(RhiDevice *dev, RhiBuffer *b, uint32_t offset);
 void rhi_draw(RhiDevice *dev, RhiTopology t, uint32_t first_vertex, uint32_t nvertices);
 void rhi_draw_indexed(RhiDevice *dev, RhiTopology t, uint32_t first_index, uint32_t nindices, int32_t base_vertex);
 /* DrawPrimitiveUP: vertices from the caller's memory, through a per-frame ring buffer (half of the original's draws
- * are of this kind: 2D, sky, particles, shadow volumes) */
+ * are of this kind: 2D, sky, particles, shadow volumes). The buffers of rhi_set_vertex_buffers stay set for the next
+ * rhi_draw / rhi_draw_indexed. */
 void rhi_draw_immediate(RhiDevice *dev, RhiTopology t, const void *vertices, uint32_t nvertices, uint32_t stride);
 
 void rhi_present(RhiDevice *dev);   /* the main target, scaled to the window (aspect kept), then present */
+
+/* the main target as it is now (before rhi_present), w x h BGRA8 top-down rows into out (w * h * 4 bytes): for
+ * screenshots and the screenshot comparisons between backends. 0 = done */
+int rhi_read_pixels(RhiDevice *dev, void *out);
 
 #endif

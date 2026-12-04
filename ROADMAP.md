@@ -14,7 +14,8 @@ message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.m
 [docs/FORMAT_STS.md](docs/FORMAT_STS.md), [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md),
 [docs/FORMAT_RCK.md](docs/FORMAT_RCK.md), [docs/FORMAT_VSH.md](docs/FORMAT_VSH.md)), Phase 5 started (the render interface with
 its closed list of 32 pipelines measured on every level, [docs/RENDER_STATES.md](docs/RENDER_STATES.md); the HLSL
-shader toolchain; no backend yet). Assessment date: 2026-12-02.*
+shader toolchain; the D3D11 backend, and `StrawberryRE.exe --view LEVEL` drawing the static world of all 16 levels).
+Assessment date: 2026-12-02.*
 
 ---
 
@@ -433,7 +434,12 @@ graphics API directly.
       it has stencil shadow volumes (`0x429b90`)*
 - [ ] **D3D11 backend** (`render_d3d11.c`, the default on Windows): feature level 11_0, with 10_0 as the lowest it
       accepts. Plain C through `COBJMACROS`; the headers come with Zig/mingw. Flip-model swap chain, any resolution or
-      aspect ratio, borderless/exclusive full screen, vsync on/off, MSAA
+      aspect ratio, borderless/exclusive full screen, vsync on/off, MSAA. *Mostly done 2026-12-03:
+      `src/render/render_d3d11.c` implements all of `rhi.h`. `d3d11.dll` is loaded at run time and all 32 pipelines are
+      built at start-up. There is a FLIP_DISCARD swap chain (FLIP_SEQUENTIAL as fallback) with tearing when vsync is
+      off, a D24S8 main target (MSAA resolved at present), aspect-kept scaling to the window, a per-frame ring for the
+      immediate draws (fans become lists) and `rhi_read_pixels` for screenshots. Borderless full screen exists in the
+      viewer (F11 / Alt+Enter). Still to do: exclusive full screen; the `--debug` layer is untested*
 - [ ] **Shaders in HLSL, one source for every backend**: rewrite the 6 programs the exe uses (docs/FORMAT_VSH.md:
       `2bones_skin` and `SkinnedCartoon` first, as only they drew in the scenes probed; then `straight`, `lightsource` and
       the inline toon/outline pair; `Skinned`, `billboard`, `deform`, `modifuv` are never loaded) and add pixel shaders
@@ -443,7 +449,12 @@ graphics API directly.
       (FVF `0x142`, `0x144`) and the pixel side of the stages (`MODULATE2X` chain, alpha test, ramp). They compile
       for SM 4.0 and SM 2.0 but are not yet checked on screen*
 - [ ] Static world (`.gel` + `.mat` + `.lit`), visibility (`.vis` + kd-tree), skinned characters, cartoon outlines,
-      particles, 2D/HUD, fonts (a glyph atlas from the `.rck`/system font in place of `D3DXCreateFont`)
+      particles, 2D/HUD, fonts (a glyph atlas from the `.rck`/system font in place of `D3DXCreateFont`). *Started
+      2026-12-03: `src/level/` loads the `.sts` and `.mat` in C, and `StrawberryRE.exe --view LEVEL` draws the
+      static world as `0x4208b0`/`0x420c20` do: opaque and alpha-tested subs, then the blended subs in 100 layers, with
+      animated material frames. All 16 levels load, with the triangle counts of FORMAT_STS.md. It has a free camera,
+      `--cam`, and `--shot FILE.png`. It found that **the original's camera is mirrored** (RENDER_STATES.md §7), which is
+      why it culls CW. Not drawn yet: the sky (`0x40a5c0`), `.hsm` instances, `.vis` culling (every batch is drawn)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
       loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
@@ -578,6 +589,11 @@ decompile → document the recipe → port → compare live with the tracer.
     the two skinned programs of FORMAT_VSH.md §4 as the first HLSL.~~ Done 2026-12-03: the shim's render-state logger
     (`src/shim/renderlog.c`, `tools/rstates.py`, docs/RENDER_STATES.md) gave the closed list of 32 pipelines;
     `rhi.h`/`rhi_pipelines.h`; `tools/hlslc.c` + `src/shaders/game.hlsl` (SM 4.0 + 2.0) in `build.bat`.
-24. Next: `render_d3d11.c` behind `rhi.h`, and a first viewer mode of `StrawberryRE.exe` (`--view LEVEL`) that draws
-    the `.sts` world, the sky and the `.hsm` instances of a level through it, compared by screenshot with the original
-    in the same folder. That also settles RENDER_STATES.md §4.1/4.2 (shadow pass, unbound textures).
+24. ~~`render_d3d11.c` behind `rhi.h`, and a first viewer mode of `StrawberryRE.exe` (`--view LEVEL`).~~ Done
+    2026-12-03 for the static world: `src/render/render_d3d11.c`, `src/level/sts.c` + `mat.c`, `src/view.c`. The
+    camera and projection come from the live `c0..c3` (mirrored, 70° across at 4:3, near plane about 6 cm;
+    RENDER_STATES.md §7).
+25. Next: a screenshot hook in the d3d9 shim, so the original and `--view --shot` can be compared at the same camera.
+    That settles the mirror question for `export_gltf.py`. Then the sky backdrop (`0x40a5c0`, FORMAT_MAT.md open
+    point 3), the `.hsm` instances in bind pose (`.ins` + `.hsm` loaders in C), and `.vis` culling. The shadow pass
+    and the unbound textures (RENDER_STATES.md §4.1/4.2) come after that.
