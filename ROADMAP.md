@@ -477,7 +477,8 @@ graphics API directly.
       stand on request 0 of their controller, and type 190 plays the cutscene clips the scripts name. The pose equals
       the original's uploads within 0.01 wherever the clip is known (FORMAT_ANI.md §8). Not drawn yet: the player's
       own choice of clip and movement, the friends' clips (types 110 and 200), the objects the classes move themselves,
-      which instances are mode 5 (`SkinnedCartoon`), lights*
+      the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
       loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
@@ -662,3 +663,16 @@ decompile → document the recipe → port → compare live with the tracer.
       first padded one (VM.md §1).
     - Still different: the player's fidgets and movement, the friends (types 110, 200), and the Level_01 cutscene's
       start (an engine event; 0.126 s). Next: `SkinnedCartoon` and the lights, then the player class.
+32. ~~`SkinnedCartoon` and the lights.~~ Done 2026-12-04:
+    - Mode 5 is bit `0x20` of the instance's `+0x128`. Messages 1191/1192 (the cutscene characters), the player class,
+      type 110's cards and the classes that carry objects set it (FORMAT_VSH.md §4.4). A live break on every writer
+      found the friends' bit. `c5` is the instance colour `+0x134` (message 65); `c6` is 0.5 for mode 5.
+    - The key light (light 0, FORMAT_COL_VIS_LIT.md §3.2) sits at eye + 1500 right + 1250 up + 2000 forward, with a
+      range of the distance to the player + 800. MG_02 (level index 3) leaves it fixed. Objects with `0x41` query it
+      in their tick (`0x434950` → `0x41fc20`).
+    - `--view` draws mode 5 through `SkinnedCartoon` with the ramp (`0x432ce0`) and places the light each frame.
+      `tools/shotcmp.py` records each object's `+0x128`, `+0x134` and light record; `tools/skincmp.py --view` checks
+      `c5`, `c6`, `c8`, `c12` and `c13`. All 42 objects that both draw at the same place agree, on all 15 levels.
+    - Fixed: `world_free` used the object table after freeing it (step 31), so `--view` crashed on exit.
+    - Still open: the fade alpha (`c6.w`), the shader-less paths of the non-skinned meshes (`0x444870`, `0x445a40`),
+      the shadow volumes. Next: the player class (her movement, her choice of clip), then the friends.

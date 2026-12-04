@@ -15,6 +15,8 @@
  * before the first frame. The mocap (.ani) clips are played where a class or the code picks them (FORMAT_ANI.md §8):
  * birds and bats (types 100, 101) and the player stand on request 0 of their animation controller, and type 190
  * plays the clips the scripts name (445..447). Not drawn yet: the other classes' clips (the friends, types 110/200).
+ * The characters are drawn as the original draws them (FORMAT_VSH.md §4.4): objects whose +0x128 has 0x20 go through
+ * SkinnedCartoon and the toon ramp, lit by the key light that follows the camera when they ask for lights (0x41).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -111,6 +113,8 @@ typedef struct {
     int drawn;               /* +8 bit 0x80 this frame */
     AnimCtl *ctl;            /* the class's animation controller (types 1, 100, 101), NULL = none */
     int32_t own_ani;         /* type 190: the .ani message 445 loaded (+0x16c), an index of World.ani; -1 = none */
+    uint32_t look;           /* +0x128: 0x20 = drawn with SkinnedCartoon (mode 5), 0x41 = asks for lights (0x434950) */
+    uint32_t color;          /* +0x134: the ambient c5, 0x00RRGGBB / 128 (0xFF404040 from 0x434860 with shaders) */
 } Obj;
 
 /* A mocap file, loaded once by name (LoadMocap 0x406ff0 loads the level's set; 0x468ac0 those the scripts name) */
@@ -150,6 +154,10 @@ typedef struct {
     RhiTexture **tex;    /* per .mat frame; NULL when no world sub or the sky uses it */
     int sky;             /* the backdrop material (0x50c574), -1 = none */
     int warned_add;
+    RhiTexture *ramp;    /* [0x50c580]: the toon ramp of 0x432ce0, stage 1 of mode 5 (FORMAT_VSH.md §7) */
+    uint32_t nlight;     /* the .lit's light count; only light 0 is ever placed (FORMAT_COL_VIS_LIT.md §3.2) */
+    float light[3], light_range;   /* light 0: +0xc position, +0x34 range */
+    int light_fixed;     /* level index 3 (MG_02): 0x402df0 leaves light 0 where the load put it */
 } World;
 
 static void world_free(RhiDevice *dev, World *w)
@@ -166,10 +174,13 @@ static void world_free(RhiDevice *dev, World *w)
         }
     if (w->tex)
         for (uint32_t i = 0; i < w->mat.nframe; i++) rhi_texture_destroy(dev, w->tex[i]);
+    if (w->ramp) rhi_texture_destroy(dev, w->ramp);
     free(w->mesh);
     free(w->batch);
     free(w->tex);
     free(w->list);
+    if (w->obj)
+        for (uint32_t i = 0; i < (w->ins.nslots ? w->ins.nslots : 1); i++) free(w->obj[i].ctl);
     free(w->obj);
     free(w->head);
     free(w->sect);
@@ -179,8 +190,6 @@ static void world_free(RhiDevice *dev, World *w)
     vis_free(&w->vis);
     if (w->astate)
         for (uint32_t i = 0; i < w->ins.nmodel; i++) free(w->astate[i]);
-    if (w->obj)
-        for (uint32_t i = 0; i < (w->ins.nslots ? w->ins.nslots : 1); i++) free(w->obj[i].ctl);
     if (w->bind)
         for (uint32_t i = 0; i < w->ins.nmodel * MAX_ANI; i++) free(w->bind[i]);
     free(w->bind);
@@ -235,6 +244,12 @@ static int world_upload(RhiDevice *dev, World *w)
     }
     w->sky = find_sky(&w->mat);
     if (w->sky >= 0 && upload_material(dev, w, (uint32_t)w->sky)) return -1;
+    {   /* 0x432ce0: 256 x 256, every row texels 0..127 = 0xFFCCCCCC, 128..255 white; one row samples the same */
+        static uint32_t row[256];
+        for (int i = 0; i < 256; i++) row[i] = i < 128 ? 0xFFCCCCCCu : 0xFFFFFFFFu;
+        const void *lv = row;
+        if (!(w->ramp = rhi_texture_create(dev, 256, 1, 1, &lv))) return -1;
+    }
     w->mesh = calloc(w->hsm.nobj ? w->hsm.nobj : 1, sizeof *w->mesh);
     if (!w->mesh) return -1;
     for (uint32_t i = 0; i < w->hsm.nobj; i++) {
@@ -419,6 +434,7 @@ static int obj_setup(World *w)
     for (uint32_t i = 0; i < n; i++) {
         Obj *o = &w->obj[i];
         o->model = o->inst = o->sector = o->floor = o->floor2 = o->next = o->own_ani = -1;
+        o->color = 0xFF404040u;
         o->type = 0xFFFFFFFFu;
     }
     w->cut[0] = 4000, w->cut[1] = 1200, w->cut[2] = 400;
@@ -591,6 +607,10 @@ static void class_start(World *w, Obj *o)
 {
     free(o->ctl);
     o->ctl = NULL;
+    /* +0x128 (copied from the instance by 0x4342e0, so earlier bits stay): the player 0x61 (0x4506d0), types 100 and
+     * 101 0x60 (their init 0x462230), type 111 0x60 (0x45e3d0) */
+    if (o->type == 1) o->look |= 0x61;
+    else if (o->type == 100 || o->type == 101 || o->type == 111) o->look |= 0x60;
     int off = o->type == 1 ? 0x38 : o->type == 100 ? 0x44 : o->type == 101 ? 0x40 : 0;
     if (!off || o->model < 0 || !w->astate) return;
     const char *f = app_ani(w->level, off);
@@ -657,7 +677,11 @@ static void mocap_msg(World *w, Script *sc, Obj *o, const EkoMsg *m)
  *   332, 333, 334 [player, obj] and 495 [player, kind, obj]: the player takes obj, which is detached;
  *   302 [types 100..102, 44, obj], 372 [type 110, i, obj], 426 [type 321, obj] and 473 [type 27, obj]: the owner keeps
  *   obj, detached;
- * - 445 [obj, name], 446 and 447 [obj, clip, inst, var]: type 190's mocap (mocap_msg). */
+ * - 445 [obj, name], 446 and 447 [obj, clip, inst, var]: type 190's mocap (mocap_msg);
+ * - how an object is lit (+0x128, +0x134; FORMAT_VSH.md §4.4): 1191 / 1192 [obj] (0x44abc7, 0x44ac12) set its
+ *   +0x128 bits 0x61 / 0x60, 60 [inst, bits] (0x43b634) ORs bits 1, 2, 0x20 and 0x40 of bits in, 65 [inst, r, g, b]
+ *   (0x43b6b3) sets the colour; the classes that take an object over mark it as well (372: 0x20, 302: 0x60, the player's
+ *   332: 0x61, 415 and 416 of type 320: 0x60, which also detach it, 0x45cfc0). */
 static float class_radius(uint32_t type);
 
 static void script_drain(World *w, Script *sc)
@@ -676,6 +700,10 @@ static void script_drain(World *w, Script *sc)
         }
         Obj *o = msg_obj(w, m->args[0]), *b = m->nargs >= 2 ? msg_obj(w, m->args[1]) : NULL;
         uint32_t slot = m->args[0] & 0xffffff;
+        if (o && (m->id == 1191 || m->id == 1192)) {   /* App messages on any object of the table */
+            o->look |= m->id == 1191 ? 0x61 : 0x60;
+            continue;
+        }
         if (!o || m->nargs < 2) continue;
         switch (m->id) {
         case 30:
@@ -694,7 +722,10 @@ static void script_drain(World *w, Script *sc)
             /* 332 (0x4543e1) makes obj one of her up to 5 friends (+0xb8c), all detached by 0x451ba0 when the
              * character is chosen (0x403290); 333 / 334 (0x454333, 0x454369): she carries obj (+0xc10, or +0xc00
              * with MocapChb bound), detached at once with +8 bit 0x20 */
-            if (o->type == 1 && b) obj_detach(w, m->args[1] & 0xffffff);
+            if (o->type == 1 && b) {
+                if (m->id == 332) b->look |= 0x61;   /* a friend: 0x45449f */
+                obj_detach(w, m->args[1] & 0xffffff);
+            }
             break;
         case 495:   /* [player, kind 0..3, obj] (0x454904): one of her four tools (+0xc98, +0xc7c, +0xcb8), detached */
             if (o->type == 1 && m->nargs >= 3 && msg_obj(w, m->args[2])) obj_detach(w, m->args[2] & 0xffffff);
@@ -702,13 +733,31 @@ static void script_drain(World *w, Script *sc)
         case 372:   /* [owner, i, obj], type 110's handler 0x45c7c0: obj becomes the owner's i-th card (+0x16c),
                      * detached (0x45c846); 373 [owner, i, t] later shows card i in front of the camera (0x45c6c0,
                      * 0x45c920), not modelled */
-            if (o->type == 110 && m->nargs >= 3 && msg_obj(w, m->args[2])) obj_detach(w, m->args[2] & 0xffffff);
+            if (o->type == 110 && m->nargs >= 3 && msg_obj(w, m->args[2])) {
+                msg_obj(w, m->args[2])->look |= 0x20;   /* 0x45c82b */
+                obj_detach(w, m->args[2] & 0xffffff);
+            }
             break;
         case 302:   /* [owner, 44, obj, n], the handler 0x4626e0 of types 100 and 101 (vtable 0x4bd7dc; 102 reaches it
                      * through 0x463600): the owner carries obj (+0x300), detached (0x4627ca); the other sub-ids
                      * 40..50 set its state */
-            if (o->type >= 100 && o->type <= 102 && m->args[1] == 44 && m->nargs >= 3 && msg_obj(w, m->args[2]))
+            if (o->type >= 100 && o->type <= 102 && m->args[1] == 44 && m->nargs >= 3 && msg_obj(w, m->args[2])) {
+                msg_obj(w, m->args[2])->look |= 0x60;   /* 0x462802, 0x462816 */
                 obj_detach(w, m->args[2] & 0xffffff);
+            }
+            break;
+        case 415: case 416:   /* [owner, obj], type 320's handler 0x45d0f0: obj joins its list (+0x16c, 0x45cfc0) */
+            if (o->type == 320 && b) {
+                b->look |= 0x60;
+                obj_detach(w, m->args[1] & 0xffffff);
+            }
+            break;
+        case 60:
+            o->look |= (uint32_t)m->args[1] & 0x63;
+            break;
+        case 65:
+            if (m->nargs >= 4)
+                o->color = ((uint32_t)m->args[1] << 16 | (uint32_t)m->args[2] << 8 | (uint32_t)m->args[3]) & 0xFFFFFFu;
             break;
         case 426:   /* [owner, obj], type 321's handler 0x456ef0: obj goes to +0x180 with +8 bit 0x20, detached */
             if (o->type == 321 && b) obj_detach(w, m->args[1] & 0xffffff);
@@ -926,6 +975,59 @@ static void instance_rows(const InsInstance *in, float rows[3][4])
     }
 }
 
+/* Light 0 as 0x402df0 places it every frame (FORMAT_COL_VIS_LIT.md §3.2): at the eye + 1500 right + 1250 up + 2000
+ * forward, with right the camera object's forward x up (camera_axes), and a range of the distance to the player
+ * (App+0x9c, the type 1 object, at +0xc) + 800. Level index 3 (MG_02) skips it: light 0 stays where 0x406ef0 put it
+ * at the load, (1e5, 1e5, 1e5) with range sqrt(6.75e10). The other lights' range is 0, so no query finds them */
+static void light_place(World *w, const float eye[3], float yaw, float pitch)
+{
+    if (!w->nlight || w->light_fixed) return;
+    float r[3], u[3], f[3];
+    camera_axes(yaw, pitch, r, u, f);
+    for (int k = 0; k < 3; k++) w->light[k] = eye[k] + 1500 * r[k] + 1250 * u[k] + 2000 * f[k];
+    for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++) {
+        const Obj *o = &w->obj[i];
+        if (o->type != 1 || o->model < 0) continue;
+        const float *p = w->ins.model[o->model].inst[o->inst].pos;
+        float dx = p[0] - w->light[0], dy = p[1] - w->light[1], dz = p[2] - w->light[2];
+        w->light_range = sqrtf(dx * dx + dy * dy + dz * dz) + 800;
+        break;
+    }
+}
+
+/* c5..c16 of an object's skinned draws (0x442790 fills its render block, 0x426650 uploads it; FORMAT_VSH.md §4.4).
+ * Mode 5 (SkinnedCartoon) when +0x128 has 0x20, else 7 (2bones_skin). c5 = +0x134 bytes / 128. c6 = 1, or for mode 5
+ * the renderer's ambient (0x423660: white) x 0.5. Mode 5 takes its lights from the query 0x434950 ran in the object's
+ * tick when +0x128 has 0x41 (0x41fc20, list 2): the lights whose sphere reaches the object's, dist < +0xbc + range, by
+ * weight, at most 4; c13.xy = (1, 0) with light 0, (0, 1) without. Mode 7 takes the renderer's list (+0x407b8), empty
+ * in every scene probed. The fade alpha (c6.w, (1 - +0x78)(1 - +0x7c)) is not modelled. Returns the mode */
+static int obj_look(const World *w, const Obj *o, SkinBlock *cb)
+{
+    int mode = o->look & 0x20 ? 5 : 7;
+    for (int k = 0; k < 3; k++) cb->ambient[k] = (float)(o->color >> (16 - 8 * k) & 0xFF) * (1.0f / 128);
+    cb->ambient[3] = 1;
+    for (int k = 0; k < 4; k++) {
+        cb->modulate[k] = mode == 5 && k < 3 ? 0.5f : 1;
+        cb->add[k] = 0;
+        cb->light_pos[k][0] = cb->light_pos[k][1] = cb->light_pos[k][2] = 1e10f, cb->light_pos[k][3] = 1;
+        cb->inv_radius[k] = 1e10f;
+        memset(cb->light_color[k], 0, sizeof cb->light_color[k]);
+    }
+    int lit = 0;
+    if (mode == 5 && (o->look & 0x41) && w->nlight) {
+        const float *p = w->ins.model[o->model].inst[o->inst].pos;
+        float dx = p[0] - w->light[0], dy = p[1] - w->light[1], dz = p[2] - w->light[2];
+        lit = sqrtf(dx * dx + dy * dy + dz * dz) < o->radius + w->light_range;
+    }
+    if (lit) {   /* the .lit colour is white: 255 / 128 */
+        memcpy(cb->light_pos[0], w->light, sizeof w->light);
+        cb->inv_radius[0] = 1 / w->light_range;
+        cb->light_color[0][0] = cb->light_color[0][1] = cb->light_color[0][2] = 255.0f / 128;
+    }
+    if (mode == 5) cb->light_color[0][0] = lit ? 1.0f : 0.0f, cb->light_color[0][1] = lit ? 0.0f : 1.0f;
+    return mode;
+}
+
 /* the skinned pipeline for a material, by its blend mode as the world pass picks them (0x423780 sets the states;
  * which instance flags give the *_A / *_ALPHAONLY / *_2S variants is still open, RENDER_STATES.md §8). -1 = skip */
 static int skin_pipeline(const World *w, uint32_t mi, int pass)
@@ -1089,22 +1191,14 @@ static void dump_objs(const wchar_t *path, const World *w, int32_t tick)
 
 /* Each listed object that passes the cull, drawn in list order with its pose, each pack with its palette: bone k =
  * the posed matrix of palette node k times translate(-tail) (ins_skin). Opaque and alpha-tested packs first, then the
- * blended ones. Lit as 2bones_skin with no light: ambient 0.5 x vertex colour, which MODULATE2X makes texture x
- * vertex colour (mode 5 / SkinnedCartoon is not told apart yet, FORMAT_VSH.md §9). */
+ * blended ones. Mode 7 objects through 2bones_skin with no light (ambient x vertex colour, which MODULATE2X makes
+ * texture x vertex colour at the default 0.5); mode 5 through SkinnedCartoon and the ramp (obj_look). */
 static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, float ys, const float eye[3], double t,
                         float now, FILE *dump)
 {
     static SkinBlock cb;
     memcpy(cb.vp, vp->m, sizeof cb.vp);
     cb.cam[0] = eye[0], cb.cam[1] = eye[1], cb.cam[2] = eye[2], cb.cam[3] = 1;
-    for (int k = 0; k < 4; k++) {
-        cb.ambient[k] = k < 3 ? 0.5f : 1;
-        cb.modulate[k] = 1;
-        cb.add[k] = 0;
-        cb.light_pos[k][0] = cb.light_pos[k][1] = cb.light_pos[k][2] = 1e10f, cb.light_pos[k][3] = 1;
-        cb.inv_radius[k] = 1e10f;
-        memset(cb.light_color[k], 0, sizeof cb.light_color[k]);
-    }
     static const uint32_t offs[HSM_NSTREAM] = { 0 };
     uint32_t nm = w->ins.nmodel < w->hsm.nobj ? w->ins.nmodel : w->hsm.nobj;
     if (!w->astate || !w->pose || !w->obj) return;
@@ -1138,10 +1232,20 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
             int a;
             float f;
             obj_pose(w, o, now, &a, &f);   /* same now: the clock gives the same anim and frame */
+            int mode = obj_look(w, o, &cb);
+            if (dump && pass == 0) {   /* c5, c6, c8, c12, c13 as uploaded, for tools/skincmp.py --view */
+                fprintf(dump, "look %u %u %d %x", mi, ii, mode, o->look);
+                const float *r[5] = { cb.ambient, cb.modulate, cb.light_pos[0], cb.inv_radius, cb.light_color[0] };
+                for (int q = 0; q < 5; q++) fprintf(dump, " %.7g %.7g %.7g %.7g", r[q][0], r[q][1], r[q][2], r[q][3]);
+                fputc('\n', dump);
+            }
             for (uint32_t k = 0; k < ho->npack; k++) {
                 const HsmPack *p = &ho->pack[k];
                 int pipe = skin_pipeline(w, p->material, pass);
                 if (pipe < 0 || !p->ntri) continue;
+                /* mode 5 keeps the material's states and changes the program and stage 1: no blended or
+                 * alpha-tested SkinnedCartoon draw was ever logged (RENDER_STATES.md §4) */
+                if (mode == 5 && (pipe == RHI_PIPE_SKIN || pipe == RHI_PIPE_SKIN_AT)) pipe = RHI_PIPE_CARTOON;
                 for (uint32_t b = 0; b < p->npal && b < 16; b++)
                     ins_skin(md, w->pose, p->pal[b], (float (*)[4])cb.bone[3 * b]);
                 if (dump) {   /* --skin-dump: what tools/skincmp.py --view recomputes */
@@ -1155,6 +1259,7 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
                 rhi_set_constants(dev, 0, &cb, sizeof cb);
                 rhi_set_pipeline(dev, (RhiPipeline)pipe);
                 rhi_set_texture(dev, 0, w->tex[material_frame(&w->mat.mat[p->material], t)]);
+                rhi_set_texture(dev, 1, pipe == RHI_PIPE_CARTOON ? w->ramp : NULL);
                 rhi_draw_indexed(dev, RHI_TRIANGLES, 3 * p->first_tri, 3 * p->ntri, 0);
             }
         }
@@ -1390,6 +1495,16 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     }
     w.gamedir = gamedir;
     w.level = level;
+    {   /* the .lit: only its light count matters (0x41f880, then 0x406ef0 moves every light) */
+        _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.lit", gamedir, level, level);
+        size_t n = 0;
+        unsigned char *lit = level_read_file(path, &n, err, sizeof err);
+        if (lit && n >= 8) memcpy(&w.nlight, lit + 4, 4);
+        free(lit);
+        w.light[0] = w.light[1] = w.light[2] = 100000;
+        w.light_range = sqrtf(6.75e10f);
+        w.light_fixed = !_wcsicmp(level, L"MG_02");
+    }
     if (have_ins && obj_setup(&w)) {   /* before the level's code: its init shows, hides and relinks objects */
         say_err(L"out of memory\n");
         world_free(NULL, &w);
@@ -1561,6 +1676,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         script_run(&w, &sc, tick0 + (int32_t)(t * 100));
         obj_list(&w, ve, vfloor);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
         FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
+        light_place(&w, eye, yaw, pitch);
         if (show_models)
             draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, t, sc.vm ? sc.vm->time * 0.01f : 0, sd);
         if (sd) fclose(sd);

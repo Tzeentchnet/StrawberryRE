@@ -176,6 +176,19 @@ There is no light in LvlMenu or MG_04 (12-byte files). Every other level has **e
   1250 × the axis at `+0xc/+0x18/+0x24`, plus 2000 × the axis at `+0x10/+0x1c/+0x28`. Its range = the distance to the
   player (`this+0x9c`, position at `+0xc`) + 800. This is a key light that follows the camera, so the characters are
   always lit from the same side of the screen.
+- *Checked 2026-12-04 against the `c8` of every lit draw in 10 shots:* in the shim's camera axes (right = forward × up,
+  the mirrored right of RENDER_STATES.md §7), light 0 = eye + 1500 · right + 1250 · up + 2000 · forward, exactly. So
+  the key light sits up, to the right and in front of the camera. On MG_02 it stays at (100000, 100000, 100000) with the
+  range of the load, because MG_02 is level index 3 (VM.md §9.1). `--view` places it the same way (`light_place`).
+- **Who gets it.** The base tick `0x434950` (vtable slot 3 of every class) runs a query once a frame for objects
+  whose `+0x128` has `0x41` (FORMAT_VSH.md §4.4). It takes a record of the ring at `+0x30/+0x34/+0x38` (`0x41f850`:
+  16 records of 0x2c bytes, reset by `0x41fe50`) into the object's `+0x130`, with the owner at `+0`, and calls vtable
+  slot 0 `0x41fc20(record, pos, radius, max = 4, mask = 3)`. `0x41fc90` fills two lists, for the lights whose
+  `kind` has bit 0x1 (`+4..`, count `+0x24`) and bit 0x2 (`+0x14..`, count `+0x28`). A light counts when
+  dist(light, pos) < radius + range. The lights are ranked by 1 / (1 + 5 · d² / range²), the largest first, up to 4.
+  Light 0's range follows the player, so every mode-5 object within that range plus its own radius gets it. The other
+  lights have range 0 and are found only inside an object's own sphere, which never happens at (100000, 100000,
+  100000).
 - Readers through `0x41fdc0(i)` (light `i`): `0x424ec0`, `0x4252fa` (stores the position and `1/range`), `0x4267ea`
   (position, `+0x40 × 1/128`), `0x4296d3`, `0x429768`, `0x446002`. These are the vertex-shader constant paths
   ([FORMAT_VSH.md](FORMAT_VSH.md) §4, §5) and the CPU lighting paths (Phase 5). `0x41fdd0(id)` finds a light by object id. Its only
@@ -200,9 +213,9 @@ slot the `.ins` leaves out (Garden 58 of 665, Level_08 1 of 2349).
 
 ## 5. Open points
 
-1. `[0x534cf0]+0x3f0 == 3`: the state in which the key light is not moved (a cutscene or menu mode?).
-2. The axes of the view object `0x4efea8` (`+8..+0x28`). Whether the light sits behind the camera, above it and to the
-   side depends on whether these are rows or columns. Confirm in Phase 5 with a live dump.
+1. *Answered (§3.2):* `[0x534cf0]+0x3f0` is the level index, and 3 is MG_02, whose key light stays put.
+2. *Answered (§3.2):* light 0 = eye + 1500 right + 1250 up + 2000 forward in the camera's axes, checked against the
+   shots.
 3. Light `kind` (overwritten with 3) and `+0x40` (scaled by 1/128 at `0x42680e`, not in the file): who sets `+0x40`.
 4. *Answered (§2.1):* when `0x4143c0` returns NULL the viewport draws no world batch at all, and there is no frustum
    culling of the groups. `--view` draws every batch in that case, so that a free camera off the floor still sees the

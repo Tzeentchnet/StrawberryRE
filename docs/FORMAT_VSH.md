@@ -169,6 +169,51 @@ gives t = 1, the lit band. With light 0 present but every `a_k` = 0 (the player 
 `Σ a_k` = 0 and `rcp` returns +inf; a rewrite should guard that case. The Cg comment lists `TEXCOORD1` but
 no `dcl` for it: it is an output only.
 
+### 4.4 Which instances are mode 5, and their constants (Phase 5, 2026-12-04)
+
+The render block is filled each frame by `0x442790`. Its caller `0x443320` picks the mode: **5 when the instance's
+`+0x128` has bit `0x20`**, else 7. This applies to meshes whose `[+0x14c]+0x6c` object has `+8` set (the skinned
+ones). The others go through the shader-less paths `0x445a40` (with `0x20`) or `0x444870` + `0x446420`. Without
+vertex shaders (`Renderer+0x29` clear), `0x443320` first clears bits `0x60`.
+
+`+0x128` is 0 after the `.ins` load (`0x41e004`). `SetTypeInstance` copies it into the class object (`0x4342e0`), so
+bits set earlier stay. Who sets the bits:
+
+| Bits | Where |
+|---|---|
+| `0x61` | App message 1191 [obj] (`0x44abc7`, also `+0x13c` = 1); the player (type 1) at creation (`0x4506d0`); a friend the player takes with 332 (`0x45449f`); the object type 120 takes (`0x46b2b6`) |
+| `0x60` | App message 1192 [obj] (`0x44ac12`); types 100/101 (`0x462230`) and 111 (`0x45e3d0`) on themselves; what types 100..102 carry (302 sub-id 44, `0x462802`); what type 320 lists (415/416, `0x45cfc0`) |
+| `0x20` | a card of type 110 (372, `0x45c82b`) |
+| any of 1, 2, `0x20`, `0x40` | instance message 60 [inst, bits] (`0x43b634`); no script sends it |
+
+The scripts send 1191 to the characters of their cutscenes (Level_01, Level_06, Level_07, Level_08, the Dreamboat on
+Level_02) and 1192 to Lemon on Level_03. A live break on every `+0x128` writer showed where the type-200
+friends get their `0x20` on Level_02: message 372 of the type-110 card holder.
+
+The other fields of the block (`0x442790`):
+
+- `c5` = `+0x134` bytes (`0x00RRGGBB`) / 128. The default is `0xFF404040` (0.5) with vertex shaders and `0xFFFFFFFF`
+  without (`0x4cb388`, set at `0x40374a`, applied by `0x434860`). Instance message 65 [inst, r, g, b] (`0x43b6b3`)
+  sets it; Garden, Level_01, Level_02 and Level_08 send it.
+- `c6.rgb` = 1 for mode 7. For mode 5 it is the renderer's ambient colour (`Renderer+0x41c..+0x424`, set by `0x423660`
+  from `0x402580`; white in every scene) × 0.5, then × the alpha. `c6.w` = the alpha (1 − `+0x78`)(1 − `+0x7c`); 1 for
+  fully visible objects. The fog modes of `[0x50d3b8]` scale `c6` (mode 1) or set `c7` (mode 2).
+- Lights for mode 7 come from the renderer's list (`+0x407b8` count, ids from `+0x407bc`). It was empty in every scene
+  probed: no `2bones_skin` draw had a light.
+- Lights for mode 5 come from the object's light record `+0x130`. The base tick `0x434950` (vtable slot 3 of every
+  class) fills it once a frame, for objects whose `+0x128` has `0x41`. It takes a 0x2c-byte record from the light
+  system's ring of 16 (`0x41f850`) and asks `0x41fc20(record, +0xc position, +0xbc radius, 4, 3)` (see
+  FORMAT_COL_VIS_LIT.md §3.2). The draw uses the second list (`+0x28` count, ids at `+0x14`). Objects with only `0x20`
+  keep a `+0x130` of 0 (from `0x4346a0`) and get no light: `c8..c11` = 1e10, `c13.xy` = (0, 1).
+
+**Checked.** `tools/shotcmp.py` now also records each listed object's `+0x128`, `+0x134` and light record ("look"
+lines of the `.insts`). `tools/skincmp.py --view` compares each object's `c5`, `c6`, `c8`, `c12` and `c13` from
+`--view --skin-dump` with the original's draw of the same object. On all 15 levels, every object drawn at the same
+place (42 in all) has the original's mode, light and constants. That includes the Level_01 cutscene: Ginger and
+Charlotte in mode 5 with light 0, the same position and the same range. The player and the classes' objects are
+drawn elsewhere by the original (their classes move them), so only their light position can be compared. It is equal
+(Level_07, MG_03).
+
 ## 5. `straight` / `lightsource` (`0x424810`, `0x4253c0`, lights `0x4250d0`)
 
 `0x424810` (called from `0x424201`, `0x4242ce`) binds a table shader by id with `0x427b40`, binds its declaration,
@@ -257,10 +302,11 @@ What the D3D11/Vulkan renderer has to reproduce, from this file:
 
 Open:
 
-1. Which instances are mode 5 (`SkinnedCartoon`) and which are mode 7 (`2bones_skin`): the probe counts calls but does not
-   name models. `R+4` is set at instance creation (not traced).
+1. *Answered (§4.4):* mode 5 is bit `0x20` of the instance's `+0x128`, set by messages 1191/1192/60 and by the
+   classes that take an object over. The characters are mode 5; the props are mode 7.
 2. Whether any level, cutscene or mini-game has type-4 (lit) or type-5 (outlined) render nodes. The other nine levels
    and the cutscenes were not probed.
-3. Where the instance `c6` (colour and alpha fade) and the ambient `c5` = 0.5 come from.
+3. *Answered (§4.4):* `c5` is the instance colour `+0x134` (0x404040 by default, message 65); `c6` is 1 or the
+   renderer's ambient × 0.5, times the fade alpha.
 4. The contents of the bone matrices (FORMAT_ANI.md §7 item 3): the upload side is §4.1, and the pose maths is not
    traced.

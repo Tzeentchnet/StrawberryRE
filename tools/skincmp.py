@@ -10,7 +10,8 @@
 # The report gives the best fit per pack and instance, with the other candidate's error at the same pose.
 # With --view FILE it checks the C port instead: FILE is StrawberryRE.exe --view LEVEL --skin-dump FILE, each
 # instance's animation, frame and palette as src/level/anim.c computed them, and every palette is recomputed here
-# (animation ids >= 1000 with the mocap walk 0x43e730 of the .ani the dump names, src/level/ani.c).
+# (animation ids >= 1000 with the mocap walk 0x43e730 of the .ani the dump names, src/level/ani.c). Its "look" lines
+# (c5, c6, c8, c12, c13 per object) are compared with the original's draw of the same object (FORMAT_VSH.md §4.4).
 # With --mocap it fits the shot's draws of the models an .ani binds to: one world matrix per instance (solved from its
 # largest pack), the clip and the time (in steps of a third of a frame, then halved down to 0.0001 s) that explain
 # all its packs best, over the level's LoadMocap files and those --ani adds (FORMAT_ANI.md §4, §8).
@@ -196,6 +197,76 @@ def skin(m, posed, node, hyp, base):
     return h
 
 
+def shot_draws(path):
+    """the original's skinned draws: (nvert, start index, triangles, c0..c64 as 65 x 4)"""
+    draws = []
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            if line.startswith('skin '):
+                p = line.split()
+                draws.append((int(p[4]), int(p[5]), int(p[6]), np.array([float(v) for v in p[7:]]).reshape(65, 4)))
+    return draws
+
+
+def draw_mode(c):
+    """5 (SkinnedCartoon) or 7 (2bones_skin) from the constants: mode 5 writes the ramp's (1, 0) or (0, 1) over c13.xy
+    and its c6 is the renderer's ambient x 0.5 (FORMAT_VSH.md §4.4)"""
+    return 5 if tuple(c[13][:2]) in ((1, 0), (0, 1)) and c[13][3] == 0 and c[6][0] < 1 else 7
+
+
+def look_check(a, ins, hsm, names):
+    """the 'look' lines of --skin-dump (c5, c6, c8, c12, c13 of each object) against the original's draw of the same
+    model whose bone 0 lies nearest: mode, light 0 present, and the largest register differences"""
+    shot = os.path.join(a.shots, 'orig_%s.png.txt' % a.level)
+    if not os.path.exists(shot):
+        return
+    draws = shot_draws(shot)
+    looks, bone0 = [], {}
+    with open(a.view, encoding='utf-8') as f:
+        for line in f:
+            p = line.split()
+            if p and p[0] == 'look':
+                looks.append((int(p[1]), int(p[2]), int(p[3]), int(p[4], 16),
+                              np.array([float(v) for v in p[5:25]]).reshape(5, 4)))
+            elif p and p[0] == 'skin':
+                bone0.setdefault((int(p[1]), int(p[2])), []).append(
+                    (int(p[3]), np.array([float(v) for v in p[6:18]]).reshape(3, 4)[:, 3]))
+    same = bad = 0
+    unmatched = []
+    for mi, ii, mode, look, r in looks:
+        o = hsm['objects'][mi]
+        best = None
+        for k, org in bone0.get((mi, ii), []):
+            pk = o['packs'][k]
+            for nv, st, n, c in draws:
+                if nv == o['nvert'] and st == pk['first_tri'] * 3 and n == pk['ntri']:
+                    e = np.linalg.norm(c[17:20, 3] - org)
+                    if best is None or e < best[0]:
+                        best = (e, c)
+        c = best[1] if best and best[0] <= 50 else None
+        if c is None:   # the original draws it elsewhere, or not at all
+            unmatched.append('%d/%d' % (mi, ii))
+            continue
+        om, ol = draw_mode(c), c[8][0] < 1e9
+        vl = r[2][0] < 1e9
+        regs = np.array([c[5], c[6], c[8], c[12], c[13]])
+        d = np.abs(regs - r)
+        d[2] = 0 if not (vl and ol) else d[2]   # the light's position is compared only when both have it
+        d[3] = np.where(np.abs(regs[3] - r[3]) < 1e-3 * np.maximum(1, np.abs(regs[3])), 0, d[3])
+        nm = names[ins['models'][mi]['nodes'][0]['id']]
+        alpha = d[1][3]   # the fade, not modelled
+        d[1][3] = 0
+        ok = om == mode and ol == vl and d[:2].max() < 1e-3 and d[4].max() < 1e-3
+        same += ok
+        bad += not ok
+        print('look model %3d %-14s inst %4d: mode %d/%d light %s/%s  c5,c6.rgb %.4f  c13 %.4f  light pos %.1f  '
+              '1/range %.2g/%.2g  alpha %.2f%s' % (mi, nm, ii, mode, om, 'yes' if vl else 'no', 'yes' if ol else 'no',
+                                                  d[:2].max(), d[4].max(), d[2][:3].max(), r[3][0], c[12][0], alpha,
+                                                  '' if ok else '  DIFFERS'))
+    print('%s: %d objects lit as the original, %d differ (mode, light 0, c5, c6.rgb or c13); not in the shot at the '
+          'same place: %s' % (a.level, same, bad, ' '.join(unmatched) or 'none'))
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(here)
@@ -247,6 +318,7 @@ def main():
                 n += 1
         print('%s: %d pack palettes of --view checked; largest difference %.4f %s' % (a.level, n, worst[0],
                                                                                        worst[1] or ''))
+        look_check(a, ins, hsm, names)
         return
     draws = []
     with open(os.path.join(a.shots, 'orig_%s.png.txt' % a.level), encoding='utf-8') as f:

@@ -117,7 +117,8 @@ GAME_PTR = 0x534cf0   # +0x3f0 the level index, +0x3f4 the difficulty 0..4
 
 def read_insts(dbg, nslots, tick):
     """the original's objects of the frame: the list 0x4147b0 filled at gel+0x44 (link +0x2c) with each one's +8 flags
-    (0x80 = passed the cull of its vtable slot 7 this frame), and every slot's cell (+0x1c, -1 = detached)"""
+    (0x80 = passed the cull of its vtable slot 7 this frame), and every slot's cell (+0x1c, -1 = detached); "look" lines
+    give how each listed object is lit (+0x128, +0x134, the light record +0x130: FORMAT_VSH.md §4.4)"""
     gel = dbg.u32(GEL_PTR)
     if not gel:
         return None
@@ -145,6 +146,18 @@ def read_insts(dbg, nslots, tick):
         lines.append('inst %d %x %x %d %d %d %x %.4g %.3f %.3f %.3f %.3f'
                      % ((u(4) & 0xffffff, u(8), u(0x24), s(0x18), s(0x80), b[0x118], u(0))
                         + struct.unpack_from('<f', b, 0x7c) + struct.unpack_from('<4f', b, 0xb0)))
+    for i in listed:   # how 0x442790 lights it: +0x128 flags (0x20 = SkinnedCartoon), +0x134 colour (c5), and the light
+        b = dbg.read(i + 0x128, 0x10)   # query 0x434950 left at +0x130 (count +0x28, ids +0x14 for mode 5)
+        q = struct.unpack_from('<I', b, 8)[0]
+        try:
+            rec = struct.unpack('<11i', dbg.read(q, 0x2c)) if q else None
+        except Exception as e:   # noqa: BLE001
+            lines.append('# look %d: +0x130 = %x unreadable (%s)' % (dbg.u32(i + 4) & 0xffffff, q, e))
+            rec = None
+        own = (dbg.u32(rec[0] + 4) or 0) & 0xffffff if rec and rec[0] else -1   # the object that filled the record
+        lines.append('look %d %x %x %s' % (dbg.u32(i + 4) & 0xffffff, struct.unpack_from('<I', b, 0)[0],
+                                           struct.unpack_from('<I', b, 0xc)[0],
+                                           ' '.join(str(v) for v in (own,) + rec[9:11] + rec[5:9]) if rec else '-'))
     for k in range(nslots if tab else 0):   # every slot: its object, vtable, cell, floor group
         o = dbg.u32(tab + 4 * k)
         if o:
