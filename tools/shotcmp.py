@@ -16,9 +16,13 @@
   --exe: the recomp to run (default out/strawberryre.exe, else StrawberryRE.exe).
   --view-only: skip the original, use the orig_<LEVEL>.png.txt already there.
   --keys: passed to vmtrace.py (synthetic keyboard from the first INIT), to move before the shot.
+On the tag-0x400 levels it also reads the parallax scrolls of the original at the shot (orig_<LEVEL>.png.parallax,
+passed on as --parallax) and compares the original's parallax packets ("px" lines of the .txt) with those of
+--view --px-dump (view_<LEVEL>.png.px.txt): texture, vertex count, largest position and uv difference.
 """
 import argparse
 import os
+import struct
 import subprocess
 import sys
 import time
@@ -39,8 +43,74 @@ def read_camera(path):
     return cam
 
 
+PX_STATE = 0x50c5e0   # 0x4334f0's state blocks, 0x1c0 a layer, 0x64 a camera slot (src/parallax.c)
+SKY_PTR = 0x50c574    # the backdrop material's runtime record: +8 layers, +0x10 the 0x40-byte material record
+SLOT_ON = 0x4ec300    # 0x419f10: byte, 24 bytes a camera slot
+
+
+def read_parallax(dbg):
+    """the scrolls (turn +0x60, move +0x5c of the first active slot) of each layer of the tag-0x400 backdrop"""
+    rec = dbg.u32(SKY_PTR)
+    if not rec:
+        return None
+    mat = dbg.u32(rec + 0x10)
+    if not mat or dbg.u32(mat + 0x18) != 0x400 or not dbg.u32(mat + 4) & 0x100:
+        return None
+    slot = next((i for i in range(4) if dbg.read(SLOT_ON + 24 * i, 1)[0]), 0)
+    out = []
+    for l in range(min(dbg.u32(rec + 8), 4)):
+        b = PX_STATE + 0x1c0 * l + 0x64 * slot
+        s2, s1 = struct.unpack('<2f', dbg.read(b + 0x5c, 8))
+        yaw, fov = struct.unpack('<f', dbg.read(b + 0x40, 4))[0], struct.unpack('<f', dbg.read(b + 0x30, 4))[0]
+        dbg.log('# shotcmp: parallax layer %d slot %d scroll1 %.6f scroll2 %.6f yaw %.4f fov %.4f'
+                % (l, slot, s1, s2, yaw, fov))
+        out.append((s1, s2))
+    return out
+
+
+def read_px(path):
+    """the 'px' lines of the shim's .txt or of --view --px-dump: [(texture as layer*4+frame, [(x,y,z,u,v)...])]"""
+    out = []
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            if not line.startswith('px '):
+                continue
+            head, _, rest = line.partition('  (')
+            w = head.split()
+            verts = [tuple(map(float, t.strip(' ()\n').split())) for t in ('(' + rest).split('  ') if t.strip()]
+            out.append((int(w[3]), verts))
+    return out
+
+
+def compare_px(orig, view):
+    """packet by packet, in order: texture, vertex count, the largest position and uv differences"""
+    orig = [p for p in orig if p[0] >= 0]   # the other FVF 0x142 lists of the pass (texture not a backdrop frame)
+    if not orig:
+        return
+    print('parallax: original %d packets, --view %d' % (len(orig), len(view)))
+    worst_p = worst_uv = 0.0
+    bad = 0
+    for i in range(max(len(orig), len(view))):
+        if i >= len(orig) or i >= len(view):
+            bad += 1
+            continue
+        (to, vo), (tv, vv) = orig[i], view[i]
+        if to != tv or len(vo) != len(vv):
+            bad += 1
+            if bad <= 5:
+                print('  packet %d: texture %d / %d, %d / %d vertices' % (i, to, tv, len(vo), len(vv)))
+            continue
+        for a, b in zip(vo, vv):
+            worst_p = max(worst_p, max(abs(a[k] - b[k]) for k in range(3)))
+            worst_uv = max(worst_uv, max(abs(a[k] - b[k]) for k in (3, 4)))
+    print('  %d packets differ in texture or size; worst position difference %.2f, worst uv difference %.5f'
+          % (bad, worst_p, worst_uv))
+
+
 def shoot_original(a, png):
-    for p in (png, png + '.txt', png + '.req'):
+    for p in (png, png + '.txt', png + '.req', png + '.parallax'):
         if os.path.exists(p):
             os.remove(p)
     os.environ['STRAWBERRYRE_SHOT'] = png
@@ -65,6 +135,10 @@ def shoot_original(a, png):
             if st['asked'] and not st['done'] and not os.path.exists(png + '.req') and os.path.exists(png):
                 st['done'] = True
                 dbg.log('# shotcmp: %s written' % png)
+                px = read_parallax(dbg)
+                if px:
+                    with open(png + '.parallax', 'w') as f:
+                        f.write('--parallax %s\n' % ','.join('%.6f:%.6f' % x for x in px))
                 dbg.kill()
             return r
 
@@ -111,11 +185,17 @@ def main():
                          if os.path.exists(p)), None)
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
-    cmd = [exe, '--view', a.level, '--dir', a.gamedir] + cam['view_args'].split() + ['--shot', view]
+    pxdump = view + '.px.txt'
+    cmd = [exe, '--view', a.level, '--dir', a.gamedir] + cam['view_args'].split() + ['--shot', view,
+                                                                                      '--px-dump', pxdump]
+    if os.path.exists(orig + '.parallax'):   # the backdrop's scroll at the shot (tag-0x400 levels)
+        with open(orig + '.parallax') as f:
+            cmd += f.read().split()
     print(' '.join('"%s"' % c if ' ' in c else c for c in cmd))
     rc = subprocess.call(cmd)
     if rc:
         sys.exit('--view failed (%d)' % rc)
+    compare_px(read_px(orig + '.txt'), read_px(pxdump))
     try:
         from PIL import Image
     except ImportError:

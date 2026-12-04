@@ -17,7 +17,9 @@
  * The sky of that frame goes with it: every DrawPrimitiveUP triangle fan with FVF 0x142 and no depth test (the
  * backdrop 0x40a5c0, RENDER_STATES.md §2) is listed in the .txt with its 4 vertices, blending and texture, and each
  * texture's level 0 is written as <name>.skyN.png. A request through the .req file also writes <name>.aftersky.png:
- * the off-screen target at the first world draw of the frame, so the sky pass alone. With STRAWBERRYRE_PROBE="x,y;x,y"
+ * the off-screen target at the first world draw of the frame, so the sky pass alone. The parallax backdrop of the
+ * frame (RENDER_STATES.md §9: DrawPrimitiveUP triangle lists of 2 or 4 triangles, FVF 0x142, every colour 0xFF808080)
+ * goes into the .txt as "px" lines, with the sky fan of the same texture. With STRAWBERRYRE_PROBE="x,y;x,y"
  * (target pixels, up to 8) every draw after that point of the same frame is followed by a read-back of those pixels,
  * and each draw that changes one is listed in <name>.probe.txt (call site, draw, FVF, shader, texture, colour). That
  * frame is slow; it answers "which draw put this pixel there". */
@@ -78,6 +80,15 @@ static struct {
     DWORD blend;
 } g_sky[MAX_SKY];
 static int g_nsky;
+/* the parallax backdrop of the tag-0x400 levels (RENDER_STATES.md §9): 0x433390's packets, which the instance pass
+ * draws as DrawPrimitiveUP triangle lists of FVF 0x142 with every colour 0xFF808080 */
+#define MAX_PX 128
+static struct {
+    unsigned char v[12][24];
+    UINT n;                      /* triangles */
+    IDirect3DBaseTexture9 *tex;
+} g_px[MAX_PX];
+static int g_npx;
 static M4 g_sky_xf[3];             /* WORLD, VIEW, PROJECTION at the frame's first sky fan */
 static int g_armed_frames;
 static int g_armed;                /* .req seen: 1 = save the target at the next world draw, 2 = then take the shot */
@@ -205,6 +216,26 @@ static HRESULT STDMETHODCALLTYPE hk_DPUP(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t
             g_nsky++;
         }
     }
+    if (t == D3DPT_TRIANGLELIST && (n == 2 || n == 4) && stride == 24 && g_npx < MAX_PX) {
+        const unsigned char *b = v;
+        int ok = 1;
+        for (UINT k = 0; k < n * 3 && ok; k++) {
+            DWORD c;
+            memcpy(&c, b + 24 * k + 12, 4);
+            ok = c == 0xFF808080u;
+        }
+        DWORD fvf = 0;
+        IDirect3DDevice9_GetFVF(d, &fvf);
+        if (ok && fvf == 0x142) {
+            memcpy(g_px[g_npx].v, v, 24 * 3 * n);
+            g_px[g_npx].n = n;
+            IDirect3DBaseTexture9 *tex = NULL;
+            IDirect3DDevice9_GetTexture(d, 0, &tex);
+            if (tex) IDirect3DBaseTexture9_Release(tex);
+            g_px[g_npx].tex = tex;
+            g_npx++;
+        }
+    }
     HRESULT hr = g_DPUP(d, t, n, v, stride);
     probe_after(d, "DPUP", t, n, __builtin_return_address(0));
     return hr;
@@ -270,6 +301,19 @@ static void write_sky(FILE *f, const char *png)
             snprintf(name, sizeof name, "%s.sky%d.png", png, i);
             dump_texture(g_sky[i].tex, name);
         }
+    }
+    for (int i = 0; i < g_npx; i++) {   /* tex = the sky fan with the same texture: layer x 4 + frame */
+        int same = -1;
+        for (int j = 0; j < g_nsky && same < 0; j++)
+            if (g_sky[j].tex == g_px[i].tex) same = j;
+        fprintf(f, "px %d sky %d n %u", i, same, g_px[i].n);
+        for (UINT k = 0; k < g_px[i].n * 3; k++) {
+            float p[3], uv[2];
+            memcpy(p, g_px[i].v[k], 12);
+            memcpy(uv, g_px[i].v[k] + 16, 8);
+            fprintf(f, "  (%.2f %.2f %.2f %.5f %.5f)", p[0], p[1], p[2], uv[0], uv[1]);
+        }
+        fputc('\n', f);
     }
 }
 
@@ -461,6 +505,7 @@ static HRESULT STDMETHODCALLTYPE hk_Present(IDirect3DDevice9 *d, const RECT *a, 
     }
     if (!g_armed) g_armed_frames = 0;
     g_nsky = 0;
+    g_npx = 0;
     return g_Present(d, a, b, w, rg);
 }
 

@@ -460,9 +460,11 @@ graphics API directly.
       (RENDER_STATES.md §9). The `.hsm` models are drawn at their `.ins` instances (`src/level/ins.c`, `hsm.c`; counts
       equal to the Python parsers' on all 16 levels) through the skinned pipelines, in the bind pose: every palette
       bone is the instance's world matrix. On Garden they lay over the original's screenshot (`tools/shotcmp.py`),
-      apart from objects the scripts hide or move. Not drawn yet: the parallax backdrop layer of the 10 tag-0x400
-      levels (`0x433390`, drawn in the instance pass), the poses and animation of the instances (`.ins` tracks,
-      `.ani`), which instances are mode 5 (`SkinnedCartoon`), lights, `.vis` culling (every batch is drawn)*
+      apart from objects the scripts hide or move. The parallax backdrop of the 10 tag-0x400 levels (`0x433390`) is
+      drawn since 2026-12-04 (`src/parallax.c`, after the opaque world as `0x40b403` does); its packets equal the
+      original's vertex for vertex on Garden, Level_02, Level_07 and MG_03 (RENDER_STATES.md §9). Not drawn yet: the
+      poses and animation of the instances (`.ins` tracks, `.ani`), which instances are mode 5 (`SkinnedCartoon`),
+      lights, `.vis` culling (every batch is drawn)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
       loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
@@ -612,3 +614,7 @@ decompile → document the recipe → port → compare live with the tracer.
     `.hsm` instances in bind pose (`.ins` +
     `.hsm` loaders in C), and `.vis` culling, each checked with `shotcmp.py`. The shadow pass and the unbound textures
     (RENDER_STATES.md §4.1/4.2) come after that.
+27. ~~The parallax layer (`0x4334f0`/`0x433cb0`).~~ Done 2026-12-04: `src/parallax.c`; the shim records the
+    original's packets and `shotcmp.py` compares them with `--view --px-dump` (same packets, textures and UVs on 4
+    levels; RENDER_STATES.md §9). Next: `.vis` culling, then the instances' poses and animation (`.ins` tracks, `.ani`)
+    and which instances draw with `SkinnedCartoon`.

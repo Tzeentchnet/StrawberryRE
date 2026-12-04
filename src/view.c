@@ -4,7 +4,8 @@
  * comparing with the original in the same folder and between backends.
  * The sky backdrop (0x40a5c0) is drawn first, as in the original's frame (RENDER_STATES.md §2). Then the .hsm models
  * at their .ins instances, through the skinned path (0x426650) in the bind pose.
- * Not drawn yet: the instances' animation, the parallax backdrop layer, the .vis culling (every batch is drawn).
+ * On the tag-0x400 levels the scrolling backdrop band of 0x433390 (src/parallax.c) is drawn after the opaque world.
+ * Not drawn yet: the instances' animation, the .vis culling (every batch is drawn).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -16,6 +17,7 @@
 
 #include "view.h"
 #include "png.h"
+#include "parallax.h"
 #include "level/level.h"
 #include "render/rhi.h"
 
@@ -37,11 +39,17 @@ static Mat4 mul(const Mat4 *a, const Mat4 *b)
 /* The camera of the original is mirrored: live, its view x projection (c0..c3 of 0x426650, tools/vsconst.py on
  * Garden) has a negative determinant, with right = forward x up. That is why the world draws with CULL_CW where D3D9
  * defaults to CCW. The same basis is used here, so the picture and the winding match the original. */
+static void camera_axes(float yaw, float pitch, float r[3], float u[3], float f[3])
+{
+    f[0] = cosf(pitch) * sinf(yaw), f[1] = sinf(pitch), f[2] = cosf(pitch) * cosf(yaw);
+    r[0] = -cosf(yaw), r[1] = 0, r[2] = sinf(yaw);                  /* forward x up, normalised */
+    u[0] = r[1] * f[2] - r[2] * f[1], u[1] = r[2] * f[0] - r[0] * f[2], u[2] = r[0] * f[1] - r[1] * f[0];   /* r x f */
+}
+
 static Mat4 view_matrix(const float eye[3], float yaw, float pitch)
 {
-    float f[3] = { cosf(pitch) * sinf(yaw), sinf(pitch), cosf(pitch) * cosf(yaw) };
-    float r[3] = { -cosf(yaw), 0, sinf(yaw) };                      /* forward x up, normalised */
-    float u[3] = { r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0] };   /* r x f */
+    float r[3], u[3], f[3];
+    camera_axes(yaw, pitch, r, u, f);
     Mat4 v = { { { r[0], u[0], f[0], 0 }, { r[1], u[1], f[1], 0 }, { r[2], u[2], f[2], 0 }, { 0, 0, 0, 1 } } };
     v.m[3][0] = -(r[0] * eye[0] + r[1] * eye[1] + r[2] * eye[2]);
     v.m[3][1] = -(u[0] * eye[0] + u[1] * eye[1] + u[2] * eye[2]);
@@ -176,7 +184,7 @@ static int world_upload(RhiDevice *dev, World *w)
  * record's +0x2c (flags) is exactly 4. No material has that (flags are 0x80/0x280/0x680), so it is left out.
  * Checked against the original's own sky pass (RENDER_STATES.md §9). On the 10 levels whose backdrop has tag 0x400
  * what the player sees is mostly the parallax layer 0x433390 builds every frame and the instance pass draws
- * (0x425f81) over this box; that layer is not drawn here yet. */
+ * (0x425f81) over this box: draw_parallax, src/parallax.c. */
 static void draw_sky(RhiDevice *dev, World *w, const float eye[3])
 {
     if (w->sky < 0) return;
@@ -208,6 +216,38 @@ static void draw_sky(RhiDevice *dev, World *w, const float eye[3])
         }
         fi += m->nframes[l];
     }
+}
+
+/* the packets of 0x433390, as the instance pass draws them (0x425d51: EFFECT_BLEND, DrawPrimitiveUP lists).
+ * The pass sorts its packets by depth (0x4261b0); all of these sit 300 m ahead, so they are drawn in the order they
+ * are made: layer 0 then layer 1, each slice's sky then its hills */
+static void draw_parallax(RhiDevice *dev, World *w, const Parallax *px)
+{
+    if (w->sky < 0 || !px->nlayers) return;
+    const Material *m = &w->mat.mat[w->sky];
+    rhi_set_pipeline(dev, RHI_PIPE_EFFECT_BLEND);
+    for (uint32_t i = 0; i < px->npk; i++) {
+        const PxPacket *k = &px->pk[i];
+        uint32_t fi = m->first + k->frame;
+        for (uint32_t l = 0; l < k->layer; l++) fi += m->nframes[l];
+        rhi_set_texture(dev, 0, w->tex[fi]);
+        rhi_draw_immediate(dev, RHI_TRIANGLES, k->v, k->nvert, sizeof k->v[0]);
+    }
+}
+
+/* the packets as text, in the form of the shim's "px" lines (src/shim/shot.c), for tools/pxcmp.py */
+static void dump_parallax(const wchar_t *path, const Parallax *px)
+{
+    FILE *f = _wfopen(path, L"w");
+    if (!f) return;
+    for (uint32_t i = 0; i < px->npk; i++) {
+        const PxPacket *k = &px->pk[i];
+        fprintf(f, "px %u sky %u n %u", i, k->layer * 4 + k->frame, k->nvert / 3);
+        for (uint32_t j = 0; j < k->nvert; j++)
+            fprintf(f, "  (%.2f %.2f %.2f %.5f %.5f)", k->v[j].x, k->v[j].y, k->v[j].z, k->v[j].u, k->v[j].v);
+        fputc(10, f);
+    }
+    fclose(f);
 }
 
 /* 0x431a80: the frame of layer 0 an animated material shows at time t (FORMAT_MAT.md §5); frame 0 otherwise */
@@ -255,10 +295,11 @@ static void bind_batch(RhiDevice *dev, World *w, uint32_t bi)
     rhi_set_index_buffer(dev, w->batch[bi].ib, 0);
 }
 
-/* 0x4208b0 (opaque and alpha-tested subs) then 0x420c20 (blended subs in 100 layers, additive before alpha) */
-static void draw_world(RhiDevice *dev, World *w, double t)
+/* 0x4208b0 (opaque and alpha-tested subs), then (blended = 1) 0x420c20 (blended subs in 100 layers, additive before
+ * alpha). The original draws its first instance list (the parallax backdrop among it) between the two */
+static void draw_world(RhiDevice *dev, World *w, double t, int blended)
 {
-    for (uint32_t bi = 0; bi < w->sts.nbatch; bi++) {
+    for (uint32_t bi = 0; bi < w->sts.nbatch && !blended; bi++) {
         const StsBatch *b = &w->sts.batch[bi];
         if (!w->batch[bi].vb) continue;
         bind_batch(dev, w, bi);
@@ -272,7 +313,7 @@ static void draw_world(RhiDevice *dev, World *w, double t)
             draw_sub(dev, w, bi, s, mode == MAT_MODE_ALPHATEST ? RHI_PIPE_WORLD_AT : RHI_PIPE_WORLD, t);
         }
     }
-    for (int layer = 0; layer < 100; layer++)
+    for (int layer = 0; layer < 100 && blended; layer++)
         for (int pass = 0; pass < 2; pass++) {
             uint32_t want = pass ? MAT_MODE_BLEND : MAT_MODE_ADD;
             for (uint32_t bi = 0; bi < w->sts.nbatch; bi++) {
@@ -476,8 +517,10 @@ static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
 
 int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 {
-    const wchar_t *level = NULL, *shot = NULL, *cam = NULL;
+    const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
+    float pscroll[PX_MAXLAYER][2];
+    int npscroll = 0;
     float fov = 55.41f;   /* the original: 70 degrees across at 4:3 (xs = 1.428, ys = 1.904 live) */
     for (int i = 0; i < argc; i++) {
         const wchar_t *a = argv[i];
@@ -492,6 +535,21 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--debug")) debug = 1;
         else if (!wcscmp(a, L"--shot") && i + 1 < argc) shot = argv[++i];
         else if (!wcscmp(a, L"--cam") && i + 1 < argc) cam = argv[++i];
+        else if (!wcscmp(a, L"--px-dump") && i + 1 < argc) pxdump = argv[++i];   /* the packets of frame 3 */
+        else if (!wcscmp(a, L"--parallax") && i + 1 < argc) {
+            /* each layer's scrolls, TURN:MOVE (0x50c5e0 +0x60 and +0x5c), layers separated by commas */
+            const wchar_t *q = argv[++i];
+            for (npscroll = 0; npscroll < PX_MAXLAYER && *q;) {
+                wchar_t *end;
+                float *ps = pscroll[npscroll];
+                ps[0] = (float)wcstod(q, &end);
+                ps[1] = 0;
+                if (end == q) break;
+                if (*end == L':') q = end + 1, ps[1] = (float)wcstod(q, &end);
+                npscroll++;
+                q = *end == L',' ? end + 1 : end;
+            }
+        }
         else if (!wcscmp(a, L"--only") && i + 1 < argc) {   /* one pass alone, for checks */
             const wchar_t *o = argv[++i];
             show_sky = !wcscmp(o, L"sky");
@@ -511,6 +569,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     if (!level) {
         say_err(L"usage: StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
                 L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models]\n"
+                L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
                 L"                [--no-models] [--debug]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
         return 1;
@@ -586,6 +645,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         DestroyWindow(hwnd);
         return 1;
     }
+    /* the scrolling backdrop, on the levels whose sky material is layered (0x433430) */
+    Parallax *px = w.sky >= 0 ? malloc(sizeof *px) : NULL;
+    if (px && !px_init(px, &w.mat.mat[w.sky], w.mat.frame)) free(px), px = NULL;
     uint64_t nsub = 0, ntri = 0;
     for (uint32_t i = 0; i < w.sts.nbatch; i++) {
         nsub += w.sts.batch[i].nsub;
@@ -668,7 +730,24 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         rhi_clear(dev, RHI_CLEAR_COLOR | RHI_CLEAR_DEPTH | RHI_CLEAR_STENCIL, 0xFF8098B0u, 1, 0);
         rhi_set_constants(dev, 1, &vp, sizeof vp);
         if (show_sky) draw_sky(dev, &w, eye);
-        if (show_world) draw_world(dev, &w, t);
+        if (show_world) draw_world(dev, &w, t, 0);
+        if (show_sky && px) {
+            PxCamera pc;
+            camera_axes(yaw, pitch, pc.right, pc.up, pc.fwd);
+            for (int k = 0; k < 3; k++) pc.right[k] = -pc.right[k];   /* the camera object's right is up x forward */
+            memcpy(pc.eye, eye, sizeof pc.eye);
+            pc.fov = 2 * atanf(tanf(fov * 3.14159265f / 360) * rw / rh) * 180 / 3.14159265f;   /* across */
+            pc.vw = (float)rw;
+            pc.vh = (float)rh;
+            if (frame == 0) {
+                px_reset(px, &pc);
+                for (int l = 0; l < npscroll; l++) px_set_scroll(px, (uint32_t)l, pscroll[l][0], pscroll[l][1], &pc);
+            }
+            px_build(px, &pc);
+            if (pxdump && frame == 2) dump_parallax(pxdump, px);
+            draw_parallax(dev, &w, px);
+        }
+        if (show_world) draw_world(dev, &w, t, 1);
         if (show_models) draw_models(dev, &w, &vp, eye, t);
 
         frame++;
@@ -698,6 +777,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         }
     }
     free(pixels);
+    free(px);
     world_free(dev, &w);
     ui.dev = NULL;
     rhi_destroy(dev);

@@ -268,3 +268,37 @@ camera-facing quads along the camera's right and up vectors, slice by slice acro
 scrolls. The per-layer `b[i]` (1.0 / 1.5 / 2.5) and `c[i]` (a height offset, −200 on MG_06) feed this. The quads go
 into a packet list (`0x433b70`, 24-byte FVF `0x142` vertices, colour `0xFF808080`), and the instance pass draws that
 list. Porting `0x4334f0`/`0x433cb0` is the next sky step.
+
+**The parallax layer, ported (2026-12-04): `src/parallax.c`.** The recipe, per layer `i` of the record and per active
+camera slot (`0x419f10`; the viewer has slot 0 only):
+
+- *State* (`0x50c5e0 + 0x1c0 × i + 0x64 × slot`): the camera's right, up and forward axes (+0x00), eye (+0x24), field
+  of view (+0x30), forward with y = 0 normalised (+0x34), last yaw (+0x40), last right axis (+0x44), last eye (+0x50),
+  move scroll (+0x5c), turn scroll (+0x60). Per layer: `c[i]` (+0x1b0), `b[i]` (+0x1b4), the packet list (+0x1bc:
+  2 when `a[i]` = 1, else 1), frames 0–3 (+0x1a0..). `0x433750` resets both scrolls and the last yaw to 0.
+- *The camera* (`0x4337c0`): the render camera when the slot is the current one (`0x40c280`), else the slot's camera
+  object. Its right axis is **up × forward**, the unmirrored one (§7): the mirror is only in the view × projection.
+  Its field of view is the horizontal one in degrees (70 in the levels, 60 on MG_06); `0x413940` builds the
+  projection from it (`xs` = 1 / tan(fov / 2), `ys` = `xs` × width / height).
+- *Turn* (`0x433980`): yaw = 2π − (atan2(f.x, f.z) + 3π/2) wrapped to [0, 2π]; the turn scroll moves by
+  −(signed yaw change) × 1.25 / fov(radians) and wraps to [0, 1]. *Move* (`0x433a90`): the move scroll moves by
+  −(eye change · last right, x and z only) × `b[i]` × 5e-5 and wraps the same way. The two wrap separately, so their
+  sum `S` is in [0, 2].
+- *The band* (`0x4334f0`): with `A` = viewport width / height and `t` = 22500 × tan(fov / 2), it starts at
+  eye + 30000 × flat forward + (0, (`c[i]` / 256 + 1) `t`, 0) + 2`tA` × right and runs along −right, for u from `S − A`
+  to `S + A`, cut at every multiple of ½ (by `_ftol`, so towards zero: below 0 a slice can be up to 1.5 long). A
+  slice from u0 to u1 is 2`t` (u1 − u0) wide.
+- *A slice* (`0x433cb0`): a sky quad `t` high with frame 0 (first half of a unit, `frac(u + ½) ≥ ½`) or 1, u from
+  2u0 to 2u1 inset by half a texel, v from 1 to 0 (inset); under it a hills quad `t` high with frame 2 or 3 and the same
+  UVs. On layer 0 only, each quad gets a second one from its outer edge 60000 back along −forward (over and under the
+  camera; the lower one samples one texel row). Packets of 24-byte FVF `0x142` vertices, colour `0xFF808080`,
+  6 or 12 vertices.
+- *Drawn* by the instance pass right after the opaque world (`0x40b403` → `0x425c00` on the four lists at
+  `0x50c5bc`, depth-sorted by `0x4261b0`), as `EFFECT_BLEND`; before the blended world.
+
+Checked vertex by vertex (`tools/shotcmp.py`: the shim now also writes every such list of the shot's frame, `px` lines
+in the `.txt`, and the original's scrolls go to `--view --parallax TURN:MOVE,...`): Garden, Level_02, Level_07 and
+MG_03 give the same packets in the same order with the same textures and UVs, positions within 0.06–25 units (the
+camera moves a little between the shot and the reading of the scrolls). On MG_06 the slot's camera is not the render
+camera: its band lies about 300 km away, past the far plane, so the original shows only the box there. The viewer
+always uses its own camera, so it draws the band on MG_06 too.
