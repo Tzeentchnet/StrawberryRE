@@ -84,6 +84,7 @@ int eko_load(EkoVM *vm, const void *data, size_t size)
             if (!z) goto bad;
             vm->str[i] = s;
             s = z + 1;
+            while (s < end && !*s) s++;   /* 0x447da3: the NULs that pad a string to a word are skipped */
         }
     }
     /* collisions: 12-byte entries, then the lists (0x51f60c) */

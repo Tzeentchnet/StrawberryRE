@@ -140,7 +140,8 @@ class Code:
         self.strings = []
         if self.nstr:
             raw = d[(self.str_off + self.nstr) * 4:(self.col_off - 1) * 4]
-            self.strings = [p.decode('latin1') for p in raw.split(b'\0')[:self.nstr]]
+            # 0x447d8c: each string ends at its NUL, and the NULs that pad it to a word are skipped
+            self.strings = [p.decode('latin1') for p in raw.split(b'\0') if p][:self.nstr]
             if len(self.strings) < self.nstr:
                 self.problems.append("only %d of %d strings" % (len(self.strings), self.nstr))
 

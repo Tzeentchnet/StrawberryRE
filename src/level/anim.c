@@ -216,9 +216,24 @@ void ins_skin(const InsModel *m, const Mat34 *pose, uint32_t node, float rows[3]
 }
 
 /* ---- the clock and the PlayAnim messages ---- */
-static float anim_len(const InsModel *m, int a)   /* GetAnimDuration 0x435920: seconds; 0 below 0 */
+float anim_len(const InsAnimState *s, const InsModel *m, int a)   /* GetAnimDuration 0x435920: seconds */
 {
+    if (a >= 1000)   /* the .ani clip's duration */
+        return s->ani && (uint32_t)(a - 1000) < s->ani->nclip ? s->ani->clip[a - 1000].duration : 0.0f;
     return a >= 0 && (uint32_t)a < m->nanim ? (float)m->anim[a].duration * (1.0f / 4096.0f) : 0.0f;
+}
+
+int anim_valid(const InsAnimState *s, const InsModel *m, int a)
+{
+    if (a >= -1 && a < (int)m->nanim) return 1;
+    return s->ani && a >= 1000 && (uint32_t)(a - 1000) < s->ani->nclip;
+}
+
+void anim_pose(const InsAnimState *s, const InsModel *m, const Mb2 *names, int anim, float frame, const Mat34 *base,
+               Mat34 *out)
+{
+    if (anim >= 1000) ani_pose(s->ani, s->bind, m, names, anim - 1000, frame, base, out);
+    else ins_pose(m, names, anim, frame, base, out);
 }
 
 static void set_speed(InsAnimState *s, float v) { s->speed = s->base_speed = v; }   /* 0x434930 */
@@ -227,12 +242,13 @@ void anim_state_init(InsAnimState *s)
 {
     memset(s, 0, sizeof *s);
     s->slot[1] = s->slot[2] = s->slot[3] = -1;
+    s->loops = -1;   /* 0x434860 */
 }
 
 /* the instance message handler 0x43a7d0, cases 1..5, 7 and 8 (Woody's 1..5, 12, 13). arg[0] is the instance, then
- * anim, flag (1 forward, 0 backward), duration in 1/100 s, offset in 1/1000. Mocap ids (>= 1000) are refused here: the
- * instances that have an .ani are the class-driven ones. Returns 1 when the message waits (7/8 while an animation
- * runs to its end) */
+ * anim, flag (1 forward, 0 backward), duration in 1/100 s, offset in 1/1000. Mocap ids (1000 + clip) need an .ani on
+ * the instance; the scripts send none (they go through type 190, FORMAT_ANI.md §8). Returns 1 when the message waits
+ * (7/8 while an animation runs to its end) */
 int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *arg, uint32_t nargs, float now)
 {
     int a = nargs > 1 ? (int)arg[1] : 0, flag = nargs > 2 ? (int)arg[2] : 0, dur = nargs > 3 ? (int)arg[3] : 0;
@@ -246,8 +262,8 @@ int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *ar
         id -= 4;
     }
     if (id < 1 || id > 4) return 0;
-    if (a < 0 || (uint32_t)a >= m->nanim) return 0;   /* "L'anim %d n'existe pas dans cet objet..." */
-    float L = anim_len(m, a);
+    if (a < 0 || !anim_valid(s, m, a)) return 0;   /* "L'anim %d n'existe pas dans cet objet..." */
+    float L = anim_len(s, m, a);
     switch (id) {
     case 1:   /* a still frame at flag/1000 of the NEW animation (Woody took the old one's length) */
         s->slot[0] = a, s->slot[1] = s->slot[2] = s->slot[3] = -1;
@@ -267,7 +283,7 @@ int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *ar
     case 3:   /* once; sent again with the other direction while it runs, it turns back from the current pose */
         if (dur <= 10) {   /* to the end (flag 1) or the start, at once; slot 0 unchanged */
             set_speed(s, 0);
-            s->pos = flag ? anim_len(m, s->slot[0]) : 0;
+            s->pos = flag ? anim_len(s, m, s->slot[0]) : 0;
             return 0;
         }
         if (s->slot[0] == a && s->speed != 0) {
@@ -310,14 +326,14 @@ int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *ar
  * backward, first) frame; a loop moves on to the next slot without losing time */
 void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float *frame)
 {
-    float L = anim_len(m, s->slot[0]), phase;
+    float L = anim_len(s, m, s->slot[0]), phase;
     if (s->speed != 0 && L > 0) {
         s->ended = 0;
         phase = s->speed > 0 ? (now - s->start) / (L / s->speed) : 1 - (now - s->start) / -(L / s->speed);
         if (!(phase >= 0 && phase < 1)) {
             s->ended = 1;
             if (s->slot[1] != -1) {
-                float L1 = anim_len(m, s->slot[1]), wraps = 0;
+                float L1 = anim_len(s, m, s->slot[1]), wraps = 0;
                 if (phase < 0) wraps = -floorf(phase), phase += wraps;
                 if (phase >= 1) wraps = floorf(phase), phase -= wraps;
                 if (L1 > 0) phase *= L / L1;
@@ -335,8 +351,58 @@ void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float 
         s->pos = L * phase;
     } else
         phase = L > 0 ? s->pos / L : 0;
+    s->loops = s->slot[0] == s->slot[1];   /* 0x443c84 */
     if (phase > 1) phase = 1;   /* the frame is nframes x phase, unclamped in the original; the samplers hold the ends */
     if (phase < 0) phase = 0;
     *anim = s->slot[0];
-    *frame = s->slot[0] >= 0 && (uint32_t)s->slot[0] < m->nanim ? (float)m->anim[s->slot[0]].nframes * phase : 0;
+    if (s->slot[0] >= 1000) *frame = L * phase;   /* mocap: the time in s (0x43de80) */
+    else *frame = s->slot[0] >= 0 && (uint32_t)s->slot[0] < m->nanim ? (float)m->anim[s->slot[0]].nframes * phase : 0;
+}
+
+/* ---- the animation request controller ---- */
+void anim_ctl_init(AnimCtl *c, const AnimDesc *table, uint32_t ntable)
+{
+    memset(c, 0, sizeof *c);
+    c->table = table;
+    c->ntable = ntable;
+    c->cur = -1;
+}
+
+void anim_ctl_post(AnimCtl *c, int32_t req)
+{
+    if (c->frozen || c->nreq >= 16 || c->hold > 0) return;   /* 0x435bc0: none while a pause runs */
+    c->req[c->nreq++] = req;
+}
+
+static const AnimDesc *ctl_desc(const AnimCtl *c, int32_t r)   /* slot 3: table + 28 r, unchecked in the original */
+{
+    return r >= 0 && (uint32_t)r < c->ntable ? &c->table[r] : NULL;
+}
+
+/* 0x4359e0. A pause (+0x48) counts down and then sets its speed. Otherwise the pending requests are taken from the
+ * last posted to the first; the first with the highest priority (above 0) wins. Nothing changes when it is the one
+ * playing, or when the one playing has the higher priority and does not loop (+0xe4). The winner's four animations
+ * go to +0xd4..+0xe0 (an id the instance cannot play becomes 1000 with an .ani, else 0), its speed is set (slot 1,
+ * 0x435ba0) and, when it syncs, the clock restarts now (slot 0) and the event window starts over (+0xf0, +0xf4) */
+void anim_ctl_tick(AnimCtl *c, InsAnimState *s, const InsModel *m, float dt, float now)
+{
+    if (c->hold > 0) {
+        c->hold -= dt;
+        if (!(c->hold > 0)) s->speed = s->base_speed = c->hold_speed;
+        return;
+    }
+    int32_t best = -1, bp = 0;
+    while (c->nreq) {
+        int32_t r = c->req[--c->nreq];
+        const AnimDesc *d = ctl_desc(c, r);
+        if (d && d->prio > bp) bp = d->prio, best = r;
+    }
+    if (best == -1 || best == c->cur) return;
+    if (c->cur != -1 && ctl_desc(c, c->cur) && ctl_desc(c, c->cur)->prio > bp && s->loops != 1) return;
+    const AnimDesc *d = ctl_desc(c, best);
+    c->cur = best;
+    for (int k = 0; k < 4; k++)
+        s->slot[k] = anim_valid(s, m, d->anim[k]) ? d->anim[k] : s->ani ? 1000 : 0;
+    s->speed = s->base_speed = d->speed;
+    if (d->sync) s->start = now;
 }

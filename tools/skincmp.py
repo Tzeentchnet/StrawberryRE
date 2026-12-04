@@ -9,10 +9,14 @@
 #   H0: pose                          (no inverse bind)
 # The report gives the best fit per pack and instance, with the other candidate's error at the same pose.
 # With --view FILE it checks the C port instead: FILE is StrawberryRE.exe --view LEVEL --skin-dump FILE, each
-# instance's animation, frame and palette as src/level/anim.c computed them, and every palette is recomputed here.
+# instance's animation, frame and palette as src/level/anim.c computed them, and every palette is recomputed here
+# (animation ids >= 1000 with the mocap walk 0x43e730 of the .ani the dump names, src/level/ani.c).
+# With --mocap it fits the shot's draws of the models an .ani binds to: one world matrix per instance (solved from its
+# largest pack), the clip and the time (in steps of a third of a frame, then halved down to 0.0001 s) that explain
+# all its packs best, over the level's LoadMocap files and those --ani adds (FORMAT_ANI.md §4, §8).
 # Written for ROADMAP Phase 5 (docs/FORMAT_INS.md §8). Needs numpy.
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""usage: python tools/skincmp.py LEVEL [--shots DIR] [--game DIR] [--model N] [--view FILE]
+"""usage: python tools/skincmp.py LEVEL [--shots DIR] [--game DIR] [--model N] [--view FILE] [--mocap [--ani A,B]]
   LEVEL as in tools/shotcmp.py; the shot is DIR/orig_LEVEL.png.txt (default out/shots), the data GAME/StrawData
   (default game). Instances that the game moves (the player) do not fit; they are left out (model 0) unless --model
   names them."""
@@ -102,6 +106,75 @@ def pose(m, names, anim, t, base):
     return out
 
 
+def mocap_pose(a, bind, m, names, clip, t, base):
+    """0x43de80 + 0x43e730: {node: 4x4 column-vector matrix}, the model-space walk from the identity, then base . that"""
+    out = {}
+    for k, (r, tr) in aniparse.pose(a, clip, t, m, names, bind).items():
+        h = np.eye(4)
+        h[:3, :3] = np.array(r).T
+        h[:3, 3] = tr
+        out[k] = base @ h
+    return out
+
+
+def mocap_fit(a, ins, hsm, names, draws, stems):
+    """--mocap: per model and instance (draws grouped by bone 0 within 400 units), the best (file, clip, t)"""
+    anis = {s: aniparse.parse_ani(open(aniparse.find_ani(s), 'rb').read()) for s in stems if aniparse.find_ani(s)}
+    bymodel = {}
+    for nv, start, n, c in draws:
+        bones = [np.vstack([c[17 + 3 * b:20 + 3 * b], [0, 0, 0, 1]]) for b in range(16)]
+        for mi, o in enumerate(hsm['objects']):
+            if o['skip'] or o['nvert'] != nv:
+                continue
+            for k, pk in enumerate(o['packs']):
+                if pk['first_tri'] * 3 == start and pk['ntri'] == n:
+                    bymodel.setdefault(mi, []).append((k, bones))
+    for mi, lst in sorted(bymodel.items()):
+        if a.model is not None and mi != a.model:
+            continue
+        m = ins['models'][mi]
+        binds = {s: aniparse.bind_tracks(x, m, names) for s, x in anis.items()}
+        binds = {s: b for s, b in binds.items() if sum(1 for v in b[1:] if v != -1) >= 3}
+        if not binds:
+            continue
+        groups = []
+        for k, bones in lst:
+            for g in groups:
+                if np.linalg.norm(g[0][1][0][:3, 3] - bones[0][:3, 3]) < 400:
+                    g.append((k, bones))
+                    break
+            else:
+                groups.append([(k, bones)])
+        for g in groups:
+            big = max(g, key=lambda kb: len(hsm['objects'][mi]['packs'][kb[0]]['palette']))
+
+            def err(x, bind, clip, t):
+                posed = mocap_pose(x, bind, m, names, clip, t, np.eye(4))
+                pal = hsm['objects'][mi]['packs'][big[0]]['palette']
+                base = big[1][0] @ np.linalg.inv(skin(m, posed, pal[0], 1, np.eye(4)))
+                return max(np.abs(base @ skin(m, posed, nd, 1, np.eye(4)) - bones[b]).max()
+                           for k, bones in g for b, nd in enumerate(hsm['objects'][mi]['packs'][k]['palette'][:16]))
+            res = []
+            for s, bind in binds.items():
+                x = anis[s]
+                for clip, c in enumerate(x['clips']):
+                    dur, step = c['duration'], 1.0 / x['fps'] / 3
+                    e, t = min((err(x, bind, clip, t), t) for t in np.arange(0, dur - 1e-4, step))
+                    h = step / 2
+                    while h > 1e-4:
+                        for tt in (t - h, t + h):
+                            if 0 <= tt < dur - 1e-4:
+                                ee = err(x, bind, clip, tt)
+                                if ee < e:
+                                    e, t = ee, tt
+                        h /= 2
+                    res.append((e, s, clip, t))
+            res.sort()
+            print('model %3d %-12s at %-24s %d packs: %s' % (
+                mi, names[m['nodes'][0]['id']] if m['nodes'] else '', np.round(g[0][1][0][:3, 3]).tolist(), len(g),
+                '  '.join('%s clip %d t %.4f err %.4f' % (s, c, t, e) for e, s, c, t in res[:3])))
+
+
 def inst_world(i):
     """the instance's matrix as src/view.c instance_rows builds it"""
     x, y, z, w = i['quat']
@@ -132,6 +205,8 @@ def main():
     ap.add_argument('--game', default=os.path.join(root, 'game'))
     ap.add_argument('--model', type=int)
     ap.add_argument('--view')
+    ap.add_argument('--mocap', action='store_true')
+    ap.add_argument('--ani', default='', help='more .ani files for --mocap (the type 190 ones), comma-separated')
     a = ap.parse_args()
     d = os.path.join(a.game, 'StrawData', a.level)
 
@@ -144,15 +219,26 @@ def main():
     if a.view:
         n = 0
         worst = (0.0, None)
+        anifile, anis = {}, {}
         with open(a.view, encoding='utf-8') as f:
             for line in f:
                 p = line.split()
+                if p and p[0] == 'ani':   # the .ani of an instance on a mocap id
+                    anifile[(int(p[1]), int(p[2]))] = p[3]
+                    continue
                 if not p or p[0] != 'skin':
                     continue
                 mi, ii, k, an, fr = int(p[1]), int(p[2]), int(p[3]), int(p[4]), float(p[5])
                 m = ins['models'][mi]
                 base = inst_world(m['instances'][ii])
-                posed = pose(m, names, an, fr, base) if 0 <= an < m['nanims'] else {}
+                if an >= 1000:
+                    stem = anifile[(mi, ii)]
+                    if stem not in anis:
+                        anis[stem] = aniparse.parse_ani(open(aniparse.find_ani(stem), 'rb').read())
+                    x = anis[stem]
+                    posed = mocap_pose(x, aniparse.bind_tracks(x, m, names), m, names, an - 1000, fr, base)
+                else:
+                    posed = pose(m, names, an, fr, base) if 0 <= an < m['nanims'] else {}
                 rows = np.array([float(v) for v in p[6:]]).reshape(-1, 3, 4)
                 for b, nd in enumerate(hsm['objects'][mi]['packs'][k]['palette'][:16]):
                     e = np.abs(skin(m, posed, nd, 1, base)[:3] - rows[b]).max()
@@ -170,6 +256,10 @@ def main():
                 c = np.array([float(v) for v in p[7:]]).reshape(65, 4)
                 draws.append((int(p[4]), int(p[5]), int(p[6]), c))
     print('%s: %d skinned draws in the shot' % (a.level, len(draws)))
+    if a.mocap:
+        stems = sorted(set(aniparse.LEVEL_FILES.get(a.level, {}).values()) | {s for s in a.ani.split(',') if s})
+        mocap_fit(a, ins, hsm, names, draws, stems)
+        return
     cache, done, worst = {}, set(), 0.0
     for nv, start, n, c in draws:
         bones = [np.vstack([c[17 + 3 * b:20 + 3 * b], [0, 0, 0, 1]]) for b in range(16)]

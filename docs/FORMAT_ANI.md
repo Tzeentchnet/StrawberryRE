@@ -24,9 +24,10 @@ A level index above 17 logs "Fichier de mocap no definis pour ce niveau...". `Mo
 `Mocapbat` or `Mocapbir` is. When `+0x38` is `MocapCha` it is the same object as `+0x50`. The other slots load the
 files again on each level (no cache).
 
-**`Mocapfin.ani` and `Mocapint.ani` are never loaded**: the exe has no string for them. They have the same 65-track
-skeleton as `MocapCha` (girls), at 50 fps, 12 clips each (68 s and 87 s), most likely intro and ending cutscenes that
-were cut or replaced by the AVIs.
+**`Mocapint.ani` and `Mocapfin.ani` are loaded by the scripts**, not by `LoadMocap`: the exe has no string for them,
+but the code files of Level_01 (`mocapInt.ani`) and Level_08 (`mocapfin.ani`) name them in message 445 to a type-190
+object (§8). They have the same 65-track skeleton as `MocapCha` (girls), at 50 fps, 12 clips each (68 s and 87 s): the
+level's opening (Level_01) and closing (Level_08) cutscenes.
 
 An instance gets its file through `0x435900(inst, ani)` (stores it at `inst+0x94`, then binds the nodes, §4).
 In `SetTypeInstance` (`0x404ea0`): type 1 (the player) → `+0x38`, type 100 → `+0x44` (bird), type 101 → `+0x40`
@@ -230,4 +231,85 @@ sides.
 3. *Answered (2026-12-04):* the `.hsm` palette is `M_pose · translate(−tail)`. The palettes the original uploads
    (captured by the d3d9 shim, `tools/skincmp.py`) equal it for the `.ins`-animated props ([FORMAT_INS.md](FORMAT_INS.md)
    §8). The code that fills the per-instance array `0x426650` copies from is still not traced.
-4. Whether `Mocapfin`/`Mocapint` are reachable from anything (the script VM, a debug path).
+4. *Answered (2026-12-04):* `Mocapint` and `Mocapfin` are the cutscene files the scripts load through type 190 (§8).
+5. The player's choice of request (her state machine: input, ground, tools, the idle fidgets 41..45 at priority 1010),
+   the flying requests 1 and 2 of types 100/101 (`+0x2f8`), and the friends' clips (type 110 `+0x9c` = `0x4d62ec`,
+   type 200's behaviour object at `+0x16c`, `0x47beb0`/`0x47bf60`).
+
+## 8. Who plays which clip
+
+Ported to C in `src/level/ani.c` (file, binding, samplers, pose) and `src/level/anim.c` (mocap ids in the clock and
+in PlayAnim, the request controller); the classes are in `src/view.c` (2026-12-04).
+
+**Pose check.** The shim lists every skinned draw of a shot with its palette (FORMAT_INS.md §8). `python
+tools/skincmp.py LEVEL --mocap` fits the draws of each model an `.ani` binds to: one world matrix per instance, solved
+from its largest pack, then the clip and time that explain all its packs. The pose is the walk of §4 from the identity,
+with the instance's world matrix on top (`0x43de80` passes an identity base to `0x43e730`). The best fits reach the
+float noise of the uploads, and the next-best clip is metres away:
+
+| level | instance | file, clip, time | error |
+|---|---|---|---|
+| Level_07 | the player (12 packs) | MocapCha 31, 1.1444 s | 0.0010 |
+| MG_03 | the player, a butterfly (14 packs) | Mocapbut 0, 0.2287 s | 0.0077 |
+| Level_01 | Charlotte in the cutscene (36 packs) | Mocapint 0, 5.5042 s | 0.0002 |
+| Level_01 | the butterfly in the cutscene | MocapSbu 1, 5.5042 s | 0.0001 |
+| Level_03 | Lemon (13 packs) | MocapCha 19, 0.1733 s | 0.0014 |
+| MG_05 | the player's car (13 packs) | Mocapcar 6, 0.1012 s | 0.0356 |
+
+On Garden, Level_02, Level_03, Level_06 and Level_08 the player stands in MocapCha clip 0 (clip 20 is a near copy,
+within 0.003). `StrawberryRE.exe --view LEVEL --skin-dump FILE` writes the port's palettes with an `ani` line per
+mocap instance, and `skincmp.py LEVEL --view FILE` recomputes them: the mocap palettes within 0.0071, all palettes
+within 0.0095, on all 15 playable levels.
+
+**The request controller** (vtable `0x4bc2f4`, ctor `0x435980`, 0x5c bytes). A class posts request ids (slot 4,
+`0x435bc0`: up to 16 at `+0x04`, count `+0x44`, none while a pause `+0x48` runs). Its tick (slot 5, `0x4359e0`) first
+counts the pause down, and when it ends sets the speed `+0x4c`. Otherwise it takes the requests from the last posted to
+the first and keeps the first with the highest priority above 0. Nothing changes when that request is the one playing
+(`+0x50`), or when the one playing has the higher priority and does not loop: `+0xe4`, which the clock `0x4438a0` sets
+to 1 when slot 0 equals slot 1. The winner's descriptor (slot 3: `table + 28·id`) gives the instance its four
+animations. An id the instance cannot play (`0x435e70`) becomes 1000 when it has an `.ani`, else 0. Then come the
+speed (slot 1, `0x435ba0` → `0x434930`) and, when the descriptor syncs, a clock restart (slot 0, `0x435b80`: `+0xcc` =
+now) and the event window (`+0xf0` = the animation, `+0xf4` = 0; without sync `+0xf4` = 1e9).
+
+Descriptor: `{i32 anim[4], i32 priority, f32 speed, u8 sync}`, 28 bytes. Two subclasses exist, with `+0x58` = "refuse
+requests" (`0x480a30`):
+
+| subclass | ctor | table | entries | made by |
+|---|---|---|---|---|
+| `0x4beda0` | `0x47c650` | `0x4d1358` (slot 3 `0x47c6a0`) | 77 | the player, `0x451710` (`+0x7dc`) |
+| `0x4bedec` | `0x480a10` | `0x4d1c60` (`0x4809f0`) | 3 | types 100–102, `0x462230` / `0x4631a0` (`+0x32c`) |
+
+The player's table holds clips 1000–1050 of her `+0x38` file. Request 0 is the stand (clip 0, priority 1100); 3–20 are
+walks and runs with their starts; 41–45 are idle fidgets (clips 29, 30, 31, 49, 50, priority 1010); 56–76 serve the
+mini-game vehicles. Types 100 and 101 (bird, bat) have 0 = perched (clip 0), 1 = clip 2 and 2 = clip 1, all looping at
+speed 1 with sync.
+
+**Classes.** `SetTypeInstance` runs a new class object's init (slot 1), then its start (slot 2), then attaches it.
+
+- *Type 1, the player*: the `.ani` of `App+0x38`. Her tick picks requests from her state. The viewer has no player
+  logic, so it posts request 0 each tick, which is what most shots show.
+- *Types 100 and 101* (bird `App+0x44`, bat `App+0x40`): the start `0x462360` posts 0. The tick's slot 51 (`0x462940`)
+  posts 0 while perched (`+0x2f8` clear), and 1 or 2 while flying, depending on `0x4809b0` of the flight path
+  (`+0x2e8`). Then it runs the controller with the tick's dt (`+0x2ac`). Type 102's slot 51 is the empty `0x406450`,
+  and its start `0x4632b0` posts nothing.
+- *Type 190, the scripts' mocap* (handler `0x468ca0`):
+  - 445 [obj, name] loads `StrawData\name` into `+0x16c` (`0x468ac0`). When that file is missing it falls back to the
+    developers' `..\..\..\StrawberryData\ObjetCommun\WldExportation\Ani\` path.
+  - 446 and 447 [obj, clip, inst, var] give inst that file (`0x468c30` → `0x435900`). They play `1000 + clip` once
+    (446, queue −1) or looped (447) at speed 1 from now (`0x435d70`). var gets the pass's length × 100, truncated
+    (`0x435e30`).
+  - Level_01 opens with this: `mocapInt` clips 0..5 and 6..11 on two girls, `mocapSBu` clip 1 on a butterfly. Level_03
+    loops `Mocapbut` clip 0, and Level_08 loads `mocapfin` and loops `Mocapdre` clip 0.
+  - The Level_01 cutscene waits between clips with SENDNOW 9 [inst, anim, var] (`0x43aab3`: var = GetAnimDuration ×
+    100), so the viewer answers it.
+- *Types 110 and 200, the friends*: 372 binds `App+0x50` (MocapCha) to the card object. Type 200 is driven by a
+  behaviour object at `+0x16c`. Neither is ported (§7).
+
+The scripts send no PlayAnim (1–4) with a mocap id; the handler `0x43a7d0` would accept one for an instance with an
+`.ani` (`0x435e70`).
+
+**What still differs at the shots.**
+- The player's fidgets and movement: Level_07 clip 31, MG_02 clip 4 (running) and MG_05 Mocapcar clip 6.
+- The friends' clips (Lemon on Level_03: clip 19).
+- On Level_01, the cutscene's start. The original's script sends the first 446 at VM time 10, after an engine event
+  the viewer does not have, so the viewer's clips run 0.126 s ahead (same clips).

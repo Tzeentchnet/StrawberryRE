@@ -1,0 +1,257 @@
+/* ani.c - the Mocap*.ani motion-capture clips (docs/FORMAT_ANI.md; loader 0x421130 / 0x4213d0, ported from
+ * tools/aniparse.py): the file, the binding of tracks to model nodes by name (0x43f800), the samplers 0x4214c0 /
+ * 0x4217d0 and the pose walk 0x43e730 that 0x43de80 runs for animation ids >= 1000. The walk's matrices are in model
+ * space; the instance's world matrix goes on top of them, and tools/skincmp.py --mocap matches the palettes the
+ * original uploads within 0.01 (FORMAT_ANI.md §4).
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#include "level.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void ani_free(Ani *a)
+{
+    free(a->name);
+    free(a->clip);
+    free(a->data);
+    memset(a, 0, sizeof *a);
+}
+
+static uint32_t rd32(const unsigned char *p)
+{
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+/* Every chunk is tag, u32 size, size bytes; BNAM, ANIH, ANIM, KEYS, CSTM in this order (0x447140 reads them in
+ * sequence without looking at the tags). The CSTM events are not kept: what each event type does is up to the
+ * receiving class (FORMAT_ANI.md §2.4) */
+int ani_load(const wchar_t *path, Ani *a, char *err, size_t errn)
+{
+    static const char tags[5][5] = { "BNAM", "ANIH", "ANIM", "KEYS", "CSTM" };
+    const unsigned char *ch[5];
+    uint32_t len[5];
+    size_t size, o = 0;
+    memset(a, 0, sizeof *a);
+    unsigned char *d = level_read_file(path, &size, err, errn);
+    if (!d) return -1;
+    a->data = d;
+    for (int k = 0; k < 5; k++) {
+        if (o + 8 > size || memcmp(d + o, tags[k], 4) || (len[k] = rd32(d + o + 4)) > size - o - 8) goto bad;
+        ch[k] = d + o + 8;
+        o += 8 + (size_t)len[k];
+    }
+    if (len[0] < 4 || len[1] < 8) goto bad;
+    a->ntrack = rd32(ch[0]);
+    memcpy(&a->fps, ch[1], 4);
+    a->nclip = rd32(ch[1] + 4);
+    if (a->ntrack > len[0] / 4 || a->nclip > (len[1] - 8) / 12 || !(a->fps > 0) ||
+        (uint64_t)a->nclip * a->ntrack * 4 > len[2])
+        goto bad;
+    a->name = calloc(a->ntrack ? a->ntrack : 1, sizeof *a->name);
+    a->clip = calloc(a->nclip ? a->nclip : 1, sizeof *a->clip);
+    if (!a->name || !a->clip) goto bad;
+    for (uint32_t i = 0, p = 4; i < a->ntrack; i++) {   /* u32 n, n bytes with the NUL */
+        uint32_t n;
+        if (p + 4 > len[0] || !(n = rd32(ch[0] + p)) || n > len[0] - p - 4 || ch[0][p + 4 + n - 1]) goto bad;
+        a->name[i] = (const char *)ch[0] + p + 4;
+        p += 4 + n;
+    }
+    for (uint32_t c = 0; c < a->nclip; c++) {
+        const unsigned char *q = ch[1] + 8 + 12 * (size_t)c;
+        a->clip[c].nframes = rd32(q);
+        memcpy(&a->clip[c].last, q + 4, 4);
+        memcpy(&a->clip[c].duration, q + 8, 4);
+    }
+    a->entry = ch[2];
+    a->keys = ch[3];
+    a->nkeys = len[3];
+    for (uint32_t c = 0; c < a->nclip; c++)   /* every track's keys inside KEYS, so the samplers need no checks */
+        for (uint32_t t = 0; t < a->ntrack; t++) {
+            uint32_t e = rd32(a->entry + 4 * ((size_t)c * a->ntrack + t)), n = a->clip[c].nframes;
+            uint64_t need = (uint64_t)n * ((e & 2 ? 8 : 0) + (e & 1 ? 12 : 0));
+            if ((e & 3) && (n < 2 || (e >> 8) + need > a->nkeys)) goto bad;
+        }
+    return 0;
+bad:
+    ani_free(a);
+    snprintf(err, errn, "not a .ani file, or a damaged one");
+    return -1;
+}
+
+void ani_bind(const Ani *a, const InsModel *m, const Mb2 *names, int32_t *bind)
+{
+    for (uint32_t k = 0; k < m->nnode; k++) {
+        uint32_t id = m->node[k].id;
+        const char *nm = names && id < names->n ? names->name[id] : NULL;
+        bind[k] = -1;
+        for (uint32_t t = 0; nm && t < a->ntrack; t++)
+            if (!strcmp(a->name[t], nm)) {
+                bind[k] = (int32_t)t;
+                break;
+            }
+    }
+}
+
+/* ---- the samplers ---- */
+static int32_t s21(uint32_t v)
+{
+    v &= 0x1fffff;
+    return v & 0x100000 ? (int32_t)v - 0x200000 : (int32_t)v;
+}
+
+static void key_quat(const unsigned char *p, float q[4])   /* 0x4218f0: three signed 21-bit components, 2^-19 */
+{
+    uint32_t a = rd32(p), b = rd32(p + 4);
+    q[0] = (float)s21(a >> 11) * (1.0f / 524288.0f);
+    q[1] = (float)s21(((a & 0x7ff) << 10) | (b >> 22)) * (1.0f / 524288.0f);
+    q[2] = (float)s21(b) * (1.0f / 524288.0f);
+    float w = 1 - q[0] * q[0] - q[1] * q[1] - q[2] * q[2];
+    q[3] = sqrtf(w > 0 ? w : 0);   /* the original takes no fabs; no key needs one (FORMAT_ANI.md §2.3) */
+}
+
+/* frame f and the fraction r at t (both samplers, FORMAT_ANI.md §3.1); the clamps are the port's: the caller keeps t
+ * inside the clip, as the original's clock does */
+static uint32_t frame_at(const Ani *a, const AniClip *c, float t, float *r)
+{
+    float ff = floorf(t * a->fps);
+    if (ff < 0) ff = 0;
+    if (ff > (float)(c->nframes - 2)) ff = (float)(c->nframes - 2);
+    uint32_t f = (uint32_t)ff;
+    float d = t - (float)f / a->fps;
+    if (f == c->nframes - 2) *r = c->last >= 0.0016f ? d / c->last : 0;   /* 0x4bbf70 */
+    else *r = d * a->fps;
+    if (*r < 0) *r = 0;
+    if (*r > 1) *r = 1;
+    return f;
+}
+
+/* 0x4214c0 / 0x4217d0 for one track: rot and pos filled, flags returned (2 = rotation, 1 = position) */
+static uint32_t sample(const Ani *a, int clip, int32_t track, float t, float q[4], float p[3])
+{
+    const AniClip *c = &a->clip[clip];
+    uint32_t e = rd32(a->entry + 4 * ((size_t)clip * a->ntrack + (uint32_t)track)), off = e >> 8;
+    float r;
+    uint32_t f = frame_at(a, c, t, &r);
+    if (e & 2) {   /* the short-arc slerp of the .ins sampler 0x43f1d0 (FORMAT_ANI.md §3.2) */
+        float q0[4], q1[4], s1 = 1;
+        key_quat(a->keys + off + 8 * (size_t)f, q0);
+        key_quat(a->keys + off + 8 * (size_t)f + 8, q1);
+        float d = q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3];
+        if (d > 0.999f || d < -0.999f) {
+            s1 = d > 0 ? 1.0f : -1.0f;
+            for (int k = 0; k < 4; k++) q[k] = (1 - r) * q0[k] + s1 * r * q1[k];
+        } else {
+            float dm = 0, dp = 0;
+            for (int k = 0; k < 4; k++) dm += (q0[k] - q1[k]) * (q0[k] - q1[k]), dp += (q0[k] + q1[k]) * (q0[k] + q1[k]);
+            if (dm > dp) s1 = -1, d = -d;
+            float s = sqrtf(fabsf(1 - d * d)), th = atan2f(s, d);
+            float k0 = s != 0 ? sinf((1 - r) * th) / s : 1 - r, k1 = s != 0 ? sinf(r * th) / s : r;
+            for (int k = 0; k < 4; k++) q[k] = k0 * q0[k] + s1 * k1 * q1[k];
+        }
+    }
+    if (e & 1) {   /* x 100 (0x4bb258): metres to centimetres */
+        const unsigned char *k0 = a->keys + off + (e & 2 ? 8 * (size_t)c->nframes : 0) + 12 * (size_t)f;
+        for (int k = 0; k < 3; k++) {
+            float u, v;
+            memcpy(&u, k0 + 4 * k, 4);
+            memcpy(&v, k0 + 12 + 4 * k, 4);
+            p[k] = ((1 - r) * u + r * v) * 100.0f;
+        }
+    }
+    return e & 3;
+}
+
+/* ---- the pose walk 0x43e730 ---- */
+typedef struct {
+    const Ani *a;
+    const int32_t *bind;
+    const InsModel *m;
+    const Mb2 *names;
+    int clip;
+    float t;
+    Mat34 *out;
+} AWalk;
+
+static char aname0(const AWalk *w, const InsNode *n)
+{
+    return w->names && n->id < w->names->n && w->names->name[n->id] ? w->names->name[n->id][0] : 0;
+}
+
+/* Per node, in model space: '~' passes its parent's matrix to its children, kind 0x80 is skipped with its subtree.
+ * Otherwise the rotation is the track's (built from (-x, -y, -z, w) with y and z exchanged: the file is Y-up, 0x43e9a7)
+ * and not composed with the parent's; without one the parent's rotation. The translation is the track's position
+ * (x, y, z) -> (-x, -z, y); without one, the node's tail minus that of its nearest ancestor not named '~', turned and
+ * moved by the parent; with neither the parent's. A node with no track and no such ancestor keeps its parent's
+ * matrix. */
+static void awalk(AWalk *w, int32_t i, const Mat34 *parent, int depth)
+{
+    const InsModel *m = w->m;
+    for (uint32_t guard = 0; i >= 1 && (uint32_t)i <= m->nnode && guard <= m->nnode; guard++) {
+        const InsNode *n = &m->node[i - 1];
+        Mat34 *o = &w->out[i];
+        *o = *parent;
+        if (aname0(w, n) == '~') {
+            if (depth < 256) awalk(w, n->first_child, parent, depth + 1);
+        } else if (!(n->flags & 0x80)) {
+            float q[4], p[3], off[3];
+            uint32_t has = w->bind[i - 1] >= 0 ? sample(w->a, w->clip, w->bind[i - 1], w->t, q, p) : 0;
+            int hoff = 0;
+            if (!(has & 1)) {
+                int32_t j = n->parent;
+                while (j >= 1 && (uint32_t)j <= m->nnode && aname0(w, &m->node[j - 1]) == '~') j = m->node[j - 1].parent;
+                if (j >= 1 && (uint32_t)j <= m->nnode) {
+                    for (int c = 0; c < 3; c++) off[c] = n->tail[c] - m->node[j - 1].tail[c];
+                    hoff = 1;
+                }
+            }
+            if (has & 2) {
+                float x = -q[0], y = -q[1], z = -q[2], qw = q[3], nn = x * x + y * y + z * z + qw * qw;
+                float s = nn != 0 ? 2.0f / nn : 1.0f;
+                float xx = s * x * x, yy = s * y * y, zz = s * z * z, xy = s * x * y, xz = s * x * z, yz = s * y * z;
+                float wx = s * qw * x, wy = s * qw * y, wz = s * qw * z;
+                /* the row-vector rows of aniparse.quat_matrix, stored as columns */
+                float R[3][3] = { { 1 - (yy + zz), xz - wy, -(xy + wz) },
+                                  { xz + wy, 1 - (xx + yy), -(yz - wx) },
+                                  { -(xy - wz), -(yz + wx), 1 - (xx + zz) } };
+                for (int r = 0; r < 3; r++)
+                    for (int c = 0; c < 3; c++) o->m[r][c] = R[c][r];
+            }
+            if (has & 1) {
+                o->m[0][3] = -p[0], o->m[1][3] = -p[2], o->m[2][3] = p[1];
+            } else if (hoff) {
+                for (int r = 0; r < 3; r++)
+                    o->m[r][3] = parent->m[r][0] * off[0] + parent->m[r][1] * off[1] + parent->m[r][2] * off[2] +
+                                 parent->m[r][3];
+            }
+            if (depth < 256) awalk(w, n->first_child, o, depth + 1);
+        }
+        i = n->next_sibling;
+    }
+}
+
+void ani_pose(const Ani *a, const int32_t *bind, const InsModel *m, const Mb2 *names, int clip, float t,
+              const Mat34 *base, Mat34 *out)
+{
+    Mat34 id;
+    memset(&id, 0, sizeof id);
+    id.m[0][0] = id.m[1][1] = id.m[2][2] = 1;
+    for (uint32_t i = 0; i <= m->nnode; i++) out[i] = id;
+    if (a && bind && clip >= 0 && (uint32_t)clip < a->nclip && a->clip[clip].nframes >= 2) {
+        AWalk w = { a, bind, m, names, clip, t, out };
+        awalk(&w, (int32_t)m->first_top, &id, 0);
+    }
+    for (uint32_t i = 1; i <= m->nnode; i++) {   /* base . model */
+        Mat34 r;
+        for (int y = 0; y < 3; y++) {
+            for (int x = 0; x < 4; x++)
+                r.m[y][x] = base->m[y][0] * out[i].m[0][x] + base->m[y][1] * out[i].m[1][x] +
+                            base->m[y][2] * out[i].m[2][x];
+            r.m[y][3] += base->m[y][3];
+        }
+        out[i] = r;
+    }
+    out[0] = *base;
+}

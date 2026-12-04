@@ -20,7 +20,7 @@ The layout is the same as Woody's: little-endian uint32 words.
 | 2, 3 | `nobj`, object table offset (always 12); each entry is the object's start, relative to the code base |
 | 4, 5 | `nvars`, `vars_off`: 8-byte entries (value, runtime pointer), then one watcher list `[count][obj…]` per variable |
 | 6, 7 | `nvol`, `vol_off`: 16-byte entries, then one watcher list per volume |
-| 8, 9 | `nstr`, `str_off`: `nstr` pointers (filled at load time, `0x447d75`), then the C strings |
+| 8, 9 | `nstr`, `str_off`: `nstr` pointers (filled at load time, `0x447d75`), then the C strings, each padded with NULs to a word boundary; the loader (`0x447d8c`) skips the padding, so no string is empty (fixed in `ekodisasm.py` and `src/ekovm.c` on 2026-12-04: before, string *n* was the *n*-th NUL-separated piece, and Level_01's `str:6` printed as `''` instead of `Mocapdre.ani`) |
 | 10, 11 | `ncol`, `col_off`: 12-byte entries, then one watcher list per collision |
 
 - The code base is word `12 + nobj`, and the code runs up to `vars_off`.
@@ -237,6 +237,11 @@ four other classes) are listed in [FORMAT_INS.md](FORMAT_INS.md) §9 with their 
 difficulty (`[[0x534cf0]+0x3f4]`, 0..4) into var, and the original's level warp plays at 0. Two more instance messages
 feed the cull: 93 [inst, other] sets `+0x80` to other's floor group and 94 [inst, on] turns on the distance cut
 `+0x118`.
+
+The mocap messages are listed in [FORMAT_ANI.md](FORMAT_ANI.md) §8: 445 [obj, name], 446 and 447 [obj, clip, inst,
+var] of type 190, and SENDNOW 9 [inst, anim, var], which writes GetAnimDuration(anim) × 100 into var (`0x43aab3`). The
+Level_01 cutscene waits a third of that between its clips, so a host that does not answer 9 runs all of them in one
+tick.
 
 ## 7. Engine → VM entry points
 

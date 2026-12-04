@@ -140,13 +140,61 @@ typedef struct {
     float m[3][4];           /* column vectors: p' = m . (p, 1) */
 } Mat34;
 
+/* ---- Mocap*.ani: motion-capture clips, animation ids 1000 + clip (FORMAT_ANI.md; loader 0x421130, aniparse.py) ---- */
+typedef struct {
+    uint32_t nframes;
+    float last, duration;    /* the last frame comes `last` s after frame nframes - 2; duration in s */
+} AniClip;
+
+typedef struct {
+    float fps;
+    uint32_t ntrack, nclip;
+    const char **name;       /* per track, into data */
+    AniClip *clip;
+    const unsigned char *entry;   /* 'ANIM': nclip x ntrack u32, bits 0..7 flags (1 position, 2 rotation), 8.. offset */
+    const unsigned char *keys;    /* 'KEYS' */
+    uint32_t nkeys;
+    unsigned char *data;
+} Ani;
+
+int ani_load(const wchar_t *path, Ani *out, char *err, size_t errn);   /* 0 = loaded */
+void ani_free(Ani *a);
+
 typedef struct {             /* the base instance's clock fields (0x4345b0: +0xc0 .. +0xe0) */
     int32_t slot[4];         /* +0xd4: the animation, then the queue (-1 = empty) */
     float speed, base_speed; /* +0xc4, +0xc8; 0 = held at pos */
     float start;             /* +0xcc: when the current pass started (s) */
     float pos;               /* +0xd0: where in the animation (s) */
     int ended;               /* +0xc0: a pass ended in the last clock */
+    const Ani *ani;          /* +0x94: the mocap file (0x435900), NULL = none; ids 1000 + clip need one */
+    const int32_t *bind;     /* node+0x28 per node (0x43f800): the track of node k + 1 in bind[k], -1 = none */
+    int loops;               /* +0xe4: the clock found slot 0 = slot 1 (a loop), -1 before the first clock */
 } InsAnimState;
+
+/* ---- the animation request controller (vtable 0x4bc2f4, ctor 0x435980; FORMAT_ANI.md §8) ----
+ * A class posts request ids; once a tick the controller plays the highest-priority one from a table of 28-byte
+ * descriptors: the player's at 0x4d1358 (subclass 0x4beda0), types 100..102's at 0x4d1c60 (0x4bedec) */
+typedef struct {
+    int32_t anim[4];         /* +0x00: the animation and its queue (+0xd4..+0xe0) */
+    int32_t prio;            /* +0x10 */
+    float speed;             /* +0x14: 0x434930 */
+    uint8_t sync;            /* +0x18: restart the clock (slot 0, 0x435b80) */
+} AnimDesc;
+
+typedef struct {
+    const AnimDesc *table;
+    uint32_t ntable;
+    int32_t req[16];         /* +0x04 */
+    uint32_t nreq;           /* +0x44 */
+    float hold, hold_speed;  /* +0x48, +0x4c: a pause, then this speed */
+    int32_t cur;             /* +0x50, -1 = none */
+    int frozen;              /* +0x58 of both subclasses: requests refused (0x480a30) */
+} AnimCtl;
+
+void anim_ctl_init(AnimCtl *c, const AnimDesc *table, uint32_t ntable);   /* 0x435980 + 0x4359d0 */
+void anim_ctl_post(AnimCtl *c, int32_t req);                               /* slot 4, 0x480a30 -> 0x435bc0 */
+/* slot 5, 0x4359e0: dt seconds of the class's tick; now = the clock's time */
+void anim_ctl_tick(AnimCtl *c, InsAnimState *s, const InsModel *m, float dt, float now);
 
 /* 0x43e1c0 from base (the instance's world matrix) at frame of anim: out[k] = node k's matrix, out[0] = base;
  * out has room for nnode + 1 */
@@ -157,6 +205,20 @@ void anim_state_init(InsAnimState *s);
 /* instance messages 1..5, 7, 8 (arg[0] = the instance); returns 1 = not now, offer it again next frame */
 int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *arg, uint32_t nargs, float now);
 void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float *frame);
+/* GetAnimDuration 0x435920: the length of anim in seconds (the .ani clip's for 1000 + clip), 0 when there is none */
+float anim_len(const InsAnimState *s, const InsModel *m, int anim);
+/* 0x435e70: anim is a valid id for this instance (-1 .. nanim - 1, or 1000 + a clip of its .ani) */
+int anim_valid(const InsAnimState *s, const InsModel *m, int anim);
+
+/* 0x43f800: bind[k] = the track named as node k + 1 (its .mb2 name), -1 = none; bind has room for m->nnode */
+void ani_bind(const Ani *a, const InsModel *m, const Mb2 *names, int32_t *bind);
+/* 0x43de80 + 0x43e730: the nodes posed by clip at t seconds, in model space from the identity, then base . that.
+ * out[0] = base; out has room for nnode + 1 */
+void ani_pose(const Ani *a, const int32_t *bind, const InsModel *m, const Mb2 *names, int clip, float t,
+              const Mat34 *base, Mat34 *out);
+/* the pose of the instance's animation at frame, whichever walk it needs: ids >= 1000 the mocap one (frame in s) */
+void anim_pose(const InsAnimState *s, const InsModel *m, const Mb2 *names, int anim, float frame, const Mat34 *base,
+               Mat34 *out);
 
 /* ---- .hsm: the GPU meshes, one object per .ins model (FORMAT_HSM.md; loader 0x41eae0/0x41eea0) ---- */
 enum { HSM_POS, HSM_NRM, HSM_WEIGHT, HSM_SLOT, HSM_COLOR, HSM_UV, HSM_NSTREAM };  /* declaration 1's stream order */

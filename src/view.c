@@ -12,7 +12,9 @@
  * world, the viewer draws all of it. FORMAT_COL_VIS_LIT.md §2.1.
  * The code keeps running while the viewer is open, 100 ticks a second, with nothing from the engine (no player, no
  * volumes): the instances play the animations its PlayAnim messages (1..5, 7, 8) start. --time S runs it S seconds
- * before the first frame. Not drawn yet: the mocap (.ani) instances' clips, which their classes choose.
+ * before the first frame. The mocap (.ani) clips are played where a class or the code picks them (FORMAT_ANI.md §8):
+ * birds and bats (types 100, 101) and the player stand on request 0 of their animation controller, and type 190
+ * plays the clips the scripts name (445..447). Not drawn yet: the other classes' clips (the friends, types 110/200).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -107,7 +109,17 @@ typedef struct {
     float center[3], radius; /* +0xb0, +0xbc: the bounding sphere 0x435590 computed last */
     float fade;              /* +0x7c: 0, or how far into the last 400 units before the cut */
     int drawn;               /* +8 bit 0x80 this frame */
+    AnimCtl *ctl;            /* the class's animation controller (types 1, 100, 101), NULL = none */
+    int32_t own_ani;         /* type 190: the .ani message 445 loaded (+0x16c), an index of World.ani; -1 = none */
 } Obj;
+
+/* A mocap file, loaded once by name (LoadMocap 0x406ff0 loads the level's set; 0x468ac0 those the scripts name) */
+#define MAX_ANI 12
+typedef struct {
+    char name[32];
+    Ani ani;
+    int ok;
+} AniFile;
 
 typedef struct {
     Sts sts;
@@ -124,6 +136,10 @@ typedef struct {
     Gel gel;
     Vis vis;
     Mb2 names;           /* the .mb2: the pose walk tests the first letter of node names */
+    AniFile ani[MAX_ANI];
+    uint32_t nani;
+    int32_t **bind;      /* per model x MAX_ANI: ani_bind of that model to that file, NULL until needed */
+    const wchar_t *gamedir, *level;
     InsAnimState **astate;   /* per model, per instance */
     Mat34 *pose;         /* scratch: the largest model's nodes + 1 */
     int have_vis;        /* .gel and .vis loaded and --no-vis not given */
@@ -163,6 +179,12 @@ static void world_free(RhiDevice *dev, World *w)
     vis_free(&w->vis);
     if (w->astate)
         for (uint32_t i = 0; i < w->ins.nmodel; i++) free(w->astate[i]);
+    if (w->obj)
+        for (uint32_t i = 0; i < (w->ins.nslots ? w->ins.nslots : 1); i++) free(w->obj[i].ctl);
+    if (w->bind)
+        for (uint32_t i = 0; i < w->ins.nmodel * MAX_ANI; i++) free(w->bind[i]);
+    free(w->bind);
+    for (uint32_t i = 0; i < w->nani; i++) ani_free(&w->ani[i].ani);
     free(w->astate);
     free(w->pose);
     mb2_free(&w->names);
@@ -396,7 +418,7 @@ static int obj_setup(World *w)
     for (uint32_t i = 0; i < w->nhead; i++) w->head[i] = -1;
     for (uint32_t i = 0; i < n; i++) {
         Obj *o = &w->obj[i];
-        o->model = o->inst = o->sector = o->floor = o->floor2 = o->next = -1;
+        o->model = o->inst = o->sector = o->floor = o->floor2 = o->next = o->own_ani = -1;
         o->type = 0xFFFFFFFFu;
     }
     w->cut[0] = 4000, w->cut[1] = 1200, w->cut[2] = 400;
@@ -419,6 +441,7 @@ static int obj_setup(World *w)
 #define MAX_DEFER 256
 typedef struct {
     EkoVM *vm;
+    World *w;                /* for the SENDNOWs that read an instance (9) */
     unsigned char *code;
     int vis_applied, anim_applied, obj_applied;
     int difficulty;          /* [0x534cf0]+0x3f4: 0..4 (0x407b74 caps it at 4) */
@@ -442,6 +465,185 @@ static int script_anim(World *w, Script *sc, const EkoMsg *m)   /* 1 = defer */
     return r;
 }
 
+/* ---- mocap: the .ani files and the classes that play them (FORMAT_ANI.md §8) ---- */
+/* the file of an App slot as LoadMocap 0x406ff0 fills them per level (jump table 0x407600, FORMAT_ANI.md §1): +0x38
+ * the player's, +0x3c MocapChb, +0x40 the bat's, +0x44 the bird's, +0x48 MocapSbu, +0x4c MocapTan, +0x50 MocapCha */
+static const char *app_ani(const wchar_t *level, int off)
+{
+    static const struct {
+        const wchar_t *level;
+        const char *f[7];
+    } t[] = {
+        { L"MG_01", { "Mocapdre", 0, 0, 0, 0, 0, "MocapCha" } },
+        { L"MG_06", { "Mocapdre", 0, 0, 0, 0, 0, "MocapCha" } },
+        { L"MG_03", { "Mocapbut", 0, 0, 0, 0, 0, "MocapCha" } },
+        { L"MG_04", { "MocapCha", "MocapChb", 0, 0, 0, "Mocaptan", "MocapCha" } },
+        { L"MG_05", { "Mocapcar", 0, "Mocapbat", "Mocapbir", "MocapSbu", 0, "MocapCha" } },
+        { L"LvlMenu", { 0 } },
+    };
+    static const char *story[7] = { "MocapCha", "MocapChb", "Mocapbat", "Mocapbir", "MocapSbu", 0, "MocapCha" };
+    int k = (off - 0x38) / 4;
+    if (k < 0 || k > 6) return NULL;
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++)
+        if (!_wcsicmp(t[i].level, level)) return t[i].f[k];
+    return story[k];   /* Level_01..08, MG_02, Garden */
+}
+
+/* the file named (".ani" optional), loaded at its first use; -1 when it cannot be read */
+static int32_t ani_get(World *w, const char *name)
+{
+    char base[32];
+    size_t n = strlen(name);
+    if (n > 4 && !_stricmp(name + n - 4, ".ani")) n -= 4;
+    if (!n || n >= sizeof base) return -1;
+    memcpy(base, name, n);
+    base[n] = 0;
+    for (uint32_t i = 0; i < w->nani; i++)
+        if (!_stricmp(w->ani[i].name, base)) return w->ani[i].ok ? (int32_t)i : -1;
+    if (w->nani >= MAX_ANI) return -1;
+    AniFile *f = &w->ani[w->nani++];
+    wchar_t path[MAX_PATH * 2];
+    char err[256];
+    memcpy(f->name, base, n + 1);
+    _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%hs.ani", w->gamedir, base);
+    path[MAX_PATH * 2 - 1] = 0;
+    f->ok = !ani_load(path, &f->ani, err, sizeof err);
+    if (!f->ok) say_err(L"%ls: %hs\n", path, err);
+    return f->ok ? (int32_t)(f - w->ani) : -1;
+}
+
+/* 0x435900: the object gets the file and its nodes their tracks (0x43f800) */
+static void obj_set_ani(World *w, const Obj *o, int32_t ai)
+{
+    if (o->model < 0 || !w->astate || ai < 0) return;
+    InsAnimState *st = &w->astate[o->model][o->inst];
+    const InsModel *m = &w->ins.model[o->model];
+    if (!w->bind && !(w->bind = calloc((size_t)w->ins.nmodel * MAX_ANI, sizeof *w->bind))) return;
+    int32_t **b = &w->bind[(size_t)o->model * MAX_ANI + (uint32_t)ai];
+    if (!*b) {
+        if (!(*b = malloc((m->nnode ? m->nnode : 1) * sizeof **b))) return;
+        ani_bind(&w->ani[ai].ani, m, &w->names, *b);
+    }
+    st->ani = &w->ani[ai].ani;
+    st->bind = *b;
+}
+
+static const char *ani_name(const World *w, const Ani *a)
+{
+    for (uint32_t i = 0; i < w->nani; i++)
+        if (&w->ani[i].ani == a) return w->ani[i].name;
+    return "?";
+}
+
+/* The descriptor tables of the two controller subclasses: the player's (0x4d1358, slot 3 0x47c6a0) and that of types
+ * 100..102 (0x4d1c60, 0x4809f0): {animation and queue, priority, speed, sync} */
+static const AnimDesc player_anims[] = {
+    { { 1000, 1000, 1000, 1000 }, 1100, 1.0f, 0 }, { { 1025, 1025, 1025, 1025 }, 1100, 1.0f, 0 },
+    { { 1000, 1000, 1000, 1000 }, 6500, 1.0f, 0 }, { { 1001, 1002, 1002, 1002 }, 1501, 1.0f, 1 },
+    { { 1002, 1002, 1002, 1002 }, 1500, 1.0f, 0 }, { { 1026, 1024, 1024, 1024 }, 1501, 1.7f, 1 },
+    { { 1024, 1024, 1024, 1024 }, 1500, 1.7f, 0 }, { { 1040, 1041, 1041, 1041 }, 1501, 1.0f, 1 },
+    { { 1041, 1041, 1041, 1041 }, 1500, 1.0f, 0 }, { { 1003, 1004, 1004, 1004 }, 1501, 1.0f, 1 },
+    { { 1004, 1004, 1004, 1004 }, 1500, 1.0f, 0 }, { { 1011, 1004, 1004, 1004 }, 1502, 1.0f, 1 },
+    { { 1011, 1042, 1042, 1042 }, 1502, 1.0f, 1 }, { { 1003, 1042, 1042, 1042 }, 1501, 1.0f, 1 },
+    { { 1042, 1042, 1042, 1042 }, 1500, 1.0f, 0 }, { { 1012, 1002, 1002, 1002 }, 1503, 1.5f, 1 },
+    { { 1012, 1004, 1004, 1004 }, 1503, 1.5f, 1 }, { { 1012, 1042, 1042, 1042 }, 1503, 1.0f, 1 },
+    { { 1012, 1024, 1024, 1024 }, 1503, 1.0f, 1 }, { { 1012, 1041, 1041, 1041 }, 1503, 1.0f, 1 },
+    { { 1005, 1006, 1006, 1006 }, 1503, 1.0f, 1 }, { { 1007, 1008, 1008, 1008 }, 1000, 1.0f, 1 },
+    { { 1007, 1008, 1008, 1008 }, 1000, 1.0f, 1 }, { { 1009, 1000, 1000, 1000 }, 1500, 1.0f, 1 },
+    { { 1008, 1000, 1000, 1000 }, 1600, 1.0f, 0 }, { { 1015, 1000, 1000, 1000 }, 1900, 1.0f, 1 },
+    { { 1008, 1008, 1008, 1008 }, 1000, 1.0f, 0 }, { { 1013, 1000, 1000, 1000 }, 1900, 1.4f, 1 },
+    { { 1014, 1000, 1000, 1000 }, 2600, 1.0f, 1 }, { { 1032, 1000, 1000, 1000 }, 2605, 1.0f, 1 },
+    { { 1016, 1000, 1000, 1000 }, 2600, 1.0f, 1 }, { { 1016, 1000, 1000, 1000 }, 2600, 1.0f, 1 },
+    { { 1033, 1000, 1000, 1000 }, 2600, 1.0f, 1 }, { { 1017, 1000, 1000, 1000 }, 2600, 1.0f, 1 },
+    { { 1018, 1000, 1000, 1000 }, 2600, 1.0f, 1 }, { { 1043, 1044, 1044, 1044 }, 2601, 1.0f, 1 },
+    { { 1044, 1044, 1044, 1044 }, 2600, 1.0f, 1 }, { { 1045, 1046, 1046, 1046 }, 2601, 1.0f, 1 },
+    { { 1046, 1046, 1046, 1046 }, 2600, 1.0f, 1 }, { { 1047, 1044, 1044, 1044 }, 2601, 1.0f, 1 },
+    { { 1048, 1000, 1000, 1000 }, 2602, 1.0f, 1 }, { { 1029, 1000, 1000, 1000 }, 1010, 1.0f, 1 },
+    { { 1030, 1000, 1000, 1000 }, 1010, 1.0f, 1 }, { { 1031, 1000, 1000, 1000 }, 1010, 1.0f, 1 },
+    { { 1049, 1000, 1000, 1000 }, 1010, 1.0f, 1 }, { { 1050, 1000, 1000, 1000 }, 1010, 1.0f, 1 },
+    { { 1027, 1027, 1027, 1027 }, 2000, 1.0f, 1 }, { { 1028, 1028, 1028, 1028 }, 2000, 1.0f, 1 },
+    { { 1035, 1035, 1035, 1035 }, 2000, 1.0f, 1 }, { { 1036, 1035, 1035, 1035 }, 2001, 1.5f, 1 },
+    { { 1037, 1035, 1035, 1035 }, 2001, 1.5f, 1 }, { { 1038, 1039, 1039, 1039 }, 2010, 1.0f, 1 },
+    { { 1039, 1039, 1039, 1039 }, 2005, 1.0f, 1 }, { { 1012, 1039, 1039, 1039 }, 2006, 1.5f, 1 },
+    { { 1040, 1041, 1041, 1041 }, 1501, 1.0f, 1 }, { { 1041, 1041, 1041, 1041 }, 1500, 1.0f, 0 },
+    { { 1000, 1000, 1000, 1000 }, 1010, 1.0f, 1 }, { { 1001, 1000, 1000, 1000 }, 1020, 1.0f, 1 },
+    { { 1002, 1000, 1000, 1000 }, 1020, 1.0f, 1 }, { { 1003, 1000, 1000, 1000 }, 1020, 1.0f, 1 },
+    { { 1004, 1000, 1000, 1000 }, 1020, 1.0f, 1 }, { { 1005, 1000, 1000, 1000 }, 1030, 1.0f, 1 },
+    { { 1000, 1000, 1000, 1000 }, 1010, 1.0f, 1 }, { { 1001, 1000, 1000, 1000 }, 1020, 1.0f, 1 },
+    { { 1002, 1000, 1000, 1000 }, 1020, 1.0f, 1 }, { { 1003, 1000, 1000, 1000 }, 1020, 1.0f, 1 },
+    { { 1004, 1000, 1000, 1000 }, 1020, 1.0f, 1 }, { { 1005, 1000, 1000, 1000 }, 1030, 1.0f, 1 },
+    { { 1000, 1000, 1000, 1000 }, 1010, 1.0f, 1 }, { { 1001, 1000, 1000, 1000 }, 1020, 1.0f, 1 },
+    { { 1002, 1000, 1000, 1000 }, 1020, 1.0f, 1 }, { { 1003, 1000, 1000, 1000 }, 1030, 1.0f, 1 },
+    { { 1004, 1005, 1005, 1005 }, 1025, 0.55f, 1 }, { { 1005, 1005, 1005, 1005 }, 1025, 1.0f, 1 },
+    { { 1006, 1007, 1007, 1007 }, 1025, 1.0f, 1 }, { { 1008, 1000, 1000, 1000 }, 1025, 1.0f, 1 },
+    { { 1009, 1009, 1009, 1009 }, 1020, 1.0f, 1 },
+};
+static const AnimDesc flyer_anims[] = {   /* 0: perched (0x462940), 1 and 2: flying, gliding or flapping */
+    { { 1000, 1000, 1000, 1000 }, 1000, 1.0f, 1 },
+    { { 1002, 1002, 1002, 1002 }, 1000, 1.0f, 1 },
+    { { 1001, 1001, 1001, 1001 }, 1000, 1.0f, 1 },
+};
+
+/* SetTypeInstance 0x404ea0 for the classes that play mocap: the case binds the file (type 1: App+0x38, 100: +0x44,
+ * 101: +0x40), the init (slot 1) makes the controller and the start (slot 2) posts the first request. The player's
+ * controller is made in 0x451710 (+0x7dc), that of 100 and 101 in 0x462230 (+0x32c); 0x462360 posts request 0 */
+static void class_start(World *w, Obj *o)
+{
+    free(o->ctl);
+    o->ctl = NULL;
+    int off = o->type == 1 ? 0x38 : o->type == 100 ? 0x44 : o->type == 101 ? 0x40 : 0;
+    if (!off || o->model < 0 || !w->astate) return;
+    const char *f = app_ani(w->level, off);
+    if (f) obj_set_ani(w, o, ani_get(w, f));
+    if (!(o->ctl = malloc(sizeof *o->ctl))) return;
+    if (o->type == 1) anim_ctl_init(o->ctl, player_anims, sizeof player_anims / sizeof player_anims[0]);
+    else anim_ctl_init(o->ctl, flyer_anims, sizeof flyer_anims / sizeof flyer_anims[0]);
+    anim_ctl_post(o->ctl, 0);
+}
+
+/* The classes' share of a tick (dt = 1/100 s). Types 100 and 101 (0x462940, slot 51 from their tick 0x463a90) post
+ * request 0 while perched (+0x2f8 clear), 1 or 2 when flying; nothing here makes them fly, so they stay on 0. The
+ * player's choice comes from her state machine (input, ground, the tools), not ported: she stands on request 0,
+ * which is the clip the original shows at the shot on most levels (FORMAT_ANI.md §8). Then the controller runs */
+static void class_tick(World *w, float now)
+{
+    if (!w->obj) return;
+    for (uint32_t i = 0; i < w->ins.nslots; i++) {
+        Obj *o = &w->obj[i];
+        if (!o->ctl || o->model < 0) continue;
+        anim_ctl_post(o->ctl, 0);
+        anim_ctl_tick(o->ctl, &w->astate[o->model][o->inst], &w->ins.model[o->model], 0.01f, now);
+    }
+}
+
+/* Type 190 (handler 0x468ca0): the scripts' mocap. 445 [obj, name] loads StrawData\name into obj (0x468ac0, +0x16c);
+ * 446 / 447 [obj, clip, inst, var] give inst that file (0x468c30 -> 0x435900) and play clip once (446) or looped (447)
+ * at speed 1 from now (0x435d70), and var gets the pass's length in 1/100 s (0x435e30 x 100, truncated) */
+static void mocap_msg(World *w, Script *sc, Obj *o, const EkoMsg *m)
+{
+    if (o->type != 190) return;
+    if (m->id == 445) {
+        const char *nm = eko_str(sc->vm, m->args[1]);
+        if (nm) o->own_ani = ani_get(w, nm);
+        return;
+    }
+    Obj *t = m->nargs >= 3 ? msg_obj(w, m->args[2]) : NULL;
+    if (!t || t->model < 0 || o->own_ani < 0 || !w->astate) return;
+    obj_set_ani(w, t, o->own_ani);
+    InsAnimState *st = &w->astate[t->model][t->inst];
+    const InsModel *md = &w->ins.model[t->model];
+    int32_t a = 1000 + (int32_t)m->args[1], q = m->id == 447 ? a : -1;
+    st->start = sc->vm->time * 0.01f;
+    st->slot[0] = anim_valid(st, md, a) ? a : 0;
+    for (int k = 1; k < 4; k++) st->slot[k] = anim_valid(st, md, q) ? q : 0;
+    st->speed = st->base_speed = 1.0f;
+    if (m->nargs >= 4) {
+        float L = anim_valid(st, md, a) && a >= 1000 ? st->ani->clip[a - 1000].duration : 0;
+        eko_set_var(sc->vm, m->args[3], (int32_t)((double)L * 100.0));
+    }
+    sc->anim_applied++;
+}
+
 /* The messages the viewer acts on, in the order the game drains them:
  * - 1..5, 7, 8: PlayAnim (anim_msg);
  * - 30 [inst, on]: show (0x413a50) or hide (0x413b10) the object (0x43af26): Woody's message 6;
@@ -454,7 +656,8 @@ static int script_anim(World *w, Script *sc, const EkoMsg *m)   /* 1 = defer */
  * - 1180 [inst, mask]: the difficulty filter; 1111 [inst, a, other]: other is detached as inst's replacement;
  *   332, 333, 334 [player, obj] and 495 [player, kind, obj]: the player takes obj, which is detached;
  *   302 [types 100..102, 44, obj], 372 [type 110, i, obj], 426 [type 321, obj] and 473 [type 27, obj]: the owner keeps
- *   obj, detached. */
+ *   obj, detached;
+ * - 445 [obj, name], 446 and 447 [obj, clip, inst, var]: type 190's mocap (mocap_msg). */
 static float class_radius(uint32_t type);
 
 static void script_drain(World *w, Script *sc)
@@ -523,9 +726,13 @@ static void script_drain(World *w, Script *sc)
         case 1200:
             o->type = m->args[1];
             obj_detach(w, slot);
+            class_start(w, o);
             /* type 70 starts hidden: its init 0x46c370 sets +0x180 and its tick 0x46c040 detaches it until
              * 0x46c550(0), called by another class (0x45f1d0, 0x45f320), shows it */
             if (o->type != 70) obj_attach(w, slot);
+            break;
+        case 445: case 446: case 447:
+            mocap_msg(w, sc, o, m);
             break;
         case 91: case 92: case 95:
             if (!w->have_vis || !b || o->floor < 0 || b->floor < 0) break;
@@ -548,10 +755,27 @@ static void script_free(Script *sc)
 }
 
 /* load the code and run its init; -1 when the code file cannot be run */
-/* SENDNOW 1181 [var] (0x44ad40): var = the difficulty, set at once from inside the run (VM::SetVar 0x4493e0) */
+/* The SENDNOWs answered at once from inside the run (VM::SetVar 0x4493e0):
+ * - 1181 [var] (0x44ad40): var = the difficulty;
+ * - 9 [inst, anim, var] (0x43a7d0 case 9, 0x43aab3): var = GetAnimDuration(anim) x 100, truncated; the cutscene of
+ *   Level_01 waits a third of that between its clips. An id the instance cannot play logs "L'anim %d n'existe pas
+ *   dans cet objet..." and leaves var alone; the original lets anim = nanim through (one past the table), not
+ *   followed here */
 static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
 {
-    if (m->id == 1181 && m->nargs >= 1) eko_set_var(vm, m->args[0], ((Script *)user)->difficulty);
+    Script *sc = user;
+    if (m->id == 1181 && m->nargs >= 1) eko_set_var(vm, m->args[0], sc->difficulty);
+    if (m->id == 9 && m->nargs >= 3 && sc->w && sc->w->astate) {
+        World *w = sc->w;
+        uint32_t slot = m->args[0] & 0xffffff;
+        const Obj *o = w->obj && slot < w->ins.nslots ? &w->obj[slot] : NULL;
+        if (!o || o->model < 0) return;
+        const InsAnimState *st = &w->astate[o->model][o->inst];
+        const InsModel *md = &w->ins.model[o->model];
+        int a = (int)m->args[1];
+        if (a < 0 || !anim_valid(st, md, a)) return;
+        eko_set_var(vm, m->args[2], (int32_t)((double)anim_len(st, md, a) * 100.0));   /* x87: no float rounding */
+    }
 }
 
 static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wchar_t *level, int difficulty)
@@ -570,6 +794,7 @@ static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wcha
         return -1;
     }
     sc->difficulty = difficulty;
+    sc->w = w;
     sc->vm->on_now = script_now;
     sc->vm->user = sc;
     crt_srand(1);   /* LoadLevel 0x406760 */
@@ -589,6 +814,7 @@ static void script_run(World *w, Script *sc, int32_t t)
         sc->vm->time++;
         eko_tick(sc->vm);
         script_drain(w, sc);
+        class_tick(w, sc->vm->time * 0.01f);
     }
 }
 
@@ -763,7 +989,7 @@ static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame)
     Mat34 base;
     instance_rows(&md->inst[o->inst], base.m);
     anim_clock(&w->astate[o->model][o->inst], md, now, anim, frame);
-    ins_pose(md, &w->names, *anim, *frame, &base, w->pose);
+    anim_pose(&w->astate[o->model][o->inst], md, &w->names, *anim, *frame, &base, w->pose);
 }
 
 /* 0x4234e0 for one viewport: in view space scaled by the projection (x' = xs x, y' = ys y, z' = z) a sphere is out
@@ -919,6 +1145,7 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
                 for (uint32_t b = 0; b < p->npal && b < 16; b++)
                     ins_skin(md, w->pose, p->pal[b], (float (*)[4])cb.bone[3 * b]);
                 if (dump) {   /* --skin-dump: what tools/skincmp.py --view recomputes */
+                    if (a >= 1000 && k == 0) fprintf(dump, "ani %u %u %s\n", mi, ii, ani_name(w, w->astate[mi][ii].ani));
                     fprintf(dump, "skin %u %u %u %d %.6f", mi, ii, k, a, f);
                     for (uint32_t b = 0; b < p->npal && b < 16; b++)
                         for (int r = 0; r < 3; r++)
@@ -1161,6 +1388,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             return 1;
         }
     }
+    w.gamedir = gamedir;
+    w.level = level;
     if (have_ins && obj_setup(&w)) {   /* before the level's code: its init shows, hides and relinks objects */
         say_err(L"out of memory\n");
         world_free(NULL, &w);

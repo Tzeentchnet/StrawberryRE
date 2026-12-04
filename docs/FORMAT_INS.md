@@ -240,8 +240,8 @@ instance's world matrix in the pose. That is how the mocap clips skin in Blender
 uploads confirm it. The shim lists the c17.. constants of every skinned draw of a shot frame. On every prop drawn in
 the shots of Garden (54 pack × instance pairs), Level_02 (Strawberry's ship, 6 packs of up to 16 bones) and Level_07
 (a rotating planet at frame 821 of its loop), this formula equals the original's palette within 0.001 at the best
-fitting frame. Without the `translate(−tail)` the ship's bones are 555–1944 units off. The player is left out: the
-game moves her and she plays mocap clips.
+fitting frame. Without the `translate(−tail)` the ship's bones are 555–1944 units off. The player is left out here:
+the game moves her and she plays mocap clips ([FORMAT_ANI.md](FORMAT_ANI.md) §8).
 
 `StrawberryRE.exe --view` runs the level's code in the C VM for as long as it is open (`--time S` first runs S
 seconds of it) and plays the animations its messages start. `--skin-dump FILE` writes each instance's animation,

@@ -472,9 +472,12 @@ graphics API directly.
       `tools/skincmp.py`) within 0.001 on Garden, Level_02 and Level_07 (FORMAT_INS.md §8). Since 2026-12-04 the
       objects are drawn as the original picks them: attached to sectors, shown and hidden by the scripts' messages,
       listed by the second half of `0x4147b0` and culled by sphere (`0x435590`, `0x466430`). The base-class cull
-      agrees with the original's on every listed object of the levels compared (FORMAT_INS.md §9). Not drawn yet: the
-      mocap (`.ani`) clips of the class-driven instances, the objects the classes move themselves, which instances are
-      mode 5 (`SkinnedCartoon`), lights*
+      agrees with the original's on every listed object of the levels compared (FORMAT_INS.md §9). The mocap (`.ani`)
+      clips play since 2026-12-04 (`src/level/ani.c`, the request controller in `anim.c`). Birds, bats and the player
+      stand on request 0 of their controller, and type 190 plays the cutscene clips the scripts name. The pose equals
+      the original's uploads within 0.01 wherever the clip is known (FORMAT_ANI.md §8). Not drawn yet: the player's
+      own choice of clip and movement, the friends' clips (types 110 and 200), the objects the classes move themselves,
+      which instances are mode 5 (`SkinnedCartoon`), lights*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
       loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
@@ -645,3 +648,17 @@ decompile → document the recipe → port → compare live with the tracer.
     others differ by 1 to 13 (FORMAT_INS.md §9). Still different: objects the classes move (the player, her tools, types
     100, 110 and 200), the player's pickups, objects posed through `0x43fe40` (drawn without the cull test), and one VM
     divergence on Level_02. Next: the mocap clips of the class-driven instances, then `SkinnedCartoon` and the lights.
+31. ~~The mocap clips of the class-driven instances.~~ Done 2026-12-04:
+    - The `.ani` file, its binding (`0x43f800`) and the pose walk (`0x43e730`, model space with the world matrix on
+      top) in `src/level/ani.c`. Mocap ids in the clock and PlayAnim. The request controller (`0x435980`, priorities
+      over a descriptor table; the player's at `0x4d1358`, the flyers' at `0x4d1c60`) in `src/level/anim.c`.
+    - The classes in `src/view.c`. Types 100/101 and the player post request 0. Type 190's 445/446/447 load and play
+      the scripts' clips: this is how `Mocapint`/`Mocapfin` are used, the Level_01 and Level_08 cutscenes. SENDNOW 9
+      answers an animation's length.
+    - `tools/skincmp.py --mocap` fits the original's draws. Six instances on five levels match to 0.0001–0.036, among
+      them the player (Level_07, MG_03, MG_05), the Level_01 cutscene and Lemon (FORMAT_ANI.md §8). `--view` checks the
+      port: the mocap palettes within 0.0071 on all 15 levels.
+    - A fix: the code files' strings are word-padded, and `ekodisasm.py` and `src/ekovm.c` mis-numbered them after the
+      first padded one (VM.md §1).
+    - Still different: the player's fidgets and movement, the friends (types 110, 200), and the Level_01 cutscene's
+      start (an engine event; 0.126 s). Next: `SkinnedCartoon` and the lights, then the player class.
