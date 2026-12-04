@@ -2,7 +2,7 @@
 rem build.bat - builds StrawberryRE from source on Windows 10/11; nothing to install first.
 rem   build.bat        StrawberryRE.exe (GUI subsystem)
 rem   build.bat dev    out\strawberryre.exe, the developer build (console subsystem, same code)
-rem   build.bat ekorun out\ekorun.exe, the test harness of the script VM (src\ekovm.c; tools	racecmp.py runs it)
+rem   build.bat ekorun out\ekorun.exe, the test harness of the script VM (src\ekovm.c; tools\tracecmp.py runs it)
 rem   build.bat shim   only build\original\d3d9.dll: the windowed-mode shim for the ORIGINAL Strawberry.exe (32-bit).
 rem                    The two exe builds build it first and embed it (res\strawberryre.rc), for --install.
 rem The C compiler is Zig (ziglang.org): a zig on PATH or "pip install ziglang" is used when there, otherwise the official
@@ -19,7 +19,7 @@ cd /d "%~dp0"
 set "ZIG_VER=0.16.0"
 set "ZIG_SHA=68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e"
 set "ZIG_NAME=zig-x86_64-windows-%ZIG_VER%"
-set "SRC=src\main.c src\setupui.c src\install.c src\gencfg.c src\disc\image.c src\disc\iso9660.c src\disc\cab.c src\disc\lzma.c src\disc\nsis.c src\disc\sha1.c src\view.c src\parallax.c src\png.c src\level\sts.c src\level\mat.c src\level\ins.c src\level\hsm.c src\render\rhi.c src\render\render_d3d11.c"
+set "SRC=src\main.c src\setupui.c src\install.c src\gencfg.c src\disc\image.c src\disc\iso9660.c src\disc\cab.c src\disc\lzma.c src\disc\nsis.c src\disc\sha1.c src\view.c src\ekovm.c src\parallax.c src\png.c src\level\sts.c src\level\mat.c src\level\ins.c src\level\hsm.c src\level\gel.c src\render\rhi.c src\render\render_d3d11.c"
 set "LIBS=-luser32 -lgdi32 -lshell32 -lkernel32 -lcabinet -lcomctl32 -lole32 -luuid"
 rem zig cc targets the build machine's CPU unless told otherwise; plain x86-64 runs everywhere.
 set "CPU=-target x86_64-windows-gnu -mcpu=baseline"

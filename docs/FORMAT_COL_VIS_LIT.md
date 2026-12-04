@@ -75,6 +75,68 @@ The data fits that reading:
 | Level_07 | 94 | 111 | 12,321 | 11 |
 | MG_04 | 1 | 1 | 1 | 1 |
 
+### 2.1 How the world pass uses it (Phase 5, 2026-12-04)
+
+Ported to C in `src/level/gel.c` and used by `StrawberryRE.exe --view`. `tools/shotcmp.py` checks it against the
+original live (§2.2).
+
+**The positions.** Each frame `0x402640` hands `0x4145f0` one position per active viewport (`0x419f10(i)`). The
+position is the `+0x30..+0x38` of a camera object: `0x4d6300` when `[0x4da4e8] == i` (`0x40c280`), otherwise
+`0x40c070(i)`. That one picks inside the viewport's block `0x4da4f0 + 0x41e8 × i` by the mode at `+0x41e0`: 0 = the
+block itself, 2 = `+0x2c18`, else `+0x15d0`. In the shots taken so far this position **is the eye** of the frame's view
+matrix.
+
+**`0x416d90(p, −1)`, exactly.** It starts in the kd-tree cell of `p` (`0x414330`). A polygon of the cell's list
+qualifies when its `ny ≥ 0`, `dist = n·p + d > 0`, `dist ≤ ny × (p.y − cell ymin) + 0.001`, and `p` lies inside it in
+x/z. "Inside" means that for every edge `a → b` (starting with the last vertex → the first),
+`(b.x − p.x)(a.z − p.z) − (a.x − p.x)(b.z − p.z) ≥ 0`; every upward polygon of the 16 levels is wound that way. The
+**last** qualifying polygon in the list wins. With none, the search goes on in the cell below (link `−y`: a cell, or a
+local subtree walked with `0x419bd0`), and `INT_MIN` there gives −1. The polygon's group is the first one whose
+`end − 1 ≥ polygon`.
+
+**`0x4147b0` (the visible groups).** Viewport `i` has bit `1 << i`. For each pair of the viewport's entry, the group
+`G = pair.group` is kept when **`table_G[floor] != 0`**: `table_G` is the byte array at group `+0x18`, and `floor` is
+the viewport's floor group (`0x4eb194[i]`). A kept group not yet stamped this frame is put at the **head** of the list at
+`gel+0x38` (link `+0x14`, bits `+4`). One already in the list just gets the bit. The pair's **sector is not used
+here**: it only matters in the second half of `0x4147b0`, which collects the dynamic objects of those sectors
+(`sector+0x44`) whose own floor group was stamped this frame into the list at `+0x44`. The world pass (`0x40b1ee`,
+`0x40b3c6`) then walks `gel+0x38` and takes `group+8` (its index = the `.sts` batch) of every group with the viewport's bit
+(`0x4efec4`). That order is the order of `0x4208b0` (FORMAT_STS.md §3). When the entry is NULL, the viewport draws **no
+world batch at all**. There is no frustum test on the groups.
+
+**The group × group table.** `0x413d50` fills every byte with 0xFF, and LoadLevel then sets it to the **identity**
+(`0x406d13`: a group is seen from itself only). The level scripts open it in their first tick with instance messages
+(`0x43a7d0`, the vtable slot-15 handler). Each message goes to instance A with instance B as its argument, and each
+instance stands for its `+0x18`, the floor group under its `.ins` position:
+
+| message | function | effect |
+|---|---|---|
+| 91 | `0x414710(a, b)` | `table_a[b] = table_b[a] = 0` |
+| 92 | `0x414750(a, b)` | `table_a[b] = table_b[a] = 1` |
+| 95 | `0x414790(a, b)` | `table_b[a] = 1` (group b seen from floor a) |
+
+A message whose instance has no floor group (`+0x18 == −1`) is ignored. The C VM sends all of them in the init and the
+first three ticks, with no engine event, as many as the original sends live. Message 91 is never sent:
+
+| | Garden | L01 | L02 | L03 | L04 | L05 | L06 | L07 | L08 | MG_01 | MG_02 | MG_03 | MG_04 | MG_05 | MG_06 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 92 | 101 | 14 | 13 | 11 | 8 | 0 | 0 | 10 | 20 | 1 | 0 | 0 | 0 | 1 | 0 |
+| 95 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 13 | 0 | 26 | 12 |
+
+On Garden this model (identity, plus the 101 pairs at the instances' floor groups) equals the original's whole 22 × 22
+table read live after the first frame. Level_05, Level_06, MG_02 and MG_04 open nothing, so there each floor group draws
+only its own group.
+
+### 2.2 Check
+
+`tools/shotcmp.py --level L` reads the original's state at its screenshot: the position, floor group and entry of the
+first active viewport, and the batch list of `gel+0x38` (`orig_L.png.vis`). It then runs `--view --vis-pos` at the same
+position (`view_L.png.vis`) and compares floor group, entry and the batch list in order.
+
+2026-12-04, all 15 playable levels at the shot of their start position: **the same floor group, entry and batch list,
+in order, on every level**. Most start positions see only 1–3 batches. Garden is the strongest case: 12 of 22 batches,
+which the identity table alone would cut to 1 and a table that is all on would raise to 22.
+
 ## 3. `.lit`: the light (`0x41f880`)
 
 The light system ctor `0x41f880(this, path, 0x10, 0x400)`, called from `LoadLevel` (`0x406cdb`), with the object in the
@@ -142,5 +204,9 @@ slot the `.ins` leaves out (Garden 58 of 665, Level_08 1 of 2349).
 2. The axes of the view object `0x4efea8` (`+8..+0x28`). Whether the light sits behind the camera, above it and to the
    side depends on whether these are rows or columns. Confirm in Phase 5 with a live dump.
 3. Light `kind` (overwritten with 3) and `+0x40` (scaled by 1/128 at `0x42680e`, not in the file): who sets `+0x40`.
-4. What the renderer does when `0x4143c0` returns NULL (a viewer over a floor group that has no entry): probably
-   frustum culling only, as in Woody's port. To check at the callers of `0x4eb1a4`.
+4. *Answered (§2.1):* when `0x4143c0` returns NULL the viewport draws no world batch at all, and there is no frustum
+   culling of the groups. `--view` draws every batch in that case, so that a free camera off the floor still sees the
+   level.
+5. Whether a level changes the table later on: no 91/92/95 comes after the first ticks in Garden's live stream or in
+   300 ticks of any level's code in the C VM, but those runs have a standing player. The viewer applies only the first
+   ticks' messages.

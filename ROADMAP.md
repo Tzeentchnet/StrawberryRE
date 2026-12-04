@@ -462,9 +462,12 @@ graphics API directly.
       bone is the instance's world matrix. On Garden they lay over the original's screenshot (`tools/shotcmp.py`),
       apart from objects the scripts hide or move. The parallax backdrop of the 10 tag-0x400 levels (`0x433390`) is
       drawn since 2026-12-04 (`src/parallax.c`, after the opaque world as `0x40b403` does); its packets equal the
-      original's vertex for vertex on Garden, Level_02, Level_07 and MG_03 (RENDER_STATES.md §9). Not drawn yet: the
-      poses and animation of the instances (`.ins` tracks, `.ani`), which instances are mode 5 (`SkinnedCartoon`),
-      lights, `.vis` culling (every batch is drawn)*
+      original's vertex for vertex on Garden, Level_02, Level_07 and MG_03 (RENDER_STATES.md §9). The world batches are culled as the
+      original culls them since 2026-12-04 (`src/level/gel.c`): the `.vis` entry of the camera's sector and floor group,
+      filtered by the group table the level's own code opens in its first ticks (run in the C VM inside the viewer). The
+      batch lists equal the original's, in order, on all 15 playable levels (FORMAT_COL_VIS_LIT.md §2.1). Not drawn yet:
+      the poses and animation of the instances (`.ins` tracks, `.ani`), which instances are mode 5 (`SkinnedCartoon`),
+      lights, the object culling of the second half of `0x4147b0`*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
       loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline

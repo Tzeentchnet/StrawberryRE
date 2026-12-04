@@ -5,7 +5,12 @@
  * The sky backdrop (0x40a5c0) is drawn first, as in the original's frame (RENDER_STATES.md §2). Then the .hsm models
  * at their .ins instances, through the skinned path (0x426650) in the bind pose.
  * On the tag-0x400 levels the scrolling backdrop band of 0x433390 (src/parallax.c) is drawn after the opaque world.
- * Not drawn yet: the instances' animation, the .vis culling (every batch is drawn).
+ * The world batches are culled as the original culls them: the .vis entry of the sector and floor group under the
+ * camera (0x4143c0) names the .gel groups, which are the .sts batches, to draw (0x4147b0; src/level/gel.c), as far as
+ * the group table lets them be seen from that floor group. The level's own code opens that table in its first ticks,
+ * so the viewer runs it in the C VM (run_vis_script). A camera over no floor has no entry: the original then draws no
+ * world, the viewer draws all of it. FORMAT_COL_VIS_LIT.md §2.1.
+ * Not drawn yet: the instances' animation.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -16,6 +21,8 @@
 #include <wchar.h>
 
 #include "view.h"
+#include "crtrand.h"
+#include "ekovm.h"
 #include "png.h"
 #include "parallax.h"
 #include "level/level.h"
@@ -88,6 +95,11 @@ typedef struct {
     Mat mat;
     Ins ins;
     Hsm hsm;
+    Gel gel;
+    Vis vis;
+    int have_vis;        /* .gel and .vis loaded and --no-vis not given */
+    uint32_t *list;      /* the batches to draw this frame, in the original's order */
+    uint32_t nlist;
     GpuMesh *mesh;       /* per .hsm object; empty for SKIP */
     GpuBatch *batch;
     RhiTexture **tex;    /* per .mat frame; NULL when no world sub or the sky uses it */
@@ -112,6 +124,9 @@ static void world_free(RhiDevice *dev, World *w)
     free(w->mesh);
     free(w->batch);
     free(w->tex);
+    free(w->list);
+    gel_free(&w->gel);
+    vis_free(&w->vis);
     sts_free(&w->sts);
     mat_free(&w->mat);
     ins_free(&w->ins);
@@ -295,11 +310,110 @@ static void bind_batch(RhiDevice *dev, World *w, uint32_t bi)
     rhi_set_index_buffer(dev, w->batch[bi].ib, 0);
 }
 
+/* The levels' scripts open the group pairs of the visibility table in their first ticks, with the instance messages
+ * 92 (both ways, 0x414750), 95 (one way, 0x414790) and 91 (closed, 0x414710): arg 0 the instance the message goes to,
+ * arg 1 another instance, each standing for its floor group (inst+0x18, 0x416d90 at its .ins position). They need no
+ * engine event: the init and three ticks of the level's code in the C VM (src/ekovm.c) send all of them, as many as
+ * the original sends live. Returns the number of messages applied, -1 when the code file cannot be run */
+typedef struct {
+    Vis *vis;
+    uint32_t nslot;
+    int32_t *floor;      /* per object slot: the floor group under its instance, -1 = none */
+    int applied;
+} VisDrain;
+
+static void vis_drain(EkoVM *vm, VisDrain *d)
+{
+    for (int i = 0; i < eko_msg_count(vm); i++) {
+        const EkoMsg *m = eko_msg_get(vm, i);
+        if ((m->id != 91 && m->id != 92 && m->id != 95) || m->nargs < 2) continue;
+        uint32_t a = m->args[0] & 0xffffff, b = m->args[1] & 0xffffff;
+        if (a >= d->nslot || b >= d->nslot || d->floor[a] < 0 || d->floor[b] < 0) continue;   /* +0x18 == -1 */
+        if (m->id == 91) vis_hide(d->vis, d->floor[a], d->floor[b]);
+        else if (m->id == 92) vis_show(d->vis, d->floor[a], d->floor[b]);
+        else vis_show_one(d->vis, d->floor[a], d->floor[b]);
+        d->applied++;
+    }
+    eko_msg_reset(vm);
+}
+
+static int run_vis_script(World *w, const wchar_t *gamedir, const wchar_t *level, const Ins *ins)
+{
+    wchar_t path[MAX_PATH * 2];
+    char err[256];
+    size_t size;
+    _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\code", gamedir, level);
+    path[MAX_PATH * 2 - 1] = 0;
+    unsigned char *code = level_read_file(path, &size, err, sizeof err);
+    EkoVM *vm = code ? calloc(1, sizeof *vm) : NULL;
+    if (!vm || eko_load(vm, code, size)) {
+        free(vm);
+        free(code);
+        return -1;
+    }
+    /* the floor group of every object slot an instance fills */
+    VisDrain d = { &w->vis, ins->nslots, malloc((ins->nslots ? ins->nslots : 1) * sizeof *d.floor), 0 };
+    if (d.floor) {
+        for (uint32_t i = 0; i < d.nslot; i++) d.floor[i] = -1;
+        for (uint32_t m = 0; m < ins->nmodel; m++)
+            for (uint32_t k = 0; k < ins->model[m].ninst; k++) {
+                const InsInstance *in = &ins->model[m].inst[k];
+                uint32_t slot = in->id & 0xffffff;
+                if (slot < d.nslot) d.floor[slot] = gel_floor_group(&w->gel, in->pos, NULL);
+            }
+        crt_srand(1);   /* LoadLevel 0x406760 */
+        vm->time = 0;
+        eko_init_pass1(vm);
+        eko_msg_reset(vm);
+        while (eko_init_next(vm)) vis_drain(vm, &d);   /* MainLoad 0x406e30 drains after each object */
+        for (int t = 1; t <= 3; t++) {                 /* then ticks of 1/100 s, each drained (0x402600) */
+            vm->time = t;
+            eko_tick(vm);
+            vis_drain(vm, &d);
+        }
+    }
+    free(d.floor);
+    eko_free(vm);
+    free(vm);
+    free(code);
+    return d.applied;
+}
+
+/* The batches of this frame: those the .vis entry under pos names (0x4143c0, 0x4147b0, then the walk of 0x40b1ff),
+ * or all of them without .vis data or when pos has no entry. Returns the entry, NULL when every batch is drawn */
+static const VisEntry *cull_world(World *w, const float pos[3], int32_t *sector, int32_t *floor)
+{
+    const VisEntry *e = w->have_vis ? vis_entry(&w->gel, &w->vis, pos, sector, floor) : NULL;
+    if (e) {
+        uint32_t n = vis_groups(&w->gel, &w->vis, e, *floor, w->list);
+        w->nlist = 0;
+        for (uint32_t i = 0; i < n; i++)
+            if (w->list[i] < w->sts.nbatch) w->list[w->nlist++] = w->list[i];
+        return e;
+    }
+    for (w->nlist = 0; w->nlist < w->sts.nbatch; w->nlist++) w->list[w->nlist] = w->nlist;
+    return NULL;
+}
+
+/* the lookup and the batch list as text, for tools/shotcmp.py (which reads the original's from its memory) */
+static void dump_vis(const wchar_t *path, const World *w, const float pos[3], const VisEntry *e, int32_t sector,
+                     int32_t floor)
+{
+    FILE *f = _wfopen(path, L"w");
+    if (!f) return;
+    fprintf(f, "vispos %.3f %.3f %.3f\nsector %d\nfloor %d\nentry %d\ngroups", pos[0], pos[1], pos[2], sector, floor,
+            e ? 1 : 0);
+    for (uint32_t i = 0; e && i < w->nlist; i++) fprintf(f, " %u", w->list[i]);
+    fputc(10, f);
+    fclose(f);
+}
+
 /* 0x4208b0 (opaque and alpha-tested subs), then (blended = 1) 0x420c20 (blended subs in 100 layers, additive before
  * alpha). The original draws its first instance list (the parallax backdrop among it) between the two */
 static void draw_world(RhiDevice *dev, World *w, double t, int blended)
 {
-    for (uint32_t bi = 0; bi < w->sts.nbatch && !blended; bi++) {
+    for (uint32_t li = 0; li < w->nlist && !blended; li++) {
+        uint32_t bi = w->list[li];
         const StsBatch *b = &w->sts.batch[bi];
         if (!w->batch[bi].vb) continue;
         bind_batch(dev, w, bi);
@@ -316,7 +430,8 @@ static void draw_world(RhiDevice *dev, World *w, double t, int blended)
     for (int layer = 0; layer < 100 && blended; layer++)
         for (int pass = 0; pass < 2; pass++) {
             uint32_t want = pass ? MAT_MODE_BLEND : MAT_MODE_ADD;
-            for (uint32_t bi = 0; bi < w->sts.nbatch; bi++) {
+            for (uint32_t li = 0; li < w->nlist; li++) {
+                uint32_t bi = w->list[li];
                 const StsBatch *b = &w->sts.batch[bi];
                 int bound = 0;
                 if (!w->batch[bi].vb) continue;
@@ -517,7 +632,9 @@ static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
 
 int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 {
-    const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL;
+    const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *visdump = NULL;
+    float vispos[3];
+    int have_vispos = 0, use_vis = 1;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
@@ -536,6 +653,15 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--shot") && i + 1 < argc) shot = argv[++i];
         else if (!wcscmp(a, L"--cam") && i + 1 < argc) cam = argv[++i];
         else if (!wcscmp(a, L"--px-dump") && i + 1 < argc) pxdump = argv[++i];   /* the packets of frame 3 */
+        else if (!wcscmp(a, L"--no-vis")) use_vis = 0;
+        else if (!wcscmp(a, L"--vis-dump") && i + 1 < argc) visdump = argv[++i];  /* the lookup of frame 3 */
+        else if (!wcscmp(a, L"--vis-pos") && i + 1 < argc) {   /* look up visibility here, not at the eye */
+            if (swscanf(argv[++i], L"%f,%f,%f", &vispos[0], &vispos[1], &vispos[2]) != 3) {
+                say_err(L"--vis-pos %ls: use X,Y,Z\n", argv[i]);
+                return 1;
+            }
+            have_vispos = 1;
+        }
         else if (!wcscmp(a, L"--parallax") && i + 1 < argc) {
             /* each layer's scrolls, TURN:MOVE (0x50c5e0 +0x60 and +0x5c), layers separated by commas */
             const wchar_t *q = argv[++i];
@@ -570,7 +696,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         say_err(L"usage: StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
                 L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models]\n"
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
-                L"                [--no-models] [--debug]\n"
+                L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--debug]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
         return 1;
     }
@@ -592,21 +718,48 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         mat_free(&w.mat);
         return 1;
     }
-    /* the models are optional: a level without them still shows its world */
-    if (show_models) {
+    /* the visibility data is optional too: without it every batch is drawn */
+    if (use_vis) {
+        _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.gel", gamedir, level, level);
+        if (gel_load(path, &w.gel, err, sizeof err)) say_err(L"%ls: %hs; no culling\n", path, err);
+        else {
+            _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.vis", gamedir, level, level);
+            if (vis_load(path, &w.gel, &w.vis, err, sizeof err)) say_err(L"%ls: %hs; no culling\n", path, err);
+            else if (w.gel.ngroup != w.sts.nbatch)
+                say_err(L"%ls: %u .gel groups for %u .sts batches; no culling\n", path, w.gel.ngroup, w.sts.nbatch);
+            else w.have_vis = 1;
+        }
+    }
+    w.list = malloc(((w.sts.nbatch > w.gel.ngroup ? w.sts.nbatch : w.gel.ngroup) + 1) * sizeof *w.list);
+    if (!w.list) {
+        say_err(L"out of memory\n");
+        world_free(NULL, &w);
+        return 1;
+    }
+    /* the models are optional: a level without them still shows its world. The .ins is also where the visibility
+     * script's instances stand */
+    int have_ins = 0;
+    if (show_models || w.have_vis) {
         _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.ins", gamedir, level, level);
         if (ins_load(path, &w.ins, err, sizeof err)) {
             say_err(L"%ls: %hs; no models\n", path, err);
             show_models = 0;
-        } else {
-            _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.hsm", gamedir, level, level);
-            if (hsm_load(path, &w.hsm, err, sizeof err)) {
-                say_err(L"%ls: %hs; no models\n", path, err);
-                ins_free(&w.ins);
-                show_models = 0;
-            } else if (w.hsm.nobj != w.ins.nmodel)
-                say_err(L"%ls: %u objects for %u .ins models\n", path, w.hsm.nobj, w.ins.nmodel);
-        }
+        } else
+            have_ins = 1;
+    }
+    if (show_models && have_ins) {
+        _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.hsm", gamedir, level, level);
+        if (hsm_load(path, &w.hsm, err, sizeof err)) {
+            say_err(L"%ls: %hs; no models\n", path, err);
+            show_models = 0;
+        } else if (w.hsm.nobj != w.ins.nmodel)
+            say_err(L"%ls: %u objects for %u .ins models\n", path, w.hsm.nobj, w.ins.nmodel);
+    }
+    if (w.have_vis) {
+        int n = have_ins ? run_vis_script(&w, gamedir, level, &w.ins) : -1;
+        if (n < 0) say_err(L"%ls: the level's code could not be run: each group is seen from itself only\n", level);
+        else say(L"%ls: %u .gel groups, %u sectors; the level's code opens %d group pairs\n", level, w.gel.ngroup,
+                 w.gel.nsect, n);
     }
 
     HINSTANCE inst = GetModuleHandleW(NULL);
@@ -726,6 +879,11 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                                                                size * 2 > 70000 ? size * 2 : 70000);
         Mat4 vp = mul(&v, &p);
 
+        int32_t vsect = -1, vfloor = -1;
+        const float *vis_at = have_vispos ? vispos : eye;
+        const VisEntry *ve = cull_world(&w, vis_at, &vsect, &vfloor);
+        if (visdump && frame == 2) dump_vis(visdump, &w, vis_at, ve, vsect, vfloor);
+
         rhi_begin_frame(dev);
         rhi_clear(dev, RHI_CLEAR_COLOR | RHI_CLEAR_DEPTH | RHI_CLEAR_STENCIL, 0xFF8098B0u, 1, 0);
         rhi_set_constants(dev, 1, &vp, sizeof vp);
@@ -768,7 +926,12 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         fps_frames++;
         if (t - fps_t >= 0.5) {
             wchar_t title[256];
-            _snwprintf(title, 255, L"StrawberryRE --view %ls - %hs - %.0f fps", level, rhi_backend_name(dev),
+            wchar_t vs[96];
+            if (!w.have_vis) _snwprintf(vs, 95, L"no culling");
+            else if (!ve) _snwprintf(vs, 95, L"sector %d floor %d: no entry, all %u batches", vsect, vfloor, w.nlist);
+            else _snwprintf(vs, 95, L"sector %d floor %d: %u of %u batches", vsect, vfloor, w.nlist, w.sts.nbatch);
+            vs[95] = 0;
+            _snwprintf(title, 255, L"StrawberryRE --view %ls - %hs - %ls - %.0f fps", level, rhi_backend_name(dev), vs,
                        fps_frames / (t - fps_t));
             title[255] = 0;
             SetWindowTextW(hwnd, title);

@@ -63,8 +63,9 @@ The draw pass (§3) binds no texture. This is a debug view of the collision mesh
 ## 3. Drawing (`0x4208b0(count, batch list, opaque, blended)`)
 
 Callers: `0x40b25d`/`0x40b27d` (with `App+0x7c` and `App+0x80`, skipped when `App+0x190 & 0x40`) and `0x424166`. The
-batch list is the `.gel` groups to draw: the ones the `.vis` pairs mark for the camera's sector
-([FORMAT_COL_VIS_LIT.md](FORMAT_COL_VIS_LIT.md) §2). Per batch it sets the VB, then for each sub with triangles:
+batch list is the `.gel` groups to draw: the ones the `.vis` entry of the camera's sector and floor group names and
+the scripts' group table lets through, in the order of the list at `gel+0x38`
+([FORMAT_COL_VIS_LIT.md](FORMAT_COL_VIS_LIT.md) §2.1). Per batch it sets the VB, then for each sub with triangles:
 
 - material `m = 0x50c584[sub.material]`. It skips blend modes 1 and 2 and the backdrop (`mode & 0x100`), and turns
   `D3DRS_ALPHATESTENABLE` on only for mode 3 ([FORMAT_MAT.md](FORMAT_MAT.md)). The texture is the material's current

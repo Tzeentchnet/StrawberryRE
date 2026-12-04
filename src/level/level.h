@@ -1,5 +1,6 @@
 /* level.h - the level files the renderer reads, loaded in C (ROADMAP Phase 5). The formats and the Python parsers
- * they are ported from: docs/FORMAT_STS.md (tools/stsparse.py), docs/FORMAT_MAT.md (tools/matparse.py).
+ * they are ported from: docs/FORMAT_STS.md (tools/stsparse.py), docs/FORMAT_MAT.md (tools/matparse.py), FORMAT_INS.md,
+ * FORMAT_HSM.md, FORMAT_GEL.md (tools/gelparse.py) and FORMAT_COL_VIS_LIT.md (tools/colvislit.py).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef STRAWBERRYRE_LEVEL_H
 #define STRAWBERRYRE_LEVEL_H
@@ -129,5 +130,74 @@ typedef struct {
 extern const uint32_t hsm_stride[HSM_NSTREAM];   /* 12, 12, 16, 4, 4, 8 */
 int hsm_load(const wchar_t *path, Hsm *out, char *err, size_t errn);   /* 0 = loaded, every byte read */
 void hsm_free(Hsm *h);
+
+/* ---- .gel: the collision/visibility mesh, kd-tree and sectors (FORMAT_GEL.md; loader 0x413d50, gel.c) ---- */
+typedef struct {
+    int32_t type;            /* low 16 bits axis, high 16 bits the sector of the subtree here or -1 */
+    float d;                 /* p[axis] + d <= 0 goes to child[0] */
+    int32_t child[2];        /* >= 0 node, < 0 cell ~child */
+} GelNode;
+
+typedef struct {
+    uint32_t n;
+    float plane[4];          /* nx, ny, nz, d */
+    uint32_t *idx;
+} GelPoly;
+
+typedef struct {             /* cells and sectors */
+    uint32_t np;
+    uint32_t *poly;
+    float bbox[6];           /* xmin, xmax, ymin, ymax, zmin, zmax */
+    int32_t link[6];         /* faces -x +x -y +y -z +z: INT_MIN none, < 0 cell ~link, >= 0 root in node[] */
+    uint32_t nn;
+    GelNode *node;
+} GelCell;
+
+typedef struct {
+    uint32_t npoly, ngroup, nvert, ncell, nnode, nsect;
+    GelPoly *poly;
+    uint32_t *group_end;     /* exclusive end polygon of each group */
+    float *vert;             /* nvert x 3 */
+    GelCell *cell, *sect;
+    GelNode *kd;
+} Gel;
+
+int gel_load(const wchar_t *path, Gel *out, char *err, size_t errn);   /* 0 = loaded, every byte read */
+void gel_free(Gel *g);
+int32_t gel_cell_at(const Gel *g, const float p[3]);                    /* 0x414330 */
+int32_t gel_sector_at(const Gel *g, const float p[3]);                  /* 0x414370 */
+int32_t gel_floor_group(const Gel *g, const float p[3], int32_t *poly); /* 0x416d90(p, -1); -1 = no floor */
+
+/* ---- .vis: per sector, what can be seen from each floor group (FORMAT_COL_VIS_LIT.md §2; loader 0x414420) ---- */
+typedef struct {
+    uint32_t id;             /* the floor group (.gel group) the viewer stands on */
+    uint32_t npair;
+    uint32_t *pair;          /* npair x (sector, group) */
+} VisEntry;
+
+typedef struct {
+    uint32_t nentry;
+    VisEntry *entry;
+} VisSector;
+
+typedef struct {
+    uint32_t nsect;
+    VisSector *sect;
+    uint32_t ngroup;
+    uint8_t *table;          /* group+0x18: table[g * ngroup + f] != 0 = group g may be drawn from floor group f */
+} Vis;
+
+/* 0 = loaded. The table starts as LoadLevel leaves it (0x406d13): each group seen from itself only, until the level's
+ * scripts open pairs (vis_show and co., the instance messages 91/92/95) */
+int vis_load(const wchar_t *path, const Gel *g, Vis *out, char *err, size_t errn);
+void vis_free(Vis *v);
+void vis_hide(Vis *v, int32_t a, int32_t b);       /* 0x414710 (message 91): a and b no longer see each other */
+void vis_show(Vis *v, int32_t a, int32_t b);       /* 0x414750 (message 92): a and b see each other */
+void vis_show_one(Vis *v, int32_t a, int32_t b);   /* 0x414790 (message 95): group b seen from floor group a */
+/* 0x4143c0: NULL when the sector has no entry for the floor group under p (the original then draws no world) */
+const VisEntry *vis_entry(const Gel *g, const Vis *v, const float p[3], int32_t *sector, int32_t *floor);
+/* 0x4147b0 + 0x40b1ff: the .sts batches (= .gel groups) to draw from floor group floor, in the original's order;
+ * out has room for ngroup */
+uint32_t vis_groups(const Gel *g, const Vis *v, const VisEntry *e, int32_t floor, uint32_t *out);
 
 #endif

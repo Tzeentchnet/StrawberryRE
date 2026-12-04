@@ -16,6 +16,9 @@
   --exe: the recomp to run (default out/strawberryre.exe, else StrawberryRE.exe).
   --view-only: skip the original, use the orig_<LEVEL>.png.txt already there.
   --keys: passed to vmtrace.py (synthetic keyboard from the first INIT), to move before the shot.
+It also reads the original's visibility of the frame (orig_<LEVEL>.png.vis: the position 0x4145f0 looked up, the
+floor group, the .vis entry and the .sts batches 0x40b1ff collected) and compares them with --view --vis-pos at the same
+position (view_<LEVEL>.png.vis).
 On the tag-0x400 levels it also reads the parallax scrolls of the original at the shot (orig_<LEVEL>.png.parallax,
 passed on as --parallax) and compares the original's parallax packets ("px" lines of the .txt) with those of
 --view --px-dump (view_<LEVEL>.png.px.txt): texture, vertex count, largest position and uv difference.
@@ -68,6 +71,73 @@ def read_parallax(dbg):
     return out
 
 
+GEL_PTR = 0x4eb1b8    # the .gel object: +0x34 groups (0x1c bytes: +4 viewport bits, +8 index, +0x14 next), +0x38 list
+VIS_FLOOR = 0x4eb194  # 0x4143c0: the floor group under each viewport's position (0x416d90)
+VIS_ENTRY = 0x4eb1a4  # 0x4145f0: each viewport's .vis entry (&npair), NULL = none
+CAM_PLAYER = 0x4da4e8 # 0x40c280: the player whose viewport uses the camera object 0x4d6300 (position at +0x30)
+CAM_OBJ = 0x4d6300
+CAM_BLOCKS = 0x4da4f0 # 0x40c070: otherwise the viewport's own camera block
+
+
+def read_vis(dbg):
+    """the original's visibility of the last frame (0x4145f0, 0x4147b0, 0x40b1ff) for the first active viewport:
+    the position looked up, the floor group, whether there was an entry and the .sts batches in drawing order"""
+    gel = dbg.u32(GEL_PTR)
+    if not gel:
+        return None
+    slot = next((i for i in range(4) if dbg.read(SLOT_ON + 24 * i, 1)[0]), 0)
+    if dbg.u32(CAM_PLAYER) == slot:
+        obj = CAM_OBJ
+    else:   # 0x40c070: the viewport's camera block, 0x41e8 bytes each; its mode at +0x41e0 picks the camera in it
+        base = CAM_BLOCKS + 0x41e8 * slot
+        mode = dbg.u32(base + 0x41e0)
+        obj = base if mode == 0 else base + 0x2c18 if mode == 2 else base + 0x15d0
+        dbg.log('# shotcmp: vis viewport %d camera mode %d' % (slot, mode))
+    pos = struct.unpack('<3f', dbg.read(obj + 0x30, 12))
+    floor = struct.unpack('<i', dbg.read(VIS_FLOOR + 4 * slot, 4))[0]
+    entry = dbg.u32(VIS_ENTRY + 4 * slot)
+    ng, garr = dbg.u32(gel + 0x30), dbg.u32(gel + 0x34)
+    if 0 <= floor < ng:   # the group x group table (0x414710/50/90): may group g be seen from this floor group
+        dbg.log('# shotcmp: vis table from floor group %d: %s; bits %s' % (floor, ''.join(
+            '%d' % (dbg.read(dbg.u32(garr + 0x1c * k + 0x18) + floor, 1)[0] != 0) for k in range(ng)),
+            ' '.join('%x' % dbg.u32(garr + 0x1c * k + 4) for k in range(ng))))
+    groups = []
+    g = dbg.u32(gel + 0x38)
+    while g and len(groups) < 4096:
+        if dbg.u32(g + 4) & (1 << slot):
+            groups.append(dbg.u32(g + 8))
+        g = dbg.u32(g + 0x14)
+    return {'vispos': pos, 'floor': floor, 'entry': 1 if entry else 0, 'groups': groups if entry else []}
+
+
+def write_vis(path, v):
+    with open(path, 'w') as f:
+        f.write('vispos %.3f %.3f %.3f\nsector -\nfloor %d\nentry %d\ngroups%s\n'
+                % (v['vispos'] + (v['floor'], v['entry'], ''.join(' %d' % g for g in v['groups']))))
+
+
+def load_vis(path):
+    v = {}
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        for line in f:
+            k, _, rest = line.strip().partition(' ')
+            v[k] = rest.split()
+    return v
+
+
+def compare_vis(orig, view):
+    if not orig or not view:
+        return
+    print('vis: original at %s floor %s entry %s, %d batches; --view sector %s floor %s entry %s, %d batches'
+          % (' '.join(orig['vispos']), orig['floor'][0], orig['entry'][0], len(orig['groups']),
+             view['sector'][0], view['floor'][0], view['entry'][0], len(view['groups'])))
+    same = orig['floor'] == view['floor'] and orig['entry'] == view['entry'] and orig['groups'] == view['groups']
+    print('  %s' % ('same floor group, entry and batch list (in order)' if same else
+                    'DIFFERENT: original %s / --view %s' % (' '.join(orig['groups']), ' '.join(view['groups']))))
+
+
 def read_px(path):
     """the 'px' lines of the shim's .txt or of --view --px-dump: [(texture as layer*4+frame, [(x,y,z,u,v)...])]"""
     out = []
@@ -110,7 +180,7 @@ def compare_px(orig, view):
 
 
 def shoot_original(a, png):
-    for p in (png, png + '.txt', png + '.req', png + '.parallax'):
+    for p in (png, png + '.txt', png + '.req', png + '.parallax', png + '.vis'):
         if os.path.exists(p):
             os.remove(p)
     os.environ['STRAWBERRYRE_SHOT'] = png
@@ -135,6 +205,9 @@ def shoot_original(a, png):
             if st['asked'] and not st['done'] and not os.path.exists(png + '.req') and os.path.exists(png):
                 st['done'] = True
                 dbg.log('# shotcmp: %s written' % png)
+                v = read_vis(dbg)
+                if v:
+                    write_vis(png + '.vis', v)
                 px = read_parallax(dbg)
                 if px:
                     with open(png + '.parallax', 'w') as f:
@@ -185,9 +258,13 @@ def main():
                          if os.path.exists(p)), None)
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
-    pxdump = view + '.px.txt'
+    pxdump, visdump = view + '.px.txt', view + '.vis'
     cmd = [exe, '--view', a.level, '--dir', a.gamedir] + cam['view_args'].split() + ['--shot', view,
-                                                                                      '--px-dump', pxdump]
+                                                                                      '--px-dump', pxdump,
+                                                                                      '--vis-dump', visdump]
+    ov = load_vis(orig + '.vis')
+    if ov:   # look visibility up where the original did (the camera object's +0x30)
+        cmd += ['--vis-pos', ','.join(ov['vispos'])]
     if os.path.exists(orig + '.parallax'):   # the backdrop's scroll at the shot (tag-0x400 levels)
         with open(orig + '.parallax') as f:
             cmd += f.read().split()
@@ -196,6 +273,7 @@ def main():
     if rc:
         sys.exit('--view failed (%d)' % rc)
     compare_px(read_px(orig + '.txt'), read_px(pxdump))
+    compare_vis(ov, load_vis(visdump))
     try:
         from PIL import Image
     except ImportError:

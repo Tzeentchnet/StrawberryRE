@@ -34,7 +34,8 @@ visibility skeleton only. Not yet confirmed from the renderer.
 
 `gel+0x30` count, `+0x34` array of 0x1c-byte records. The file holds only each group's exclusive end index into
 section 1. The loader sets `+8` = index, `+0xc` = previous end, `+0x10` = end − 1, `+0x18` = a `ngroup`-byte array filled
-with 0xFF (a group × group table, perhaps visibility), and `+0` = −1 (`0x4177d0`). The last end equals `npoly` in every
+with 0xFF (the group × group visibility table, which LoadLevel then sets to the identity and the scripts open:
+FORMAT_COL_VIS_LIT.md §2.1), and `+0` = −1 (`0x4177d0`). The last end equals `npoly` in every
 level, and the ends rise. Woody's per-group portal lists and the portal polygon section do not exist.
 
 ## 3. Vertices
@@ -76,4 +77,5 @@ vertices but different cells.
    the `.std` holds this file's polygons as strips for a debug view that is never loaded. The `.gel` is the collision
    and visibility mesh.
 2. The vertex colour's high byte (one value per level).
-3. The group × group byte table at group `+0x18`, and what the `.vis` file fills in.
+3. *Answered:* the group × group byte table at group `+0x18` says which groups may be drawn from which floor group;
+   the scripts fill it, not the `.vis` (FORMAT_COL_VIS_LIT.md §2.1).
