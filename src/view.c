@@ -36,6 +36,7 @@
 #include "png.h"
 #include "parallax.h"
 #include "player.h"
+#include "way.h"
 #include "level/level.h"
 #include "render/rhi.h"
 
@@ -112,6 +113,7 @@ typedef struct {
     int32_t next;            /* +0x28 */
     uint32_t type;           /* the last message 1200's type, 0xFFFFFFFF = none (an .ins instance, vtable 0x4bc270) */
     uint32_t stamp;          /* +0x20: the frame that listed it */
+    uint32_t fstamp;         /* +0x20 as the floor query uses it: the query (World.floor_gen) that tested it */
     int cut;                 /* +0x118: message 94, the distance cut of 0x435590 */
     float center[3], radius; /* +0xb0, +0xbc: the bounding sphere 0x435590 computed last */
     float fade;              /* +0x7c: 0, or how far into the last 400 units before the cut */
@@ -166,8 +168,10 @@ typedef struct {
     Player player;       /* the type-1 object's state (src/player.c); one player at most (0x404ea0) */
     int32_t player_slot; /* her object slot, -1 = none */
     uint32_t player_id;  /* her instance id (inst+4), the actor of her volume events */
-    float player_feet[3];/* +0x240: her .ins position dropped onto the .gel floor below it (she lands there at the
-                          * start, and where message 311 puts her); her own moves are not ported */
+    Ways ways;           /* the WAY_2D objects (type 5) in the order messages 1200 made them (src/way.c) */
+    uint32_t *floor_stamp;   /* per .gel polygon, the floor query that tested it last (poly+4) */
+    uint32_t floor_gen;      /* 0x4ec268 */
+    int player_started;      /* her start (0x450c40) is done: the Ways exist then */
     int early_save;      /* --early-save: her tool starts at 0 (progress <= 2, 0x4509c9) */
     FILE *animlog;       /* --anim-log: her requests (REQ time req) and fidget picks (PICK time seed tool) */
     int32_t logged_req;
@@ -200,6 +204,7 @@ static void world_free(RhiDevice *dev, World *w)
     free(w->sect);
     free(w->gmark);
     free(w->listed);
+    free(w->floor_stamp);
     gel_free(&w->gel);
     vis_free(&w->vis);
     if (w->astate)
@@ -614,15 +619,207 @@ static const AnimDesc flyer_anims[] = {   /* 0: perched (0x462940), 1 and 2: fly
     { { 1001, 1001, 1001, 1001 }, 1000, 1.0f, 1 },
 };
 
-/* her feet at pos dropped onto the .gel floor below it (she lands there): the start and the teleport 311 */
-static void player_place(World *w, const float pos[3])
+static void player_drop(World *w, float now);
+
+/* the teleport 311 (0x450b40): her feet at pos, on the Way's height there when there is one, facing backwards along
+ * it (+0x29f) when the way ahead runs against her facing, then dropped onto the floor (0x479910) unless mode 2 */
+static void player_place(World *w, const float pos[3], int drop, float now)
 {
-    memcpy(w->player_feet, pos, sizeof w->player_feet);
-    int32_t poly = -1;
-    if (w->gel.ncell && gel_floor_group(&w->gel, pos, &poly) >= 0 && poly >= 0) {
-        const float *pl = w->gel.poly[poly].plane;
-        if (pl[1] > 0) w->player_feet[1] = -(pl[0] * pos[0] + pl[2] * pos[2] + pl[3]) / pl[1];
+    Player *p = &w->player;
+    memcpy(p->pos, pos, sizeof p->pos);
+    p->reverse = 0;
+    float dir[3];
+    if (way_query(&w->ways, p->pos, dir, 1, NULL, NULL) &&
+        ((double)dir[1] * p->face[1] + (double)dir[0] * p->face[0]) + (double)dir[2] * p->face[2] < 0)
+        p->reverse = 1;
+    if (drop) player_drop(w, now);
+}
+
+/* the level's reset 0x450c40 after its init script: her .ins position onto the Way (0x451690, every Way exists by
+ * then; her start 0x4513c0 snapped her to those made before her), then dropped onto the floor (0x479910) */
+static void player_begin(World *w)
+{
+    if (w->player_slot < 0 || w->player_started) return;
+    const Obj *o = &w->obj[w->player_slot];
+    memcpy(w->player.pos, w->ins.model[o->model].inst[o->inst].pos, sizeof w->player.pos);
+    float dir[3] = { 0, 0, 0 };   /* +0x414; her facing from it (0x451457) */
+    player_way_snap(&w->ways, w->player.pos, dir);
+    player_face(&w->player, dir);
+    w->player.reverse = 0;   /* 0x4514fe */
+    player_drop(w, 0);
+    w->player_started = 1;
+}
+
+static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame);
+static int mat34_inverse(const Mat34 *a, Mat34 *o);
+
+/* 0x4372c0 (mask 1, the first match), as the teleport 311 asks it of its target (0x4546b8): the first of the
+ * model's marker nodes whose N+8 holds the mask, its points through the node's matrix; dir = the second minus the
+ * first. 0 = no such marker */
+static int obj_marker_dir(World *w, const Obj *o, float now, float dir[3])
+{
+    if (o->model < 0) return 0;
+    const InsModel *md = &w->ins.model[o->model];
+    for (uint32_t i = 0; i < md->nmarker; i++) {
+        uint32_t nd = md->marker[i];
+        const InsNode *n = &md->node[nd - 1];
+        if (!(n->head1 & 1)) continue;
+        if (n->npoints < 2 || !md->pt || n->first_pt + 2 > md->npt) return 0;
+        int anim;
+        float frame, q[2][3];
+        obj_pose(w, o, now, &anim, &frame);
+        const float (*m)[4] = w->pose[nd].m;
+        for (int k = 0; k < 2; k++) {
+            const float *v = md->pt[n->first_pt + k];
+            for (int r = 0; r < 3; r++)
+                q[k][r] = (float)(((double)v[2] * m[r][2] + (double)v[0] * m[r][0]) + (double)m[r][1] * v[1] + m[r][3]);
+        }
+        for (int r = 0; r < 3; r++) dir[r] = (float)((double)q[1][r] - q[0][r]);
+        return 1;
     }
+    return 0;
+}
+
+/* 0x438bd0, the instance's share of the floor query (docs/PLAYER_MOVE.md §4.2): ref is the .col (or dynamic) entry
+ * that named it. Tested once a query (the stamp +0x20), when attached and its pose's phase bit (+0xfc, 0x443cd6) is in
+ * the ref's mask. Per press node: unless the node is out of reach (uniform scale only: farther in xz than its radius
+ * times the scale, or its origin higher above p than that), p and p - (0, 1, 0) go into the node's frame (the
+ * inverse of its posed matrix); a polygon p is in front of, whose edges all see the ray on the same side
+ * (dir . (a x b) > 0), with the ray not parallel to it (|dir . n| > 1e-5), is hit at t = -(n.lp + d) / (dir . n),
+ * which must be below the best so far. The world's best starts the query, 0 when it found nothing: an instance is
+ * only found above the world's floor */
+static void inst_floor(World *w, Obj *o, const float p[3], uint32_t ref, float now, GelFloor *f)
+{
+    if (o->model < 0 || o->sector < 0 || o->fstamp == w->floor_gen) return;
+    const InsModel *md = &w->ins.model[o->model];
+    if (!md->npress || !md->pt) return;
+    int anim;
+    float frame;
+    obj_pose(w, o, now, &anim, &frame);
+    float ph = anim >= 0 && anim < 1000 && (uint32_t)anim < md->nanim && md->anim[anim].nframes ?
+                   frame / (float)md->anim[anim].nframes : 0;
+    uint32_t mask = (1u << lrintf((ph < 1 ? ph : 1) * 15.0f)) << 16;   /* 0x443cd6 */
+    if (!(mask & ref & 0xffff0000u)) return;
+    o->fstamp = w->floor_gen;
+    const InsInstance *in = &md->inst[o->inst];
+    float q[3] = { p[0], (float)((double)p[1] - 1.0), p[2] };
+    for (uint32_t i = 0; i < md->npress; i++) {
+        uint32_t nd = md->press[i];
+        const InsNode *n = &md->node[nd - 1];
+        if (n->head0 & 8) continue;   /* N+4 */
+        const Mat34 *M = &w->pose[nd];
+        const float (*m)[4] = M->m;
+        if (in->scale[0] == in->scale[1] && in->scale[0] == in->scale[2]) {
+            float R = (float)((double)in->scale[0] * n->radius);
+            double dx = (double)p[0] - m[0][3], dz = (double)p[2] - m[2][3];
+            if ((double)R * R < dz * dz + dx * dx) continue;
+            double h = (double)m[1][3] - p[1];
+            if (h > 0 && h > R) continue;
+        }
+        Mat34 inv;
+        if (mat34_inverse(M, &inv)) continue;
+        const float (*a)[4] = inv.m;
+        float lp[3], d[3];
+        for (int r = 0; r < 3; r++)
+            lp[r] = (float)(((double)a[r][1] * p[1] + (double)a[r][2] * p[2]) + (double)a[r][0] * p[0] + a[r][3]);
+        double lqx = ((double)a[0][2] * q[2] + (double)a[0][0] * q[0]) + (double)a[0][1] * q[1] + a[0][3];
+        float lqy = (float)(((double)a[1][2] * q[2] + (double)a[1][0] * q[0]) + (double)a[1][1] * q[1] + a[1][3]);
+        float lqz = (float)(((double)a[2][2] * q[2] + (double)a[2][0] * q[0]) + (double)a[2][1] * q[1] + a[2][3]);
+        d[0] = (float)(lqx - lp[0]), d[1] = (float)((double)lqy - lp[1]), d[2] = (float)((double)lqz - lp[2]);
+        for (uint32_t k = 0; k < n->npoly; k++) {
+            const InsPoly *y = &n->poly[k];
+            const float *pl = y->plane;
+            if (!y->n) continue;
+            if (((double)lp[2] * pl[2] + (double)lp[1] * pl[1]) + (double)lp[0] * pl[0] + pl[3] < 0) continue;
+            const float *v0 = md->pt[y->idx[y->n - 1]];
+            float ax = (float)((double)v0[0] - lp[0]), ay = (float)((double)v0[1] - lp[1]),
+                  az = (float)((double)v0[2] - lp[2]);
+            uint32_t e = 0;
+            for (; e < y->n; e++) {
+                const float *v = md->pt[y->idx[e]];
+                double bx = (double)v[0] - lp[0];
+                float by = (float)((double)v[1] - lp[1]), bz = (float)((double)v[2] - lp[2]);
+                double s = ((double)bz * ay - (double)by * az) * d[0] + (bx * az - (double)bz * ax) * d[1];
+                s += ((double)by * ax - bx * ay) * d[2];
+                if (!(s > 0)) break;
+                ax = (float)bx, ay = by, az = bz;
+            }
+            if (e != y->n) continue;
+            double den = ((double)d[0] * pl[0] + (double)d[2] * pl[2]) + (double)d[1] * pl[1];
+            if (!(fabs(den) > 1e-5f)) continue;   /* 0x4bbe98 */
+            double num = (((double)lp[1] * pl[1] + (double)lp[0] * pl[0]) + (double)lp[2] * pl[2]) + pl[3];
+            float t = (float)-(num / den);
+            if (!(t < f->dist)) continue;
+            /* the plane in world space: the normal through the matrix, normalized, and a vertex */
+            double wx = ((double)pl[2] * m[0][2] + (double)pl[1] * m[0][1]) + (double)m[0][0] * pl[0];
+            float wy = (float)(((double)pl[2] * m[1][2] + (double)pl[1] * m[1][1]) + (double)m[1][0] * pl[0]);
+            float wz = (float)(((double)m[2][0] * pl[0] + (double)pl[2] * m[2][2]) + (double)pl[1] * m[2][1]);
+            float len = (float)sqrt(((double)wz * wz + (double)wy * wy) + wx * wx);
+            double nx = wx / len, ny = wy / len, nz = wz / len;
+            double vx = (((double)v0[2] * m[0][2] + (double)v0[1] * m[0][1]) + (double)v0[0] * m[0][0]) + m[0][3];
+            double vy = (((double)v0[2] * m[1][2] + (double)v0[1] * m[1][1]) + (double)v0[0] * m[1][0]) + m[1][3];
+            double vz = (((double)v0[2] * m[2][2] + (double)v0[1] * m[2][1]) + (double)v0[0] * m[2][0]) + m[2][3];
+            f->plane[0] = (float)nx, f->plane[1] = (float)ny, f->plane[2] = (float)nz;
+            f->plane[3] = (float)-((vz * nz + vy * ny) + vx * nx);
+            f->type = 3;
+            f->dist = t;
+            f->poly = (int32_t)i;
+            f->inst = ref & 0xffff;
+        }
+    }
+}
+
+/* 0x4169e0: the floor under p. The world's (0x416ad0), then each instance named by the .col refs of the cells it
+ * walked, then the objects of the frame's dynamic list (0x402780: moving objects with press or volume nodes in the
+ * sectors seen from the camera; not modelled). The height is p.y - dist */
+static void floor_query(World *w, const float p[3], float now, GelFloor *f)
+{
+    gel_floor_world(&w->gel, p, -1, w->floor_stamp, ++w->floor_gen, f);
+    for (uint32_t c = 0; c < f->ncell && w->obj; c++) {
+        const GelCell *cl = &w->gel.cell[f->cells[c]];
+        for (uint32_t k = 0; k < cl->nref; k++) {
+            uint32_t slot = cl->ref[k] & 0xffff;
+            if (slot < w->ins.nslots) inst_floor(w, &w->obj[slot], p, cl->ref[k], now, f);
+        }
+    }
+    f->height = (float)((double)p[1] - f->dist);
+}
+
+/* 0x479910: her feet raised by +0x184 (85, the height the sweep probes from) and put down by the floor query's dist
+ * from there; with no floor at all (dist 0) she stays 85 higher. Her start and the teleport 311 end with it */
+#define PLAYER_PROBE 85.0f
+static void player_drop(World *w, float now)
+{
+    Player *p = &w->player;
+    if (!w->floor_stamp) return;
+    p->pos[1] = (float)((double)PLAYER_PROBE + p->pos[1]);
+    GelFloor f;
+    floor_query(w, p->pos, now, &f);
+    p->pos[1] = (float)((double)p->pos[1] - f.dist);
+    if (f.type != 1) memcpy(p->ground, f.plane, sizeof p->ground);
+}
+
+/* Her physics 0x478f50, for now: the step taken whole and her feet put on the floor found from 85 above them, as the
+ * sweep 0x4b7490 asks it; no floor, no change in y. The sweep itself (substeps, the walls, the fall) is not ported
+ * yet (docs/PLAYER_MOVE.md §3) */
+static void player_move(World *w, float now)
+{
+    Player *p = &w->player;
+    float t[3], s[3];
+    /* the sweep moves her along the floor: the step less its part along the floor's normal */
+    double dn = (double)p->ground[0] * p->step[0] + (double)p->ground[1] * p->step[1] + (double)p->ground[2] * p->step[2];
+    for (int i = 0; i < 3; i++) s[i] = (float)((double)p->step[i] - dn * p->ground[i]);
+    for (int i = 0; i < 3; i++) t[i] = (float)((double)p->pos[i] + s[i]);
+    if (w->floor_stamp) {
+        float q[3] = { t[0], (float)((double)t[1] + PLAYER_PROBE), t[2] };
+        GelFloor f;
+        floor_query(w, q, now, &f);
+        if (f.type != 1) {
+            t[1] = f.height;
+            memcpy(p->ground, f.plane, sizeof p->ground);
+        }
+    }
+    memcpy(p->pos, t, sizeof t);
 }
 
 /* SetTypeInstance 0x404ea0 for the classes that play mocap: the case binds the file (type 1: App+0x38, 100: +0x44,
@@ -649,7 +846,9 @@ static void class_start(World *w, Obj *o)
         w->logged_req = -2;
         const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
         w->player_id = in->id;
-        player_place(w, in->pos);
+        memcpy(w->player.pos, in->pos, sizeof w->player.pos);   /* +0x240; her start snaps it to a Way when there is
+                                                                  * one, none yet at this point (0x451690) */
+        w->player_started = 0;
     } else
         anim_ctl_init(o->ctl, flyer_anims, sizeof flyer_anims / sizeof flyer_anims[0]);
     anim_ctl_post(o->ctl, 0);
@@ -670,7 +869,15 @@ static void class_tick(World *w, float now)
         int me = o->type == 1 && (int32_t)i == w->player_slot;
         int32_t t = (int32_t)lroundf(now * 100);
         int32_t picked = me ? w->player.picked : -1;
-        if (me) player_update(&w->player, o->ctl, st, md, 0.01f, t);
+        if (me) {
+            if (w->animlog)   /* her feet and this frame's walk as her update finds them (tools/movecmp.py) */
+                fprintf(w->animlog, "POS %d %.3f %.3f %.3f %g %d way=%d dir=%.4f,%.4f,%.4f\n", t, w->player.pos[0],
+                        w->player.pos[1], w->player.pos[2], w->player.speed, w->player.walk, w->player.on_way,
+                        w->player.walk_dir[0], w->player.walk_dir[1], w->player.walk_dir[2]);
+            player_steer(&w->player, &w->ways, 0.01f);
+            player_move(w, now);
+            player_update(&w->player, o->ctl, st, md, 0.01f, t);
+        }
         else anim_ctl_post(o->ctl, 0);
         anim_ctl_tick(o->ctl, st, md, 0.01f, now);
         {   /* then the object's tick (slot 3, 0x434950) runs the clock 0x4438a0, which sets +0xe4 for the next
@@ -723,7 +930,7 @@ static int mat34_inverse(const Mat34 *a, Mat34 *o)
 static void player_volumes(World *w, EkoVM *vm, float now)
 {
     if (!vm || !w->obj || !w->pose || !w->astate || w->player_slot < 0) return;
-    float pt[3] = { w->player_feet[0], w->player_feet[1] + 71.0f, w->player_feet[2] };   /* 0x428e0000 */
+    float pt[3] = { w->player.pos[0], w->player.pos[1] + 71.0f, w->player.pos[2] };   /* 0x428e0000 */
     for (uint32_t i = 0; i < w->ins.nslots; i++) {
         Obj *o = &w->obj[i];
         if (o->model < 0 || o->sector < 0) continue;
@@ -848,11 +1055,16 @@ static void script_drain(World *w, Script *sc)
                      * (0x449730, so the scripts waiting on a leave run) and enters them anew from there */
             if (o->type == 1 && (int32_t)slot == w->player_slot && m->nargs >= 3 && m->args[2] <= 2 && b &&
                 b->model >= 0) {
-                player_place(w, w->ins.model[b->model].inst[b->inst].pos);
+                float face[3];
+                if (obj_marker_dir(w, b, vm->time * 0.01f, face)) player_face(&w->player, face);   /* 0x4546f9 */
+                player_place(w, w->ins.model[b->model].inst[b->inst].pos, m->args[2] != 2, vm->time * 0.01f);
                 eko_actor_leave_all(vm, w->player_id);
             }
             break;
-        case 310: case 325: case 330: case 331: case 339: case 368:   /* her hold, walk, speed, flags, tool */
+        case 315:   /* [way, prio], WAY_2D's handler 0x46f000 */
+            if (o->type == 5) way_set_prio(&w->ways, slot, (int32_t)m->args[1]);
+            break;
+        case 310: case 316: case 325: case 330: case 331: case 339: case 368:   /* hold, Ways, walk, speed, flags, tool */
             if (o->type == 1 && (int32_t)slot == w->player_slot) player_msg(&w->player, m->id, m->args, m->nargs);
             break;
         case 495:   /* [player, kind 0..3, obj] (0x454904): one of her four tools (+0xc98, +0xc7c, +0xcb8), detached */
@@ -904,6 +1116,11 @@ static void script_drain(World *w, Script *sc)
             o->type = m->args[1];
             obj_detach(w, slot);
             class_start(w, o);
+            if (o->type == 5 && o->model >= 0) {   /* WAY_2D: its ctor 0x46e9f0 lists it (way.h) */
+                const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+                if (way_add(&w->ways, (const float (*)[3])in->traj, in->ntraj, slot))
+                    fprintf(stderr, "Trop d'instance WAY_2D\n");
+            }
             /* type 70 starts hidden: its init 0x46c370 sets +0x180 and its tick 0x46c040 detaches it until
              * 0x46c550(0), called by another class (0x45f1d0, 0x45f320), shows it */
             if (o->type != 70) obj_attach(w, slot);
@@ -988,6 +1205,7 @@ static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wcha
     eko_init_pass1(sc->vm);
     eko_msg_reset(sc->vm);
     while (eko_init_next(sc->vm)) script_drain(w, sc);
+    player_begin(w);   /* after the init script (0x44b6a0 -> 0x450c40), before the first tick's messages */
     player_volumes(w, sc->vm, 0);   /* her first frame: the level's "confirm" screen, before the first tick */
     return 0;
 }
@@ -1230,7 +1448,7 @@ static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame)
     Mat34 base;
     instance_rows(&md->inst[o->inst], base.m);
     if (o->type == 1 && (int32_t)(o - w->obj) == w->player_slot)   /* she stands on the floor (player_feet) */
-        for (int r = 0; r < 3; r++) base.m[r][3] = w->player_feet[r];
+        for (int r = 0; r < 3; r++) base.m[r][3] = w->player.pos[r];
     anim_clock(&w->astate[o->model][o->inst], md, now, anim, frame);
     anim_pose(&w->astate[o->model][o->inst], md, &w->names, *anim, *frame, &base, w->pose);
 }
@@ -1603,7 +1821,13 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     if (use_vis) {
         _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.gel", gamedir, level, level);
         if (gel_load(path, &w.gel, err, sizeof err)) say_err(L"%ls: %hs; no culling\n", path, err);
-        else {
+        else if (!(w.floor_stamp = calloc(w.gel.npoly ? w.gel.npoly : 1, sizeof *w.floor_stamp))) {
+            say_err(L"out of memory\n");
+            return 1;
+        } else {
+            /* the objects per cell, for the floor under the player (floor_query) */
+            _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.col", gamedir, level, level);
+            if (col_load(path, &w.gel, err, sizeof err)) say_err(L"%ls: %hs; the floor is the world's only\n", path, err);
             _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.vis", gamedir, level, level);
             if (vis_load(path, &w.gel, &w.vis, err, sizeof err)) say_err(L"%ls: %hs; no culling\n", path, err);
             else if (w.gel.ngroup != w.sts.nbatch)

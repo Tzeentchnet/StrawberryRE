@@ -477,8 +477,10 @@ graphics API directly.
       stand on request 0 of their controller, and type 190 plays the cutscene clips the scripts name. The pose equals
       the original's uploads within 0.01 wherever the clip is known (FORMAT_ANI.md §8). Since 2026-12-04 the player
       chooses her clip as the original does (`src/player.c`: the scripts' walks, the stand, the fidgets, the hold of
-      message 310; FORMAT_ANI.md §9). Not drawn yet: her movement, the friends' clips (types 110 and 200), the objects
-      the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      message 310; FORMAT_ANI.md §9). Since 2026-12-04 she walks where the scripts steer her: along the Ways, on the
+      floor of the world and its objects, put down after a teleport ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md)). Not
+      drawn yet: her jumps, falls and bumper flights, the friends' clips (types 110 and 200), the objects the classes
+      move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
@@ -692,3 +694,32 @@ decompile → document the recipe → port → compare live with the tracer.
     - Still different: her movement and what depends on it (Level_02's "Way" start, the volumes that end MG_02's
       runs, Level_03's fall and release), her landing at the start, the first frame's request 1. Next: her movement
       (the Way paths `0x451690`/`0x46ec10`, the steering, the jump and fall states `+0x5f8`), then the friends.
+34. ~~Her movement along the Ways.~~ Done 2026-12-04 ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md)):
+    - `src/way.c`: the `WAY_2D` table (type 5, 32 entries, message 1200 adds, 315 sets the priority) and the query
+      `0x46ec10`. It picks a Way by distance and priority (300 units), samples 46 Catmull-Rom points around the
+      nearest segment, and gives the point, the Way's height and the flat tangent. The polyline searches
+      `0x4402d0`/`0x440550` are ported.
+    - `src/player.c`: the steering `0x47a260` (S`+0x28` = the tangent, negated when `+0x29f`; a walk turns her
+      facing along it), state 0's step `+0x250` = dt · speed · S`+0x28`, her facing `0x479b70`, message 316.
+    - `src/view.c`:
+      - Her start and the level's reset (`0x4513c0`, `0x450c40`): the Way snap `0x451690`, then the drop
+        `0x479910` (85 up, then down by the floor query). It runs after the init script, before the first tick.
+      - The teleport 311 `0x450b40`, which faces her by the target's first marker node (`0x4372c0`) and reverses
+        her on a Way that runs against her.
+      - The floor query `0x4169e0`: the `.gel` walk `0x416ad0`, then each walked cell's `.col` objects through
+        `0x438bd0` (the press nodes' polygons, kept by `src/level/ins.c`; `col_load` in `gel.c`). The step is
+        projected on the floor and her feet are put on it.
+    - `tools/movecmp.py LEVEL` logs her feet in the original (breakpoint `0x451e10`) and in `--view` and measures one
+      against the other's path (off the path, height there, lag):
+      - Level_02: 127 of 127 ticks within 0.37 until a bumper flies her.
+      - MG_02: 1,505 of 1,984 ticks within 1 unit, with the teleport's reverse walk at speed −400.
+      - Level_03: the same until message 338 makes her jump.
+    - animcmp: Level_02 10 of 15 (9 before), MG_02 11 of 17 (10), Level_03 13 of 30 (1). The other levels are
+      unchanged.
+    - Still different:
+      - MG_02's steep slope, where the original gains speed (gravity);
+      - an object only the original moves (MG_02 at 13 s);
+      - the dynamic floor list.
+
+      Next: the bumper (410 → `0x47d8e0`, state 3 `0x47d500`), the jump and fall states (`+0x5f8`, message 338),
+      the sweep `0x4b7490` with its walls; then the friends.

@@ -2,8 +2,8 @@
  *
  * Her frame update 0x451e10 ends in 0x47c6c0, which posts one request to her animation controller (+0x7dc, the
  * descriptor table 0x4d1358) and runs it. Ported is what a player nobody steers does: the scripts' walks (message
- * 331), standing, and the idle fidgets of 0x47d080. Her movement, the input, the vehicles and the tools' actions are
- * not (FORMAT_ANI.md §9).
+ * 331), standing, and the idle fidgets of 0x47d080; and her walk along the Ways (docs/PLAYER_MOVE.md). The jumps,
+ * falls and bumper flights, the input, the vehicles and the tools' actions are not (FORMAT_ANI.md §9).
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #ifndef PLAYER_H
@@ -23,6 +23,15 @@ typedef struct {
     float land;         /* +0x278, the hold: 0.5 at the start (0x4514a7), message 310 (cs / 100), counted down
                          * while > 0 (0x452019); no fidget while > 0 */
     float speed_ref;    /* +0x198: the speed of a full run, against which a walk's speed is measured */
+    /* her movement (docs/PLAYER_MOVE.md) */
+    float pos[3];       /* +0x240: her feet, the physics position (+0xc, drawn, is a copy of it) */
+    float step[3];      /* +0x250: this frame's displacement */
+    float walk_dir[3];  /* +0x674 (steering S+0x28): the Way's tangent at her, negated when +0x29f */
+    float ground[4];    /* the plane of the floor she stands on (the floor query's 0x4ec1e0), 0 = none yet */
+    float face[3];      /* S+0x10 (+0x65c, and S+0x1c): her facing, flat; a walk turns it along the Way */
+    uint8_t way_mode;   /* +0x29c: she follows the Ways; 1 from the ctor (0x45094f), message 316 */
+    uint8_t reverse;    /* +0x29f: she faces backwards along the Way */
+    uint8_t on_way;     /* S+0x130 (+0x77c): the Way query found one this frame */
     /* this frame's, cleared at the end of each update (0x452ded) */
     float speed;        /* +0x2a0: message 331 (or 330) [player, speed] */
     uint8_t walk;       /* +0x2a4: message 331, the scripts make her walk or run at speed */
@@ -36,7 +45,19 @@ typedef struct {
 void player_init(Player *p, int early_save);   /* ctor 0x4505a0: tool 1, or 0 when progress <= 2 (0x4509c9) */
 void player_start(Player *p);                  /* start 0x4513c0 (slot 2), the timers */
 /* her handler 0x454230 for the ids that change the choice: 331, 330, 325, 339, 368; 1 = handled */
-int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs);
+int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs);   /* also 316 */
+/* her steering and state 0 (0x47b9a0 -> 0x47a260, then 0x453370): the Way at her feet gives walk_dir, and a walk
+ * (message 331, or the speed of 330) moves her dt * speed along it: step (+0x250). Her input, the steering velocity
+ * (0x454f00) and the jump machinery are not modelled */
+struct Ways;
+void player_steer(Player *p, const struct Ways *w, float dt);
+/* 0x451690: pos onto the Way, the point nearest the point nearest pos (two queries ahead); dir (may be NULL) gets
+ * the second's direction (+0x414). 0 = no Way, pos unchanged but for the y the first query may have set. Her start
+ * 0x4513c0 and the level's reset 0x450c40 put her there */
+int player_way_snap(const struct Ways *w, float pos[3], float dir[3]);
+/* 0x479b70: the facing from dir flattened and normalized, (1, 0, 0) when that is shorter than 0.01; (0, 0, 1)
+ * for a NULL dir */
+void player_face(Player *p, const float dir[3]);
 /* one update of dt seconds (0x451e10 from 0x452019 to 0x452e00): the landing countdown, the request of 0x47c6c0,
  * then the frame's flags cleared. The caller runs the controller after it. vm_time (1/100 s) is only logged */
 void player_update(Player *p, AnimCtl *c, const InsAnimState *s, const InsModel *m, float dt, int32_t vm_time);

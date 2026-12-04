@@ -82,6 +82,8 @@ typedef struct {
 typedef struct {
     uint32_t id, flags;     /* id = name index in the .mb2; flags & 0xff = kind (FORMAT_INS.md §2) */
     uint32_t head0;         /* N+4: bit 0x800 = the camera-cut time snap 0x43edb0 */
+    uint32_t head1;         /* N+8: a marker's mask, which 0x4372c0 matches */
+    uint32_t first_pt;      /* N+0x48: its first point, the sum of the npoints before it */
     uint32_t npoints;       /* N+0x44; the node's points follow those of the nodes before it */
     float pivot[3];
     float tail[3];          /* the joint in model space in the bind pose (rotations are identity there) */
@@ -92,7 +94,17 @@ typedef struct {
     float *pool;            /* owns pos and rot */
     uint32_t nface;         /* volume nodes (kind 8): the faces' planes, nx ny nz d in the node's frame (the loader's */
     float (*face)[4];       /* 0x41d553: points minus the pivot); inside = every plane's distance <= 0 (0x437fd0) */
+    uint8_t is_press;       /* listed in the model's press nodes (S+0x58): the floor the player stands on */
+    float radius;           /* N+0x5c: the largest |point - pivot| of the node's points */
+    uint32_t npoly;         /* press nodes: their polygons (N+0x34, N+0x40) */
+    struct InsPoly *poly;
 } InsNode;
+
+typedef struct InsPoly {
+    uint32_t n;             /* vertices (+4) */
+    float plane[4];         /* +8: 0x41d553 in the node's frame */
+    uint32_t *idx;          /* +0x18: into the model's points (InsModel.pt) */
+} InsPoly;
 
 typedef struct {
     float pos[3];
@@ -100,6 +112,10 @@ typedef struct {
     float scale[3];
     uint32_t id;            /* bits 0..27 (inst+4); the object table slot is id & 0xffffff */
     uint32_t *vol;          /* inst+0x84: per volume node of the model, its VM volume 0x03000000 | id; NULL = none */
+    float (*traj)[3];       /* inst+0x8c, the trajectory (FORMAT_INS.md §4): its points, NULL = none; the WAY_2D
+                             * class (type 5) makes a Way of it (src/way.c) */
+    uint32_t ntraj;
+    int traj_closed;        /* bit 16 of T+0 */
 } InsInstance;
 
 typedef struct {
@@ -116,6 +132,12 @@ typedef struct {
     uint32_t nmesh, nhull;  /* S+0x2c, S+0x34: the cull 0x435590 passes a model with neither at once */
     uint32_t nvol;          /* S+0x44: the volume nodes (kind 8), 1-based node numbers in volnode (S+0x48) */
     uint32_t *volnode;
+    uint32_t npress;        /* S+0x54: the press nodes (kind 1), 1-based node numbers in press (S+0x58) */
+    uint32_t *press;
+    uint32_t nmarker;       /* S+0x4c: the marker nodes (kind 0x20), 1-based node numbers in marker (S+0x50) */
+    uint32_t *marker;
+    float (*pt)[3];         /* S+0x1c, kept when there are press or marker nodes: the points minus their node's pivot */
+    uint32_t npt;
     float bbox_pt[8][3];    /* the bbox node's points, minus its pivot as the loader leaves them (S+0x1c) */
     InsNode *node;
     uint32_t ninst;
@@ -273,6 +295,8 @@ typedef struct {             /* cells and sectors */
     int32_t link[6];         /* faces -x +x -y +y -z +z: INT_MIN none, < 0 cell ~link, >= 0 root in node[] */
     uint32_t nn;
     GelNode *node;
+    uint32_t nref;           /* cells only, from the .col (cell+0x40): the objects in the cell, */
+    uint32_t *ref;           /* (phase mask << 16) | object slot (cell+0x44) */
 } GelCell;
 
 typedef struct {
@@ -286,9 +310,26 @@ typedef struct {
 
 int gel_load(const wchar_t *path, Gel *out, char *err, size_t errn);   /* 0 = loaded, every byte read */
 void gel_free(Gel *g);
+int col_load(const wchar_t *path, Gel *g, char *err, size_t errn);   /* 0x41c560; 0 = loaded, every byte read */
 int32_t gel_cell_at(const Gel *g, const float p[3]);                    /* 0x414330 */
 int32_t gel_sector_at(const Gel *g, const float p[3]);                  /* 0x414370 */
 int32_t gel_floor_group(const Gel *g, const float p[3], int32_t *poly); /* 0x416d90(p, -1); -1 = no floor */
+
+/* the floor query 0x4169e0 (docs/PLAYER_MOVE.md §4): its globals 0x4ec1e0..0x4ec214 */
+#define GEL_FLOOR_CELLS 64
+typedef struct {
+    int type;                /* 0x4ec1f0: 1 none, 2 the world, 3 an instance */
+    float dist;              /* 0x4ec1f4: how far below p, along y */
+    float height;            /* 0x4ec1f8: p.y - dist */
+    int32_t poly;            /* 0x4ec1fc: the world polygon, or the instance's press node index; -1 none */
+    float plane[4];          /* 0x4ec1e0: the floor's plane in world space */
+    int32_t cell;            /* 0x4c6140: the cell of a world hit */
+    uint32_t inst;           /* 0x4ec204: an instance hit's ref & 0xffff (its object slot) */
+    uint32_t ncell;          /* 0x4ec20c / 0x4ec210: the cells walked, whose .col refs are tested after */
+    int32_t cells[GEL_FLOOR_CELLS];
+} GelFloor;
+/* 0x416ad0: stamp has npoly entries, gen is this query's (0x4ec268, one more each query) */
+void gel_floor_world(const Gel *g, const float p[3], int32_t cell, uint32_t *stamp, uint32_t gen, GelFloor *out);
 
 /* ---- .vis: per sector, what can be seen from each floor group (FORMAT_COL_VIS_LIT.md §2; loader 0x414420) ---- */
 typedef struct {

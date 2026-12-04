@@ -59,6 +59,21 @@ static void skip_trajectory(Rd *r)
     if (n) skip(r, 16 * (uint64_t)n + 4);
 }
 
+/* the same, kept: the points (the u32 before each is dropped) -> s->traj, NULL when n = 0 (inst+0x8c is then 0) */
+static int read_trajectory(Rd *r, InsInstance *s)
+{
+    uint32_t n = u32(r);
+    if (!n) return 0;
+    if (!need(r, 16 * (uint64_t)n + 4) || !(s->traj = malloc(n * sizeof *s->traj))) return -1;
+    for (uint32_t k = 0; k < n; k++) {
+        u32(r);
+        for (int c = 0; c < 3; c++) s->traj[k][c] = f32(r);
+    }
+    s->ntraj = n;
+    s->traj_closed = u32(r) != 0;
+    return 0;
+}
+
 void ins_free(Ins *s)
 {
     if (s->model)
@@ -68,12 +83,20 @@ void ins_free(Ins *s)
                 free(s->model[i].node[k].pool);
                 free(s->model[i].node[k].pos_track);
                 free(s->model[i].node[k].rot_track);
+                for (uint32_t p = 0; p < s->model[i].node[k].npoly; p++) free(s->model[i].node[k].poly[p].idx);
+                free(s->model[i].node[k].poly);
             }
             free(s->model[i].node);
             free(s->model[i].anim);
-            for (uint32_t k = 0; s->model[i].inst && k < s->model[i].ninst; k++) free(s->model[i].inst[k].vol);
+            for (uint32_t k = 0; s->model[i].inst && k < s->model[i].ninst; k++) {
+                free(s->model[i].inst[k].vol);
+                free(s->model[i].inst[k].traj);
+            }
             free(s->model[i].inst);
             free(s->model[i].volnode);
+            free(s->model[i].press);
+            free(s->model[i].marker);
+            free(s->model[i].pt);
         }
     free(s->model);
     memset(s, 0, sizeof *s);
@@ -121,7 +144,10 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     }
     m->first_top = u32(r);                    /* first top-level node (S+0x68) */
     m->bbox = u32(r);                         /* bounding-box node (S+0x20) */
-    skip_list(r);                             /* markers */
+    uint32_t nmarker = m->nmarker = u32(r);   /* markers (S+0x4c) */
+    if (r->bad || nmarker > (r->n - r->o) / 4) return "bad marker list";
+    if (!(m->marker = malloc((nmarker ? nmarker : 1) * sizeof *m->marker))) return "out of memory";
+    for (uint32_t i = 0; i < nmarker; i++) m->marker[i] = u32(r);
     skip_list(r);                             /* lights */
     uint32_t nvol = m->nvol = u32(r);
     if (r->bad || nvol > (r->n - r->o) / 4) return "bad volume list";
@@ -130,7 +156,10 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     uint32_t nhull = m->nhull = skip_list(r);
     skip_list(r);                             /* helpers */
     uint32_t npress = u32(r), ncol = u32(r);
-    skip(r, 4 * (uint64_t)npress);
+    if (r->bad || npress > (r->n - r->o) / 4) return "bad press list";
+    m->npress = npress;
+    if (!(m->press = malloc((npress ? npress : 1) * sizeof *m->press))) return "out of memory";
+    for (uint32_t i = 0; i < npress; i++) m->press[i] = u32(r);   /* S+0x58 */
     uint32_t nmesh = m->nmesh = skip_list(r);
     if (r->bad) return "truncated model header";
 
@@ -144,7 +173,8 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
         n->id = u32(r);
         n->flags = u32(r);
         n->head0 = u32(r);                    /* head */
-        skip(r, 12);
+        n->head1 = u32(r);
+        skip(r, 8);
         np[k] = 0;
         if (n->flags & 0x20) u32(r);          /* marker: a value, read where npolys is */
         else if (n->flags & 0x50) skip(r, 12);   /* light or helper */
@@ -207,26 +237,39 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
                 m->bbox_pt[i][c] = f - b->pivot[c];
             }
     }
-    float *pt = NULL;   /* the volume nodes' faces need the points, made relative to their node's pivot (0x41d306) */
-    for (uint32_t i = 0; i < nvol; i++) {
+    /* the volume and press nodes' faces need the points, made relative to their node's pivot (0x41d306); the press
+     * nodes keep them (S+0x1c) and their radius, the largest |point| (N+0x5c, 0x41d385) */
+    for (uint32_t i = 0; i < nvol; i++)
         if (m->volnode[i] < 1 || m->volnode[i] > m->nnode) return "bad volume node";
-        if (!pt) {
-            if (!need(r, 12 * (uint64_t)npt) || !(pt = malloc(12 * ((size_t)npt + 1)))) return "out of memory";
-            memcpy(pt, r->p + r->o, 12 * (size_t)npt);
-            for (uint32_t k = 0, o = 0; k < m->nnode; o += m->node[k].npoints, k++)
-                for (uint32_t q = o; q < o + m->node[k].npoints && q < npt; q++)
-                    for (int c = 0; c < 3; c++) pt[3 * q + c] -= m->node[k].pivot[c];
-        }
+    for (uint32_t i = 0; i < npress; i++)
+        if (m->press[i] < 1 || m->press[i] > m->nnode) return "bad press node";
+    for (uint32_t i = 0; i < nmarker; i++)
+        if (m->marker[i] < 1 || m->marker[i] > m->nnode) return "bad marker node";
+    for (uint32_t k = 0, o = 0; k < m->nnode; o += m->node[k].npoints, k++) m->node[k].first_pt = o;
+    float *pt = NULL;
+    if (nvol || npress || nmarker) {
+        if (!need(r, 12 * (uint64_t)npt) || !(pt = malloc(12 * ((size_t)npt + 1)))) return "out of memory";
+        memcpy(pt, r->p + r->o, 12 * (size_t)npt);
+        for (uint32_t k = 0, o = 0; k < m->nnode; o += m->node[k].npoints, k++)
+            for (uint32_t q = o; q < o + m->node[k].npoints && q < npt; q++) {
+                for (int c = 0; c < 3; c++) pt[3 * q + c] -= m->node[k].pivot[c];
+                const float *v = pt + 3 * q;
+                float len = (float)sqrt((double)v[2] * v[2] + (double)v[1] * v[1] + (double)v[0] * v[0]);
+                if (len > m->node[k].radius) m->node[k].radius = len;
+            }
+        if (npress || nmarker) m->pt = (float (*)[3])pt, m->npt = npt;
     }
+    for (uint32_t i = 0; i < npress; i++) m->node[m->press[i] - 1].is_press = 1;
     skip(r, 36 * (uint64_t)npt);
     u32(r);                                   /* polygons */
     u32(r);                                   /* their indices */
     for (uint32_t k = 0; k < m->nnode && !r->bad; k++) {
         InsNode *n = &m->node[k];
         if (n->flags & 0x70) continue;
-        int vol = (n->flags & 0xff) == 8 && pt;
-        if (vol && np[k] && !(n->face = calloc(np[k], sizeof *n->face))) {
-            free(pt);
+        int vol = (n->flags & 0xff) == 8 && pt, press = n->is_press && pt;
+        if ((vol && np[k] && !(n->face = calloc(np[k], sizeof *n->face))) ||
+            (press && np[k] && !(n->poly = calloc(np[k], sizeof *n->poly)))) {
+            if (!m->pt) free(pt);
             return "out of memory";
         }
         for (uint32_t p = 0; p < np[k] && !r->bad; p++) {
@@ -234,18 +277,25 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
             u32(r);                           /* flags */
             uint32_t nv = u32(r);
             if (!need(r, 4 * (uint64_t)nv)) break;
-            uint32_t *ix = vol && nv ? malloc(4 * (size_t)nv) : NULL;
+            uint32_t *ix = (vol || press) && nv ? malloc(4 * (size_t)nv) : NULL;
             if (ix) {
                 uint32_t ok = 1;
                 memcpy(ix, r->p + r->o, 4 * (size_t)nv);
                 for (uint32_t e = 0; e < nv; e++) ok &= ix[e] < npt;
-                if (ok) face_plane(pt, ix, nv, n->face[n->nface++]);
+                if (ok && vol) face_plane(pt, ix, nv, n->face[n->nface++]);
+                if (ok && press) {   /* the record N+0x40: plane +8, u16 indices +0x18 */
+                    InsPoly *q = &n->poly[n->npoly++];
+                    face_plane(pt, ix, nv, q->plane);
+                    q->n = nv;
+                    q->idx = ix;
+                    ix = NULL;
+                }
                 free(ix);
             }
             r->o += 4 * (size_t)nv;
         }
     }
-    free(pt);
+    if (!m->pt) free(pt);
     uint32_t ngroups = u32(r);                /* UV triangle groups */
     skip(r, 12);
     for (uint32_t g = 0; g < ngroups && !r->bad; g++) {
@@ -261,7 +311,7 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     for (uint32_t i = 0; i < m->ninst && !r->bad; i++) {
         InsInstance *s = &m->inst[i];
         u32(r);                               /* unk0 */
-        skip_trajectory(r);
+        if (read_trajectory(r, s)) return "bad trajectory";
         for (int k = 0; k < 3; k++) s->pos[k] = f32(r);
         for (int k = 0; k < 4; k++) s->quat[k] = f32(r);
         for (int k = 0; k < 3; k++) s->scale[k] = f32(r);

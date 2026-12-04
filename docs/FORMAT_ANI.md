@@ -383,10 +383,13 @@ lacks shifts the rest instead of failing it. With 310 and 311, 60 s of six level
 | Level_07 | 15 of 15 | the picks (rand stream), times within 0.13 s |
 | Garden | 12 of 15 | the first frame's request 1; then within 0.36 s until the picks differ |
 | Level_06 | 11 of 14 | her landing (request 0 at t = 0); then within 0.30 s until the picks differ |
-| Level_02 | 9 of 15 | her steered start (10, 47, 27, 10: a "Way" path); the idle after it 3.9 s early |
-| MG_02 | 10 of 17 | her runs end when she reaches a volume, and the viewer does not move her |
-| Level_03 | 1 of 29 | she falls and runs before the release (20, 21, 23, 10); the viewer holds her 60 s |
+| Level_02 | 10 of 15 | her steered start along a Way matches; then a bumper (message 410) flies her, not ported |
+| MG_02 | 11 of 17 | her runs along the Ways; an object that moves only in the original ends one |
+| Level_03 | 13 of 30 | she walks the Way, then the jump of message 338 (not ported) |
+
+(Before her movement was ported, [PLAYER_MOVE.md](PLAYER_MOVE.md): Level_02 9 of 15, MG_02 10 of 17, Level_03 1 of
+29.)
 
 Not ported: her landing at the start (the fall state resets the controller, `0x44ce59`, so the stand restarts at
 t = 0.2 s on Level_07); the first frame's request 1 (`+0x29e` is 173 before the first update clears it); everything she
-does when steered: her movement (so the volumes she reaches), the "Way" paths, the jump and fall states.
+does when steered beyond the walk along the Ways (PLAYER_MOVE.md §7): the bumper, the jump and fall states.

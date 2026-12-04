@@ -5,6 +5,7 @@
 
 #include "player.h"
 #include "crtrand.h"
+#include "way.h"
 
 /* the requests of her table 0x4d1358 that this file posts */
 enum {
@@ -18,6 +19,7 @@ void player_init(Player *p, int early_save)
     p->tool = early_save ? 0 : 1;   /* 0x450939, then 0x450a04 when App+0x3f4 <= 0 and App+0x3f0 <= 2 */
     p->speed_ref = PLAYER_SPEED_REF;
     p->picked = -1;
+    p->way_mode = 1;   /* 0x45094f */
 }
 
 void player_start(Player *p)
@@ -51,12 +53,59 @@ int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs)
     case 339:   /* 0x4542a4, unless +0xbfc */
         p->hurry = 1;
         return 1;
+    case 316:   /* 0x454638: [player, on] she follows the Ways when on == 1 */
+        if (nargs < 2) return 0;
+        p->way_mode = args[1] == 1;
+        return 1;
     case 368:   /* 0x454999: her tool, 0..3 (else 0); also marks +0xbdc + tool and tells the HUD (0x459070) */
         if (nargs < 2) return 0;
         p->tool = args[1] <= 3 ? (int32_t)args[1] + 1 : 0;
         return 1;
     }
     return 0;
+}
+
+int player_way_snap(const Ways *w, float pos[3], float dir[3])
+{
+    float d[3], pt[3], d2[3], pt2[3];
+    if (!w || !way_query(w, pos, d, 1, pt, NULL) || !way_query(w, pt, d2, 1, pt2, NULL)) return 0;
+    memcpy(pos, pt2, sizeof pt2);
+    if (dir) memcpy(dir, d2, sizeof d2);
+    return 1;
+}
+
+void player_face(Player *p, const float dir[3])
+{
+    float v[3] = { 0, 0, 1 };
+    if (dir) v[0] = dir[0], v[2] = dir[2];
+    double len = sqrt((double)v[0] * v[0] + (double)v[2] * v[2]);
+    if (len > 0) {
+        double k = 1.0 / len;
+        v[0] = (float)(k * v[0]), v[2] = (float)(k * v[2]);
+    }
+    if (sqrt((double)v[0] * v[0] + (double)v[2] * v[2]) < 0.01f) v[0] = 1, v[2] = 0;   /* 0x4bb28c */
+    memcpy(p->face, v, sizeof v);
+}
+
+void player_steer(Player *p, const Ways *w, float dt)
+{
+    /* 0x47a48c: S+0x130 cleared, then the Way at her render position (+0xc, the feet at this point), ahead unless
+     * +0x29f; the query also moves that position's y onto the Way, which the physics overwrites */
+    p->on_way = 0;
+    if (p->way_mode && w) {
+        float pos[3] = { p->pos[0], p->pos[1], p->pos[2] }, dir[3], tan[3];
+        if (way_query(w, pos, dir, !p->reverse, NULL, tan)) {
+            for (int i = 0; i < 3; i++) p->walk_dir[i] = p->reverse ? -tan[i] : tan[i];   /* 0x47a4fb, 0x47a50f */
+            if (p->walk)   /* 0x47a73a: a walk faces her the way she goes, the tangent turned by the speed's sign */
+                for (int i = 0; i < 3; i++)
+                    p->face[i] = (p->speed > 0 && p->reverse) || (p->speed < 0 && !p->reverse) ? -tan[i] : tan[i];
+            p->on_way = 1;   /* 0x47a7d3 */
+        }
+    }
+    /* 0x453370: the steering velocity (none without input) plus the jump's vertical, then along the Way */
+    p->step[0] = p->step[1] = p->step[2] = 0;
+    if (p->on_way)
+        for (int i = 0; i < 3; i++) p->step[i] = (float)((double)p->step[i] + (double)dt * p->speed * p->walk_dir[i]);
 }
 
 /* 0x47d080: standing. +0x270 counts the seconds; past 3 she fidgets, when nothing holds her: the global

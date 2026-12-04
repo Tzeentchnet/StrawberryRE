@@ -47,7 +47,7 @@ static void *words(Rd *r, uint32_t n, void *dst)
 static void free_cells(GelCell *c, uint32_t n)
 {
     if (!c) return;
-    for (uint32_t i = 0; i < n; i++) free(c[i].poly), free(c[i].node);
+    for (uint32_t i = 0; i < n; i++) free(c[i].poly), free(c[i].node), free(c[i].ref);
     free(c);
 }
 
@@ -222,6 +222,29 @@ out:
     return 0;
 }
 
+/* 0x41c560: the .col, per cell in the .gel's order u32 n and n refs (FORMAT_COL_VIS_LIT.md §1) */
+int col_load(const wchar_t *path, Gel *g, char *err, size_t errn)
+{
+    size_t size;
+    unsigned char *data = level_read_file(path, &size, err, errn);
+    if (!data) return -1;
+    Rd r = { data, size, 0, 0 };
+    for (uint32_t i = 0; i < g->ncell && !r.bad; i++) {
+        GelCell *c = &g->cell[i];
+        c->nref = u32(&r);
+        if (c->nref > 0x3fffffff) r.bad = 1;
+        else if (c->nref) c->ref = words(&r, c->nref, NULL);
+    }
+    const char *why = r.bad ? "truncated" : r.o != size ? "trailing bytes" : NULL;
+    free(data);
+    if (why) {
+        snprintf(err, errn, "%s", why);
+        for (uint32_t i = 0; i < g->ncell; i++) free(g->cell[i].ref), g->cell[i].ref = NULL, g->cell[i].nref = 0;
+        return -1;
+    }
+    return 0;
+}
+
 /* 0x419bb0: p[axis] + d, the axis being the low 16 bits of the type, sign-extended */
 static float node_side(const GelNode *n, const float p[3])
 {
@@ -297,6 +320,67 @@ int32_t gel_floor_group(const Gel *g, const float p[3], int32_t *poly_out)
     uint32_t gi = 0;
     while (gi < g->ngroup && (uint32_t)found > g->group_end[gi] - 1) gi++;
     return gi < g->ngroup ? (int32_t)gi : -1;
+}
+
+/* 0x416ad0, the world half of the floor query 0x4169e0 (docs/PLAYER_MOVE.md §4). From p's cell (or cell when not
+ * -1) down through the -y links until a cell has a floor: each of its polygons not yet tested in this query (the
+ * stamp +4) that faces up (ny > 1e-5) with p in front of it (dist = n.p + d > 0) and is no farther below than the
+ * last hit by 0.1 (ny t + 0.1 >= dist, t = p.y - the cell's ymin at first) is stamped and tested in xz; a hit
+ * replaces the last one, whatever its distance, and t becomes its vertical distance dist / ny */
+void gel_floor_world(const Gel *g, const float p[3], int32_t cell, uint32_t *stamp, uint32_t gen, GelFloor *out)
+{
+    memset(out, 0, sizeof *out);
+    out->type = 1;
+    out->poly = -1;
+    out->cell = -1;
+    out->height = p[1];
+    int32_t ci = cell != -1 ? cell : gel_cell_at(g, p);
+    while (ci >= 0 && (uint32_t)ci < g->ncell) {
+        if (out->ncell < GEL_FLOOR_CELLS) out->cells[out->ncell++] = ci;
+        const GelCell *c = &g->cell[ci];
+        double t = (double)p[1] - c->bbox[2];
+        for (uint32_t k = 0; k < c->np; k++) {
+            uint32_t pi = c->poly[k];
+            const GelPoly *q = &g->poly[pi];
+            if (stamp[pi] == gen) continue;
+            float ny = q->plane[1];
+            if (!(ny > 1e-5f)) {   /* 0x4bbe98 */
+                stamp[pi] = gen;
+                continue;
+            }
+            float dist = (float)((double)q->plane[2] * p[2] + (double)q->plane[1] * p[1] + (double)q->plane[0] * p[0] +
+                                 q->plane[3]);
+            if (!(dist > 0)) {
+                stamp[pi] = gen;
+                continue;
+            }
+            if (ny * t + 0.1f < dist) continue;   /* 0x4bb240, not stamped */
+            stamp[pi] = gen;
+            const float *a = q->n ? &g->vert[3 * q->idx[q->n - 1]] : NULL;   /* no vertex: a hit, as there */
+            uint32_t e = 0;
+            for (; e < q->n; e++) {
+                const float *b = &g->vert[3 * q->idx[e]];
+                double ax = (double)a[0] - p[0], az = (double)a[2] - p[2], bx = (double)b[0] - p[0],
+                       bz = (double)b[2] - p[2];
+                if (bx * az - ax * bz < 0) break;
+                a = b;
+            }
+            if (e != q->n) continue;
+            t = (double)dist / ny;
+            out->type = 2;
+            out->poly = (int32_t)pi;
+            out->cell = ci;
+            out->dist = (float)t;
+            out->height = (float)((double)p[1] - t);
+            memcpy(out->plane, q->plane, sizeof out->plane);
+        }
+        if (out->poly != -1) break;
+        int32_t l = c->link[2];
+        if (l == LINK_NONE) break;
+        if (l < 0) ci = ~l;
+        else if ((uint32_t)l < c->nn) ci = kd_cell(c->node + l, p);
+        else break;
+    }
 }
 
 /* 0x4143c0: the entry of p's sector whose id is the floor group under p; NULL when there is none (Woody took the

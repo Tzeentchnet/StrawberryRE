@@ -30,6 +30,10 @@ the 16 levels have a partial mask (moving objects), most of them in Level_06 (30
 After the file, the same function's caller sets up a 16-entry table at `+8` (all −1) and an array of `gel+0x3c` list
 heads at `+0xd8`. This is the dynamic list, filled at run time and not part of the file.
 
+The floor query (`0x4169e0`, [PLAYER_MOVE.md](PLAYER_MOVE.md) §5) reads the refs: each cell it walks down through
+asks its objects for their floor (`0x438bd0`), with the ref's phase mask. `col_load` in `src/level/gel.c` reads the
+file into `GelCell.ref` (the whole file must be read, to EOF).
+
 | Level | cells | refs | empty cells |
 |---|---|---|---|
 | Garden | 486 | 1,104 | 161 |

@@ -63,11 +63,11 @@ or helper node occurs, though the loader still reads them.
 |---|---|---|
 | u32 `id` | `N+0x24` | **new.** Usually the node's index; consecutive nodes can share it (1,026 times), e.g. 2–4 copies of the same mesh under one parent |
 | u32 `flags` | `N+0` | bits 0–7 kind, 8–15 type code, 16–31 sub-index (*Woody*) |
-| 4 × u32 `head` | `N+4..0x10` | **new.** Nearly always `{1, 1, mask, 0}`; `mask` always has exactly one bit set (1, 2, 4, … 0x80000000). `N+0x14..0x20` are zeroed |
+| 4 × u32 `head` | `N+4..0x10` | **new.** Nearly always `{1, 1, mask, 0}`; `mask` always has exactly one bit set (1, 2, 4, … 0x80000000). `N+0x14..0x20` are zeroed. `0x4372c0` (mask, out, index) picks the index-th marker node whose `N+8` holds the mask and returns its points in the world; the teleport 311 takes her facing from the first with mask 1 ([PLAYER_MOVE.md](PLAYER_MOVE.md) §4) |
 | var | | light (kind 0x40): f32 intensity (× const `0x4bb288`), u32 `0x00RRGGBB` (to a temporary list, copied per instance as 16 bytes at `inst+0x88`), u32 extra |
 | | | helper (0x10): f32 → `N+0x3c`, f32 → `N+0x38` (both stored as 1/x), u32 mode → `N+0x34` |
 | | | anything else (marker included): u32 `npolys` → `N+0x34` |
-| u32 `npoints` | `N+0x44` | points of this node (contiguous in the model's point list) |
+| u32 `npoints` | `N+0x44` | points of this node (contiguous in the model's point list, from `N+0x48`, the sum of the counts before it) |
 | vec3 `pivot` | (stack) | subtracted from the node's points at load |
 | 3 × u32 `tail` | `N+0x50..0x58` | **new.** Floats: the node's joint position in model space in the bind pose (bind rotations are identity), used by the mocap pose for nodes without position keys ([FORMAT_ANI.md](FORMAT_ANI.md) §4). Equal to `pivot` on 15 % of the nodes |
 | u32 a, b, c | | track pool: `a` dwords of position frames, `b` dwords of rotation frames, `c` bytes of events |
@@ -163,6 +163,12 @@ u32 n                 0 -> no trajectory
 n × { u32 unk, f32 x, y, z }   -> T+0x14
 u32 closed            -> bit 16 of T+0
 ```
+
+The `WAY_2D` objects (type 5) use their instance's trajectory as the path the player walks along: a Catmull-Rom
+curve through the points, in world coordinates as stored ([PLAYER_MOVE.md](PLAYER_MOVE.md) §2). MG_02 has 9
+trajectories, 2 to 29 points; a Way needs at least 8 for the query to find a segment. `src/level/ins.c` keeps them
+(`InsInstance.traj`), along with the press nodes' polygons and points (the floor, PLAYER_MOVE.md §5.1) and the marker
+list.
 
 ## 5. CAMERA (engine object 0x30 bytes, vtable `0x4bbeb8`)
 
