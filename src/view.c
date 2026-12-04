@@ -2,8 +2,9 @@
  * loads a level's .mat and .sts and draws the static world as the original's world pass does (0x4208b0 opaque, then
  * 0x420c20 blended, FORMAT_STS.md §3), with a free camera. --shot writes the main target as a PNG and exits, for
  * comparing with the original in the same folder and between backends.
- * The sky backdrop (0x40a5c0) is drawn first, as in the original's frame (RENDER_STATES.md §2).
- * Not drawn yet: the .hsm instances, the .vis culling (every batch is drawn).
+ * The sky backdrop (0x40a5c0) is drawn first, as in the original's frame (RENDER_STATES.md §2). Then the .hsm models
+ * at their .ins instances, through the skinned path (0x426650) in the bind pose.
+ * Not drawn yet: the instances' animation, the parallax backdrop layer, the .vis culling (every batch is drawn).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -71,8 +72,15 @@ typedef struct {
 } GpuBatch;
 
 typedef struct {
+    RhiBuffer *vb[HSM_NSTREAM], *ib;
+} GpuMesh;
+
+typedef struct {
     Sts sts;
     Mat mat;
+    Ins ins;
+    Hsm hsm;
+    GpuMesh *mesh;       /* per .hsm object; empty for SKIP */
     GpuBatch *batch;
     RhiTexture **tex;    /* per .mat frame; NULL when no world sub or the sky uses it */
     int sky;             /* the backdrop material (0x50c574), -1 = none */
@@ -86,12 +94,20 @@ static void world_free(RhiDevice *dev, World *w)
             rhi_buffer_destroy(dev, w->batch[i].vb);
             rhi_buffer_destroy(dev, w->batch[i].ib);
         }
+    if (w->mesh)
+        for (uint32_t i = 0; i < w->hsm.nobj; i++) {
+            for (int s = 0; s < HSM_NSTREAM; s++) rhi_buffer_destroy(dev, w->mesh[i].vb[s]);
+            rhi_buffer_destroy(dev, w->mesh[i].ib);
+        }
     if (w->tex)
         for (uint32_t i = 0; i < w->mat.nframe; i++) rhi_texture_destroy(dev, w->tex[i]);
+    free(w->mesh);
     free(w->batch);
     free(w->tex);
     sts_free(&w->sts);
     mat_free(&w->mat);
+    ins_free(&w->ins);
+    hsm_free(&w->hsm);
 }
 
 static int upload_material(RhiDevice *dev, World *w, uint32_t mi)
@@ -135,6 +151,19 @@ static int world_upload(RhiDevice *dev, World *w)
     }
     w->sky = find_sky(&w->mat);
     if (w->sky >= 0 && upload_material(dev, w, (uint32_t)w->sky)) return -1;
+    w->mesh = calloc(w->hsm.nobj ? w->hsm.nobj : 1, sizeof *w->mesh);
+    if (!w->mesh) return -1;
+    for (uint32_t i = 0; i < w->hsm.nobj; i++) {
+        const HsmObject *o = &w->hsm.obj[i];
+        if (o->skip || !o->nvert || !o->ntri) continue;
+        for (int s = 0; s < HSM_NSTREAM; s++)
+            if (!(w->mesh[i].vb[s] = rhi_buffer_create(dev, RHI_BUF_VERTEX, (size_t)o->nvert * hsm_stride[s],
+                                                       o->stream[s], 0)))
+                return -1;
+        if (!(w->mesh[i].ib = rhi_buffer_create(dev, RHI_BUF_INDEX16, (size_t)o->ntri * 6, o->tri, 0))) return -1;
+        for (uint32_t k = 0; k < o->npack; k++)
+            if (o->pack[k].material < w->mat.nmat && upload_material(dev, w, o->pack[k].material)) return -1;
+    }
     return 0;
 }
 
@@ -269,6 +298,100 @@ static void draw_world(RhiDevice *dev, World *w, double t)
         }
 }
 
+/* ---- the models: .hsm meshes at the .ins instances, the skinned path of 0x426650 (FORMAT_VSH.md §4) ---- */
+typedef struct {            /* c0..c64, register by register (game.hlsl, cbuffer Skin) */
+    float vp[4][4];         /* c0..c3: view x projection rows */
+    float cam[4];           /* c4 */
+    float ambient[4];       /* c5: 0.5 in every scene probed */
+    float modulate[4];      /* c6: per instance colour, .w = alpha */
+    float add[4];           /* c7 */
+    float light_pos[4][4];  /* c8..c11: 1e10 = no light */
+    float inv_radius[4];    /* c12 */
+    float light_color[4][4];/* c13..c16 */
+    float bone[48][4];      /* c17..c64: 16 bones x 3 rows */
+} SkinBlock;
+
+/* The instance's world matrix as the three rows the shader dots (pos, 1) with: R(quat) * scale + position. The
+ * engine negates the file quaternion's x, y, z and builds a row-vector matrix (FORMAT_INS.md §3), which is this
+ * column-vector rotation; the Blender export places the models the same way and lays over the original's picture. */
+static void instance_rows(const InsInstance *in, float rows[3][4])
+{
+    float x = in->quat[0], y = in->quat[1], z = in->quat[2], q = in->quat[3];
+    float n = sqrtf(x * x + y * y + z * z + q * q);
+    if (n > 0) x /= n, y /= n, z /= n, q /= n;
+    else x = y = z = 0, q = 1;
+    float R[3][3] = {
+        { 1 - 2 * (y * y + z * z), 2 * (x * y - z * q), 2 * (x * z + y * q) },
+        { 2 * (x * y + z * q), 1 - 2 * (x * x + z * z), 2 * (y * z - x * q) },
+        { 2 * (x * z - y * q), 2 * (y * z + x * q), 1 - 2 * (x * x + y * y) },
+    };
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) rows[r][c] = R[r][c] * in->scale[c];
+        rows[r][3] = in->pos[r];
+    }
+}
+
+/* the skinned pipeline for a material, by its blend mode as the world pass picks them (0x423780 sets the states;
+ * which instance flags give the *_A / *_ALPHAONLY / *_2S variants is still open, RENDER_STATES.md §8). -1 = skip */
+static int skin_pipeline(const World *w, uint32_t mi, int pass)
+{
+    if (mi >= w->mat.nmat) return -1;   /* 0xFFFFFFFF: no material, nothing to draw */
+    const Material *m = &w->mat.mat[mi];
+    if (m->mode & MAT_MODE_BACKDROP) return -1;
+    switch (m->mode & 0xF) {
+    case MAT_MODE_ALPHATEST: return pass == 0 ? RHI_PIPE_SKIN_AT : -1;
+    case MAT_MODE_BLEND: return pass == 1 ? (m->a[1] ? RHI_PIPE_SKIN_BLEND : RHI_PIPE_SKIN_BLEND_ZWRITE) : -1;
+    case MAT_MODE_ADD: return pass == 1 ? RHI_PIPE_SKIN_ADD : -1;
+    default: return pass == 0 ? RHI_PIPE_SKIN : -1;
+    }
+}
+
+/* Every instance in the bind pose: there every palette bone's skin matrix is the instance's world matrix (the
+ * .hsm positions are the bind pose in model space, FORMAT_HSM.md §7.5), so one block serves all packs. Opaque and
+ * alpha-tested packs first, then the blended ones. Lit as 2bones_skin with no light: ambient 0.5 x vertex colour,
+ * which MODULATE2X makes texture x vertex colour (mode 5 / SkinnedCartoon is not told apart yet, FORMAT_VSH.md §9). */
+static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, const float eye[3], double t)
+{
+    static SkinBlock cb;
+    memcpy(cb.vp, vp->m, sizeof cb.vp);
+    cb.cam[0] = eye[0], cb.cam[1] = eye[1], cb.cam[2] = eye[2], cb.cam[3] = 1;
+    for (int k = 0; k < 4; k++) {
+        cb.ambient[k] = k < 3 ? 0.5f : 1;
+        cb.modulate[k] = 1;
+        cb.add[k] = 0;
+        cb.light_pos[k][0] = cb.light_pos[k][1] = cb.light_pos[k][2] = 1e10f, cb.light_pos[k][3] = 1;
+        cb.inv_radius[k] = 1e10f;
+        memset(cb.light_color[k], 0, sizeof cb.light_color[k]);
+    }
+    static const uint32_t offs[HSM_NSTREAM] = { 0 };
+    uint32_t nm = w->ins.nmodel < w->hsm.nobj ? w->ins.nmodel : w->hsm.nobj;
+    for (int pass = 0; pass < 2; pass++)
+        for (uint32_t mi = 0; mi < nm; mi++) {
+            const HsmObject *o = &w->hsm.obj[mi];
+            const InsModel *md = &w->ins.model[mi];
+            if (!w->mesh[mi].ib || !md->ninst) continue;
+            int any = 0;
+            for (uint32_t k = 0; k < o->npack && !any; k++) any = skin_pipeline(w, o->pack[k].material, pass) >= 0;
+            if (!any) continue;
+            rhi_set_vertex_buffers(dev, HSM_NSTREAM, w->mesh[mi].vb, hsm_stride, offs);
+            rhi_set_index_buffer(dev, w->mesh[mi].ib, 0);
+            for (uint32_t ii = 0; ii < md->ninst; ii++) {
+                float rows[3][4];
+                instance_rows(&md->inst[ii], rows);
+                for (int b = 0; b < 16; b++) memcpy(cb.bone[3 * b], rows, sizeof rows);
+                rhi_set_constants(dev, 0, &cb, sizeof cb);
+                for (uint32_t k = 0; k < o->npack; k++) {
+                    const HsmPack *p = &o->pack[k];
+                    int pipe = skin_pipeline(w, p->material, pass);
+                    if (pipe < 0 || !p->ntri) continue;
+                    rhi_set_pipeline(dev, (RhiPipeline)pipe);
+                    rhi_set_texture(dev, 0, w->tex[material_frame(&w->mat.mat[p->material], t)]);
+                    rhi_draw_indexed(dev, RHI_TRIANGLES, 3 * p->first_tri, 3 * p->ntri, 0);
+                }
+            }
+        }
+}
+
 /* ---- window ---- */
 typedef struct {
     RhiDevice *dev;
@@ -354,7 +477,7 @@ static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
 int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 {
     const wchar_t *level = NULL, *shot = NULL, *cam = NULL;
-    int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1;
+    int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     float fov = 55.41f;   /* the original: 70 degrees across at 4:3 (xs = 1.428, ys = 1.904 live) */
     for (int i = 0; i < argc; i++) {
         const wchar_t *a = argv[i];
@@ -373,11 +496,13 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             const wchar_t *o = argv[++i];
             show_sky = !wcscmp(o, L"sky");
             show_world = !wcscmp(o, L"world");
-            if (!show_sky && !show_world) {
-                say_err(L"--only %ls: use sky or world\n", o);
+            show_models = !wcscmp(o, L"models");
+            if (!show_sky && !show_world && !show_models) {
+                say_err(L"--only %ls: use sky, world or models\n", o);
                 return 1;
             }
-        } else if (a[0] != L'-' && !level) level = a;
+        } else if (!wcscmp(a, L"--no-models")) show_models = 0;
+        else if (a[0] != L'-' && !level) level = a;
         else {
             say_err(L"--view: unexpected argument %ls\n", a);
             return 1;
@@ -385,7 +510,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     }
     if (!level) {
         say_err(L"usage: StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
-                L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world] [--debug]\n"
+                L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models]\n"
+                L"                [--no-models] [--debug]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
         return 1;
     }
@@ -406,6 +532,22 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         say_err(L"%ls: %hs\n", path, err);
         mat_free(&w.mat);
         return 1;
+    }
+    /* the models are optional: a level without them still shows its world */
+    if (show_models) {
+        _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.ins", gamedir, level, level);
+        if (ins_load(path, &w.ins, err, sizeof err)) {
+            say_err(L"%ls: %hs; no models\n", path, err);
+            show_models = 0;
+        } else {
+            _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.hsm", gamedir, level, level);
+            if (hsm_load(path, &w.hsm, err, sizeof err)) {
+                say_err(L"%ls: %hs; no models\n", path, err);
+                ins_free(&w.ins);
+                show_models = 0;
+            } else if (w.hsm.nobj != w.ins.nmodel)
+                say_err(L"%ls: %u objects for %u .ins models\n", path, w.hsm.nobj, w.ins.nmodel);
+        }
     }
 
     HINSTANCE inst = GetModuleHandleW(NULL);
@@ -451,6 +593,15 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     }
     say(L"%ls: %u batches, %llu subs, %llu triangles, %u materials; %hs\n", level, w.sts.nbatch,
         (unsigned long long)nsub, (unsigned long long)ntri, w.mat.nmat, rhi_backend_name(dev));
+    if (show_models) {
+        uint64_t ninst = 0, nmesh = 0, npack = 0, mtri = 0;
+        for (uint32_t i = 0; i < w.ins.nmodel; i++) ninst += w.ins.model[i].ninst;
+        for (uint32_t i = 0; i < w.hsm.nobj; i++)
+            if (!w.hsm.obj[i].skip) nmesh++, npack += w.hsm.obj[i].npack, mtri += w.hsm.obj[i].ntri;
+        say(L"%ls: %u models, %llu instances, %llu meshes, %llu packs, %llu mesh triangles\n", level, w.ins.nmodel,
+            (unsigned long long)ninst, (unsigned long long)nmesh, (unsigned long long)npack,
+            (unsigned long long)mtri);
+    }
 
     /* the camera: given, or at a corner of the world above the ground, looking at its middle */
     float eye[3], yaw, pitch, size = 0;
@@ -518,6 +669,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         rhi_set_constants(dev, 1, &vp, sizeof vp);
         if (show_sky) draw_sky(dev, &w, eye);
         if (show_world) draw_world(dev, &w, t);
+        if (show_models) draw_models(dev, &w, &vp, eye, t);
 
         frame++;
         if ((shot && frame == 3) || ui.shot_key) {

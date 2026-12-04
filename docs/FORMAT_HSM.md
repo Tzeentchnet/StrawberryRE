@@ -138,3 +138,7 @@ vertices are split per UV/normal/palette, so `nvert` does not match the `.ins` p
    along z), and the `.ins` instance rotation stands them up in the Y-up world. The bind pose has identity rotations
    with the joints at the `.ins` node `tail` positions, so a bone's skin matrix is `M_pose · translate(−tail)`;
    skinned with the `.ani` clips in Blender ([FORMAT_ANI.md](FORMAT_ANI.md) §6).
+6. *Seen in `--view` (2026-12-03):* the C loader `src/level/hsm.c` (with `src/level/ins.c` for the instances) reads all
+   16 files with the counts of `tools/hsmparse.py`. Drawn with every palette bone set to the instance's world matrix
+   (rotation from the file quaternion as is, times the scale, plus the position), the models lay over the
+   original's screenshot of Garden.

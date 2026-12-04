@@ -71,4 +71,63 @@ typedef struct {
 int mat_load(const wchar_t *path, Mat *out, char *err, size_t errn);   /* 0 = loaded */
 void mat_free(Mat *m);
 
+/* ---- .ins: models (node tree) and their instances (FORMAT_INS.md; loader 0x41c700, tools/insparse.py) ----
+ * Only what the renderer needs so far is kept: the nodes' tree and bind joints, and the instances' placement. The
+ * points, polygons and UV groups (the CPU path, replaced by the .hsm) and the animation tracks are read past. */
+typedef struct {
+    uint32_t id, flags;     /* id = name index in the .mb2; flags & 0xff = kind (FORMAT_INS.md §2) */
+    float pivot[3];
+    float tail[3];          /* the joint in model space in the bind pose (rotations are identity there) */
+    int32_t first_child, next_sibling, parent;   /* 1-based node numbers, -1 = none; parent 0 = the root */
+} InsNode;
+
+typedef struct {
+    float pos[3];
+    float quat[4];          /* x, y, z, w as in the file; the engine negates x, y, z for its row-vector matrix */
+    float scale[3];
+    uint32_t id;            /* bits 0..27 (inst+4); the object table slot is id & 0xffffff */
+} InsInstance;
+
+typedef struct {
+    uint32_t nnode;         /* nodes without the root: InsNode k-1 is node k */
+    uint32_t nanim;
+    InsNode *node;
+    uint32_t ninst;
+    InsInstance *inst;
+} InsModel;
+
+typedef struct {
+    uint32_t nslots, nmodel, ncamera;
+    InsModel *model;
+} Ins;
+
+int ins_load(const wchar_t *path, Ins *out, char *err, size_t errn);   /* 0 = loaded, every byte read */
+void ins_free(Ins *s);
+
+/* ---- .hsm: the GPU meshes, one object per .ins model (FORMAT_HSM.md; loader 0x41eae0/0x41eea0) ---- */
+enum { HSM_POS, HSM_NRM, HSM_WEIGHT, HSM_SLOT, HSM_COLOR, HSM_UV, HSM_NSTREAM };  /* declaration 1's stream order */
+
+typedef struct {
+    uint32_t field4, material, first_vertex, nvertex, first_tri, ntri;
+    uint32_t npal, pal[16];  /* bone palette: .ins node numbers (0 = root) */
+} HsmPack;
+
+typedef struct {
+    int skip;                /* 'SKIP': no mesh (FORMAT_HSM.md §2) */
+    uint32_t nvert, ntri, npack;
+    const void *stream[HSM_NSTREAM];   /* into Hsm.data: f3 pos, f3 normal, f4 weights, u8x4 slots, D3DCOLOR, f2 uv */
+    const uint16_t *tri;     /* ntri x 3, absolute vertex indices */
+    HsmPack *pack;
+} HsmObject;
+
+typedef struct {
+    uint32_t nobj;
+    HsmObject *obj;
+    unsigned char *data;     /* the file, which the streams point into */
+} Hsm;
+
+extern const uint32_t hsm_stride[HSM_NSTREAM];   /* 12, 12, 16, 4, 4, 8 */
+int hsm_load(const wchar_t *path, Hsm *out, char *err, size_t errn);   /* 0 = loaded, every byte read */
+void hsm_free(Hsm *h);
+
 #endif

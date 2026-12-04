@@ -14,7 +14,7 @@ message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.m
 [docs/FORMAT_STS.md](docs/FORMAT_STS.md), [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md),
 [docs/FORMAT_RCK.md](docs/FORMAT_RCK.md), [docs/FORMAT_VSH.md](docs/FORMAT_VSH.md)), Phase 5 started (the render interface with
 its closed list of 32 pipelines measured on every level, [docs/RENDER_STATES.md](docs/RENDER_STATES.md); the HLSL
-shader toolchain; the D3D11 backend, and `StrawberryRE.exe --view LEVEL` drawing the static world of all 16 levels,
+shader toolchain; the D3D11 backend, and `StrawberryRE.exe --view LEVEL` drawing the static world and the `.hsm` models at their instances (bind pose) on all 16 levels,
 checked against screenshots of the original from the shim).
 Assessment date: 2026-12-02.*
 
@@ -457,8 +457,12 @@ graphics API directly.
       animated material frames. All 16 levels load, with the triangle counts of FORMAT_STS.md. It has a free camera,
       `--cam`, and `--shot FILE.png`. It found that **the original's camera is mirrored** (RENDER_STATES.md §7), which is
       why it culls CW. The sky box (`0x40a5c0`) is drawn as the original does, checked against its own sky pass
-      (RENDER_STATES.md §9). Not drawn yet: the parallax backdrop layer of the 10 tag-0x400 levels (`0x433390`, drawn in
-      the instance pass), `.hsm` instances, `.vis` culling (every batch is drawn)*
+      (RENDER_STATES.md §9). The `.hsm` models are drawn at their `.ins` instances (`src/level/ins.c`, `hsm.c`; counts
+      equal to the Python parsers' on all 16 levels) through the skinned pipelines, in the bind pose: every palette
+      bone is the instance's world matrix. On Garden they lay over the original's screenshot (`tools/shotcmp.py`),
+      apart from objects the scripts hide or move. Not drawn yet: the parallax backdrop layer of the 10 tag-0x400
+      levels (`0x433390`, drawn in the instance pass), the poses and animation of the instances (`.ins` tracks,
+      `.ani`), which instances are mode 5 (`SkinnedCartoon`), lights, `.vis` culling (every batch is drawn)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
       loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
