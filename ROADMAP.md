@@ -8,10 +8,11 @@ files go into this repository or its releases.
 *Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
 from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
 from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)), Phase 3 done (the C script VM gives the same
-message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 well along (every level file but the `.rck`, and the `Mocap*.ani`, read byte-exact,
+message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 nearly done (every level file, the `common.<lang>` banks and the `Mocap*.ani` read byte-exact,
 [docs/FORMAT_INS.md](docs/FORMAT_INS.md), [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md),
 [docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md), [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md),
-[docs/FORMAT_STS.md](docs/FORMAT_STS.md), [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md)). Assessment date: 2026-12-02.*
+[docs/FORMAT_STS.md](docs/FORMAT_STS.md), [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md),
+[docs/FORMAT_RCK.md](docs/FORMAT_RCK.md)). Assessment date: 2026-12-02.*
 
 ---
 
@@ -385,7 +386,11 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       string table indexed by the `.ins` node id (exactly `1 … n−1` on all 16 levels). Prefixes `~1:` (offset nodes),
       `@` (= the hull nodes), `¤OptiObjet` (= the bbox nodes). `0x43f800` binds the nodes by name to an animation
       set's track names (`node+0x28`), the way in for `Mocap*.ani`
-- [ ] `.rck` + `common.<lang>` (fonts, 2D, sound banks, text)
+- [x] `.rck` + `common.<lang>`: done 2026-12-03, [docs/FORMAT_RCK.md](docs/FORMAT_RCK.md), `tools/rckparse.py`
+      reads all 20 banks byte-exact (16 levels + 4 languages). Woody's RKET container (the header's per-type byte
+      totals now known) with 16-bit PCM sounds, bottom-up BGRA images, glyph-code strings and Woody's font. Each
+      language has its own font and glyph order: `FONT_CHARS` decodes all 901 strings of each (English by eye, the
+      others by matching glyph shapes). The level-bank strings are unreferenced leftovers. Open: the `@1`/`@2` markup
 - [x] `Mocap*.ani`: done 2026-12-03, [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md), `tools/aniparse.py` reads all 11
       byte-exact. Chunked (`BNAM`/`ANIH`/`ANIM`/`KEYS`/`CSTM`): named tracks, clips at 50 fps (MocapCha 30), 8-byte
       packed quaternions (3 × 21 bits) + metre positions, per-clip timed events. Animation id 1000 + clip; tracks bind
@@ -547,4 +552,6 @@ decompile → document the recipe → port → compare live with the tracer.
 20. ~~`Mocap*.ani` (through the `0x43f800` name binding), with skeletons and clips in the glTF export.~~ Done
     2026-12-03: `docs/FORMAT_ANI.md`, `tools/aniparse.py` (11/11 byte-exact), `export_gltf.py --anim`,
     `blender_check.py --clips`.
-21. Next: `.rck`/`common.<lang>`.
+21. ~~`.rck`/`common.<lang>` (`0x427e50`).~~ Done 2026-12-03: `docs/FORMAT_RCK.md`, `tools/rckparse.py` (20/20
+    byte-exact, all strings of the four languages decoded).
+22. Next: the 9 PC `.vsh` shaders and their constant registers, the last Phase 4 item.
