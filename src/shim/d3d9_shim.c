@@ -31,6 +31,8 @@
  *   SkipIntro=0    1 = skip the logo videos at start (see below); the environment variable STRAWBERRYRE_SKIPINTRO=0/1
  *                  overrides it (StrawberryRE.exe --play --skip-intro / --intro sets it for one run)
  *   Log=0          1 = write d3d9_shim.log next to the DLL
+ *   RenderLog=0    1 = write d3d9_render.log next to the DLL: every distinct render-state combination the game draws
+ *                  with (renderlog.c); the environment variable STRAWBERRYRE_RENDERLOG=<file> turns it on too
  *
  * SkipIntro: the boot state machine (0x401f20) plays StrawData\Videos\<n>.avi for n = 0, 1, 2, 3, ... through DirectShow
  * (CoCreateInstance(CLSID_FilterGraph) + IGraphBuilder::RenderFile, 0x432fb0) and goes on to the language screen when
@@ -47,6 +49,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <wchar.h>
+#include "renderlog.h"
 
 typedef IDirect3D9 *(WINAPI *PFN_Create9)(UINT);
 typedef HRESULT (WINAPI *PFN_Create9Ex)(UINT, IDirect3D9Ex **);
@@ -57,6 +60,7 @@ typedef HRESULT (STDMETHODCALLTYPE *PFN_Reset)(IDirect3DDevice9 *, D3DPRESENT_PA
 static HMODULE g_real, g_self;
 static PFN_CreateDevice g_CreateDevice;
 static PFN_Reset g_Reset;
+static int g_rlog;
 static int g_windowed = 1, g_borderless = 0, g_scale = 1, g_log = 0, g_freemouse = 1, g_cursor = 1, g_skipintro = 0;
 static char g_dir[MAX_PATH];
 static HWND g_hwnd;
@@ -183,8 +187,11 @@ static HRESULT STDMETHODCALLTYPE hk_CreateDevice(IDirect3D9 *d3d, UINT adapter, 
     }
     HRESULT hr = g_CreateDevice(d3d, adapter, type, focus, flags, pp, out);
     logf("CreateDevice(adapter %u, type %d, flags %08lx) -> %08lx", adapter, type, flags, hr);
-    if (SUCCEEDED(hr) && out && *out)
-        patch_slot(*(void ***)*out, 16, (void *)hk_Reset, (void **)&g_Reset);   /* IDirect3DDevice9::Reset */
+    if (SUCCEEDED(hr) && out && *out) {
+        if (g_windowed)
+            patch_slot(*(void ***)*out, 16, (void *)hk_Reset, (void **)&g_Reset);   /* IDirect3DDevice9::Reset */
+        if (g_rlog) rlog_device(*out, patch_slot);
+    }
     return hr;
 }
 
@@ -350,7 +357,7 @@ IDirect3D9 *WINAPI Direct3DCreate9(UINT sdk)
     IDirect3D9 *d3d = create ? create(sdk) : NULL;
     logf("Direct3DCreate9(%u) -> %p, windowed %d borderless %d scale %d", sdk, (void *)d3d, g_windowed, g_borderless,
          g_scale);
-    if (d3d && g_windowed)
+    if (d3d && (g_windowed || g_rlog))
         patch_slot(*(void ***)d3d, 16, (void *)hk_CreateDevice, (void **)&g_CreateDevice);   /* IDirect3D9::CreateDevice */
     return d3d;
 }
@@ -391,6 +398,10 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
          * DirectInput mouse later, from WinMain */
         hook_mouse();
         hook_intro();
+        g_rlog = rlog_init(g_dir);
+        logf("render log %s", g_rlog ? "on" : "off");
+    } else if (reason == DLL_PROCESS_DETACH) {
+        rlog_shutdown();
     }
     return TRUE;
 }

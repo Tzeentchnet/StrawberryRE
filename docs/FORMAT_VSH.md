@@ -227,7 +227,8 @@ from `SkinnedCartoon` and the ramp alone, **with no outline**. Which objects are
 ## 7. The ramp texture `[0x50c580]`
 
 Made by `0x432ce0` after the level's materials (`0x43224f`). `CreateTexture(256, 256, 1, 0, A8R8G8B8, MANAGED)`; the
-size argument 0x40 that the caller passes is not used. Every row is the same: texels 0..127 = `0xFFCCCCCC` (0.8 ×
+size argument 0x40 that the caller passes is not used. `[0x50c580]` is the texture *object*: the
+`IDirect3DTexture9*` is its `+0x18`, which is what `0x42691c` binds. Every row is the same: texels 0..127 = `0xFFCCCCCC` (0.8 ×
 255) and 128..255 = `0xFFFFFFFF`. With linear filtering and `WRAP` addressing (ANALYSE.md §6.2), u near 0, 0.5 and 1
 blends the two bands. At u = 1 (the "no light" case) that gives about 0.9.
 

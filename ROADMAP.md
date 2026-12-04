@@ -8,11 +8,13 @@ files go into this repository or its releases.
 *Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
 from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
 from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)), Phase 3 done (the C script VM gives the same
-message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 nearly done (every level file, the `common.<lang>` banks and the `Mocap*.ani` read byte-exact,
+message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 done (every level file, the `common.<lang>` banks and the `Mocap*.ani` read byte-exact,
 [docs/FORMAT_INS.md](docs/FORMAT_INS.md), [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md),
 [docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md), [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md),
 [docs/FORMAT_STS.md](docs/FORMAT_STS.md), [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md),
-[docs/FORMAT_RCK.md](docs/FORMAT_RCK.md)). Assessment date: 2026-12-02.*
+[docs/FORMAT_RCK.md](docs/FORMAT_RCK.md), [docs/FORMAT_VSH.md](docs/FORMAT_VSH.md)), Phase 5 started (the render interface with
+its closed list of 32 pipelines measured on every level, [docs/RENDER_STATES.md](docs/RENDER_STATES.md); the HLSL
+shader toolchain; no backend yet). Assessment date: 2026-12-02.*
 
 ---
 
@@ -181,10 +183,12 @@ local copy.
 - [x] Build: `build.bat` with Zig `cc` (same approach as WoodyRE: nothing to install, SHA-256-pinned download).
       C99, x86-64 baseline. Add `build.sh` later. (Hash checked with .NET, not `Get-FileHash`, which fails when
       Windows PowerShell is started from PowerShell 7.) `src/main.c` is a CLI stub with the Phase 1 options
-- [ ] Shader toolchain: shaders are written once in HLSL and compiled **offline at build time**. D3D11/D3D9 bytecode
+- [x] Shader toolchain: shaders are written once in HLSL and compiled **offline at build time**. D3D11/D3D9 bytecode
       comes from `d3dcompiler_47.dll`, which ships with Windows 10/11. SPIR-V for Vulkan comes from DXC (SHA-256-pinned
       download, like Zig). The compiled bytecode is embedded in the exe, so players need no shader compiler.
-      *Deferred to Phase 5: wired into `build.bat` once the first HLSL file exists*
+      *Done 2026-12-03 for DXBC: `tools/hlslc.c` compiles `src/shaders/shaders.lst` (SM 4.0 and SM 2.0) into
+      `build/shaders/shaders_dxbc.h` (`build.bat shaders`; the exe builds run it first), with reproducible output.
+      The DXC/SPIR-V half comes with the Vulkan backend*
 - [x] Bring in WoodyRE as reference: a read-only clone in `ref/WoodyRE` (git-ignored), pinned to `84797a2`; see `ref/README.md`
 - [x] `.recomp.json` (same schema as WoodyRE) with this disc's hashes (validates against recomp.fyi's v1 schema)
 - [x] Developer layout as in WoodyRE: `extract/` = disc contents (`tools/discscan.py --extract`), `game/` = installed
@@ -323,8 +327,8 @@ disc and Setup.exe payload with SHA-1s (all 34 + 26 match), and `--verify [DIR]`
 - Found on the way: the PC build loads only 4 `.vsh` files (`straight`, `lightsource`, `2bones_skin`, `SkinnedCartoon`)
   plus 2 inline vs.1.1 programs, and no pixel shader (ANALYSE.md §6.3); `SetTypeInstance` is `0x404ea0` (messages
   1200–1202); the VM dispatch is `0x4480b0` with 62 handler slots (§8, the Phase 3 starting points)
-- [ ] Not done: a D3D9 call logger in the shim for the dynamic side (resources, vertex declarations, the states set
-      from variables); planned with the Phase 3 tracer
+- [x] A D3D9 call logger in the shim for the dynamic side: done 2026-12-03 in Phase 5, `src/shim/renderlog.c` +
+      `tools/rstates.py` ([docs/RENDER_STATES.md](docs/RENDER_STATES.md)): the full device state at every draw, per level
 
 ### Phase 3: Script VM and message catalogue
 
@@ -417,11 +421,16 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
 Backend priority: **D3D11 first**, then **Vulkan**, with **D3D9 only as a fallback**. The game code never calls a
 graphics API directly.
 
-- [ ] **Render interface** (`src/render/rhi.h`): a thin layer shaped around what this game draws, not a general
+- [x] **Render interface** (`src/render/rhi.h`): a thin layer shaped around what this game draws, not a general
       engine. It covers buffers, textures, a fixed set of pipeline states (blend, depth, cull, alpha test as a shader
       variant), constant blocks, draw calls and present. The original's D3D9 render-state combinations are captured in
       Phase 2/4 and turned into a closed list of pipelines. Vulkan needs exactly that, and D3D11 state objects map onto it
-      1:1
+      1:1. *Done 2026-12-03 (the interface; no backend yet): [docs/RENDER_STATES.md](docs/RENDER_STATES.md). The
+      shim's render-state logger on the menus + all 15 levels (24.6 M draws) reduces to **32 pipelines**
+      (`src/render/rhi_pipelines.h`), 4 vertex + 4 pixel programs, 4 layouts and **one** sampler state.
+      `tools/rstates.py report --check` maps every logged draw to its entry. Found on the way: the original draws
+      every frame into an off-screen 1024×768 A8R8G8B8 target and StretchRects it to the backbuffer (`0x41a440`), and
+      it has stencil shadow volumes (`0x429b90`)*
 - [ ] **D3D11 backend** (`render_d3d11.c`, the default on Windows): feature level 11_0, with 10_0 as the lowest it
       accepts. Plain C through `COBJMACROS`; the headers come with Zig/mingw. Flip-model swap chain, any resolution or
       aspect ratio, borderless/exclusive full screen, vsync on/off, MSAA
@@ -429,7 +438,10 @@ graphics API directly.
       `2bones_skin` and `SkinnedCartoon` first, as only they drew in the scenes probed; then `straight`, `lightsource` and
       the inline toon/outline pair; `Skinned`, `billboard`, `deform`, `modifuv` are never loaded) and add pixel shaders
       for the D3D9 fixed-function texture stages the original sets (the `MODULATE2X` chain and the toon ramp). Compiled to DXBC (D3D11, SM 4.0/5.0), SPIR-V (Vulkan) and
-      SM 2.0/3.0 (D3D9 fallback)
+      SM 2.0/3.0 (D3D9 fallback). *Started 2026-12-03: `src/shaders/game.hlsl` has both skinned programs (FORMAT_VSH
+      §4.2/4.3, with the original c0..c64 register layout as the constant buffer), the two fixed-function vertex paths
+      (FVF `0x142`, `0x144`) and the pixel side of the stages (`MODULATE2X` chain, alpha test, ramp). They compile
+      for SM 4.0 and SM 2.0 but are not yet checked on screen*
 - [ ] Static world (`.gel` + `.mat` + `.lit`), visibility (`.vis` + kd-tree), skinned characters, cartoon outlines,
       particles, 2D/HUD, fonts (a glyph atlas from the `.rck`/system font in place of `D3DXCreateFont`)
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
@@ -562,5 +574,10 @@ decompile → document the recipe → port → compare live with the tracer.
     byte-exact, all strings of the four languages decoded).
 22. ~~The 9 PC `.vsh` shaders and their constant registers, the last Phase 4 item.~~ Done 2026-12-03:
     `docs/FORMAT_VSH.md`, `tools/vsconst.py`. Phase 4 is complete.
-23. Next: Phase 5 starts with the render interface (`src/render/rhi.h`) and the shader toolchain in `build.bat`
-    (Phase 0's deferred item), with the two skinned programs of FORMAT_VSH.md §4 as the first HLSL.
+23. ~~Phase 5 starts with the render interface (`src/render/rhi.h`) and the shader toolchain in `build.bat`, with
+    the two skinned programs of FORMAT_VSH.md §4 as the first HLSL.~~ Done 2026-12-03: the shim's render-state logger
+    (`src/shim/renderlog.c`, `tools/rstates.py`, docs/RENDER_STATES.md) gave the closed list of 32 pipelines;
+    `rhi.h`/`rhi_pipelines.h`; `tools/hlslc.c` + `src/shaders/game.hlsl` (SM 4.0 + 2.0) in `build.bat`.
+24. Next: `render_d3d11.c` behind `rhi.h`, and a first viewer mode of `StrawberryRE.exe` (`--view LEVEL`) that draws
+    the `.sts` world, the sky and the `.hsm` instances of a level through it, compared by screenshot with the original
+    in the same folder. That also settles RENDER_STATES.md §4.1/4.2 (shadow pass, unbound textures).

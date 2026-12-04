@@ -1,0 +1,21 @@
+# shaders.lst - the programs tools/hlslc.c compiles at build time (build.bat), into build/shaders/shaders_dxbc.h.
+# <file> <entry> <profile> <symbol> [defines]. Profiles: SM 4.0 for D3D11 (feature level 10_0 and up), SM 2.0 for
+# the D3D9 fallback. The pipelines that use each one: docs/RENDER_STATES.md.
+
+game.hlsl vs_skin2   vs_4_0 sm4_vs_skin2
+game.hlsl vs_cartoon vs_4_0 sm4_vs_cartoon
+game.hlsl vs_xyz     vs_4_0 sm4_vs_xyz
+game.hlsl vs_rhw     vs_4_0 sm4_vs_rhw
+game.hlsl ps_stage0  ps_4_0 sm4_ps_stage0
+game.hlsl ps_stage0  ps_4_0 sm4_ps_stage0_at    ALPHATEST
+game.hlsl ps_stage0  ps_4_0 sm4_ps_white        NOTEX
+game.hlsl ps_cartoon ps_4_0 sm4_ps_cartoon
+
+game.hlsl vs_skin2   vs_2_0 sm2_vs_skin2
+game.hlsl vs_cartoon vs_2_0 sm2_vs_cartoon
+game.hlsl vs_xyz     vs_2_0 sm2_vs_xyz
+game.hlsl vs_rhw     vs_2_0 sm2_vs_rhw
+game.hlsl ps_stage0  ps_2_0 sm2_ps_stage0
+game.hlsl ps_stage0  ps_2_0 sm2_ps_stage0_at    ALPHATEST
+game.hlsl ps_stage0  ps_2_0 sm2_ps_white        NOTEX
+game.hlsl ps_cartoon ps_2_0 sm2_ps_cartoon

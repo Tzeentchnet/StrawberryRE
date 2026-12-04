@@ -62,6 +62,8 @@ Windows 10/11, nothing to install first:
 build.bat          StrawberryRE.exe
 build.bat dev      out\strawberryre.exe (console build)
 build.bat ekorun   out\ekorun.exe (test harness of the script VM, docs/VM.md)
+build.bat shim     build\original\d3d9.dll only (the windowed-mode shim for the original exe)
+build.bat shaders  build\shaders\shaders_dxbc.h only (src\shaders\*.hlsl through tools\hlslc.c and Windows' d3dcompiler_47.dll)
 ```
 
 The C compiler is [Zig](https://ziglang.org) 0.16.0. A `zig` on `PATH` or `pip install ziglang` is used if present, otherwise
@@ -75,7 +77,8 @@ are described in [docs/VM.md](docs/VM.md). The data-format parsers (`insparse.py
 [docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md),
 [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md), [docs/FORMAT_STS.md](docs/FORMAT_STS.md),
 [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md), [docs/FORMAT_RCK.md](docs/FORMAT_RCK.md),
-[docs/FORMAT_VSH.md](docs/FORMAT_VSH.md)).
+[docs/FORMAT_VSH.md](docs/FORMAT_VSH.md)). `rstates.py` runs the original with the shim's render-state logger on every
+level and checks the renderer's closed pipeline list against it ([docs/RENDER_STATES.md](docs/RENDER_STATES.md)).
 
 Visual checks use [Blender](https://www.blender.org) (5.x). `python tools/export_gltf.py Garden` (or `all`) writes a
 level as glTF 2.0 with its textures to `e:/tests/strawberry/Garden/` (`--out DIR` to change; never inside the

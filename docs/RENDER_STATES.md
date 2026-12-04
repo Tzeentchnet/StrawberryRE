@@ -1,0 +1,198 @@
+# What the original draws with: render states and the closed pipeline list
+
+Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This file records the D3D9 state that `Strawberry.exe` has
+set at each of its draws, measured live on every level, and how that state reduces to the **32 pipelines** of the
+Phase 5 render interface (`src/render/rhi.h`, `src/render/rhi_pipelines.h`). It is the dynamic side of
+[ANALYSE.md](ANALYSE.md) §6.2, which lists the states the code sets with constants. The shader side is in
+[FORMAT_VSH.md](FORMAT_VSH.md). Addresses are VAs in `Strawberry.exe`. Measured 2026-12-03.
+
+## 1. Method
+
+**Logger** (`src/shim/renderlog.c`, part of the d3d9 shim `build.bat shim`). It is off by default. The environment
+variable `STRAWBERRYRE_RENDERLOG=<file>` or `[Original] RenderLog=1` in `StrawberryRE.ini` turns it on. It hooks the
+device's four draw calls and `Present` through the vtable, as the rest of the shim does. At each draw it reads the
+current state back with the `Get*` methods: the device is created with flags `0x44`, so it is not a pure device. Reading
+the state back stays correct even after a D3DX state block restores state behind the game's back, which a shadow of
+the `Set*` calls would miss. A record is one distinct combination of:
+
+- 59 render states, the texture-stage states of stages 0–2 and the sampler states of samplers 0–1;
+- the draw call, primitive type, FVF and vertex declaration (identified by a hash of its elements), and the vertex
+  and pixel shaders. Shaders are named through the exe's own tables: the shader table at `0x4caa28` and the inline
+  pair at `0x50aef8`/`0x50aefc`;
+- the texture of stages 0–1: its format, size if it is a render target, and whether it is the toon ramp
+  (`[[0x50c580]+0x18]`, §5);
+- the render target (the backbuffer or not, with its size and format) and whether a depth buffer is bound.
+
+Each record keeps a draw count, a primitive count, the first and last frame it was seen in and up to 8 call sites
+(return addresses). The table is rewritten every 120 frames, because `tools/dbglib.py` kills the process and there is
+no clean exit.
+
+**Driver and report** (`tools/rstates.py`):
+
+```
+python tools/rstates.py run [GAME_DIR] [--levels all|menu|Garden,Level_01,...] [--seconds 45] [--logdir out/rstates]
+python tools/rstates.py report [LOG...] [--out FILE] [--check src/render/rhi_pipelines.h]
+```
+
+`run` starts the game once per level through `tools/vmtrace.py` (its `--level` warp), with the logger writing to
+`<logdir>/<level>.log`. `report` merges the logs. It prints the fields that never change, the fields that do (with
+draw counts), and the distinct pipelines with their levels and sites. `--check` maps every logged draw to the
+`RhiPipelineDesc` it needs and looks that up in the closed list. Exit status 1 means a draw has no entry, or the
+interface cannot express it.
+
+**Coverage.** There were 16 runs of 45 s: the menus (boot, language screen, title, main menu) and each of Garden,
+Level_01…08 and MG_01…06, standing at the warp point. That makes 418 records and **24.6 million draws**. As with
+FORMAT_VSH.md, this covers what each scene shows from its start. Cutscenes, story videos and later parts of the
+levels were not played.
+
+## 2. The frame
+
+`0x40adf0` draws a frame. Its first call is `0x41a400`, the clear: `Clear(TARGET|ZBUFFER|STENCIL)` with stencil 0
+when the device has a stencil buffer (`Renderer+0x28`), and without the stencil flag otherwise. It then sets most of the
+fixed-function state (stage 0 `MODULATE2X`, samplers, `COLORWRITEENABLE RGB`, `FOGENABLE FALSE`). After that comes
+this order:
+
+| Step | Function → draw site | Pipelines (§4) |
+|---|---|---|
+| sky backdrop, no depth | `0x40a5c0` → `0x40aa18`, `0x40aaf8`, `0x40abe0`, `0x40acc0` (+ `0x40ada2`), triangle fans | `SKY`, `SKY_BLEND` |
+| static world, opaque | `0x4208b0` → `0x420b58` (`.sts` batches, [FORMAT_STS.md](FORMAT_STS.md)) | `WORLD`, `WORLD_AT` |
+| static world, blended | `0x420c20` → `0x420fcb` (sorted) | `WORLD_BLEND`, `WORLD_BLEND_ZWRITE` |
+| instances | `0x425c00`: skinned through `0x426650` → `0x426ae2`; others `0x425f81` (blend), `0x426178` (add) | `CARTOON*`, `SKIN*`, `EFFECT*` |
+| shadows | `0x429b90` (a vtable method of `class_429850`) → `0x42a227`, `0x42a29e`, `0x42a3ad` | `SHADOW_*` |
+| 2D | `0x423d00` → `0x423e15` (alpha only), `0x423f79` | `SPRITE*` |
+
+Then `0x41a440` presents (§3).
+
+**Everything is drawn into an off-screen target, never into the backbuffer.** On every draw of every level the
+target was a 1024×768 `A8R8G8B8` render target with the depth/stencil buffer bound. The backbuffer that was asked for
+is `X8R8G8B8`. `Renderer::Init` (`0x419ff0`) makes two such textures through `0x41a780` (`Renderer+0x48c`, `+0x490`,
+the screen size from `Renderer+4/+8`) and binds one with `0x41a8a0`. `0x41a880` returns the current one by
+`Renderer+0x38 & 1`. At the end of the frame, `0x41a440` takes the current texture's surface, `StretchRect`s it onto
+the backbuffer, binds the backbuffer, calls `Present`, and binds the off-screen surface again for the next frame.
+`Renderer::Reset` (`0x41b110`) frees the two textures and makes them again (`0x41a810`).
+
+Why a target with alpha: the shadow pass, the 2D alpha mask (`SPRITE_ALPHA_MASK`) and the skinned `*_ALPHAONLY` and
+`*_A` pipelines write destination alpha. The exe also has a `DESTALPHA/INVDESTALPHA` blend in `0x423d00` and a
+downsample chain over two smaller targets (§6). Neither drew in these runs, so nothing read that alpha back. The
+interface keeps the BGRA8 target anyway (rhi.h), so the alpha writes land where the original put them.
+
+## 3. What never changes
+
+96 of the logged fields have one value over all 24.6 M draws. Among them, for the renderer:
+
+- no pixel shader; `FILLMODE SOLID`, `SHADEMODE GOURAUD`, `LIGHTING FALSE`, `FOGENABLE FALSE`, `SPECULARENABLE FALSE`,
+  `DITHERENABLE FALSE`, no clip planes, no scissor, no point sprites, `SRGBWRITEENABLE FALSE`;
+- `ZFUNC LESSEQUAL`; `DEPTHBIAS` and `SLOPESCALEDEPTHBIAS` 0;
+- alpha test, when it is on, is always `GREATEREQUAL 0x80`;
+- `BLENDOP ADD`, `SEPARATEALPHABLENDENABLE FALSE`; stencil `FAIL`/`ZFAIL` `KEEP`, masks `0xFFFFFFFF`;
+- `TEXTUREFACTOR 0xFFFFFFFF`, `MULTISAMPLEANTIALIAS TRUE` (with no multisampled target it does nothing);
+- stage 0: color `MODULATE2X(TEXTURE, CURRENT)` (or `DIFFUSE` for the sky fans, which is the same at stage 0), alpha
+  `MODULATE(TEXTURE, DIFFUSE)`, texture coordinates 0, no texture transform; stage 2 is always off;
+- both samplers: `WRAP`/`WRAP`, `LINEAR` min, mag and mip, no LOD bias. `MAXANISOTROPY` is 8 on sampler 0, but with
+  a `LINEAR` (not `ANISOTROPIC`) min filter that does nothing. **So the renderer needs one sampler state.**
+
+## 4. The pipelines
+
+The fields that do change are the program (fixed function with FVF `0x142`/`0x144`, `2bones_skin` or `SkinnedCartoon`
+with declaration 1), blend (`off`, `SRCALPHA/INVSRCALPHA`, `ONE/ONE`), depth (`off`, test only, test and write),
+stencil (§4.1), cull (`NONE`, `CW`, `CCW`), colour write mask (`RGB`, `RGBA`, `A`), stage 1 (off, or the ramp),
+whether stage 0 has a texture, and the alpha test. **32 combinations** occur. They are the entries of
+`src/render/rhi_pipelines.h`, ordered by draw count:
+
+| Entry | Program | PS | Blend | Depth | Stencil | Cull | Mask | Draws |
+|---|---|---|---|---|---|---|---|---|
+| `SPRITE` | RHW | stage0 | alpha | off | off | none | RGBA | 5 212 957 |
+| `WORLD` | XYZ | stage0 | off | write | off | CW | RGB | 3 374 175 |
+| `SHADOW_VOLUME_INCR` | XYZ | white | add | test | incr | CCW | RGB | 2 648 572 |
+| `SHADOW_VOLUME_DECR` | XYZ | white | add | test | decr | CW | RGB | 2 648 572 |
+| `EFFECT_ADD` | XYZ | stage0 | add | test | off | none | RGB | 2 426 973 |
+| `EFFECT_BLEND` | XYZ | stage0 | alpha | test | off | none | RGB | 2 274 146 |
+| `SKIN` | skin2 | stage0 | off | write | off | CW | RGB | 1 829 396 |
+| `CARTOON` | cartoon | cartoon | off | write | off | CW | RGB | 1 419 018 |
+| `SKIN_AT` | skin2 | stage0 + test | off | write | off | CW | RGB | 443 513 |
+| `SPRITE_ADD` | RHW | stage0 | add | off | off | none | RGBA | 431 143 |
+| `SKY` | XYZ | stage0 | off | off | off | CW | RGB | 383 341 |
+| `SKIN_BLEND` | skin2 | stage0 | alpha | test | off | none | RGB | 335 047 |
+| `WORLD_AT` | XYZ | stage0 + test | off | write | off | CW | RGB | 196 451 |
+| `SKIN_ADD` | skin2 | stage0 | add | test | off | none | RGB | 194 287 |
+| `WORLD_BLEND` | XYZ | stage0 | alpha | test | off | CW | RGB | 174 980 |
+| `SKY_BLEND` | XYZ | stage0 | alpha | off | off | CW | RGB | 151 776 |
+| `SKIN_2SIDED` | skin2 | stage0 | off | write | off | none | RGB | 125 696 |
+| `SPRITE_ALPHA_MASK` | RHW | white | off | off | off | none | A | 89 068 |
+| `EFFECT_BLEND_A` | XYZ | stage0 | alpha | test | off | none | RGBA | 63 161 |
+| `SHADOW_FILL` | RHW | white | alpha | off | fill | CW | RGB | 56 098 |
+| `EFFECT_ADD_A` | XYZ | stage0 | add | test | off | none | RGBA | 46 212 |
+| `WORLD_BLEND_ZWRITE` | XYZ | stage0 | alpha | write | off | CW | RGB | 27 670 |
+| `CARTOON_A` | cartoon | cartoon | off | write | off | CW | RGBA | 16 640 |
+| `SKIN_BLEND_ZWRITE_A` | skin2 | stage0 | alpha | write | off | CW | RGBA | 11 131 |
+| `SKIN_BLEND_ALPHAONLY` | skin2 | stage0 | alpha | write | off | CW | A | 10 534 |
+| `SKIN_BLEND_A` | skin2 | stage0 | alpha | test | off | none | RGBA | 1 018 |
+| `SKIN_BLEND_ZWRITE` | skin2 | stage0 | alpha | write | off | CW | RGB | 1 010 |
+| `SKIN_ADD_ALPHAONLY` | skin2 | stage0 | add | write | off | CW | A | 597 |
+| `SKIN_ADD_A` | skin2 | stage0 | add | test | off | none | RGBA | 413 |
+| `SKIN_BLEND_ZWRITE_2S_A` | skin2 | stage0 | alpha | write | off | none | RGBA | 154 |
+| `SKIN_ADD_ALPHAONLY_2S` | skin2 | stage0 | add | write | off | none | A | 100 |
+| `SKIN_BLEND_ALPHAONLY_2S` | skin2 | stage0 | alpha | write | off | none | A | 54 |
+
+"XYZ" is FVF `0x142` (`RHI_LAYOUT_XYZ_C_T`), "RHW" is `0x144` (`RHI_LAYOUT_RHW_C_T`), and skin2/cartoon use
+declaration 1 (`RHI_LAYOUT_SKIN`). The menus use 7 of the entries: `WORLD`, `WORLD_AT`, `WORLD_BLEND`, `SKY`,
+`CARTOON`, `SPRITE` and `SPRITE_ALPHA_MASK`. The title scene is a small 3D level.
+
+The many skinned variants come from `0x426650` leaving blend, depth write, cull and colour mask as the material and
+the instance set them (FORMAT_VSH.md §4). A backend builds all 32 at start-up. In D3D11 that is about 32 blend/depth/
+rasterizer state triples and 4 + 4 shader objects. In Vulkan the topology is baked too, so each entry needs one pipeline
+per topology it is drawn with.
+
+`--check` keeps this list honest. A new log (another scene, a cutscene) that needs an entry the list lacks makes it
+exit 1 and print the missing `RhiPipelineDesc`.
+
+### 4.1 Stencil shadows
+
+`0x429b90` draws shadow volumes in two passes with additive blending and no depth write. Front faces are culled
+(`CCW`) with stencil `ALWAYS`, pass = `INCR`. Then back faces are culled (`CW`) with pass = `DECR`. The stencil was
+cleared to 0, and the reference is 1. Then one full-screen `XYZRHW` strip, with no depth test, draws with
+`SRCALPHA/INVSRCALPHA` where `0x80 <= stencil` (`LESSEQUAL`, ref `0x80`) and sets stencil to 0 as it goes (pass
+`ZERO`). `INCR`/`DECR` wrap (they are not the `SAT` variants), so a net count below zero reads as `0x80..0xFF` and passes
+`0x80 ≤ s`, and a count of zero or above does not. **Which side darkens, and the quad's colour, still need checking
+against the picture.** The volume passes draw with no texture (`RHI_PS_WHITE`) and `ONE/ONE` into `RGB`. That only
+adds something if the vertex colour is not black, which was not looked at.
+
+### 4.2 Textures that are not bound
+
+`SHADOW_*` and `SPRITE_ALPHA_MASK` draw with stage 0 set to `MODULATE2X(TEXTURE, CURRENT)` and no texture bound. The
+interface reads the `TEXTURE` argument as white (`RHI_PS_WHITE`). This is what D3D9 does with no texture bound, and the
+shadow quad shows it: its alpha is `MODULATE(TEXTURE, DIFFUSE)`, so with black it would be 0 and the alpha blend would
+draw nothing. To confirm on screen together with §4.1.
+
+## 5. The ramp texture
+
+`[0x50c580]` is a texture object, not the texture: the `IDirect3DTexture9*` is at `+0x18`, and `0x42691c` binds that
+(corrected in FORMAT_VSH.md §7). The logger compares against `[[0x50c580]+0x18]`. Logs written before that fix show the
+ramp as a plain `A8R8G8B8` texture, and `rstates.py` accepts either. Every stage-1 draw is the ramp with
+`SkinnedCartoon`: 1.44 M draws, the `CARTOON*` entries.
+
+## 6. Paths that exist but did not draw
+
+Seen in the code (ANALYSE.md §6.2, `comcalls.py --states`), but not in any draw of these runs:
+
+- blends `SRCALPHA/ONE`, `ONE/ZERO`, `DESTALPHA/INVDESTALPHA` (`0x423d00`), `BLENDFACTOR/ONE` (`0x4208b0`), and
+  `SEPARATEALPHABLENDENABLE` (`0x423d00`);
+- `ZENABLE USEW` (`0x425c00`); stage 0 `MODULATE4X` (`0x40adf0`, `0x424230`, the inline toon pair);
+- the downsample chain of `class_429850`. `0x42a460` halves the picture repeatedly between two smaller targets
+  (`+0x80`/`+0x84`, made by `0x429850`, 256×256 and smaller) with `0x41acf0`. `0x42a6c0` then draws the result with
+  `0x41a8f0`. Both use FVF `0x144` full-screen quads, with no depth buffer bound and the previous target restored after.
+  It looks like a glow or blur, and it never ran;
+- the `straight`/`lightsource` and inline toon/outline programs (FORMAT_VSH.md §5, §6), and `ID3DXFont` (the game's
+  text is `SPRITE` quads of the `.rck` fonts).
+
+`rhi.h` leaves them out, and its comments name them. When a log needs one, `--check` says so, and the list grows by
+that entry.
+
+## 7. Open
+
+1. Cutscenes, story videos with 3D overlays, and the later parts of each level were not probed. Running
+   `rstates.py run` with `vmtrace.py --keys` input would reach more.
+2. The shadow pass: which count darkens, the quad colour, and the volume vertex colour (§4.1, §4.2).
+3. What triggers the downsample chain (§6), and whether `Renderer+0x38` ever flips, which would make the two main
+   targets ping-pong.
+4. Which materials or instance flags give the skinned `*_A` / `*_ALPHAONLY` / `*_2S` variants.
