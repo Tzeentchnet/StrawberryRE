@@ -469,9 +469,12 @@ graphics API directly.
       are posed by their `.ins` node animation since 2026-12-04 (`src/level/anim.c`: the pose walk `0x43e1c0`, the
       PlayAnim messages and the clock). The level's code keeps running in the viewer and starts the animations, and
       each pack's palette is `pose · translate(−tail)`. That equals the original's uploads (captured by the shim,
-      `tools/skincmp.py`) within 0.001 on Garden, Level_02 and Level_07 (FORMAT_INS.md §8). Not drawn yet: the mocap
-      (`.ani`) clips of the class-driven instances, hiding and showing instances, which instances are mode 5
-      (`SkinnedCartoon`), lights, the object culling of the second half of `0x4147b0`*
+      `tools/skincmp.py`) within 0.001 on Garden, Level_02 and Level_07 (FORMAT_INS.md §8). Since 2026-12-04 the
+      objects are drawn as the original picks them: attached to sectors, shown and hidden by the scripts' messages,
+      listed by the second half of `0x4147b0` and culled by sphere (`0x435590`, `0x466430`). The base-class cull
+      agrees with the original's on every listed object of the levels compared (FORMAT_INS.md §9). Not drawn yet: the
+      mocap (`.ani`) clips of the class-driven instances, the objects the classes move themselves, which instances are
+      mode 5 (`SkinnedCartoon`), lights*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
       loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
@@ -632,3 +635,13 @@ decompile → document the recipe → port → compare live with the tracer.
     the skinned draws of a shot with their constants, and `tools/skincmp.py` matches them: the palette is
     `pose · translate(−tail)` (FORMAT_INS.md §8). Next: the mocap clips of the class-driven instances (which clip each
     class plays), instance hide/show, then `SkinnedCartoon` and the lights.
+30. ~~Instance hide/show and the object cull.~~ Done 2026-12-04: `src/view.c` keeps the original's per-sector object
+    lists (attach `0x413a50`, detach `0x413b10`), applies the messages that move objects in and out of them (30, 1180
+    with `--difficulty`, 1111, 1200, the player's 332–334/495, and 302/372/426/473 of their owner classes), builds the
+    frame's list as `0x4147b0` does and culls it with the base sphere (`0x435590`, the `.ins` bbox node) or the class
+    sphere (`0x466430`). `tools/shotcmp.py` reads the original's object table and list (`.insts`) and compares them with
+    `--view --obj-dump`. On 10 levels the base cull agrees on 1,063 of 1,067 listed objects (the other 4 are on two
+    mini-games whose camera moves between the shot and the read). MG_03 attaches the same objects as the original, the
+    others differ by 1 to 13 (FORMAT_INS.md §9). Still different: objects the classes move (the player, her tools, types
+    100, 110 and 200), the player's pickups, objects posed through `0x43fe40` (drawn without the cull test), and one VM
+    divergence on Level_02. Next: the mocap clips of the class-driven instances, then `SkinnedCartoon` and the lights.

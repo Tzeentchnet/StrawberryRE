@@ -89,15 +89,15 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
         m->anim[i].duration = u32(r);
     }
     m->first_top = u32(r);                    /* first top-level node (S+0x68) */
-    u32(r);                                   /* bounding-box node (S+0x20) */
+    m->bbox = u32(r);                         /* bounding-box node (S+0x20) */
     skip_list(r);                             /* markers */
     skip_list(r);                             /* lights */
     uint32_t nvol = skip_list(r);
-    uint32_t nhull = skip_list(r);
+    uint32_t nhull = m->nhull = skip_list(r);
     skip_list(r);                             /* helpers */
     uint32_t npress = u32(r), ncol = u32(r);
     skip(r, 4 * (uint64_t)npress);
-    uint32_t nmesh = skip_list(r);
+    uint32_t nmesh = m->nmesh = skip_list(r);
     if (r->bad) return "truncated model header";
 
     m->nnode = B - 1;
@@ -115,7 +115,7 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
         if (n->flags & 0x20) u32(r);          /* marker: a value, read where npolys is */
         else if (n->flags & 0x50) skip(r, 12);   /* light or helper */
         else np[k] = u32(r);
-        u32(r);                               /* npoints */
+        n->npoints = u32(r);
         for (int i = 0; i < 3; i++) n->pivot[i] = f32(r);
         for (int i = 0; i < 3; i++) n->tail[i] = f32(r);
         uint32_t a = u32(r), b = u32(r), c = u32(r);
@@ -161,7 +161,19 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
         u32(r);
         skip_list(r);
     }
-    skip(r, 36 * (uint64_t)u32(r));           /* points: positions, normals, colours */
+    uint32_t npt = u32(r), first = 0;         /* points: positions, then normals and colours */
+    if (m->bbox >= 1 && m->bbox <= m->nnode) {   /* the bbox node's: 0x435590 averages 8 of them */
+        const InsNode *b = &m->node[m->bbox - 1];
+        for (uint32_t k = 0; k + 1 < m->bbox; k++) first += m->node[k].npoints;
+        if (b->npoints != 8 || (uint64_t)first + 8 > npt || !need(r, 12 * (uint64_t)npt)) return "bad bbox node";
+        for (int i = 0; i < 8; i++)
+            for (int c = 0; c < 3; c++) {
+                float f;
+                memcpy(&f, r->p + r->o + 12 * ((size_t)first + i) + 4 * c, 4);
+                m->bbox_pt[i][c] = f - b->pivot[c];
+            }
+    }
+    skip(r, 36 * (uint64_t)npt);
     u32(r);                                   /* polygons */
     u32(r);                                   /* their indices */
     for (uint32_t k = 0; k < m->nnode && !r->bad; k++) {

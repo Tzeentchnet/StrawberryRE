@@ -232,6 +232,12 @@ The ids the scripts send, over all 16 levels (`ekodisasm.py --stats`; 608 SENDs 
 Message ids are assigned per Strawberry, so WoodyRE's `MESSAGES.md` numbers do not carry over beyond the shape (an
 instance id first, then arguments). The per-id catalogue is Phase 6 work, as each class gets named.
 
+The ids that attach or detach objects (30, 1180, 1110/1111, the player's 332–334 and 495, and 302, 372, 426 and 473 of
+four other classes) are listed in [FORMAT_INS.md](FORMAT_INS.md) §9 with their handlers. SENDNOW 1181 [var] writes the
+difficulty (`[[0x534cf0]+0x3f4]`, 0..4) into var, and the original's level warp plays at 0. Two more instance messages
+feed the cull: 93 [inst, other] sets `+0x80` to other's floor group and 94 [inst, on] turns on the distance cut
+`+0x118`.
+
 ## 7. Engine → VM entry points
 
 These are the calls through which the engine changes VM state. The tracer logs them (`EV` lines), and `ekorun` replays

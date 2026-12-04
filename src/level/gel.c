@@ -355,3 +355,16 @@ uint32_t vis_groups(const Gel *g, const Vis *v, const VisEntry *e, int32_t floor
     }
     return n;
 }
+
+uint32_t vis_sectors(const Gel *g, const Vis *v, const VisEntry *e, int32_t floor, uint32_t *out)
+{
+    uint32_t n = 0;
+    if (!e || floor < 0 || (uint32_t)floor >= v->ngroup) return 0;
+    for (uint32_t k = 0; k < e->npair; k++) {
+        uint32_t s = e->pair[2 * k], gr = e->pair[2 * k + 1], j = 0;
+        if (gr >= g->ngroup || s >= g->nsect || !v->table[(size_t)gr * v->ngroup + (uint32_t)floor]) continue;
+        while (j < n && out[j] != s) j++;   /* a sector is walked once a frame (its stamp +4) */
+        if (j == n) out[n++] = s;
+    }
+    return n;
+}

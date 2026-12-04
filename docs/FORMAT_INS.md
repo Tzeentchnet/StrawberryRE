@@ -247,3 +247,84 @@ game moves her and she plays mocap clips.
 seconds of it) and plays the animations its messages start. `--skin-dump FILE` writes each instance's animation,
 frame and palette, and `tools/skincmp.py LEVEL --view FILE` recomputes them: within 0.08 units (float rounding) on
 Garden, Level_02, Level_06, Level_07, MG_01 and MG_03.
+
+## 9. Objects in the world: attach, list, cull
+
+Ported to C in `src/view.c` (2026-12-04); `tools/shotcmp.py` compares it with the original at its shot frame. Every
+`.ins` slot has an object in `[0x4eb1b8]+0x40` (the instance, or the class object SetTypeInstance made of it,
+[VM.md](VM.md) §8). Which of them can draw in a frame is decided in three steps.
+
+**Attach.** Each sector of the `.gel` keeps a list of objects at `sector+0x44`, linked through `+0x28`, with new
+objects pushed at the head. Attach `0x413a50(p)` acts only on a detached object (`+0x1c == -1`). It sets `+0x1c` to
+the sector under p (`0x414370`, p NULL = the position `+0xc`) and `+0x18` to the floor group there (`0x416d90(p, -1)`).
+A position outside every sector leaves it detached ("An object outside the world"). Detach `0x413b10` unlinks it and
+sets `+0x1c = +0x18 = -1`; re-cell `0x413ab0` is a detach and then an attach. The loader attaches every instance in
+file order (`0x41e27e`). SetTypeInstance's common tail (`0x4061c4`, `0x40621d`) detaches the instance and attaches the
+new object, so a typed object moves to the head of its list.
+
+Objects then leave the world (or come back) through messages:
+
+| id | args | handler | effect |
+|---|---|---|---|
+| 30 | inst, on | `0x43af26` | attach (on ≠ 0) or detach; Woody's 6 |
+| 1180 | inst, mask | `0x44ad62` | detach unless `mask & (1 << difficulty)`; the difficulty is `[[0x534cf0]+0x3f4]`, 0..4. SENDNOW 1181 [var] reads it |
+| 1111 | inst, a, other | `0x44acad` → `0x455b20` | other becomes inst's replacement (table `0x534d48`) and is detached; 1110 [inst, a] detaches nothing |
+| 332 | player, obj | `0x4543e1` | one of the player's 5 friends (`+0xb8c`); `0x451ba0` detaches them all when her character is chosen |
+| 333, 334 | player, obj | `0x454333`, `0x454369` | she carries obj (`+0xc10`, `+0xc00`), detached, `+8` bit 0x20 |
+| 495 | player, kind 0..3, obj | `0x454904` | one of her four tools, detached by `0x48a2c0`/`0x48aa40`/`0x489840`/`0x489860`; she re-cells it at her hand every tick |
+| 302 | types 100–102, 44, obj, n | `0x4626e0` (`0x4627ca`) | the owner carries obj (`+0x300`), detached; sub-ids 40..50 set other state |
+| 372 | type 110, i, obj | `0x45c7c0` (`0x45c846`) | obj becomes card i (`+0x16c`), detached; 373 [owner, i, t] shows card i in front of the camera |
+| 426 | type 321, obj | `0x456ef0` (`0x456f39`) | obj goes to `+0x180` with `+8` bit 0x20, detached |
+| 473 | type 27, obj | `0x46dd70` | obj joins the owner's list (`+0x184`); its slot 33 runs, which for the classes of `0x466430` is the detach `0x466410` |
+| 1200 | inst, type | `0x404ea0` | the new object is detached and attached afresh |
+
+The handlers of 332..495 belong to the player class (`0x454230`), and those of 302, 372, 426 and 473 to their owner's
+class. The viewer applies a message only when the receiver has that type.
+
+**List.** The second half of `0x4147b0` builds the frame's object list (`gel+0x44`, linked through `+0x2c`). For each
+pair of the camera's `.vis` entry whose group is kept from the floor group (`table[G][floor]`), the pair's sector is
+walked once per frame (stamp `sector+4` against `[0x4ec21c]`). Its objects are taken in list order when `+0x18 != -1`
+and the group of `+0x18` is in the frame's group list, and `+0x20` gets the frame stamp `[0x4eb190]`. Then `+0x24`
+is set to −1 and `+8` bit 0x80 is cleared. The bit is set again if `+8 & 0x20` or if vtable slot 7, the cull, returns
+nonzero.
+
+**Cull** (slot 7, per viewport):
+
+- *Base class* `0x435590` (instances and most classes). A model with neither mesh nodes (`S+0x2c`) nor hull nodes
+  (`S+0x34`) passes. Otherwise the object is posed (slot 3) and the 8 points of the bbox node (`S+0x20`, relative to its
+  pivot) go through the posed matrix. The centre is their mean and the radius the distance from it to the last point
+  (`+0xb0..+0xbc`).
+- *Sphere classes* `0x466430` (types 20–27, 160, 170, 240, 300–303, 325, 326, 360) use the position `+0xc` and the
+  radius `+0x170`. The constructor `0x466260` sets 40; the init slots set 120 (240), 100 (300, 302, 303, 360), 800
+  (301), 150 (325) and 200 (326); type 170 uses `+0x198`. Type 11 (`0x4701c0`) and type 290 (`0x466700`) have culls
+  of their own, not ported.
+- *Frustum* `0x423610` → `0x4234e0`. With the centre in view space (x′, y′, z′), the object is out when
+  |x′| > z′ + 1.4142·r·sx or |y′| > z′ + 1.4142·r·sy. Here s = renderer `+0x1ac` = (P00, P11, 1). The result is and-ed
+  with the viewport bits of the floor groups `+0x18` and `+0x80` (93 [inst, other] sets `+0x80` to other's floor
+  group).
+- *Distance cut*, when `+0x118` is set (94 [inst, on]): lim = cut0 + cut1·r·0.01, with `[0x4efd80]+0xc8..+0xd0` =
+  (cut0, cut1, cut2), 4000, 1200 and 400 by default. The object is out when d > lim, and fades from lim − cut2 to lim
+  (`+0x7c`).
+
+**Checked.** `tools/shotcmp.py` reads the original's object table, its list and each listed object's flags and
+sphere at the shot (`.insts`), and `--view --obj-dump` writes the same from the port. On the 10 levels captured
+(Garden, Level_01/02/03/05/07/08, MG_02/03/05), the base-class cull agrees on 1,063 of 1,067 listed objects. The
+other 4 are on MG_02 and MG_05, whose cameras are moving: the table is read on the tick after the screenshot, and the
+camera object has moved 26 and 45 units by then. Spheres agree within 0.001, apart from animated objects
+(an animation phase apart at the shot). MG_03 attaches exactly the same objects; the other levels differ by 1 to 13.
+The differences come from code the viewer does not run:
+
+- objects the classes move: the player and the tools she holds (re-celled at her hand every tick, `0x489f86`,
+  `0x48a4b5`), types 100 and 200, and type 110's card that 373 shows in front of the camera (`0x45c920`);
+- type-20 pickups the player takes when she starts next to them (`0x465470`: it counts the pickup and runs slot 33),
+  type 60's reset (slot 2, `0x46c700`) when it runs again after SetTypeInstance (Level_05), and the detaches of
+  `0x45cf70` and `0x45cfc0`;
+- objects drawn without the cull test: `0x4438a0` poses an object with `+0x8c` set through `0x43fe40`, which sets
+  `+8` bit 0x20. All objects of types 1, 5, 50, 100 and 130 have the bit at the shot, and type 232 on Level_08 (7 of 8);
+- Level_02 slot 226: the C VM shows it (30 [226, 1]) at t = 4.91 s, which the original has not done by its shot at
+  5.72 s (a script path that needs engine events);
+- Garden slot 158: floor group 11 in the original, 10 here, with the same position `+0xc`.
+
+One class start is modelled: type 70 is hidden from its first tick (init `0x46c370` sets `+0x180`, tick `0x46c040`
+detaches it while it is set) until another class calls `0x46c550(0)` (`0x45f1d0`, `0x45f320`). That accounts for the
+91 type-70 objects of MG_02.

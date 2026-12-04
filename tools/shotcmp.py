@@ -110,6 +110,116 @@ def read_vis(dbg):
     return {'vispos': pos, 'floor': floor, 'entry': 1 if entry else 0, 'groups': groups if entry else []}
 
 
+LEVEL_GEO = 0x4efd80  # the level geometry object (0x41e500): +0xc8 far, +0xcc far per radius/100, +0xd0 fade length
+RENDERER = 0x4efea8   # +0x40c viewports; per viewport +0x1ac {sx, sy, sz} (0x423210), +0x20c the scaled view matrix
+GAME_PTR = 0x534cf0   # +0x3f0 the level index, +0x3f4 the difficulty 0..4
+
+
+def read_insts(dbg, nslots, tick):
+    """the original's objects of the frame: the list 0x4147b0 filled at gel+0x44 (link +0x2c) with each one's +8 flags
+    (0x80 = passed the cull of its vtable slot 7 this frame), and every slot's cell (+0x1c, -1 = detached)"""
+    gel = dbg.u32(GEL_PTR)
+    if not gel:
+        return None
+    lines = []
+    geo = dbg.u32(LEVEL_GEO)
+    if geo:
+        lines.append('cut %.6g %.6g %.6g' % struct.unpack('<3f', dbg.read(geo + 0xc8, 12)))
+    rnd = dbg.u32(RENDERER)
+    if rnd:
+        lines.append('frustum %d %.6g %.6g %.6g' % ((dbg.u32(rnd + 0x40c),) + struct.unpack('<3f', dbg.read(rnd + 0x1ac, 12))))
+    tab = dbg.u32(gel + 0x40)
+    i = dbg.u32(gel + 0x44)
+    listed = []
+    while i and len(listed) < 8192:
+        listed.append(i)
+        i = dbg.u32(i + 0x2c)
+    lines.append('tick %d' % tick)   # the VM's time (1/100 s) at the read
+    game = dbg.u32(GAME_PTR)
+    if game:   # message 1180 and SENDNOW 1181 read it
+        lines.append('difficulty %d' % dbg.u32(game + 0x3f4))
+    for i in listed:   # id, +8, +0x24 viewport mask, +0x18 floor, +0x80 second floor, +0x118 cut, vtable, +0x7c fade,
+        b = dbg.read(i, 0x120)   # then the sphere of the cull 0x435590 (+0xb0 centre, +0xbc radius)
+        u = lambda o: struct.unpack_from('<I', b, o)[0]
+        s = lambda o: struct.unpack_from('<i', b, o)[0]
+        lines.append('inst %d %x %x %d %d %d %x %.4g %.3f %.3f %.3f %.3f'
+                     % ((u(4) & 0xffffff, u(8), u(0x24), s(0x18), s(0x80), b[0x118], u(0))
+                        + struct.unpack_from('<f', b, 0x7c) + struct.unpack_from('<4f', b, 0xb0)))
+    for k in range(nslots if tab else 0):   # every slot: its object, vtable, cell, floor group
+        o = dbg.u32(tab + 4 * k)
+        if o:
+            b = dbg.read(o, 0x20)   # then its position +0xc
+            lines.append('slot %d %x %d %d %x %.3f %.3f %.3f'
+                         % ((k, struct.unpack_from('<I', b, 0)[0], struct.unpack_from('<i', b, 0x1c)[0],
+                             struct.unpack_from('<i', b, 0x18)[0], struct.unpack_from('<I', b, 8)[0])
+                            + struct.unpack_from('<3f', b, 0xc)))
+    return lines
+
+
+BASE_VTABLES = ('4bc270', '4bbc0c')   # an .ins instance, and the base class (types 0 and 220): cull 0x435590
+CAMERA_VTABLE = '4bbeb8'
+
+
+def load_insts(path):
+    """the .insts of read_insts or of --view --obj-dump: the list in order (slot, drawn, class, sphere) and every slot's
+    (class, sector, floor). The original names the class by vtable, --view by the last message 1200's type"""
+    if not os.path.exists(path):
+        return None
+    d = {'list': [], 'slots': {}, 'cut': None, 'tick': None}
+    with open(path) as f:
+        for line in f:
+            w = line.split()
+            if not w:
+                continue
+            if w[0] == 'inst':
+                d['list'].append({'slot': int(w[1]), 'drawn': int(w[2], 16) & 0x80 != 0, 'cls': w[7],
+                                  'fade': float(w[8]), 'sphere': tuple(map(float, w[9:13]))})
+            elif w[0] == 'slot':
+                d['slots'][int(w[1])] = (w[2], int(w[3]), int(w[4]))
+            elif w[0] == 'cut':
+                d['cut'] = w[1:]
+            elif w[0] == 'tick':
+                d['tick'] = int(w[1])
+            elif w[0] == 'difficulty':
+                d['difficulty'] = int(w[1])
+    return d
+
+
+def compare_insts(orig, view):
+    """the objects attached (+0x1c), the list 0x4147b0 made (in order) and the cull of the base class (bit 0x80)"""
+    if not orig or not view:
+        return
+    known = set(view['slots'])
+    common = sorted(known & set(orig['slots']))
+    att = [k for k in common if (orig['slots'][k][1] == -1) != (view['slots'][k][1] == -1)]
+    sect = [k for k in common if orig['slots'][k][1:] != view['slots'][k][1:]]
+    print('objects: %d slots in both; attached differently: %d %s; sector or floor group differs: %d %s'
+          % (len(common), len(att), att[:12], len(sect), sect[:12]))
+    if orig['cut'] and orig['cut'] != view['cut']:
+        print('  distance cut: original %s, --view %s' % (' '.join(orig['cut']), ' '.join(view['cut'])))
+    ol = [e for e in orig['list'] if e['slot'] in known]
+    vl = view['list']
+    os_, vs = [e['slot'] for e in ol], [e['slot'] for e in vl]
+    extra = sorted(set(os_) - set(vs)), sorted(set(vs) - set(os_))
+    print('  list: original %d (+%d not .ins instances), --view %d; %s'
+          % (len(ol), len(orig['list']) - len(ol), len(vl),
+             'same objects in the same order' if os_ == vs else
+             'same objects, another order' if not extra[0] and not extra[1] else
+             'only in the original %s, only in --view %s' % (extra[0][:16], extra[1][:16])))
+    vd = {e['slot']: e for e in vl}
+    base = [e for e in ol if e['cls'] in BASE_VTABLES and e['slot'] in vd]
+    bad = [e['slot'] for e in base if e['drawn'] != vd[e['slot']]['drawn']]
+    worst = max([max(abs(a - b) for a, b in zip(e['sphere'], vd[e['slot']]['sphere'])) for e in base
+                 if e['sphere'][3] > 0] or [0])
+    print('  cull of the base class: %d listed, %d drawn in the original; drawn differently: %d %s; worst sphere '
+          'difference %.3f' % (len(base), sum(e['drawn'] for e in base), len(bad), bad[:12], worst))
+    cls = [e for e in ol if e['cls'] not in BASE_VTABLES and e['slot'] in vd]
+    if cls:
+        bad = ['%d(%s)' % (e['slot'], e['cls']) for e in cls if e['drawn'] != vd[e['slot']]['drawn']]
+        print('  class objects (the 0x466430 sphere, or a cull of their own): %d listed, drawn differently: %d %s'
+              % (len(cls), len(bad), bad[:12]))
+
+
 def write_vis(path, v):
     with open(path, 'w') as f:
         f.write('vispos %.3f %.3f %.3f\nsector -\nfloor %d\nentry %d\ngroups%s\n'
@@ -180,7 +290,7 @@ def compare_px(orig, view):
 
 
 def shoot_original(a, png):
-    for p in (png, png + '.txt', png + '.req', png + '.parallax', png + '.vis'):
+    for p in (png, png + '.txt', png + '.req', png + '.parallax', png + '.vis', png + '.insts'):
         if os.path.exists(p):
             os.remove(p)
     os.environ['STRAWBERRYRE_SHOT'] = png
@@ -208,6 +318,10 @@ def shoot_original(a, png):
                 v = read_vis(dbg)
                 if v:
                     write_vis(png + '.vis', v)
+                il = read_insts(dbg, a.nslots, dbg.u32(vmtrace.VAR_TIME))
+                if il:
+                    with open(png + '.insts', 'w') as f:
+                        f.write('\n'.join(il) + '\n')
                 px = read_parallax(dbg)
                 if px:
                     with open(png + '.parallax', 'w') as f:
@@ -244,6 +358,8 @@ def main():
     a.gamedir = os.path.abspath(a.gamedir)
     a.out = os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.gamedir, 'StrawData', a.level, a.level + '.ins'), 'rb') as f:
+        a.nslots = struct.unpack('<I', f.read(4))[0]   # the object table's size (FORMAT_INS.md §1)
     orig = os.path.join(a.out, 'orig_%s.png' % a.level)
     view = os.path.join(a.out, 'view_%s.png' % a.level)
     if not a.view_only:
@@ -258,10 +374,16 @@ def main():
                          if os.path.exists(p)), None)
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
-    pxdump, visdump = view + '.px.txt', view + '.vis'
+    pxdump, visdump, objdump = view + '.px.txt', view + '.vis', view + '.insts'
     cmd = [exe, '--view', a.level, '--dir', a.gamedir] + cam['view_args'].split() + ['--shot', view,
                                                                                       '--px-dump', pxdump,
-                                                                                      '--vis-dump', visdump]
+                                                                                      '--vis-dump', visdump,
+                                                                                      '--obj-dump', objdump]
+    oi = load_insts(orig + '.insts')
+    if oi and oi['tick'] is not None:   # run the level's code as long as the original had run it
+        cmd += ['--time', '%.2f' % (oi['tick'] / 100.0)]
+    if oi and oi.get('difficulty') is not None:
+        cmd += ['--difficulty', str(oi['difficulty'])]
     ov = load_vis(orig + '.vis')
     if ov:   # look visibility up where the original did (the camera object's +0x30)
         cmd += ['--vis-pos', ','.join(ov['vispos'])]
@@ -274,6 +396,7 @@ def main():
         sys.exit('--view failed (%d)' % rc)
     compare_px(read_px(orig + '.txt'), read_px(pxdump))
     compare_vis(ov, load_vis(visdump))
+    compare_insts(oi, load_insts(objdump))
     try:
         from PIL import Image
     except ImportError:

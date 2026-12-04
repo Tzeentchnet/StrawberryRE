@@ -92,10 +92,34 @@ typedef struct {
     RhiBuffer *vb[HSM_NSTREAM], *ib;
 } GpuMesh;
 
+/* An object of the level's table ([0x4eb1b8]+0x40, one per .ins slot) as far as the frame's object list and the
+ * cull need it. The original keeps each attached object in its sector's list (sector+0x44, link +0x28, new ones at
+ * the head: 0x413a50); 0x4147b0 walks those lists. */
+typedef struct {
+    int32_t model, inst;     /* the .ins instance in this slot, -1 = none */
+    int32_t sector;          /* +0x1c: 0x414370 at the instance's position; -1 = detached (hidden or outside) */
+    int32_t floor;           /* +0x18: 0x416d90(pos, -1); -1 when detached */
+    int32_t floor2;          /* +0x80: message 93, a second floor group whose bits also show the object */
+    int32_t next;            /* +0x28 */
+    uint32_t type;           /* the last message 1200's type, 0xFFFFFFFF = none (an .ins instance, vtable 0x4bc270) */
+    uint32_t stamp;          /* +0x20: the frame that listed it */
+    int cut;                 /* +0x118: message 94, the distance cut of 0x435590 */
+    float center[3], radius; /* +0xb0, +0xbc: the bounding sphere 0x435590 computed last */
+    float fade;              /* +0x7c: 0, or how far into the last 400 units before the cut */
+    int drawn;               /* +8 bit 0x80 this frame */
+} Obj;
+
 typedef struct {
     Sts sts;
     Mat mat;
     Ins ins;
+    Obj *obj;                /* per object slot (Ins.nslots) */
+    int32_t *head;           /* per sector: its first object, -1 = none; one list when there is no .gel */
+    uint32_t *sect;          /* scratch: the sectors 0x4147b0 walks this frame */
+    uint8_t *gmark;          /* scratch: per .gel group, in this frame's group list */
+    int32_t *listed;         /* this frame's object list (gel+0x44), in the original's order */
+    uint32_t nlisted, nhead, stamp;
+    float cut[3];            /* [0x4efd80]+0xc8..+0xd0: far, far per radius/100, fade length (Garden live) */
     Hsm hsm;
     Gel gel;
     Vis vis;
@@ -130,6 +154,11 @@ static void world_free(RhiDevice *dev, World *w)
     free(w->batch);
     free(w->tex);
     free(w->list);
+    free(w->obj);
+    free(w->head);
+    free(w->sect);
+    free(w->gmark);
+    free(w->listed);
     gel_free(&w->gel);
     vis_free(&w->vis);
     if (w->astate)
@@ -320,36 +349,113 @@ static void bind_batch(RhiDevice *dev, World *w, uint32_t bi)
     rhi_set_index_buffer(dev, w->batch[bi].ib, 0);
 }
 
+/* ---- the objects: attached to a sector, listed by 0x4147b0, culled by 0x435590 ---- */
+
+/* 0x413a50: when detached, find the sector and floor group at the object's position and put it at the head of the
+ * sector's list. Without a .gel every object is in one list */
+static void obj_attach(World *w, uint32_t slot)
+{
+    Obj *o = &w->obj[slot];
+    if (o->sector != -1 || o->model < 0) return;
+    const float *pos = w->ins.model[o->model].inst[o->inst].pos;
+    if (w->have_vis) {
+        o->sector = gel_sector_at(&w->gel, pos);
+        o->floor = gel_floor_group(&w->gel, pos, NULL);
+    } else
+        o->sector = 0, o->floor = 0;
+    if (o->sector == -1) return;   /* "An object outside the world" */
+    o->next = w->head[o->sector];
+    w->head[o->sector] = (int32_t)slot;
+}
+
+/* 0x413b10: out of its sector's list; +0x1c = +0x18 = -1 */
+static void obj_detach(World *w, uint32_t slot)
+{
+    Obj *o = &w->obj[slot];
+    if (o->sector == -1) return;
+    for (int32_t *p = &w->head[o->sector]; *p != -1; p = &w->obj[*p].next)
+        if (*p == (int32_t)slot) {
+            *p = o->next;
+            break;
+        }
+    o->next = -1;
+    o->sector = o->floor = -1;
+}
+
+/* the object table as the level loader leaves it: every .ins instance attached in file order (0x41e27e) */
+static int obj_setup(World *w)
+{
+    uint32_t n = w->ins.nslots ? w->ins.nslots : 1;
+    w->nhead = w->have_vis ? (w->gel.nsect ? w->gel.nsect : 1) : 1;
+    w->obj = calloc(n, sizeof *w->obj);
+    w->head = malloc(w->nhead * sizeof *w->head);
+    w->sect = malloc(w->nhead * sizeof *w->sect);
+    w->gmark = calloc(w->gel.ngroup ? w->gel.ngroup : 1, 1);
+    w->listed = malloc(n * sizeof *w->listed);
+    if (!w->obj || !w->head || !w->sect || !w->gmark || !w->listed) return -1;
+    for (uint32_t i = 0; i < w->nhead; i++) w->head[i] = -1;
+    for (uint32_t i = 0; i < n; i++) {
+        Obj *o = &w->obj[i];
+        o->model = o->inst = o->sector = o->floor = o->floor2 = o->next = -1;
+        o->type = 0xFFFFFFFFu;
+    }
+    w->cut[0] = 4000, w->cut[1] = 1200, w->cut[2] = 400;
+    for (uint32_t m = 0; m < w->ins.nmodel; m++)
+        for (uint32_t k = 0; k < w->ins.model[m].ninst && k < 0x10000; k++) {
+            uint32_t slot = w->ins.model[m].inst[k].id & 0xffffff;
+            if (slot >= w->ins.nslots) continue;
+            w->obj[slot].model = (int32_t)m;
+            w->obj[slot].inst = (int32_t)k;
+            obj_attach(w, slot);
+        }
+    return 0;
+}
+
 /* The level's code in the C VM (src/ekovm.c), run as the game runs it: init, then a tick every 1/100 s, the messages
  * of each drained after it (MainLoad 0x406e30 drains after each object of the init, 0x402600 after each tick). The
- * viewer acts on two kinds:
- * - the visibility table: the levels' scripts open its group pairs in their first ticks, with the instance messages
- *   92 (both ways, 0x414750), 95 (one way, 0x414790) and 91 (closed, 0x414710): arg 0 the instance the message goes
- *   to, arg 1 another instance, each standing for its floor group (inst+0x18, 0x416d90 at its .ins position). They
- *   need no engine event: the init and the first three ticks send as many as the original sends live;
- * - the PlayAnim messages 1..5, 7, 8 to an instance (anim_msg). 7 and 8 wait for the running animation's end, so
- *   the game offers them again each frame (deferred, 0x401b20); here each tick. */
+ * visibility pairs (messages 91/92/95) need no engine event: the init and the first three ticks send as many as the
+ * original sends live. PlayAnim 7 and 8 wait for the running animation's end, so the game offers them again each
+ * frame (deferred, 0x401b20); here each tick. script_drain lists the messages the viewer acts on. */
 #define MAX_DEFER 256
 typedef struct {
     EkoVM *vm;
     unsigned char *code;
-    int32_t *floor;      /* per object slot: the floor group under its instance, -1 = none */
-    int32_t *owner;      /* per object slot: model << 16 | instance, -1 = no instance */
-    uint32_t nslot;
-    int vis_applied, anim_applied;
+    int vis_applied, anim_applied, obj_applied;
+    int difficulty;          /* [0x534cf0]+0x3f4: 0..4 (0x407b74 caps it at 4) */
     EkoMsg defer[MAX_DEFER];
     int ndefer;
 } Script;
 
+static Obj *msg_obj(World *w, uint32_t arg)   /* the object an instance argument names, NULL = none */
+{
+    uint32_t slot = arg & 0xffffff;
+    return w->obj && slot < w->ins.nslots ? &w->obj[slot] : NULL;
+}
+
 static int script_anim(World *w, Script *sc, const EkoMsg *m)   /* 1 = defer */
 {
-    uint32_t slot = m->args[0] & 0xffffff;
-    if (!w->astate || slot >= sc->nslot || sc->owner[slot] < 0) return 0;
-    uint32_t mi = (uint32_t)sc->owner[slot] >> 16, ii = (uint32_t)sc->owner[slot] & 0xffff;
-    int r = anim_msg(&w->astate[mi][ii], &w->ins.model[mi], m->id, m->args, m->nargs, sc->vm->time * 0.01f);
+    Obj *o = msg_obj(w, m->args[0]);
+    if (!w->astate || !o || o->model < 0) return 0;
+    int r = anim_msg(&w->astate[o->model][o->inst], &w->ins.model[o->model], m->id, m->args, m->nargs,
+                     sc->vm->time * 0.01f);
     if (!r) sc->anim_applied++;
     return r;
 }
+
+/* The messages the viewer acts on, in the order the game drains them:
+ * - 1..5, 7, 8: PlayAnim (anim_msg);
+ * - 30 [inst, on]: show (0x413a50) or hide (0x413b10) the object (0x43af26): Woody's message 6;
+ * - 91, 92, 95 [inst, other]: the .vis group table, each object standing for its floor group (+0x18), ignored when
+ *   either has none (0x43b3c3, 0x43b402, 0x43b441);
+ * - 93 [inst, other]: +0x80 = other's floor group (0x43b480); 94 [inst, on]: +0x118 = on != 0 (0x43b4a9);
+ * - 1200 [inst, type]: SetTypeInstance 0x404ea0 builds the class object and links it in afresh: detached, then
+ *   attached at the head of its sector's list (0x4061c4, 0x40621d), except type 70, which starts hidden. The
+ *   class itself is not modelled;
+ * - 1180 [inst, mask]: the difficulty filter; 1111 [inst, a, other]: other is detached as inst's replacement;
+ *   332, 333, 334 [player, obj] and 495 [player, kind, obj]: the player takes obj, which is detached;
+ *   302 [types 100..102, 44, obj], 372 [type 110, i, obj], 426 [type 321, obj] and 473 [type 27, obj]: the owner keeps
+ *   obj, detached. */
+static float class_radius(uint32_t type);
 
 static void script_drain(World *w, Script *sc)
 {
@@ -365,13 +471,70 @@ static void script_drain(World *w, Script *sc)
             if (script_anim(w, sc, m) && sc->ndefer < MAX_DEFER) sc->defer[sc->ndefer++] = *m;
             continue;
         }
-        if ((m->id != 91 && m->id != 92 && m->id != 95) || m->nargs < 2 || !w->have_vis) continue;
-        uint32_t a = m->args[0] & 0xffffff, b = m->args[1] & 0xffffff;
-        if (a >= sc->nslot || b >= sc->nslot || sc->floor[a] < 0 || sc->floor[b] < 0) continue;   /* +0x18 == -1 */
-        if (m->id == 91) vis_hide(&w->vis, sc->floor[a], sc->floor[b]);
-        else if (m->id == 92) vis_show(&w->vis, sc->floor[a], sc->floor[b]);
-        else vis_show_one(&w->vis, sc->floor[a], sc->floor[b]);
-        sc->vis_applied++;
+        Obj *o = msg_obj(w, m->args[0]), *b = m->nargs >= 2 ? msg_obj(w, m->args[1]) : NULL;
+        uint32_t slot = m->args[0] & 0xffffff;
+        if (!o || m->nargs < 2) continue;
+        switch (m->id) {
+        case 30:
+            if (m->args[1]) obj_attach(w, slot);
+            else obj_detach(w, slot);
+            sc->obj_applied++;
+            break;
+        case 1180:   /* [inst, mask] (0x44ad62): kept only when mask has the difficulty's bit, else detached */
+            if (!(m->args[1] & (1u << sc->difficulty))) obj_detach(w, slot);
+            break;
+        case 1111:   /* [inst, a, other] (0x44acad -> 0x455b20): inst gets other as its replacement, which leaves the
+                      * world; 1110 [inst, a] registers inst alone and detaches nothing */
+            if (m->nargs >= 3 && msg_obj(w, m->args[2])) obj_detach(w, m->args[2] & 0xffffff);
+            break;
+        case 332: case 333: case 334:   /* [player, obj], the player class's handler 0x454230: */
+            /* 332 (0x4543e1) makes obj one of her up to 5 friends (+0xb8c), all detached by 0x451ba0 when the
+             * character is chosen (0x403290); 333 / 334 (0x454333, 0x454369): she carries obj (+0xc10, or +0xc00
+             * with MocapChb bound), detached at once with +8 bit 0x20 */
+            if (o->type == 1 && b) obj_detach(w, m->args[1] & 0xffffff);
+            break;
+        case 495:   /* [player, kind 0..3, obj] (0x454904): one of her four tools (+0xc98, +0xc7c, +0xcb8), detached */
+            if (o->type == 1 && m->nargs >= 3 && msg_obj(w, m->args[2])) obj_detach(w, m->args[2] & 0xffffff);
+            break;
+        case 372:   /* [owner, i, obj], type 110's handler 0x45c7c0: obj becomes the owner's i-th card (+0x16c),
+                     * detached (0x45c846); 373 [owner, i, t] later shows card i in front of the camera (0x45c6c0,
+                     * 0x45c920), not modelled */
+            if (o->type == 110 && m->nargs >= 3 && msg_obj(w, m->args[2])) obj_detach(w, m->args[2] & 0xffffff);
+            break;
+        case 302:   /* [owner, 44, obj, n], the handler 0x4626e0 of types 100 and 101 (vtable 0x4bd7dc; 102 reaches it
+                     * through 0x463600): the owner carries obj (+0x300), detached (0x4627ca); the other sub-ids
+                     * 40..50 set its state */
+            if (o->type >= 100 && o->type <= 102 && m->args[1] == 44 && m->nargs >= 3 && msg_obj(w, m->args[2]))
+                obj_detach(w, m->args[2] & 0xffffff);
+            break;
+        case 426:   /* [owner, obj], type 321's handler 0x456ef0: obj goes to +0x180 with +8 bit 0x20, detached */
+            if (o->type == 321 && b) obj_detach(w, m->args[1] & 0xffffff);
+            break;
+        case 473:   /* [owner, obj], type 27's handler 0x46dd70: obj joins the owner's list (+0x184) and its slot 33
+                     * runs, which for the classes of 0x466430 is 0x466410: detach */
+            if (o->type == 27 && b && class_radius(b->type) > 0) obj_detach(w, m->args[1] & 0xffffff);
+            break;
+        case 93:
+            if (b) o->floor2 = b->floor;
+            break;
+        case 94:
+            o->cut = m->args[1] != 0;
+            break;
+        case 1200:
+            o->type = m->args[1];
+            obj_detach(w, slot);
+            /* type 70 starts hidden: its init 0x46c370 sets +0x180 and its tick 0x46c040 detaches it until
+             * 0x46c550(0), called by another class (0x45f1d0, 0x45f320), shows it */
+            if (o->type != 70) obj_attach(w, slot);
+            break;
+        case 91: case 92: case 95:
+            if (!w->have_vis || !b || o->floor < 0 || b->floor < 0) break;
+            if (m->id == 91) vis_hide(&w->vis, o->floor, b->floor);
+            else if (m->id == 92) vis_show(&w->vis, o->floor, b->floor);
+            else vis_show_one(&w->vis, o->floor, b->floor);
+            sc->vis_applied++;
+            break;
+        }
     }
     eko_msg_reset(vm);
 }
@@ -381,40 +544,34 @@ static void script_free(Script *sc)
     if (sc->vm) eko_free(sc->vm);
     free(sc->vm);
     free(sc->code);
-    free(sc->floor);
-    free(sc->owner);
     memset(sc, 0, sizeof *sc);
 }
 
-/* load the code, run its init and the first three ticks; -1 when the code file cannot be run */
-static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wchar_t *level)
+/* load the code and run its init; -1 when the code file cannot be run */
+/* SENDNOW 1181 [var] (0x44ad40): var = the difficulty, set at once from inside the run (VM::SetVar 0x4493e0) */
+static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
+{
+    if (m->id == 1181 && m->nargs >= 1) eko_set_var(vm, m->args[0], ((Script *)user)->difficulty);
+}
+
+static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wchar_t *level, int difficulty)
 {
     wchar_t path[MAX_PATH * 2];
     char err[256];
     size_t size;
-    const Ins *ins = &w->ins;
     memset(sc, 0, sizeof *sc);
     _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\code", gamedir, level);
     path[MAX_PATH * 2 - 1] = 0;
     sc->code = level_read_file(path, &size, err, sizeof err);
     sc->vm = sc->code ? calloc(1, sizeof *sc->vm) : NULL;
-    sc->nslot = ins->nslots;
-    sc->floor = malloc((sc->nslot ? sc->nslot : 1) * sizeof *sc->floor);
-    sc->owner = malloc((sc->nslot ? sc->nslot : 1) * sizeof *sc->owner);
-    if (!sc->vm || !sc->floor || !sc->owner || eko_load(sc->vm, sc->code, size)) {
+    if (!sc->vm || eko_load(sc->vm, sc->code, size)) {
         if (sc->vm && !sc->vm->w) free(sc->vm), sc->vm = NULL;
         script_free(sc);
         return -1;
     }
-    for (uint32_t i = 0; i < sc->nslot; i++) sc->floor[i] = -1, sc->owner[i] = -1;
-    for (uint32_t m = 0; m < ins->nmodel; m++)
-        for (uint32_t k = 0; k < ins->model[m].ninst && k < 0x10000; k++) {
-            const InsInstance *in = &ins->model[m].inst[k];
-            uint32_t slot = in->id & 0xffffff;
-            if (slot >= sc->nslot) continue;
-            if (w->have_vis) sc->floor[slot] = gel_floor_group(&w->gel, in->pos, NULL);
-            sc->owner[slot] = (int32_t)(m << 16 | k);
-        }
+    sc->difficulty = difficulty;
+    sc->vm->on_now = script_now;
+    sc->vm->user = sc;
     crt_srand(1);   /* LoadLevel 0x406760 */
     sc->vm->time = 0;
     eko_init_pass1(sc->vm);
@@ -574,11 +731,142 @@ static int anim_setup(World *w)
     return (w->pose = malloc((most + 1) * sizeof *w->pose)) ? 0 : -1;
 }
 
-/* Each instance posed at now (anim_clock, ins_pose from its world matrix) and each pack drawn with its palette:
- * bone k = the posed matrix of palette node k times translate(-tail) (ins_skin). Opaque and alpha-tested packs
- * first, then the blended ones. Lit as 2bones_skin with no light: ambient 0.5 x vertex colour, which MODULATE2X
- * makes texture x vertex colour (mode 5 / SkinnedCartoon is not told apart yet, FORMAT_VSH.md §9). */
-static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, const float eye[3], double t, float now, FILE *dump)
+/* The second half of 0x4147b0: the objects of the sectors of the entry's kept pairs, each sector once, in the
+ * order of its list, an object only when its floor group (+0x18) is in this frame's group list. Without an entry
+ * (or without .vis data) the viewer offers every attached object, as it draws every batch */
+static void obj_list(World *w, const VisEntry *e, int32_t floor)
+{
+    uint32_t ns;
+    w->stamp++;
+    w->nlisted = 0;
+    if (!w->obj) return;
+    if (e) {
+        memset(w->gmark, 0, w->gel.ngroup);
+        for (uint32_t i = 0; i < w->nlist; i++) w->gmark[w->list[i]] = 1;
+        ns = vis_sectors(&w->gel, &w->vis, e, floor, w->sect);
+    } else
+        for (ns = 0; ns < w->nhead; ns++) w->sect[ns] = ns;
+    for (uint32_t k = 0; k < ns; k++)
+        for (int32_t i = w->head[w->sect[k]]; i != -1; i = w->obj[i].next) {
+            Obj *o = &w->obj[i];
+            if (o->stamp == w->stamp || o->floor == -1 || (e && !w->gmark[o->floor])) continue;
+            o->stamp = w->stamp;
+            o->drawn = 0;
+            w->listed[w->nlisted++] = i;
+        }
+}
+
+/* the object's nodes posed at now into w->pose (its clock, then 0x43e1c0 from its world matrix) */
+static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame)
+{
+    const InsModel *md = &w->ins.model[o->model];
+    Mat34 base;
+    instance_rows(&md->inst[o->inst], base.m);
+    anim_clock(&w->astate[o->model][o->inst], md, now, anim, frame);
+    ins_pose(md, &w->names, *anim, *frame, &base, w->pose);
+}
+
+/* 0x4234e0 for one viewport: in view space scaled by the projection (x' = xs x, y' = ys y, z' = z) a sphere is out
+ * when |x'| > z' + 1.4142 r xs or |y'| > z' + 1.4142 r ys; no near or far plane. x', y', z' are the clip x, y, w */
+static int in_frustum(const Mat4 *vp, float xs, float ys, const float c[3], float r)
+{
+    float x = c[0] * vp->m[0][0] + c[1] * vp->m[1][0] + c[2] * vp->m[2][0] + vp->m[3][0];
+    float y = c[0] * vp->m[0][1] + c[1] * vp->m[1][1] + c[2] * vp->m[2][1] + vp->m[3][1];
+    float z = c[0] * vp->m[0][3] + c[1] * vp->m[1][3] + c[2] * vp->m[2][3] + vp->m[3][3];
+    float r2 = r * 1.4142f;
+    return !(x > z + r2 * xs || -x > z + r2 * xs || y > z + r2 * ys || -y > z + r2 * ys);
+}
+
+/* with message 94 on (+0x118): out beyond lim = cut0 + cut1 r / 100 from the eye; within the last cut2 units +0x7c =
+ * how far in (0..1). Both culls take the sphere +0xb0/+0xbc, which only the base class's computes */
+static int distance_cut(const World *w, Obj *o, const float eye[3])
+{
+    if (!o->cut) return 1;
+    const float *c = o->center;
+    float ex = eye[0] - c[0], ey = eye[1] - c[1], ez = eye[2] - c[2], d2 = ex * ex + ey * ey + ez * ez;
+    float lim = w->cut[0] + w->cut[1] * o->radius * 0.01f, in = lim - w->cut[2];
+    if (lim * lim < d2) return 0;
+    if (d2 > in * in) o->fade = (sqrtf(d2) - in) / w->cut[2];
+    return 1;
+}
+
+/* The radius +0x170 of the classes whose slot 7 is 0x466430: 40 from their constructor 0x466260, unless the
+ * class's init (slot 1) sets its own through 0x466380. 0 = the class culls as the base class does. Type 170 takes
+ * +0x198 (not known here: 40); types 11 (0x4701c0) and 290 (0x466700) have culls of their own, not ported */
+static float class_radius(uint32_t type)
+{
+    switch (type) {
+    case 20: case 21: case 22: case 23: case 24: case 25: case 26: case 27: case 160: case 170: return 40;
+    case 240: return 120;                               /* 0x468800 */
+    case 300: case 302: case 303: case 360: return 100; /* 0x4685b0, 0x466e20, 0x467e20, 0x466600 */
+    case 301: return 800;                               /* 0x4680a0 */
+    case 325: return 150;                               /* 0x466ab0 */
+    case 326: return 200;                               /* 0x460640 */
+    default: return 0;
+    }
+}
+
+/* An object's cull, vtable slot 7, for one viewport: 1 = draw (+8 bit 0x80).
+ * Base class (0x435590; .ins instances and most classes):
+ * - a model without mesh and hull nodes passes at once;
+ * - the sphere: the centre is the mean of the 8 points of the bbox node (S+0x20) through its posed matrix, the
+ *   radius the distance from it to the last point (+0xb0, +0xbc); then the frustum and the distance cut.
+ * Classes of 0x466430 (types 20..27 and others, class_radius): the frustum with a sphere of radius +0x170 at the
+ * object's position, then the distance cut. No mesh shortcut: they are culled whatever they draw.
+ * Both and the viewport mask with the bits of the floor groups +0x18 and +0x80, which with one viewport keeps it: a
+ * listed object's floor group is in the list */
+static int obj_cull(World *w, Obj *o, const Mat4 *vp, float xs, float ys, const float eye[3], float now)
+{
+    const InsModel *md = &w->ins.model[o->model];
+    float cr = class_radius(o->type);
+    o->fade = 0;
+    if (cr > 0)
+        return in_frustum(vp, xs, ys, md->inst[o->inst].pos, cr) && distance_cut(w, o, eye);
+    if (!md->nmesh && !md->nhull) return 1;
+    if (md->bbox < 1 || md->bbox > md->nnode) return 1;   /* every model with a mesh has one (FORMAT_INS.md §2) */
+    int a;
+    float f;
+    obj_pose(w, o, now, &a, &f);
+    const Mat34 *M = &w->pose[md->bbox];
+    float c[3] = { 0, 0, 0 }, q[3] = { 0, 0, 0 };
+    for (int i = 0; i < 8; i++) {
+        const float *p = md->bbox_pt[i];
+        for (int r = 0; r < 3; r++) {
+            q[r] = M->m[r][0] * p[0] + M->m[r][1] * p[1] + M->m[r][2] * p[2] + M->m[r][3];
+            c[r] += q[r];
+        }
+    }
+    for (int r = 0; r < 3; r++) o->center[r] = c[r] * 0.125f;
+    float dx = o->center[0] - q[0], dy = o->center[1] - q[1], dz = o->center[2] - q[2];
+    o->radius = sqrtf(dx * dx + dy * dy + dz * dz);
+    return in_frustum(vp, xs, ys, o->center, o->radius) && distance_cut(w, o, eye);
+}
+
+/* this frame's list and its cull, as text for tools/shotcmp.py, which reads the original's (gel+0x44 and the
+ * object table) at its shot */
+static void dump_objs(const wchar_t *path, const World *w, int32_t tick)
+{
+    FILE *f = _wfopen(path, L"w");
+    if (!f) return;
+    fprintf(f, "cut %g %g %g\ntick %d\n", w->cut[0], w->cut[1], w->cut[2], tick);
+    for (uint32_t i = 0; i < w->nlisted; i++) {
+        const Obj *o = &w->obj[w->listed[i]];
+        fprintf(f, "inst %d %x %x %d %d %d %x %.4g %.3f %.3f %.3f %.3f\n", w->listed[i], o->drawn ? 0x81 : 1,
+                o->drawn ? 1 : 0, o->floor, o->floor2, o->cut, o->type, o->fade, o->center[0], o->center[1],
+                o->center[2], o->radius);
+    }
+    for (uint32_t k = 0; k < w->ins.nslots; k++)
+        if (w->obj[k].model >= 0)
+            fprintf(f, "slot %u %x %d %d %x\n", k, w->obj[k].type, w->obj[k].sector, w->obj[k].floor, 1);
+    fclose(f);
+}
+
+/* Each listed object that passes the cull, drawn in list order with its pose, each pack with its palette: bone k =
+ * the posed matrix of palette node k times translate(-tail) (ins_skin). Opaque and alpha-tested packs first, then the
+ * blended ones. Lit as 2bones_skin with no light: ambient 0.5 x vertex colour, which MODULATE2X makes texture x
+ * vertex colour (mode 5 / SkinnedCartoon is not told apart yet, FORMAT_VSH.md §9). */
+static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, float ys, const float eye[3], double t,
+                        float now, FILE *dump)
 {
     static SkinBlock cb;
     memcpy(cb.vp, vp->m, sizeof cb.vp);
@@ -593,50 +881,57 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, const float ey
     }
     static const uint32_t offs[HSM_NSTREAM] = { 0 };
     uint32_t nm = w->ins.nmodel < w->hsm.nobj ? w->ins.nmodel : w->hsm.nobj;
-    if (!w->astate || !w->pose) return;
+    if (!w->astate || !w->pose || !w->obj) return;
     for (uint32_t mi = 0; mi < nm; mi++)   /* the clocks once a frame, whatever is drawn */
         for (uint32_t ii = 0; ii < w->ins.model[mi].ninst; ii++) {
             int a;
             float f;
             anim_clock(&w->astate[mi][ii], &w->ins.model[mi], now, &a, &f);
         }
-    for (int pass = 0; pass < 2; pass++)
-        for (uint32_t mi = 0; mi < nm; mi++) {
-            const HsmObject *o = &w->hsm.obj[mi];
+    for (uint32_t i = 0; i < w->nlisted; i++) {
+        Obj *o = &w->obj[w->listed[i]];
+        o->drawn = (uint32_t)o->model < nm && obj_cull(w, o, vp, xs, ys, eye, now);
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        int32_t bound = -1;
+        for (uint32_t i = 0; i < w->nlisted; i++) {
+            const Obj *o = &w->obj[w->listed[i]];
+            uint32_t mi = (uint32_t)o->model, ii = (uint32_t)o->inst;
+            if (!o->drawn) continue;
+            const HsmObject *ho = &w->hsm.obj[mi];
             const InsModel *md = &w->ins.model[mi];
-            if (!w->mesh[mi].ib || !md->ninst) continue;
+            if (!w->mesh[mi].ib) continue;
             int any = 0;
-            for (uint32_t k = 0; k < o->npack && !any; k++) any = skin_pipeline(w, o->pack[k].material, pass) >= 0;
+            for (uint32_t k = 0; k < ho->npack && !any; k++) any = skin_pipeline(w, ho->pack[k].material, pass) >= 0;
             if (!any) continue;
-            rhi_set_vertex_buffers(dev, HSM_NSTREAM, w->mesh[mi].vb, hsm_stride, offs);
-            rhi_set_index_buffer(dev, w->mesh[mi].ib, 0);
-            for (uint32_t ii = 0; ii < md->ninst; ii++) {
-                Mat34 base;
-                int a;
-                float f;
-                instance_rows(&md->inst[ii], base.m);
-                anim_clock(&w->astate[mi][ii], md, now, &a, &f);   /* same now: no change, gives anim and frame */
-                ins_pose(md, &w->names, a, f, &base, w->pose);
-                for (uint32_t k = 0; k < o->npack; k++) {
-                    const HsmPack *p = &o->pack[k];
-                    int pipe = skin_pipeline(w, p->material, pass);
-                    if (pipe < 0 || !p->ntri) continue;
+            if (bound != (int32_t)mi) {
+                rhi_set_vertex_buffers(dev, HSM_NSTREAM, w->mesh[mi].vb, hsm_stride, offs);
+                rhi_set_index_buffer(dev, w->mesh[mi].ib, 0);
+                bound = (int32_t)mi;
+            }
+            int a;
+            float f;
+            obj_pose(w, o, now, &a, &f);   /* same now: the clock gives the same anim and frame */
+            for (uint32_t k = 0; k < ho->npack; k++) {
+                const HsmPack *p = &ho->pack[k];
+                int pipe = skin_pipeline(w, p->material, pass);
+                if (pipe < 0 || !p->ntri) continue;
+                for (uint32_t b = 0; b < p->npal && b < 16; b++)
+                    ins_skin(md, w->pose, p->pal[b], (float (*)[4])cb.bone[3 * b]);
+                if (dump) {   /* --skin-dump: what tools/skincmp.py --view recomputes */
+                    fprintf(dump, "skin %u %u %u %d %.6f", mi, ii, k, a, f);
                     for (uint32_t b = 0; b < p->npal && b < 16; b++)
-                        ins_skin(md, w->pose, p->pal[b], (float (*)[4])cb.bone[3 * b]);
-                    if (dump) {   /* --skin-dump: what tools/skincmp.py --view recomputes */
-                        fprintf(dump, "skin %u %u %u %d %.6f", mi, ii, k, a, f);
-                        for (uint32_t b = 0; b < p->npal && b < 16; b++)
-                            for (int r = 0; r < 3; r++)
-                                for (int c = 0; c < 4; c++) fprintf(dump, " %.7g", cb.bone[3 * b + r][c]);
-                        fputc('\n', dump);
-                    }
-                    rhi_set_constants(dev, 0, &cb, sizeof cb);
-                    rhi_set_pipeline(dev, (RhiPipeline)pipe);
-                    rhi_set_texture(dev, 0, w->tex[material_frame(&w->mat.mat[p->material], t)]);
-                    rhi_draw_indexed(dev, RHI_TRIANGLES, 3 * p->first_tri, 3 * p->ntri, 0);
+                        for (int r = 0; r < 3; r++)
+                            for (int c = 0; c < 4; c++) fprintf(dump, " %.7g", cb.bone[3 * b + r][c]);
+                    fputc('\n', dump);
                 }
+                rhi_set_constants(dev, 0, &cb, sizeof cb);
+                rhi_set_pipeline(dev, (RhiPipeline)pipe);
+                rhi_set_texture(dev, 0, w->tex[material_frame(&w->mat.mat[p->material], t)]);
+                rhi_draw_indexed(dev, RHI_TRIANGLES, 3 * p->first_tri, 3 * p->ntri, 0);
             }
         }
+    }
 }
 
 /* ---- window ---- */
@@ -723,9 +1018,10 @@ static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
 
 int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 {
-    const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *visdump = NULL, *skindump = NULL;
+    const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *visdump = NULL, *skindump = NULL,
+                  *objdump = NULL;
     float vispos[3];
-    int have_vispos = 0, use_vis = 1;
+    int have_vispos = 0, use_vis = 1, difficulty = 0;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
@@ -743,6 +1039,14 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--no-vsync")) vsync = 0;
         else if (!wcscmp(a, L"--time") && i + 1 < argc) pre_time = (float)_wtof(argv[++i]);
         else if (!wcscmp(a, L"--skin-dump") && i + 1 < argc) skindump = argv[++i];   /* the palettes of frame 3 */
+        else if (!wcscmp(a, L"--obj-dump") && i + 1 < argc) objdump = argv[++i];     /* the object list of frame 3 */
+        else if (!wcscmp(a, L"--difficulty") && i + 1 < argc) {   /* 0..4, what the scripts ask with 1181 */
+            difficulty = _wtoi(argv[++i]);
+            if (difficulty < 0 || difficulty > 4) {
+                say_err(L"--difficulty %ls: use 0..4\n", argv[i]);
+                return 1;
+            }
+        }
         else if (!wcscmp(a, L"--debug")) debug = 1;
         else if (!wcscmp(a, L"--shot") && i + 1 < argc) shot = argv[++i];
         else if (!wcscmp(a, L"--cam") && i + 1 < argc) cam = argv[++i];
@@ -790,7 +1094,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         say_err(L"usage: StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
                 L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models]\n"
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
-                L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE] [--debug]\n"
+                L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
+                L"                [--obj-dump FILE] [--difficulty 0..4] [--debug]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
         return 1;
     }
@@ -856,10 +1161,15 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             return 1;
         }
     }
+    if (have_ins && obj_setup(&w)) {   /* before the level's code: its init shows, hides and relinks objects */
+        say_err(L"out of memory\n");
+        world_free(NULL, &w);
+        return 1;
+    }
     Script sc;
     memset(&sc, 0, sizeof sc);
     if (have_ins) {
-        if (script_start(&w, &sc, gamedir, level))
+        if (script_start(&w, &sc, gamedir, level, difficulty))
             say_err(L"%ls: the level's code could not be run: no animation%ls\n", level,
                     w.have_vis ? L", each group is seen from itself only" : L"");
         else {
@@ -1020,9 +1330,12 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         }
         if (show_world) draw_world(dev, &w, t, 1);
         script_run(&w, &sc, tick0 + (int32_t)(t * 100));
+        obj_list(&w, ve, vfloor);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
         FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
-        if (show_models) draw_models(dev, &w, &vp, eye, t, sc.vm ? sc.vm->time * 0.01f : 0, sd);
+        if (show_models)
+            draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, t, sc.vm ? sc.vm->time * 0.01f : 0, sd);
         if (sd) fclose(sd);
+        if (objdump && frame == 2) dump_objs(objdump, &w, sc.vm ? sc.vm->time : 0);
 
         frame++;
         if ((shot && frame == 3) || ui.shot_key) {

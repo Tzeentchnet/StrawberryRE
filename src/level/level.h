@@ -82,6 +82,7 @@ typedef struct {
 typedef struct {
     uint32_t id, flags;     /* id = name index in the .mb2; flags & 0xff = kind (FORMAT_INS.md §2) */
     uint32_t head0;         /* N+4: bit 0x800 = the camera-cut time snap 0x43edb0 */
+    uint32_t npoints;       /* N+0x44; the node's points follow those of the nodes before it */
     float pivot[3];
     float tail[3];          /* the joint in model space in the bind pose (rotations are identity there) */
     int32_t first_child, next_sibling, parent;   /* 1-based node numbers, -1 = none; parent 0 = the root */
@@ -108,6 +109,9 @@ typedef struct {
     uint32_t nanim;
     InsAnim *anim;
     uint32_t first_top;     /* S+0x68: the first top-level node, where the pose walk starts */
+    uint32_t bbox;          /* S+0x20: the bounding-box node (kind 2), nnode + 1 = none */
+    uint32_t nmesh, nhull;  /* S+0x2c, S+0x34: the cull 0x435590 passes a model with neither at once */
+    float bbox_pt[8][3];    /* the bbox node's points, minus its pivot as the loader leaves them (S+0x1c) */
     InsNode *node;
     uint32_t ninst;
     InsInstance *inst;
@@ -248,5 +252,8 @@ const VisEntry *vis_entry(const Gel *g, const Vis *v, const float p[3], int32_t 
 /* 0x4147b0 + 0x40b1ff: the .sts batches (= .gel groups) to draw from floor group floor, in the original's order;
  * out has room for ngroup */
 uint32_t vis_groups(const Gel *g, const Vis *v, const VisEntry *e, int32_t floor, uint32_t *out);
+/* the second half of 0x4147b0: the sectors whose objects (sector+0x44) are offered to the frame, in the order it walks
+ * them: the sectors of the entry's pairs whose group is kept from floor group floor. out has room for nsect */
+uint32_t vis_sectors(const Gel *g, const Vis *v, const VisEntry *e, int32_t floor, uint32_t *out);
 
 #endif
