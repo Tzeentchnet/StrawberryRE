@@ -36,7 +36,7 @@ StrawberryRE.exe --install <Shortcake.mds | image.iso | image.cue | E: | folder>
                  [--fullscreen | --borderless] [--scale 1-4] [--mode WxH] [--pad keyboard|analog|digital] [--skip-intro]
 StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]
 StrawberryRE.exe --verify [DIR]
-StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png]
+StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world]
 ```
 
 `--install` reads the disc image directly (no mounting, no temporary copy of the 559 MB `DATA1.CAB`) and writes
@@ -56,14 +56,17 @@ or `--play --skip-intro` / `--intro` for one run. The game goes straight to its 
 later in the game still play. This needs the windowed-mode shim.
 
 `--view LEVEL` (`Garden`, `Level_01`…`08`, `LvlMenu`, `MG_01`…`06`) is the first piece of the recomp's own renderer
-(D3D11). It draws the level's static world from the installed data. Right mouse drag or the arrow keys look around;
+(D3D11). It draws the level's sky box and static world from the installed data (`--only sky|world` for one of them). Right mouse drag or the arrow keys look around;
 WASD move, Q/E go down/up, Shift is faster. C prints the camera as a `--cam` value, F12 saves a PNG, F11 or Alt+Enter
 toggles borderless full screen. `--shot FILE.png` saves one frame and exits.
 
 To compare with the original: `Shot=1` in the `[Original]` section of `StrawberryRE.ini` makes F12 in
 `Strawberry.exe` save `shots\orig_NNNN.png`. Each picture gets a `.txt` with that frame's camera and the `--view`
-arguments that show the same view. `python tools/shotcmp.py --level Garden` does both runs and puts the two pictures
-side by side in `out\shots`.
+arguments that show the same view, plus the frame's sky draws (their textures as `.skyN.png`). `python
+tools/shotcmp.py --level Garden` does both runs and puts the two pictures side by side in `out\shots`; its shot also
+saves `.aftersky.png`, the original's target right after its sky pass. With `STRAWBERRYRE_PROBE="x,y;x,y"` set, the
+shim lists in `.probe.txt` every draw of that frame that changes one of those pixels (call site, FVF, texture,
+colour): the quickest way to find out which code drew something.
 
 ## Building
 

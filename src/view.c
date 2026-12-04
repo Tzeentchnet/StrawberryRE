@@ -2,7 +2,8 @@
  * loads a level's .mat and .sts and draws the static world as the original's world pass does (0x4208b0 opaque, then
  * 0x420c20 blended, FORMAT_STS.md §3), with a free camera. --shot writes the main target as a PNG and exits, for
  * comparing with the original in the same folder and between backends.
- * Not drawn yet: the sky backdrop (0x40a5c0), the .hsm instances, the .vis culling (every batch is drawn).
+ * The sky backdrop (0x40a5c0) is drawn first, as in the original's frame (RENDER_STATES.md §2).
+ * Not drawn yet: the .hsm instances, the .vis culling (every batch is drawn).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -73,7 +74,8 @@ typedef struct {
     Sts sts;
     Mat mat;
     GpuBatch *batch;
-    RhiTexture **tex;    /* per .mat frame; NULL when no world sub uses it */
+    RhiTexture **tex;    /* per .mat frame; NULL when no world sub or the sky uses it */
+    int sky;             /* the backdrop material (0x50c574), -1 = none */
     int warned_add;
 } World;
 
@@ -92,6 +94,31 @@ static void world_free(RhiDevice *dev, World *w)
     mat_free(&w->mat);
 }
 
+static int upload_material(RhiDevice *dev, World *w, uint32_t mi)
+{
+    const Material *m = &w->mat.mat[mi];
+    uint32_t total = 0;
+    for (uint32_t l = 0; l < m->nlayers; l++) total += m->nframes[l];
+    for (uint32_t k = 0; k < total; k++) {
+        uint32_t fi = m->first + k;
+        if (fi >= w->mat.nframe || w->tex[fi] || !w->mat.frame[fi].bgra) continue;
+        const MatFrame *f = &w->mat.frame[fi];
+        const void *lv = f->bgra;
+        if (!(w->tex[fi] = rhi_texture_create(dev, (int)f->w, (int)f->h, 1, &lv))) return -1;
+    }
+    return 0;
+}
+
+/* 0x431e00 keeps in 0x50c574 the last material with mode bit 0x100 and more than one frame in its first layer
+ * (FORMAT_MAT.md §3). Level_04's backdrop has one frame, so that level has no sky. */
+static int find_sky(const Mat *mat)
+{
+    int sky = -1;
+    for (uint32_t i = 0; i < mat->nmat; i++)
+        if ((mat->mat[i].mode & MAT_MODE_BACKDROP) && mat->mat[i].nlayers && mat->mat[i].nframes[0] > 1) sky = (int)i;
+    return sky;
+}
+
 static int world_upload(RhiDevice *dev, World *w)
 {
     w->batch = calloc(w->sts.nbatch ? w->sts.nbatch : 1, sizeof *w->batch);
@@ -103,22 +130,55 @@ static int world_upload(RhiDevice *dev, World *w)
         w->batch[i].vb = rhi_buffer_create(dev, RHI_BUF_VERTEX, b->nvert * sizeof *b->verts, b->verts, 0);
         w->batch[i].ib = rhi_buffer_create(dev, RHI_BUF_INDEX16, b->nindex * sizeof *b->index, b->index, 0);
         if (!w->batch[i].vb || !w->batch[i].ib) return -1;
-        for (uint32_t s = 0; s < b->nsub; s++) {
-            uint32_t mi = b->subs[s].material;
-            if (mi >= w->mat.nmat) continue;
-            const Material *m = &w->mat.mat[mi];
-            uint32_t total = 0;
-            for (uint32_t l = 0; l < m->nlayers; l++) total += m->nframes[l];
-            for (uint32_t k = 0; k < total; k++) {
-                uint32_t fi = m->first + k;
-                const MatFrame *f = &w->mat.frame[fi];
-                if (w->tex[fi] || !f->bgra) continue;
-                const void *lv = f->bgra;
-                if (!(w->tex[fi] = rhi_texture_create(dev, (int)f->w, (int)f->h, 1, &lv))) return -1;
-            }
-        }
+        for (uint32_t s = 0; s < b->nsub; s++)
+            if (b->subs[s].material < w->mat.nmat && upload_material(dev, w, b->subs[s].material)) return -1;
     }
+    w->sky = find_sky(&w->mat);
+    if (w->sky >= 0 && upload_material(dev, w, (uint32_t)w->sky)) return -1;
     return 0;
+}
+
+/* 0x40a5c0: the backdrop, a box around the eye drawn with no depth test or write, before the world. Each layer of the
+ * material draws one triangle fan per frame, up to 5: frames 0..3 are the sides (+z, +x, -z, -x) and frame 4 the top.
+ * The sides reach from y = -4000 to +8000 and x, z = +-4000 around the eye. Vertex colour 0xFF7F7F7F (white after
+ * MODULATE2X); UVs inset by half a texel of the material's first frame. A layer with a[i] = 1 or 2 is alpha-blended
+ * (SKY_BLEND), any other value is opaque (SKY).
+ * The exe also has a path that turns the box about y by time x b[i] (radius 40000, y +-40000), taken only when the
+ * record's +0x2c (flags) is exactly 4. No material has that (flags are 0x80/0x280/0x680), so it is left out.
+ * Checked against the original's own sky pass (RENDER_STATES.md §9). On the 10 levels whose backdrop has tag 0x400
+ * what the player sees is mostly the parallax layer 0x433390 builds every frame and the instance pass draws
+ * (0x425f81) over this box; that layer is not drawn here yet. */
+static void draw_sky(RhiDevice *dev, World *w, const float eye[3])
+{
+    if (w->sky < 0) return;
+    const Material *m = &w->mat.mat[w->sky];
+    static const float P[8][3] = {   /* 0x40a87e */
+        { 4000, 8000, 4000 },   { -4000, 8000, 4000 },   { -4000, 8000, -4000 },   { 4000, 8000, -4000 },
+        { 4000, -4000, 4000 },  { -4000, -4000, 4000 },  { -4000, -4000, -4000 },  { 4000, -4000, -4000 },
+    };
+    static const int face[5][4] = { { 5, 1, 0, 4 }, { 4, 0, 3, 7 }, { 7, 3, 2, 6 }, { 6, 2, 1, 5 }, { 3, 0, 1, 2 } };
+    const MatFrame *f0 = &w->mat.frame[m->first];
+    float du = 0.5f / (float)f0->w, dv = 0.5f / (float)f0->h;
+    const float uv[4][2] = { { du, dv }, { du, 1 - dv }, { 1 - du, 1 - dv }, { 1 - du, dv } };
+    uint32_t fi = m->first;
+    for (uint32_t l = 0; l < m->nlayers && l < 4; l++) {
+        rhi_set_pipeline(dev, m->a[l] == 1 || m->a[l] == 2 ? RHI_PIPE_SKY_BLEND : RHI_PIPE_SKY);
+        for (uint32_t k = 0; k < m->nframes[l] && k < 5; k++) {
+            StsVertex v[4];
+            for (int i = 0; i < 4; i++) {
+                const float *p = P[face[k][i]];
+                v[i].x = p[0] + eye[0];
+                v[i].y = p[1] + eye[1];
+                v[i].z = p[2] + eye[2];
+                v[i].color = 0xFF7F7F7Fu;
+                v[i].u = uv[i][0];
+                v[i].v = uv[i][1];
+            }
+            rhi_set_texture(dev, 0, w->tex[fi + k]);
+            rhi_draw_immediate(dev, RHI_TRIANGLE_FAN, v, 4, sizeof *v);
+        }
+        fi += m->nframes[l];
+    }
 }
 
 /* 0x431a80: the frame of layer 0 an animated material shows at time t (FORMAT_MAT.md §5); frame 0 otherwise */
@@ -294,7 +354,7 @@ static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
 int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 {
     const wchar_t *level = NULL, *shot = NULL, *cam = NULL;
-    int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0;
+    int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1;
     float fov = 55.41f;   /* the original: 70 degrees across at 4:3 (xs = 1.428, ys = 1.904 live) */
     for (int i = 0; i < argc; i++) {
         const wchar_t *a = argv[i];
@@ -309,7 +369,15 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--debug")) debug = 1;
         else if (!wcscmp(a, L"--shot") && i + 1 < argc) shot = argv[++i];
         else if (!wcscmp(a, L"--cam") && i + 1 < argc) cam = argv[++i];
-        else if (a[0] != L'-' && !level) level = a;
+        else if (!wcscmp(a, L"--only") && i + 1 < argc) {   /* one pass alone, for checks */
+            const wchar_t *o = argv[++i];
+            show_sky = !wcscmp(o, L"sky");
+            show_world = !wcscmp(o, L"world");
+            if (!show_sky && !show_world) {
+                say_err(L"--only %ls: use sky or world\n", o);
+                return 1;
+            }
+        } else if (a[0] != L'-' && !level) level = a;
         else {
             say_err(L"--view: unexpected argument %ls\n", a);
             return 1;
@@ -317,13 +385,14 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     }
     if (!level) {
         say_err(L"usage: StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
-                L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--debug]\n"
+                L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world] [--debug]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
         return 1;
     }
 
     World w;
     memset(&w, 0, sizeof w);
+    w.sky = -1;
     wchar_t path[MAX_PATH * 2];
     char err[512];
     _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.mat", gamedir, level, level);
@@ -447,7 +516,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         rhi_begin_frame(dev);
         rhi_clear(dev, RHI_CLEAR_COLOR | RHI_CLEAR_DEPTH | RHI_CLEAR_STENCIL, 0xFF8098B0u, 1, 0);
         rhi_set_constants(dev, 1, &vp, sizeof vp);
-        draw_world(dev, &w, t);
+        if (show_sky) draw_sky(dev, &w, eye);
+        if (show_world) draw_world(dev, &w, t);
 
         frame++;
         if ((shot && frame == 3) || ui.shot_key) {

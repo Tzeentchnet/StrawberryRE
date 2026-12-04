@@ -13,7 +13,14 @@
  * world pass 0x4208b0 (the sky draws before it, with fans and no depth). The view x projection is then taken apart as
  * src/view.c builds it: right, up and forward rows, eye, xs/ys, near and far plane. The original's camera is
  * mirrored (right = forward x up), so "mirrored 1" is expected.
- * The picture is the backbuffer at Present: what the player sees, 2D included, at the backbuffer's size. */
+ * The picture is the backbuffer at Present: what the player sees, 2D included, at the backbuffer's size.
+ * The sky of that frame goes with it: every DrawPrimitiveUP triangle fan with FVF 0x142 and no depth test (the
+ * backdrop 0x40a5c0, RENDER_STATES.md §2) is listed in the .txt with its 4 vertices, blending and texture, and each
+ * texture's level 0 is written as <name>.skyN.png. A request through the .req file also writes <name>.aftersky.png:
+ * the off-screen target at the first world draw of the frame, so the sky pass alone. With STRAWBERRYRE_PROBE="x,y;x,y"
+ * (target pixels, up to 8) every draw after that point of the same frame is followed by a read-back of those pixels,
+ * and each draw that changes one is listed in <name>.probe.txt (call site, draw, FVF, shader, texture, colour). That
+ * frame is slow; it answers "which draw put this pixel there". */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -30,10 +37,25 @@
 #define SLOT(m) ((int)(offsetof(IDirect3DDevice9Vtbl, m) / sizeof(void *)))
 
 typedef HRESULT (STDMETHODCALLTYPE *PFN_DIP)(IDirect3DDevice9 *, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT);
+typedef HRESULT (STDMETHODCALLTYPE *PFN_DPUP)(IDirect3DDevice9 *, D3DPRIMITIVETYPE, UINT, const void *, UINT);
 typedef HRESULT (STDMETHODCALLTYPE *PFN_Present)(IDirect3DDevice9 *, const RECT *, const RECT *, HWND,
                                                  const RGNDATA *);
 static PFN_DIP g_DIP;
 static PFN_Present g_Present;
+static PFN_DPUP g_DPUP;
+typedef HRESULT (STDMETHODCALLTYPE *PFN_DP)(IDirect3DDevice9 *, D3DPRIMITIVETYPE, UINT, UINT);
+typedef HRESULT (STDMETHODCALLTYPE *PFN_DIPUP)(IDirect3DDevice9 *, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void *,
+                                               D3DFORMAT, const void *, UINT);
+static PFN_DP g_DP;
+static PFN_DIPUP g_DIPUP;
+
+#define MAX_PROBE 8
+static int g_nprobe, g_probe[MAX_PROBE][2];
+static DWORD g_probe_val[MAX_PROBE];
+static FILE *g_probe_f;
+static IDirect3DSurface9 *g_probe_sys;
+static void probe_after(IDirect3DDevice9 *d, const char *what, D3DPRIMITIVETYPE t, UINT n, void *site);
+
 
 static int g_on;
 static char g_dir[MAX_PATH];
@@ -48,6 +70,19 @@ static struct {
     DWORD frame;
     M4 world, view, proj;
 } g_cam, g_cam_frame;              /* g_cam_frame: being filled in the current frame */
+
+#define MAX_SKY 16
+static struct {
+    unsigned char v[4][24];      /* xyz, D3DCOLOR, uv */
+    IDirect3DBaseTexture9 *tex;  /* not held: the level's frames live as long as the level */
+    DWORD blend;
+} g_sky[MAX_SKY];
+static int g_nsky;
+static M4 g_sky_xf[3];             /* WORLD, VIEW, PROJECTION at the frame's first sky fan */
+static int g_armed_frames;
+static int g_armed;                /* .req seen: 1 = save the target at the next world draw, 2 = then take the shot */
+
+static int save_rt(IDirect3DDevice9 *dev, const char *png);
 
 static M4 mul(const M4 *a, const M4 *b)
 {
@@ -75,9 +110,17 @@ static HRESULT STDMETHODCALLTYPE hk_DIP(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t,
             IDirect3DDevice9_GetTransform(d, D3DTS_PROJECTION, (D3DMATRIX *)&g_cam_frame.proj);
             g_cam_frame.frame = g_frame;
             g_cam_frame.have = 1;
+            if (g_armed == 1) {
+                char name[MAX_PATH + 32];
+                snprintf(name, sizeof name, "%s.aftersky.png", g_base);
+                save_rt(d, name);
+                g_armed = 2;
+            }
         }
     }
-    return g_DIP(d, t, base, minv, nv, start, n);
+    HRESULT hr = g_DIP(d, t, base, minv, nv, start, n);
+    probe_after(d, "DIP", t, n, __builtin_return_address(0));
+    return hr;
 }
 
 static void put_m4(FILE *f, const char *name, const M4 *m)
@@ -141,6 +184,95 @@ static void write_camera(FILE *f, int w, int h)
             eye[2], yaw * 180 / pi, pitch * 180 / pi);
 }
 
+static HRESULT STDMETHODCALLTYPE hk_DPUP(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t, UINT n, const void *v, UINT stride)
+{
+    if (t == D3DPT_TRIANGLEFAN && n == 2 && stride == 24 && g_nsky < MAX_SKY) {
+        DWORD fvf = 0, z = 1;
+        IDirect3DDevice9_GetFVF(d, &fvf);
+        IDirect3DDevice9_GetRenderState(d, D3DRS_ZENABLE, &z);
+        if (fvf == 0x142 && !z) {
+            if (!g_nsky) {
+                IDirect3DDevice9_GetTransform(d, D3DTS_WORLD, (D3DMATRIX *)&g_sky_xf[0]);
+                IDirect3DDevice9_GetTransform(d, D3DTS_VIEW, (D3DMATRIX *)&g_sky_xf[1]);
+                IDirect3DDevice9_GetTransform(d, D3DTS_PROJECTION, (D3DMATRIX *)&g_sky_xf[2]);
+            }
+            memcpy(g_sky[g_nsky].v, v, sizeof g_sky[g_nsky].v);
+            IDirect3DBaseTexture9 *tex = NULL;
+            IDirect3DDevice9_GetTexture(d, 0, &tex);
+            if (tex) IDirect3DBaseTexture9_Release(tex);
+            g_sky[g_nsky].tex = tex;
+            IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHABLENDENABLE, &g_sky[g_nsky].blend);
+            g_nsky++;
+        }
+    }
+    HRESULT hr = g_DPUP(d, t, n, v, stride);
+    probe_after(d, "DPUP", t, n, __builtin_return_address(0));
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE hk_DP(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t, UINT start, UINT n)
+{
+    HRESULT hr = g_DP(d, t, start, n);
+    probe_after(d, "DP", t, n, __builtin_return_address(0));
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE hk_DIPUP(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t, UINT minv, UINT nv, UINT n,
+                                          const void *ix, D3DFORMAT fmt, const void *v, UINT stride)
+{
+    HRESULT hr = g_DIPUP(d, t, minv, nv, n, ix, fmt, v, stride);
+    probe_after(d, "DIPUP", t, n, __builtin_return_address(0));
+    return hr;
+}
+
+/* level 0 of a 2D A8R8G8B8 texture -> png */
+static void dump_texture(IDirect3DBaseTexture9 *bt, const char *png)
+{
+    IDirect3DTexture9 *t = (IDirect3DTexture9 *)bt;
+    D3DSURFACE_DESC sd;
+    D3DLOCKED_RECT lr;
+    if (IDirect3DBaseTexture9_GetType(bt) != D3DRTYPE_TEXTURE || FAILED(IDirect3DTexture9_GetLevelDesc(t, 0, &sd)) ||
+        (sd.Format != D3DFMT_A8R8G8B8 && sd.Format != D3DFMT_X8R8G8B8) ||
+        FAILED(IDirect3DTexture9_LockRect(t, 0, &lr, NULL, D3DLOCK_READONLY)))
+        return;
+    FILE *f = fopen(png, "wb");
+    if (f) {
+        png_write(f, lr.pBits, (int)sd.Width, (int)sd.Height, (size_t)lr.Pitch);
+        fclose(f);
+    }
+    IDirect3DTexture9_UnlockRect(t, 0);
+}
+
+static void write_sky(FILE *f, const char *png)
+{
+    if (g_nsky) {
+        put_m4(f, "sky_world", &g_sky_xf[0]);
+        put_m4(f, "sky_view", &g_sky_xf[1]);
+        put_m4(f, "sky_proj", &g_sky_xf[2]);
+    }
+    for (int i = 0; i < g_nsky; i++) {
+        int same = -1;
+        for (int j = 0; j < i && same < 0; j++)
+            if (g_sky[j].tex == g_sky[i].tex) same = j;
+        fprintf(f, "sky %d tex %p (= sky%d) blend %lu", i, (void *)g_sky[i].tex, same < 0 ? i : same,
+                (unsigned long)g_sky[i].blend);
+        for (int k = 0; k < 4; k++) {
+            float p[3], uv[2];
+            DWORD c;
+            memcpy(p, g_sky[i].v[k], 12);
+            memcpy(&c, g_sky[i].v[k] + 12, 4);
+            memcpy(uv, g_sky[i].v[k] + 16, 8);
+            fprintf(f, "  (%.1f %.1f %.1f #%08lx %.4f %.4f)", p[0], p[1], p[2], (unsigned long)c, uv[0], uv[1]);
+        }
+        fputc('\n', f);
+        if (same < 0 && g_sky[i].tex) {
+            char name[MAX_PATH + 32];
+            snprintf(name, sizeof name, "%s.sky%d.png", png, i);
+            dump_texture(g_sky[i].tex, name);
+        }
+    }
+}
+
 /* the backbuffer -> <png>, the camera -> <png>.txt; both through a .tmp and a rename, the picture last */
 static int take(IDirect3DDevice9 *dev, const char *png)
 {
@@ -169,6 +301,7 @@ static int take(IDirect3DDevice9 *dev, const char *png)
     if (!f) goto done;
     fprintf(f, "# StrawberryRE: screenshot of the original Strawberry.exe (src/shim/shot.c)\n");
     write_camera(f, (int)d.Width, (int)d.Height);
+    write_sky(f, png);
     fclose(f);
     MoveFileExA(tmp, txt, MOVEFILE_REPLACE_EXISTING);
     D3DLOCKED_RECT lr;
@@ -186,6 +319,97 @@ done:
     if (rt) IDirect3DSurface9_Release(rt);
     IDirect3DSurface9_Release(bb);
     return rc;
+}
+
+/* the current render target (not multisampled, 32-bit) -> png */
+static int save_rt(IDirect3DDevice9 *dev, const char *png)
+{
+    IDirect3DSurface9 *rt = NULL, *sys = NULL;
+    D3DSURFACE_DESC d;
+    D3DLOCKED_RECT lr;
+    int rc = -1;
+    if (FAILED(IDirect3DDevice9_GetRenderTarget(dev, 0, &rt)) || !rt) return -1;
+    if (SUCCEEDED(IDirect3DSurface9_GetDesc(rt, &d)) && d.MultiSampleType == D3DMULTISAMPLE_NONE &&
+        (d.Format == D3DFMT_X8R8G8B8 || d.Format == D3DFMT_A8R8G8B8) &&
+        SUCCEEDED(IDirect3DDevice9_CreateOffscreenPlainSurface(dev, d.Width, d.Height, d.Format, D3DPOOL_SYSTEMMEM,
+                                                               &sys, NULL)) &&
+        SUCCEEDED(IDirect3DDevice9_GetRenderTargetData(dev, rt, sys)) &&
+        SUCCEEDED(IDirect3DSurface9_LockRect(sys, &lr, NULL, D3DLOCK_READONLY))) {
+        FILE *f = fopen(png, "wb");
+        if (f) {
+            rc = png_write(f, lr.pBits, (int)d.Width, (int)d.Height, (size_t)lr.Pitch);
+            if (fclose(f)) rc = -1;
+        }
+        IDirect3DSurface9_UnlockRect(sys);
+    }
+    if (sys) IDirect3DSurface9_Release(sys);
+    IDirect3DSurface9_Release(rt);
+    return rc;
+}
+
+/* the probe pixels of the current target; 0 = read */
+static int probe_read(IDirect3DDevice9 *d, DWORD *out)
+{
+    IDirect3DSurface9 *rt = NULL;
+    D3DSURFACE_DESC sd;
+    D3DLOCKED_RECT lr;
+    int rc = -1;
+    if (FAILED(IDirect3DDevice9_GetRenderTarget(d, 0, &rt)) || !rt) return -1;
+    if (SUCCEEDED(IDirect3DSurface9_GetDesc(rt, &sd)) && sd.MultiSampleType == D3DMULTISAMPLE_NONE) {
+        if (!g_probe_sys)
+            IDirect3DDevice9_CreateOffscreenPlainSurface(d, sd.Width, sd.Height, sd.Format, D3DPOOL_SYSTEMMEM,
+                                                         &g_probe_sys, NULL);
+        D3DSURFACE_DESC ss;
+        if (g_probe_sys && SUCCEEDED(IDirect3DSurface9_GetDesc(g_probe_sys, &ss)) && ss.Width == sd.Width &&
+            ss.Height == sd.Height && ss.Format == sd.Format &&
+            SUCCEEDED(IDirect3DDevice9_GetRenderTargetData(d, rt, g_probe_sys)) &&
+            SUCCEEDED(IDirect3DSurface9_LockRect(g_probe_sys, &lr, NULL, D3DLOCK_READONLY))) {
+            for (int i = 0; i < g_nprobe; i++) {
+                int x = g_probe[i][0], y = g_probe[i][1];
+                out[i] = x < (int)sd.Width && y < (int)sd.Height
+                    ? *(const DWORD *)((const char *)lr.pBits + (size_t)y * lr.Pitch + (size_t)x * 4) : 0;
+            }
+            IDirect3DSurface9_UnlockRect(g_probe_sys);
+            rc = 0;
+        }
+    }
+    IDirect3DSurface9_Release(rt);
+    return rc;
+}
+
+static void probe_after(IDirect3DDevice9 *d, const char *what, D3DPRIMITIVETYPE t, UINT n, void *site)
+{
+    if (g_armed != 2 || !g_nprobe) return;
+    DWORD now[MAX_PROBE];
+    if (!g_probe_f) {
+        char name[MAX_PATH + 32];
+        snprintf(name, sizeof name, "%s.probe.txt", g_base);
+        if (!(g_probe_f = fopen(name, "w"))) return;
+        if (probe_read(d, g_probe_val)) return;
+        for (int i = 0; i < g_nprobe; i++)
+            fprintf(g_probe_f, "start (%d,%d) %08lx\n", g_probe[i][0], g_probe[i][1], (unsigned long)g_probe_val[i]);
+    }
+    if (probe_read(d, now)) return;
+    for (int i = 0; i < g_nprobe; i++) {
+        if (now[i] == g_probe_val[i]) continue;
+        DWORD fvf = 0, ab = 0, src = 0, dst = 0, z = 0;
+        IDirect3DVertexShader9 *vs = NULL;
+        IDirect3DBaseTexture9 *tex = NULL;
+        IDirect3DDevice9_GetFVF(d, &fvf);
+        IDirect3DDevice9_GetVertexShader(d, &vs);
+        if (vs) IDirect3DVertexShader9_Release(vs);
+        IDirect3DDevice9_GetTexture(d, 0, &tex);
+        if (tex) IDirect3DBaseTexture9_Release(tex);
+        IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHABLENDENABLE, &ab);
+        IDirect3DDevice9_GetRenderState(d, D3DRS_SRCBLEND, &src);
+        IDirect3DDevice9_GetRenderState(d, D3DRS_DESTBLEND, &dst);
+        IDirect3DDevice9_GetRenderState(d, D3DRS_ZENABLE, &z);
+        fprintf(g_probe_f, "(%d,%d) %08lx -> %08lx  %s site %p prim %d n %u fvf %03lx vs %p tex %p blend %lu %lu/%lu z %lu\n",
+                g_probe[i][0], g_probe[i][1], (unsigned long)g_probe_val[i], (unsigned long)now[i], what, site, (int)t,
+                n, (unsigned long)fvf, (void *)vs, (void *)tex, (unsigned long)ab, (unsigned long)src,
+                (unsigned long)dst, (unsigned long)z);
+        g_probe_val[i] = now[i];
+    }
 }
 
 /* F12, on its way down, while a window of this process is in front */
@@ -223,10 +447,20 @@ static HRESULT STDMETHODCALLTYPE hk_Present(IDirect3DDevice9 *d, const RECT *a, 
         take(d, png);
         g_want_key = 0;
     }
-    if (g_req[0] && (g_frame & 7) == 0 && GetFileAttributesA(g_req) != INVALID_FILE_ATTRIBUTES) {
+    if (g_armed == 2) {   /* the frame whose sky pass was saved: its picture and sky go with it */
+        if (g_probe_f) fclose(g_probe_f), g_probe_f = NULL;
         take(d, g_base);
         DeleteFileA(g_req);
+        g_armed = 0;
+    } else if (g_req[0] && !g_armed && (g_frame & 7) == 0 && GetFileAttributesA(g_req) != INVALID_FILE_ATTRIBUTES)
+        g_armed = 1;
+    else if (g_armed == 1 && ++g_armed_frames > 120) {   /* no world draw (menus): take it without the sky pass */
+        take(d, g_base);
+        DeleteFileA(g_req);
+        g_armed = 0;
     }
+    if (!g_armed) g_armed_frames = 0;
+    g_nsky = 0;
     return g_Present(d, a, b, w, rg);
 }
 
@@ -236,6 +470,15 @@ int shot_init(const char *dir)
     DWORD n = GetEnvironmentVariableA("STRAWBERRYRE_SHOT", g_base, sizeof g_base);
     if (n && n < sizeof g_base) {
         snprintf(g_req, sizeof g_req, "%s.req", g_base);
+        char pr[256];
+        DWORD m = GetEnvironmentVariableA("STRAWBERRYRE_PROBE", pr, sizeof pr);
+        for (char *p = m && m < sizeof pr ? pr : NULL; p && *p && g_nprobe < MAX_PROBE;) {
+            int x, y, used = 0;
+            if (sscanf(p, "%d,%d%n", &x, &y, &used) != 2 || x < 0 || y < 0) break;
+            g_probe[g_nprobe][0] = x, g_probe[g_nprobe][1] = y, g_nprobe++;
+            p += used;
+            while (*p == ';' || *p == ' ') p++;
+        }
     } else {
         g_base[0] = 0;
         char ini[MAX_PATH + 32];
@@ -252,4 +495,7 @@ void shot_device(IDirect3DDevice9 *dev, rlog_patch_fn patch)
     void **vt = *(void ***)dev;
     patch(vt, SLOT(DrawIndexedPrimitive), (void *)hk_DIP, (void **)&g_DIP);
     patch(vt, SLOT(Present), (void *)hk_Present, (void **)&g_Present);
+    patch(vt, SLOT(DrawPrimitiveUP), (void *)hk_DPUP, (void **)&g_DPUP);
+    patch(vt, SLOT(DrawPrimitive), (void *)hk_DP, (void **)&g_DP);
+    patch(vt, SLOT(DrawIndexedPrimitiveUP), (void *)hk_DIPUP, (void **)&g_DIPUP);
 }

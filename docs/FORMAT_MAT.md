@@ -170,7 +170,8 @@ RGBA PNG.
 
 1. The material record's `+0x18` tag is only compared with 0x400 and 3000–3002. Values other than these are 0.
 2. `mode` 0x200 (one material per level, 128²) and `flags` 0x200: no reader found yet.
-3. The backdrop draw `0x40a5c0`: how it picks the frame (4 frames a layer, or 6–7 frames in one layer) and what the
-   per-layer `b[i]`/`c[i]` floats do (scroll speed or parallax are the likely meanings). To be settled with the
-   renderer (Phase 5).
+3. *Partly answered (RENDER_STATES.md §9):* `0x40a5c0` puts frame k of each layer on box face k (sides +z, +x, −z,
+   −x, then the top), at most 5 a layer. The 4 frames of a layered backdrop are 2 × 2 tiles of a 512² panorama, and
+   the player sees them through the parallax layer `0x433390` builds. `b[i]`/`c[i]` feed that builder (scroll and
+   height); their exact roles come with its port.
 4. The three generated frames (§4), and who starts a clock slot (slot `+8`).

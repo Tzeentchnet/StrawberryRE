@@ -54,7 +54,7 @@ this order:
 
 | Step | Function → draw site | Pipelines (§4) |
 |---|---|---|
-| sky backdrop, no depth | `0x40a5c0` → `0x40aa18`, `0x40aaf8`, `0x40abe0`, `0x40acc0` (+ `0x40ada2`), triangle fans | `SKY`, `SKY_BLEND` |
+| sky backdrop, no depth | `0x40a5c0` → `0x40aa18`, `0x40aaf8`, `0x40abe0`, `0x40acc0` (+ `0x40ada2`), triangle fans (§9) | `SKY`, `SKY_BLEND` |
 | static world, opaque | `0x4208b0` → `0x420b58` (`.sts` batches, [FORMAT_STS.md](FORMAT_STS.md)) | `WORLD`, `WORLD_AT` |
 | static world, blended | `0x420c20` → `0x420fcb` (sorted) | `WORLD_BLEND`, `WORLD_BLEND_ZWRITE` |
 | instances | `0x425c00`: skinned through `0x426650` → `0x426ae2`; others `0x425f81` (blend), `0x426178` (add) | `CARTOON*`, `SKIN*`, `EFFECT*` |
@@ -234,3 +234,37 @@ renders the export from the original's camera. On Garden it lays over the screen
    targets ping-pong.
 4. Which materials or instance flags give the skinned `*_A` / `*_ALPHAONLY` / `*_2S` variants.
 5. ~~A screenshot of the original from the shim.~~ Done 2026-12-03 (§7).
+
+## 9. The sky
+
+Measured 2026-12-03 with the shim's sky capture (`src/shim/shot.c`: every `DrawPrimitiveUP` fan with FVF `0x142` and
+no depth, its vertices, blending, transforms and texture) and `tools/skyprobe.py` (the frame objects of `[0x50c574]`
+under the debugger).
+
+**The box (`0x40a5c0`).** It draws the material kept in `0x50c574` (FORMAT_MAT.md §3) as a box around the eye
+(`[0x4efea8]+0x38`): z-write and z-test off, one triangle fan per frame, up to 5 frames per layer. Frames 0–3 are the
+sides +z, +x, −z, −x (each from y = eye − 4000 to eye + 8000, x and z = eye ± 4000), and frame 4 is the top. The
+vertex colour is `0xFF7F7F7F`, which `MODULATE2X` makes white. The UVs are inset by half a texel of the material's
+first frame, with v = 0 on the bottom edge. A layer with `a[i]` = 1 or 2 is drawn with `SRCALPHA/INVSRCALPHA`
+(`SKY_BLEND`), any other value opaque (`SKY`). The layered backdrops (tag 0x400) have 4 frames a layer, so no top.
+Layer 1 is drawn over layer 0. The single-layer ones (6 or 7 frames) get 5 faces, and frames 5–6 are not drawn here.
+A second path turns the box about y by time × `b[i]` (corners at radius 40000, y ± 40000). It is taken only when the
+record's `+0x2c` (`flags`) is exactly 4, and no material has that. The capture agrees with this vertex for vertex: the
+fans' WORLD, VIEW and PROJECTION are the world pass's, and their textures are the `.mat` frames unchanged (the
+CPU-buffer upload in `0x423780`, `+0x1c`/`+0x20` of a frame object, is empty for the backdrop). `--view --only sky`
+reproduces the original's target after its sky pass (`.aftersky.png`) on Garden and Level_05, apart from instances
+that the original draws before its first world draw.
+
+**The parallax layer (tag 0x400).** On the 10 levels with a layered backdrop the box is not what the player sees.
+The layered frames are tiles of two 512² panoramas, not cube faces: frames 0|1 are the sky over the horizon and
+frames 2|3 near hills. So the box's −z and −x faces are grass, and they show as grass above the hills when only the
+box is drawn. In the original, the pixel probe (`STRAWBERRYRE_PROBE`) on Garden shows the sky in those pixels coming
+from `DrawPrimitiveUP` at `0x425f81` in the instance pass `0x425c00`: alpha-blended `EFFECT_BLEND` triangle lists
+(4 or 2 triangles), with backdrop textures. They are built every frame by `0x433390` (from `0x403000` via
+`0x433430`, tag 0x400 only). For each active camera slot (`0x419f10`), `0x4334f0` keeps a state block at
+`0x50c5e0 + 0x1c0 × layer`. In it, `0x433980` turns the camera yaw into a horizontal scroll in [0, 1) at `+0x60`, and
+`0x433a90` turns camera movement into a second wrapped scroll at `+0x5c`, scaled by `+0x1b4`. `0x433cb0` then lays
+camera-facing quads along the camera's right and up vectors, slice by slice across the screen, with u from those
+scrolls. The per-layer `b[i]` (1.0 / 1.5 / 2.5) and `c[i]` (a height offset, −200 on MG_06) feed this. The quads go
+into a packet list (`0x433b70`, 24-byte FVF `0x142` vertices, colour `0xFF808080`), and the instance pass draws that
+list. Porting `0x4334f0`/`0x433cb0` is the next sky step.

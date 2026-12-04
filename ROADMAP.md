@@ -456,7 +456,9 @@ graphics API directly.
       static world as `0x4208b0`/`0x420c20` do: opaque and alpha-tested subs, then the blended subs in 100 layers, with
       animated material frames. All 16 levels load, with the triangle counts of FORMAT_STS.md. It has a free camera,
       `--cam`, and `--shot FILE.png`. It found that **the original's camera is mirrored** (RENDER_STATES.md §7), which is
-      why it culls CW. Not drawn yet: the sky (`0x40a5c0`), `.hsm` instances, `.vis` culling (every batch is drawn)*
+      why it culls CW. The sky box (`0x40a5c0`) is drawn as the original does, checked against its own sky pass
+      (RENDER_STATES.md §9). Not drawn yet: the parallax backdrop layer of the 10 tag-0x400 levels (`0x433390`, drawn in
+      the instance pass), `.hsm` instances, `.vis` culling (every batch is drawn)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
       loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
@@ -599,6 +601,10 @@ decompile → document the recipe → port → compare live with the tracer.
     Done 2026-12-03: `src/shim/shot.c` (F12 / `Shot=1` / `STRAWBERRYRE_SHOT`) writes the picture and its camera;
     `tools/shotcmp.py --level L` takes both pictures side by side. On Garden the static world lines up. The data is
     right-handed, so `export_gltf.py` no longer mirrors z (RENDER_STATES.md §7).
-26. Next: the sky backdrop (`0x40a5c0`, FORMAT_MAT.md open point 3), the `.hsm` instances in bind pose (`.ins` +
+26. Started 2026-12-03: the sky box `0x40a5c0` (`src/view.c`, `--only sky|world`), checked against the original's sky
+    pass with new shim captures (sky draws + `.aftersky.png`, the `STRAWBERRYRE_PROBE` pixel probe) and
+    `tools/skyprobe.py`. These showed that on the 10 tag-0x400 levels the visible sky is a parallax layer built on the
+    CPU (`0x433390` → `0x433cb0`) and drawn in the instance pass (RENDER_STATES.md §9). Next: port that layer, then the
+    `.hsm` instances in bind pose (`.ins` +
     `.hsm` loaders in C), and `.vis` culling, each checked with `shotcmp.py`. The shadow pass and the unbound textures
     (RENDER_STATES.md §4.1/4.2) come after that.
