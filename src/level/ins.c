@@ -1,5 +1,6 @@
 /* ins.c - the .ins models and instances (docs/FORMAT_INS.md; loader 0x41c700, ported from tools/insparse.py).
- * Keeps the node tree and the instances; reads past the rest, every byte, so a short or long file is an error.
+ * Keeps the node tree with its animation tracks, the animation table and the instances; reads past the rest, every
+ * byte, so a short or long file is an error.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "level.h"
 #include <stdio.h>
@@ -61,7 +62,13 @@ void ins_free(Ins *s)
 {
     if (s->model)
         for (uint32_t i = 0; i < s->nmodel; i++) {
+            for (uint32_t k = 0; s->model[i].node && k < s->model[i].nnode; k++) {
+                free(s->model[i].node[k].pool);
+                free(s->model[i].node[k].pos_track);
+                free(s->model[i].node[k].rot_track);
+            }
             free(s->model[i].node);
+            free(s->model[i].anim);
             free(s->model[i].inst);
         }
     free(s->model);
@@ -75,8 +82,13 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     u32(r);                                   /* polygons (S+0x10) */
     u32(r);                                   /* points (S+0x18) */
     if (r->bad || B == 0 || B - 1 > (r->n - r->o) / 32 || m->nanim > (r->n - r->o) / 8) return "bad model header";
-    skip(r, 8 * (uint64_t)m->nanim);          /* {nframes, duration} */
-    u32(r);                                   /* first top-level node (S+0x68) */
+    m->anim = calloc(m->nanim ? m->nanim : 1, sizeof *m->anim);
+    if (!m->anim) return "out of memory";
+    for (uint32_t i = 0; i < m->nanim; i++) {
+        m->anim[i].nframes = u32(r);
+        m->anim[i].duration = u32(r);
+    }
+    m->first_top = u32(r);                    /* first top-level node (S+0x68) */
     u32(r);                                   /* bounding-box node (S+0x20) */
     skip_list(r);                             /* markers */
     skip_list(r);                             /* lights */
@@ -97,7 +109,8 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
         InsNode *n = &m->node[k];
         n->id = u32(r);
         n->flags = u32(r);
-        skip(r, 16);                          /* head */
+        n->head0 = u32(r);                    /* head */
+        skip(r, 12);
         np[k] = 0;
         if (n->flags & 0x20) u32(r);          /* marker: a value, read where npolys is */
         else if (n->flags & 0x50) skip(r, 12);   /* light or helper */
@@ -106,9 +119,29 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
         for (int i = 0; i < 3; i++) n->pivot[i] = f32(r);
         for (int i = 0; i < 3; i++) n->tail[i] = f32(r);
         uint32_t a = u32(r), b = u32(r), c = u32(r);
-        if ((uint64_t)a + b + c) {
-            skip(r, 4 * ((uint64_t)a + b + c / 4));                                  /* the track pool */
-            skip(r, 8 * (uint64_t)m->nanim * ((a != 0) + (b != 0) + (c != 0)));     /* {off, count} per anim */
+        if ((uint64_t)a + b + c) {   /* the pool: a dwords of {t, x, y, z}, b of {t, qx, qy, qz, qw}, c bytes of events */
+            if (!need(r, 4 * ((uint64_t)a + b + c / 4))) break;
+            if (a + b) {
+                if (!(n->pool = malloc(4 * ((size_t)a + b)))) return "out of memory";
+                memcpy(n->pool, r->p + r->o, 4 * ((size_t)a + b));
+            }
+            r->o += 4 * ((size_t)a + b + c / 4);
+            for (int t = 0; t < 2; t++) {   /* {off, count} per animation; offsets in dwords, rotations from b's start */
+                uint32_t size = t ? b : a, per = t ? 5 : 4;
+                if (!size) continue;
+                InsTrack *tr = calloc(m->nanim ? m->nanim : 1, sizeof *tr);
+                if (!tr) return "out of memory";
+                *(t ? &n->rot_track : &n->pos_track) = tr;
+                for (uint32_t i = 0; i < m->nanim; i++) {
+                    uint32_t off = u32(r), cnt = u32(r);
+                    if (off % per || (uint64_t)off + (uint64_t)cnt * per > size) return "bad track reference";
+                    tr[i].off = off / per;
+                    tr[i].count = cnt;
+                }
+            }
+            if (c) skip(r, 8 * (uint64_t)m->nanim);   /* events: none in the data (FORMAT_INS.md §2.1) */
+            n->pos = a ? n->pool : NULL;
+            n->rot = b ? n->pool + a : NULL;
         }
         n->first_child = (int32_t)u32(r);
         n->next_sibling = (int32_t)u32(r);

@@ -198,3 +198,52 @@ Cameras never keep a path in Strawberry (Woody switched to a path camera class).
    batches with the same `field4` and material, some of them doubled with back faces.
 3. The extra volumes and collisions in the code headers (§6).
 4. Light and helper nodes do not occur; their fields are taken from the loader only.
+
+## 8. Node animation and the skin palette
+
+Ported to C in `src/level/anim.c` (2026-12-04); `tools/skincmp.py` checks it against the original. The base
+instance class is Woody's (WoodyRE `docs/INSTANCE.md` §1); this section gives what Strawberry changes and what
+the skinned draw needs.
+
+**Clock** (`0x443xxx`, called with the model's node array, its first top node `S+0x68`, the instance's world matrix,
+the frame and the animation id). Fields of the instance (ctor `0x4345b0`): `+0xc4` speed, `+0xc8` base speed, `+0xcc`
+start time, `+0xd0` position in seconds, `+0xd4..+0xe0` the animation and its queue (−1 = empty), `+0xc0` "a pass
+ended". The length of animation `a` is `duration / 4096` s (`GetAnimDuration` `0x435920`; mocap ids ≥ 1000 take the
+`.ani` clip's). Phase, wrap and queue are Woody's. The frame handed to the pose is `nframes × phase` for `.ins`
+animations, and the time in seconds for mocap ids (`0x43de80` → `0x43e730`, [FORMAT_ANI.md](FORMAT_ANI.md) §4).
+
+**PlayAnim messages** (instance handler `0x43a7d0`, vtable `0x4bc270` slot 15; arg 0 is the instance): the ids are
+Woody's 1–5, with 7 and 8 in place of Woody's 12 and 13 (wait for `+0xc0`, then as 3 and 4). One change: message 1
+(a still frame at `flag/1000`) takes the length of the **new** animation, where Woody took the old one's. Message 1 then
+runs the root-motion "ComputeBase" `0x4373e0` for instances without `+8` bit 0x20 (not ported). Ids outside
+`0 … nanim − 1` (or past the `.ani` clips for ids ≥ 1000) log "L'anim %d n'existe pas dans cet objet...".
+
+**Pose walk** (`0x43e1c0`, for ids below 1000). It is Woody's parent-relative walk (`local × parent` in the engine's
+row-vector terms) with these differences:
+
+- a node whose `.mb2` name starts with `~` writes no matrix and passes its parent's on to its children; a kind 0x80
+  node is skipped with its subtree;
+- the key samplers `0x43ec80` (position, a lerp) and `0x43f1d0` (rotation) pick the first key at or after the frame and
+  the one before it; outside the keys they hold the end key. The rotation is interpolated like the mocap's (a lerp
+  above |dot| 0.999, else a slerp on the shorter arc; FORMAT_ANI.md §3.2), not like Woody's long-way slerp. The local
+  rotation is built from the key with x, y, z negated (`0x43e3fb`);
+- a node with no position key takes `tail − tail(ancestor)` as its translation, where `ancestor` is the nearest parent
+  not named `~`. Nodes named with a leading 0xa4 (the "¤OptiObjet" helpers) and nodes without such an ancestor don't
+  get this. With neither key nor that offset the node keeps its parent's matrix;
+- with `N+4` bit 0x800 the frame snaps to the later key when the two keys around it are under 25 frames apart and
+  more than 200 units apart (`0x43edb0`, a camera cut);
+- `0x43efd0` (event tracks) can mark a node: it keeps its local matrix without the parent's (the identity when it
+  has no key) and its children are not walked. No node has events.
+
+**Skin palette.** Each `.hsm` pack is drawn with bone `k` = `pose(node[k]) · translate(−tail(node[k]))`, with the
+instance's world matrix in the pose. That is how the mocap clips skin in Blender (FORMAT_ANI.md §4), and the original's
+uploads confirm it. The shim lists the c17.. constants of every skinned draw of a shot frame. On every prop drawn in
+the shots of Garden (54 pack × instance pairs), Level_02 (Strawberry's ship, 6 packs of up to 16 bones) and Level_07
+(a rotating planet at frame 821 of its loop), this formula equals the original's palette within 0.001 at the best
+fitting frame. Without the `translate(−tail)` the ship's bones are 555–1944 units off. The player is left out: the
+game moves her and she plays mocap clips.
+
+`StrawberryRE.exe --view` runs the level's code in the C VM for as long as it is open (`--time S` first runs S
+seconds of it) and plays the animations its messages start. `--skin-dump FILE` writes each instance's animation,
+frame and palette, and `tools/skincmp.py LEVEL --view FILE` recomputes them: within 0.08 units (float rounding) on
+Garden, Level_02, Level_06, Level_07, MG_01 and MG_03.

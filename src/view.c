@@ -3,14 +3,16 @@
  * 0x420c20 blended, FORMAT_STS.md §3), with a free camera. --shot writes the main target as a PNG and exits, for
  * comparing with the original in the same folder and between backends.
  * The sky backdrop (0x40a5c0) is drawn first, as in the original's frame (RENDER_STATES.md §2). Then the .hsm models
- * at their .ins instances, through the skinned path (0x426650) in the bind pose.
+ * at their .ins instances, through the skinned path (0x426650), posed by their .ins node animation (src/level/anim.c).
  * On the tag-0x400 levels the scrolling backdrop band of 0x433390 (src/parallax.c) is drawn after the opaque world.
  * The world batches are culled as the original culls them: the .vis entry of the sector and floor group under the
  * camera (0x4143c0) names the .gel groups, which are the .sts batches, to draw (0x4147b0; src/level/gel.c), as far as
  * the group table lets them be seen from that floor group. The level's own code opens that table in its first ticks,
- * so the viewer runs it in the C VM (run_vis_script). A camera over no floor has no entry: the original then draws no
+ * so the viewer runs it in the C VM (script_start). A camera over no floor has no entry: the original then draws no
  * world, the viewer draws all of it. FORMAT_COL_VIS_LIT.md §2.1.
- * Not drawn yet: the instances' animation.
+ * The code keeps running while the viewer is open, 100 ticks a second, with nothing from the engine (no player, no
+ * volumes): the instances play the animations its PlayAnim messages (1..5, 7, 8) start. --time S runs it S seconds
+ * before the first frame. Not drawn yet: the mocap (.ani) instances' clips, which their classes choose.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -97,6 +99,9 @@ typedef struct {
     Hsm hsm;
     Gel gel;
     Vis vis;
+    Mb2 names;           /* the .mb2: the pose walk tests the first letter of node names */
+    InsAnimState **astate;   /* per model, per instance */
+    Mat34 *pose;         /* scratch: the largest model's nodes + 1 */
     int have_vis;        /* .gel and .vis loaded and --no-vis not given */
     uint32_t *list;      /* the batches to draw this frame, in the original's order */
     uint32_t nlist;
@@ -127,6 +132,11 @@ static void world_free(RhiDevice *dev, World *w)
     free(w->list);
     gel_free(&w->gel);
     vis_free(&w->vis);
+    if (w->astate)
+        for (uint32_t i = 0; i < w->ins.nmodel; i++) free(w->astate[i]);
+    free(w->astate);
+    free(w->pose);
+    mb2_free(&w->names);
     sts_free(&w->sts);
     mat_free(&w->mat);
     ins_free(&w->ins);
@@ -310,73 +320,119 @@ static void bind_batch(RhiDevice *dev, World *w, uint32_t bi)
     rhi_set_index_buffer(dev, w->batch[bi].ib, 0);
 }
 
-/* The levels' scripts open the group pairs of the visibility table in their first ticks, with the instance messages
- * 92 (both ways, 0x414750), 95 (one way, 0x414790) and 91 (closed, 0x414710): arg 0 the instance the message goes to,
- * arg 1 another instance, each standing for its floor group (inst+0x18, 0x416d90 at its .ins position). They need no
- * engine event: the init and three ticks of the level's code in the C VM (src/ekovm.c) send all of them, as many as
- * the original sends live. Returns the number of messages applied, -1 when the code file cannot be run */
+/* The level's code in the C VM (src/ekovm.c), run as the game runs it: init, then a tick every 1/100 s, the messages
+ * of each drained after it (MainLoad 0x406e30 drains after each object of the init, 0x402600 after each tick). The
+ * viewer acts on two kinds:
+ * - the visibility table: the levels' scripts open its group pairs in their first ticks, with the instance messages
+ *   92 (both ways, 0x414750), 95 (one way, 0x414790) and 91 (closed, 0x414710): arg 0 the instance the message goes
+ *   to, arg 1 another instance, each standing for its floor group (inst+0x18, 0x416d90 at its .ins position). They
+ *   need no engine event: the init and the first three ticks send as many as the original sends live;
+ * - the PlayAnim messages 1..5, 7, 8 to an instance (anim_msg). 7 and 8 wait for the running animation's end, so
+ *   the game offers them again each frame (deferred, 0x401b20); here each tick. */
+#define MAX_DEFER 256
 typedef struct {
-    Vis *vis;
-    uint32_t nslot;
+    EkoVM *vm;
+    unsigned char *code;
     int32_t *floor;      /* per object slot: the floor group under its instance, -1 = none */
-    int applied;
-} VisDrain;
+    int32_t *owner;      /* per object slot: model << 16 | instance, -1 = no instance */
+    uint32_t nslot;
+    int vis_applied, anim_applied;
+    EkoMsg defer[MAX_DEFER];
+    int ndefer;
+} Script;
 
-static void vis_drain(EkoVM *vm, VisDrain *d)
+static int script_anim(World *w, Script *sc, const EkoMsg *m)   /* 1 = defer */
 {
+    uint32_t slot = m->args[0] & 0xffffff;
+    if (!w->astate || slot >= sc->nslot || sc->owner[slot] < 0) return 0;
+    uint32_t mi = (uint32_t)sc->owner[slot] >> 16, ii = (uint32_t)sc->owner[slot] & 0xffff;
+    int r = anim_msg(&w->astate[mi][ii], &w->ins.model[mi], m->id, m->args, m->nargs, sc->vm->time * 0.01f);
+    if (!r) sc->anim_applied++;
+    return r;
+}
+
+static void script_drain(World *w, Script *sc)
+{
+    EkoVM *vm = sc->vm;
+    int nd = sc->ndefer;
+    sc->ndefer = 0;
+    for (int i = 0; i < nd; i++)
+        if (script_anim(w, sc, &sc->defer[i]) && sc->ndefer < MAX_DEFER) sc->defer[sc->ndefer++] = sc->defer[i];
     for (int i = 0; i < eko_msg_count(vm); i++) {
         const EkoMsg *m = eko_msg_get(vm, i);
-        if ((m->id != 91 && m->id != 92 && m->id != 95) || m->nargs < 2) continue;
+        if (m->nargs < 1) continue;
+        if ((m->id >= 1 && m->id <= 5) || m->id == 7 || m->id == 8) {
+            if (script_anim(w, sc, m) && sc->ndefer < MAX_DEFER) sc->defer[sc->ndefer++] = *m;
+            continue;
+        }
+        if ((m->id != 91 && m->id != 92 && m->id != 95) || m->nargs < 2 || !w->have_vis) continue;
         uint32_t a = m->args[0] & 0xffffff, b = m->args[1] & 0xffffff;
-        if (a >= d->nslot || b >= d->nslot || d->floor[a] < 0 || d->floor[b] < 0) continue;   /* +0x18 == -1 */
-        if (m->id == 91) vis_hide(d->vis, d->floor[a], d->floor[b]);
-        else if (m->id == 92) vis_show(d->vis, d->floor[a], d->floor[b]);
-        else vis_show_one(d->vis, d->floor[a], d->floor[b]);
-        d->applied++;
+        if (a >= sc->nslot || b >= sc->nslot || sc->floor[a] < 0 || sc->floor[b] < 0) continue;   /* +0x18 == -1 */
+        if (m->id == 91) vis_hide(&w->vis, sc->floor[a], sc->floor[b]);
+        else if (m->id == 92) vis_show(&w->vis, sc->floor[a], sc->floor[b]);
+        else vis_show_one(&w->vis, sc->floor[a], sc->floor[b]);
+        sc->vis_applied++;
     }
     eko_msg_reset(vm);
 }
 
-static int run_vis_script(World *w, const wchar_t *gamedir, const wchar_t *level, const Ins *ins)
+static void script_free(Script *sc)
+{
+    if (sc->vm) eko_free(sc->vm);
+    free(sc->vm);
+    free(sc->code);
+    free(sc->floor);
+    free(sc->owner);
+    memset(sc, 0, sizeof *sc);
+}
+
+/* load the code, run its init and the first three ticks; -1 when the code file cannot be run */
+static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wchar_t *level)
 {
     wchar_t path[MAX_PATH * 2];
     char err[256];
     size_t size;
+    const Ins *ins = &w->ins;
+    memset(sc, 0, sizeof *sc);
     _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\code", gamedir, level);
     path[MAX_PATH * 2 - 1] = 0;
-    unsigned char *code = level_read_file(path, &size, err, sizeof err);
-    EkoVM *vm = code ? calloc(1, sizeof *vm) : NULL;
-    if (!vm || eko_load(vm, code, size)) {
-        free(vm);
-        free(code);
+    sc->code = level_read_file(path, &size, err, sizeof err);
+    sc->vm = sc->code ? calloc(1, sizeof *sc->vm) : NULL;
+    sc->nslot = ins->nslots;
+    sc->floor = malloc((sc->nslot ? sc->nslot : 1) * sizeof *sc->floor);
+    sc->owner = malloc((sc->nslot ? sc->nslot : 1) * sizeof *sc->owner);
+    if (!sc->vm || !sc->floor || !sc->owner || eko_load(sc->vm, sc->code, size)) {
+        if (sc->vm && !sc->vm->w) free(sc->vm), sc->vm = NULL;
+        script_free(sc);
         return -1;
     }
-    /* the floor group of every object slot an instance fills */
-    VisDrain d = { &w->vis, ins->nslots, malloc((ins->nslots ? ins->nslots : 1) * sizeof *d.floor), 0 };
-    if (d.floor) {
-        for (uint32_t i = 0; i < d.nslot; i++) d.floor[i] = -1;
-        for (uint32_t m = 0; m < ins->nmodel; m++)
-            for (uint32_t k = 0; k < ins->model[m].ninst; k++) {
-                const InsInstance *in = &ins->model[m].inst[k];
-                uint32_t slot = in->id & 0xffffff;
-                if (slot < d.nslot) d.floor[slot] = gel_floor_group(&w->gel, in->pos, NULL);
-            }
-        crt_srand(1);   /* LoadLevel 0x406760 */
-        vm->time = 0;
-        eko_init_pass1(vm);
-        eko_msg_reset(vm);
-        while (eko_init_next(vm)) vis_drain(vm, &d);   /* MainLoad 0x406e30 drains after each object */
-        for (int t = 1; t <= 3; t++) {                 /* then ticks of 1/100 s, each drained (0x402600) */
-            vm->time = t;
-            eko_tick(vm);
-            vis_drain(vm, &d);
+    for (uint32_t i = 0; i < sc->nslot; i++) sc->floor[i] = -1, sc->owner[i] = -1;
+    for (uint32_t m = 0; m < ins->nmodel; m++)
+        for (uint32_t k = 0; k < ins->model[m].ninst && k < 0x10000; k++) {
+            const InsInstance *in = &ins->model[m].inst[k];
+            uint32_t slot = in->id & 0xffffff;
+            if (slot >= sc->nslot) continue;
+            if (w->have_vis) sc->floor[slot] = gel_floor_group(&w->gel, in->pos, NULL);
+            sc->owner[slot] = (int32_t)(m << 16 | k);
         }
+    crt_srand(1);   /* LoadLevel 0x406760 */
+    sc->vm->time = 0;
+    eko_init_pass1(sc->vm);
+    eko_msg_reset(sc->vm);
+    while (eko_init_next(sc->vm)) script_drain(w, sc);
+    return 0;
+}
+
+/* the ticks up to time t (1/100 s) */
+static void script_run(World *w, Script *sc, int32_t t)
+{
+    if (!sc->vm) return;
+    if (t - sc->vm->time > 1000) t = sc->vm->time + 1000;   /* a long stall: catch up a little at a time */
+    while (sc->vm->time < t) {
+        sc->vm->time++;
+        eko_tick(sc->vm);
+        script_drain(w, sc);
     }
-    free(d.floor);
-    eko_free(vm);
-    free(vm);
-    free(code);
-    return d.applied;
 }
 
 /* The batches of this frame: those the .vis entry under pos names (0x4143c0, 0x4147b0, then the walk of 0x40b1ff),
@@ -502,11 +558,27 @@ static int skin_pipeline(const World *w, uint32_t mi, int pass)
     }
 }
 
-/* Every instance in the bind pose: there every palette bone's skin matrix is the instance's world matrix (the
- * .hsm positions are the bind pose in model space, FORMAT_HSM.md §7.5), so one block serves all packs. Opaque and
- * alpha-tested packs first, then the blended ones. Lit as 2bones_skin with no light: ambient 0.5 x vertex colour,
- * which MODULATE2X makes texture x vertex colour (mode 5 / SkinnedCartoon is not told apart yet, FORMAT_VSH.md §9). */
-static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, const float eye[3], double t)
+/* The instances' animation state: every instance starts on animation 0, held at its start (ctor 0x4345b0), until a
+ * message moves it. Returns -1 when out of memory */
+static int anim_setup(World *w)
+{
+    uint32_t most = 0;
+    w->astate = calloc(w->ins.nmodel ? w->ins.nmodel : 1, sizeof *w->astate);
+    if (!w->astate) return -1;
+    for (uint32_t i = 0; i < w->ins.nmodel; i++) {
+        const InsModel *m = &w->ins.model[i];
+        if (m->nnode > most) most = m->nnode;
+        if (!(w->astate[i] = calloc(m->ninst ? m->ninst : 1, sizeof **w->astate))) return -1;
+        for (uint32_t k = 0; k < m->ninst; k++) anim_state_init(&w->astate[i][k]);
+    }
+    return (w->pose = malloc((most + 1) * sizeof *w->pose)) ? 0 : -1;
+}
+
+/* Each instance posed at now (anim_clock, ins_pose from its world matrix) and each pack drawn with its palette:
+ * bone k = the posed matrix of palette node k times translate(-tail) (ins_skin). Opaque and alpha-tested packs
+ * first, then the blended ones. Lit as 2bones_skin with no light: ambient 0.5 x vertex colour, which MODULATE2X
+ * makes texture x vertex colour (mode 5 / SkinnedCartoon is not told apart yet, FORMAT_VSH.md §9). */
+static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, const float eye[3], double t, float now, FILE *dump)
 {
     static SkinBlock cb;
     memcpy(cb.vp, vp->m, sizeof cb.vp);
@@ -521,6 +593,13 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, const float ey
     }
     static const uint32_t offs[HSM_NSTREAM] = { 0 };
     uint32_t nm = w->ins.nmodel < w->hsm.nobj ? w->ins.nmodel : w->hsm.nobj;
+    if (!w->astate || !w->pose) return;
+    for (uint32_t mi = 0; mi < nm; mi++)   /* the clocks once a frame, whatever is drawn */
+        for (uint32_t ii = 0; ii < w->ins.model[mi].ninst; ii++) {
+            int a;
+            float f;
+            anim_clock(&w->astate[mi][ii], &w->ins.model[mi], now, &a, &f);
+        }
     for (int pass = 0; pass < 2; pass++)
         for (uint32_t mi = 0; mi < nm; mi++) {
             const HsmObject *o = &w->hsm.obj[mi];
@@ -532,14 +611,26 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, const float ey
             rhi_set_vertex_buffers(dev, HSM_NSTREAM, w->mesh[mi].vb, hsm_stride, offs);
             rhi_set_index_buffer(dev, w->mesh[mi].ib, 0);
             for (uint32_t ii = 0; ii < md->ninst; ii++) {
-                float rows[3][4];
-                instance_rows(&md->inst[ii], rows);
-                for (int b = 0; b < 16; b++) memcpy(cb.bone[3 * b], rows, sizeof rows);
-                rhi_set_constants(dev, 0, &cb, sizeof cb);
+                Mat34 base;
+                int a;
+                float f;
+                instance_rows(&md->inst[ii], base.m);
+                anim_clock(&w->astate[mi][ii], md, now, &a, &f);   /* same now: no change, gives anim and frame */
+                ins_pose(md, &w->names, a, f, &base, w->pose);
                 for (uint32_t k = 0; k < o->npack; k++) {
                     const HsmPack *p = &o->pack[k];
                     int pipe = skin_pipeline(w, p->material, pass);
                     if (pipe < 0 || !p->ntri) continue;
+                    for (uint32_t b = 0; b < p->npal && b < 16; b++)
+                        ins_skin(md, w->pose, p->pal[b], (float (*)[4])cb.bone[3 * b]);
+                    if (dump) {   /* --skin-dump: what tools/skincmp.py --view recomputes */
+                        fprintf(dump, "skin %u %u %u %d %.6f", mi, ii, k, a, f);
+                        for (uint32_t b = 0; b < p->npal && b < 16; b++)
+                            for (int r = 0; r < 3; r++)
+                                for (int c = 0; c < 4; c++) fprintf(dump, " %.7g", cb.bone[3 * b + r][c]);
+                        fputc('\n', dump);
+                    }
+                    rhi_set_constants(dev, 0, &cb, sizeof cb);
                     rhi_set_pipeline(dev, (RhiPipeline)pipe);
                     rhi_set_texture(dev, 0, w->tex[material_frame(&w->mat.mat[p->material], t)]);
                     rhi_draw_indexed(dev, RHI_TRIANGLES, 3 * p->first_tri, 3 * p->ntri, 0);
@@ -632,13 +723,14 @@ static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
 
 int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 {
-    const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *visdump = NULL;
+    const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *visdump = NULL, *skindump = NULL;
     float vispos[3];
     int have_vispos = 0, use_vis = 1;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
     float fov = 55.41f;   /* the original: 70 degrees across at 4:3 (xs = 1.428, ys = 1.904 live) */
+    float pre_time = 0;   /* --time: seconds of the level's code before the first frame */
     for (int i = 0; i < argc; i++) {
         const wchar_t *a = argv[i];
         if (!wcscmp(a, L"--size") && i + 1 < argc) {
@@ -649,6 +741,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         } else if (!wcscmp(a, L"--msaa") && i + 1 < argc) msaa = _wtoi(argv[++i]);
         else if (!wcscmp(a, L"--fov") && i + 1 < argc) fov = (float)_wtof(argv[++i]);
         else if (!wcscmp(a, L"--no-vsync")) vsync = 0;
+        else if (!wcscmp(a, L"--time") && i + 1 < argc) pre_time = (float)_wtof(argv[++i]);
+        else if (!wcscmp(a, L"--skin-dump") && i + 1 < argc) skindump = argv[++i];   /* the palettes of frame 3 */
         else if (!wcscmp(a, L"--debug")) debug = 1;
         else if (!wcscmp(a, L"--shot") && i + 1 < argc) shot = argv[++i];
         else if (!wcscmp(a, L"--cam") && i + 1 < argc) cam = argv[++i];
@@ -696,7 +790,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         say_err(L"usage: StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
                 L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models]\n"
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
-                L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--debug]\n"
+                L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE] [--debug]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
         return 1;
     }
@@ -754,13 +848,29 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             show_models = 0;
         } else if (w.hsm.nobj != w.ins.nmodel)
             say_err(L"%ls: %u objects for %u .ins models\n", path, w.hsm.nobj, w.ins.nmodel);
+        _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.mb2", gamedir, level, level);
+        if (mb2_load(path, &w.names, err, sizeof err)) say_err(L"%ls: %hs; node names unknown\n", path, err);
+        if (anim_setup(&w)) {
+            say_err(L"out of memory\n");
+            world_free(NULL, &w);
+            return 1;
+        }
     }
-    if (w.have_vis) {
-        int n = have_ins ? run_vis_script(&w, gamedir, level, &w.ins) : -1;
-        if (n < 0) say_err(L"%ls: the level's code could not be run: each group is seen from itself only\n", level);
-        else say(L"%ls: %u .gel groups, %u sectors; the level's code opens %d group pairs\n", level, w.gel.ngroup,
-                 w.gel.nsect, n);
+    Script sc;
+    memset(&sc, 0, sizeof sc);
+    if (have_ins) {
+        if (script_start(&w, &sc, gamedir, level))
+            say_err(L"%ls: the level's code could not be run: no animation%ls\n", level,
+                    w.have_vis ? L", each group is seen from itself only" : L"");
+        else {
+            script_run(&w, &sc, 3);   /* the first three ticks open the visibility pairs */
+            if (w.have_vis)
+                say(L"%ls: %u .gel groups, %u sectors; the level's code opens %d group pairs\n", level, w.gel.ngroup,
+                    w.gel.nsect, sc.vis_applied);
+            while (sc.vm->time < (int32_t)(pre_time * 100)) script_run(&w, &sc, (int32_t)(pre_time * 100));
+        }
     }
+    int32_t tick0 = sc.vm ? sc.vm->time : 0;   /* the viewer's clock starts there */
 
     HINSTANCE inst = GetModuleHandleW(NULL);
     WNDCLASSEXW wc;
@@ -777,6 +887,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                                 CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
     if (!hwnd) {
         say_err(L"cannot create the window\n");
+        script_free(&sc);
         world_free(NULL, &w);
         return 1;
     }
@@ -785,6 +896,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     if (!dev) {
         say_err(L"no renderer: %hs\n", rhi_error());
         DestroyWindow(hwnd);
+        script_free(&sc);
         world_free(NULL, &w);
         return 1;
     }
@@ -793,6 +905,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     ShowWindow(hwnd, SW_SHOWNORMAL);
     if (world_upload(dev, &w)) {
         say_err(L"upload failed: %hs\n", rhi_error());
+        script_free(&sc);
         world_free(dev, &w);
         rhi_destroy(dev);
         DestroyWindow(hwnd);
@@ -906,7 +1019,10 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             draw_parallax(dev, &w, px);
         }
         if (show_world) draw_world(dev, &w, t, 1);
-        if (show_models) draw_models(dev, &w, &vp, eye, t);
+        script_run(&w, &sc, tick0 + (int32_t)(t * 100));
+        FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
+        if (show_models) draw_models(dev, &w, &vp, eye, t, sc.vm ? sc.vm->time * 0.01f : 0, sd);
+        if (sd) fclose(sd);
 
         frame++;
         if ((shot && frame == 3) || ui.shot_key) {
@@ -941,6 +1057,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     }
     free(pixels);
     free(px);
+    if (sc.vm)
+        say(L"%ls: %.2f s of the level's code, %d animation messages\n", level, sc.vm->time * 0.01f, sc.anim_applied);
+    script_free(&sc);
     world_free(dev, &w);
     ui.dev = NULL;
     rhi_destroy(dev);

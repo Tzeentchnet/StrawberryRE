@@ -22,7 +22,10 @@
  * goes into the .txt as "px" lines, with the sky fan of the same texture. With STRAWBERRYRE_PROBE="x,y;x,y"
  * (target pixels, up to 8) every draw after that point of the same frame is followed by a read-back of those pixels,
  * and each draw that changes one is listed in <name>.probe.txt (call site, draw, FVF, shader, texture, colour). That
- * frame is slow; it answers "which draw put this pixel there". */
+ * frame is slow; it answers "which draw put this pixel there".
+ * The skinned draws of that frame (an indexed list with a vertex shader bound, after the world pass) are listed as
+ * "skin" lines: call site, base vertex, min vertex, vertex count, start index, triangle count, then the 65 constant
+ * registers c0..c64 (c17.. = the bone palette, FORMAT_VSH.md §4). tools/skincmp.py matches them to the .hsm packs. */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -30,6 +33,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "renderlog.h"
@@ -95,6 +99,16 @@ static int g_armed;                /* .req seen: 1 = save the target at the next
 
 static int save_rt(IDirect3DDevice9 *dev, const char *png);
 
+/* the skinned draws of the shot frame */
+#define MAX_SKIN 1024
+static struct {
+    void *site;
+    INT base;
+    UINT minv, nv, start, n;
+    float c[65][4];
+} *g_skin;
+static int g_nskin;
+
 static M4 mul(const M4 *a, const M4 *b)
 {
     M4 r;
@@ -127,6 +141,18 @@ static HRESULT STDMETHODCALLTYPE hk_DIP(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t,
                 save_rt(d, name);
                 g_armed = 2;
             }
+        }
+    }
+    if (g_armed == 2 && t == D3DPT_TRIANGLELIST && g_nskin < MAX_SKIN &&
+        (g_skin || (g_skin = calloc(MAX_SKIN, sizeof *g_skin)))) {
+        IDirect3DVertexShader9 *vs = NULL;
+        IDirect3DDevice9_GetVertexShader(d, &vs);
+        if (vs) {
+            IDirect3DVertexShader9_Release(vs);
+            g_skin[g_nskin].site = __builtin_return_address(0);
+            g_skin[g_nskin].base = base, g_skin[g_nskin].minv = minv, g_skin[g_nskin].nv = nv;
+            g_skin[g_nskin].start = start, g_skin[g_nskin].n = n;
+            if (SUCCEEDED(IDirect3DDevice9_GetVertexShaderConstantF(d, 0, &g_skin[g_nskin].c[0][0], 65))) g_nskin++;
         }
     }
     HRESULT hr = g_DIP(d, t, base, minv, nv, start, n);
@@ -346,6 +372,13 @@ static int take(IDirect3DDevice9 *dev, const char *png)
     fprintf(f, "# StrawberryRE: screenshot of the original Strawberry.exe (src/shim/shot.c)\n");
     write_camera(f, (int)d.Width, (int)d.Height);
     write_sky(f, png);
+    for (int i = 0; i < g_nskin; i++) {
+        fprintf(f, "skin %p %d %u %u %u %u", g_skin[i].site, g_skin[i].base, g_skin[i].minv, g_skin[i].nv,
+                g_skin[i].start, g_skin[i].n);
+        for (int r = 0; r < 65; r++)
+            for (int k = 0; k < 4; k++) fprintf(f, " %.7g", g_skin[i].c[r][k]);
+        fputc('\n', f);
+    }
     fclose(f);
     MoveFileExA(tmp, txt, MOVEFILE_REPLACE_EXISTING);
     D3DLOCKED_RECT lr;
@@ -506,6 +539,7 @@ static HRESULT STDMETHODCALLTYPE hk_Present(IDirect3DDevice9 *d, const RECT *a, 
     if (!g_armed) g_armed_frames = 0;
     g_nsky = 0;
     g_npx = 0;
+    g_nskin = 0;
     return g_Present(d, a, b, w, rg);
 }
 

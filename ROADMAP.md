@@ -465,9 +465,13 @@ graphics API directly.
       original's vertex for vertex on Garden, Level_02, Level_07 and MG_03 (RENDER_STATES.md §9). The world batches are culled as the
       original culls them since 2026-12-04 (`src/level/gel.c`): the `.vis` entry of the camera's sector and floor group,
       filtered by the group table the level's own code opens in its first ticks (run in the C VM inside the viewer). The
-      batch lists equal the original's, in order, on all 15 playable levels (FORMAT_COL_VIS_LIT.md §2.1). Not drawn yet:
-      the poses and animation of the instances (`.ins` tracks, `.ani`), which instances are mode 5 (`SkinnedCartoon`),
-      lights, the object culling of the second half of `0x4147b0`*
+      batch lists equal the original's, in order, on all 15 playable levels (FORMAT_COL_VIS_LIT.md §2.1). The instances
+      are posed by their `.ins` node animation since 2026-12-04 (`src/level/anim.c`: the pose walk `0x43e1c0`, the
+      PlayAnim messages and the clock). The level's code keeps running in the viewer and starts the animations, and
+      each pack's palette is `pose · translate(−tail)`. That equals the original's uploads (captured by the shim,
+      `tools/skincmp.py`) within 0.001 on Garden, Level_02 and Level_07 (FORMAT_INS.md §8). Not drawn yet: the mocap
+      (`.ani`) clips of the class-driven instances, hiding and showing instances, which instances are mode 5
+      (`SkinnedCartoon`), lights, the object culling of the second half of `0x4147b0`*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
       loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
@@ -621,3 +625,10 @@ decompile → document the recipe → port → compare live with the tracer.
     original's packets and `shotcmp.py` compares them with `--view --px-dump` (same packets, textures and UVs on 4
     levels; RENDER_STATES.md §9). Next: `.vis` culling, then the instances' poses and animation (`.ins` tracks, `.ani`)
     and which instances draw with `SkinnedCartoon`.
+28. ~~`.vis` culling.~~ Done 2026-12-04: `src/level/gel.c`; same batch lists as the original on all 15 playable
+    levels (FORMAT_COL_VIS_LIT.md §2.1).
+29. ~~The instances' `.ins` node animation.~~ Done 2026-12-04: `src/level/anim.c` (pose walk `0x43e1c0`, samplers,
+    PlayAnim messages 1–5/7/8 and the clock). The viewer keeps the level's code running (`--time S`). The shim lists
+    the skinned draws of a shot with their constants, and `tools/skincmp.py` matches them: the palette is
+    `pose · translate(−tail)` (FORMAT_INS.md §8). Next: the mocap clips of the class-driven instances (which clip each
+    class plays), instance hide/show, then `SkinnedCartoon` and the lights.

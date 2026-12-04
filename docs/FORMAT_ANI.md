@@ -227,6 +227,7 @@ sides.
 1. What each `CSTM` event type does: the listener at `inst+0x30` slot 0, per class (sound ids, footstep surfaces).
 2. `inst+0x90` set: the pose takes rotation and position from `0x441f70` instead (blending between two clips, or an
    override), not traced.
-3. The `.hsm` palette upload (`0x426650` copies 3×4 matrices from a per-instance array): confirm in the code that it
-   is `M_pose · translate(−tail)`. The Blender check shows it is, but the exe side is not traced.
+3. *Answered (2026-12-04):* the `.hsm` palette is `M_pose · translate(−tail)`. The palettes the original uploads
+   (captured by the d3d9 shim, `tools/skincmp.py`) equal it for the `.ins`-animated props ([FORMAT_INS.md](FORMAT_INS.md)
+   §8). The code that fills the per-instance array `0x426650` copies from is still not traced.
 4. Whether `Mocapfin`/`Mocapint` are reachable from anything (the script VM, a debug path).

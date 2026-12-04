@@ -73,13 +73,22 @@ int mat_load(const wchar_t *path, Mat *out, char *err, size_t errn);   /* 0 = lo
 void mat_free(Mat *m);
 
 /* ---- .ins: models (node tree) and their instances (FORMAT_INS.md; loader 0x41c700, tools/insparse.py) ----
- * Only what the renderer needs so far is kept: the nodes' tree and bind joints, and the instances' placement. The
- * points, polygons and UV groups (the CPU path, replaced by the .hsm) and the animation tracks are read past. */
+ * Kept: the nodes' tree, bind joints and animation tracks, the animation table and the instances' placement. The
+ * points, polygons and UV groups (the CPU path, replaced by the .hsm) are read past. */
+typedef struct {
+    uint32_t off, count;    /* frames, from the start of the node's position or rotation keys */
+} InsTrack;
+
 typedef struct {
     uint32_t id, flags;     /* id = name index in the .mb2; flags & 0xff = kind (FORMAT_INS.md §2) */
+    uint32_t head0;         /* N+4: bit 0x800 = the camera-cut time snap 0x43edb0 */
     float pivot[3];
     float tail[3];          /* the joint in model space in the bind pose (rotations are identity there) */
     int32_t first_child, next_sibling, parent;   /* 1-based node numbers, -1 = none; parent 0 = the root */
+    const float *pos;       /* {t, x, y, z} frames, NULL = none (N+0x70) */
+    const float *rot;       /* {t, qx, qy, qz, qw} frames, NULL = none (N+0x74); the file's 20-byte form */
+    InsTrack *pos_track, *rot_track;   /* per animation, NULL when the node has no such keys */
+    float *pool;            /* owns pos and rot */
 } InsNode;
 
 typedef struct {
@@ -90,8 +99,15 @@ typedef struct {
 } InsInstance;
 
 typedef struct {
+    uint32_t nframes;
+    uint32_t duration;      /* 1/4096 s (GetAnimDuration 0x435920) */
+} InsAnim;
+
+typedef struct {
     uint32_t nnode;         /* nodes without the root: InsNode k-1 is node k */
     uint32_t nanim;
+    InsAnim *anim;
+    uint32_t first_top;     /* S+0x68: the first top-level node, where the pose walk starts */
     InsNode *node;
     uint32_t ninst;
     InsInstance *inst;
@@ -104,6 +120,39 @@ typedef struct {
 
 int ins_load(const wchar_t *path, Ins *out, char *err, size_t errn);   /* 0 = loaded, every byte read */
 void ins_free(Ins *s);
+
+/* ---- .mb2: node names (FORMAT_MB2.md); an .ins node's id indexes them ---- */
+typedef struct {
+    uint32_t n;
+    const char **name;       /* into data, NUL-terminated */
+    unsigned char *data;
+} Mb2;
+
+int mb2_load(const wchar_t *path, Mb2 *out, char *err, size_t errn);   /* 0 = loaded */
+void mb2_free(Mb2 *m);
+
+/* ---- the node animation of the instances (anim.c) ---- */
+typedef struct {
+    float m[3][4];           /* column vectors: p' = m . (p, 1) */
+} Mat34;
+
+typedef struct {             /* the base instance's clock fields (0x4345b0: +0xc0 .. +0xe0) */
+    int32_t slot[4];         /* +0xd4: the animation, then the queue (-1 = empty) */
+    float speed, base_speed; /* +0xc4, +0xc8; 0 = held at pos */
+    float start;             /* +0xcc: when the current pass started (s) */
+    float pos;               /* +0xd0: where in the animation (s) */
+    int ended;               /* +0xc0: a pass ended in the last clock */
+} InsAnimState;
+
+/* 0x43e1c0 from base (the instance's world matrix) at frame of anim: out[k] = node k's matrix, out[0] = base;
+ * out has room for nnode + 1 */
+void ins_pose(const InsModel *m, const Mb2 *names, int anim, float frame, const Mat34 *base, Mat34 *out);
+/* the skinning rows of node k for the .hsm palette: pose[k] . translate(-tail) */
+void ins_skin(const InsModel *m, const Mat34 *pose, uint32_t node, float rows[3][4]);
+void anim_state_init(InsAnimState *s);
+/* instance messages 1..5, 7, 8 (arg[0] = the instance); returns 1 = not now, offer it again next frame */
+int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *arg, uint32_t nargs, float now);
+void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float *frame);
 
 /* ---- .hsm: the GPU meshes, one object per .ins model (FORMAT_HSM.md; loader 0x41eae0/0x41eea0) ---- */
 enum { HSM_POS, HSM_NRM, HSM_WEIGHT, HSM_SLOT, HSM_COLOR, HSM_UV, HSM_NSTREAM };  /* declaration 1's stream order */
