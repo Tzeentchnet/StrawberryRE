@@ -152,7 +152,8 @@ portrait from the table `0x4cde50` is drawn by `0x457b50` at y + 15. That is not
 
 `src/text.c` loads `StrawData\common.<lang>` (`--lang`; when it is absent, `common.eng`). It keeps the images, strings and
 font, and implements §1–§5 as the original does. The font, the text box and the clouds queue their quads in draw order.
-`src/view.c` draws them after the 3D with `SPRITE`: the clouds first (the voice tick queues them), then the text. The
+`src/view.c` draws them after the 3D with `SPRITE`: the HUD first (docs/HUD.md, whose added quads use `SPRITE_ADD`),
+then the clouds (the voice tick queues them), then the text. The
 textures are the bank's pixels in file order, so the original's uvs apply unchanged. The clock and the fade
 (`textbox_tick`) run in the 100 Hz tick right after `voice_tick`. The draw (`textbox_draw`) runs every rendered frame.
 

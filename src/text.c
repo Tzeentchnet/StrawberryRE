@@ -141,6 +141,7 @@ static void emit(TextList *l, int tex, float x0, float y0, float x1, float y1, f
     TextQuad *q = push_quad(l);
     if (!q) return;
     q->tex = tex;
+    q->add = 0;
     const TextVtx tl = { x0, y0, 0, 1, c[0], u0, v0 }, bl = { x0, y1, 0, 1, c[1], u0, v1 },
                   br = { x1, y1, 0, 1, c[2], u1, v1 }, tr = { x1, y0, 0, 1, c[3], u1, v0 };
     q->v[0] = tl, q->v[1] = bl, q->v[2] = br, q->v[3] = tl, q->v[4] = br, q->v[5] = tr;
@@ -156,6 +157,47 @@ static void quad_virtual(TextList *l, int tex, int tw, int th, float x, float y,
     if (!visible(c[0]) && !visible(c[1]) && !visible(c[2]) && !visible(c[3])) return;
     float sx = l->sw * (1.0f / 640), sy = l->sh * (1.0f / 480);
     emit(l, tex, x * sx, y * sy, (x + w) * sx, (y + h) * sy, u / tw, 1 - v / th, (u + du) / tw, 1 - (v + dv) / th, c);
+}
+
+void text_quad_virtual(TextList *l, const TextBank *b, int img, float x, float y, float w, float h, float u, float v,
+                       float du, float dv, const uint32_t c[4], int flag)
+{
+    if (img < 0 || (uint32_t)img >= b->nimg || !b->img[img].w || !b->img[img].h) return;
+    int n = l->n;
+    quad_virtual(l, img, b->img[img].w, b->img[img].h, x, y, w, h, u, v, du, dv, c);
+    if (l->n > n) l->q[n].add = (flag >> 8) == 2;
+}
+
+void text_quad_int(TextList *l, const TextBank *b, int img, int x, int y, int w, int h, int u, int v, int du, int dv,
+                   const uint32_t c[4], int flag)
+{
+    if (!visible(c[0]) && !visible(c[1]) && !visible(c[2]) && !visible(c[3])) return;
+    if (img < 0 || (uint32_t)img >= b->nimg || !b->img[img].w || !b->img[img].h) return;
+    float W = (float)b->img[img].w, H = (float)b->img[img].h;
+    float sx = l->sw * (1.0f / 640), sy = l->sh * (1.0f / 480);   /* 0x4bbeb4, 0x4bbeb0 */
+    int n = l->n;
+    emit(l, img, (float)x * sx, (float)y * sy, (float)(x + w) * sx, (float)(y + h) * sy, ((float)u + 0.5f) / W,
+         1 - ((float)v + 0.5f) / H, ((float)(u + du) + 0.5f) / W, 1 - ((float)(v + dv) + 0.5f) / H, c);
+    if (l->n > n) l->q[n].add = (flag >> 8) == 2;
+}
+
+void text_quad_free(TextList *l, const TextBank *b, int img, const float xy[4][2], const float st[4][2],
+                    const uint32_t c[4], int flag)
+{
+    if (!visible(c[0]) && !visible(c[1]) && !visible(c[2]) && !visible(c[3])) return;
+    if (img < 0 || (uint32_t)img >= b->nimg || !b->img[img].w || !b->img[img].h) return;
+    float W = (float)b->img[img].w, H = (float)b->img[img].h;
+    float sx = l->sw * (1.0f / 640), sy = l->sh * (1.0f / 480);
+    TextVtx p[4];
+    for (int k = 0; k < 4; k++) {
+        TextVtx t = { xy[k][0] * sx, xy[k][1] * sy, 0, 1, c[k], (st[k][0] + 0.5f) / W, 1 - (st[k][1] + 0.5f) / H };
+        p[k] = t;
+    }
+    TextQuad *q = push_quad(l);
+    if (!q) return;
+    q->tex = img;
+    q->add = (flag >> 8) == 2;
+    q->v[0] = p[0], q->v[1] = p[1], q->v[2] = p[3], q->v[3] = p[1], q->v[4] = p[2], q->v[5] = p[3];
 }
 
 /* ---- the font ---- */

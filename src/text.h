@@ -39,13 +39,27 @@ typedef struct { float x, y, z, rhw; uint32_t c; float u, v; } TextVtx;   /* FVF
 #define TEXT_TEX_FONT 0x10000   /* a quad's texture: an image index, or TEXT_TEX_FONT + a font page */
 typedef struct {
     int tex;
-    TextVtx v[6];   /* a triangle list: top left, bottom left, bottom right, top left, bottom right, top right */
+    int add;        /* the flag's blend (flag >> 8): 0 for 1, SRCALPHA / INVSRCALPHA (SPRITE); 1 for 2, ONE / ONE */
+    TextVtx v[6];   /* a triangle list: top left, bottom left, bottom right, top left, bottom right, top right
+                     * (0x422330's free quads: v0, v1, v3, v1, v2, v3) */
 } TextQuad;
 typedef struct {
     TextQuad *q;
     int n, cap;
     float sw, sh;   /* the render size in pixels ([0x4ec378]+4/+8) */
 } TextList;
+
+/* 0x421ed0: a quad in 640 x 480 units from image img of the bank, its source rectangle in texels, uv = s / W and
+ * 1 - t / H, clipped to the screen; flag 0x107 or 0x207 */
+void text_quad_virtual(TextList *l, const TextBank *b, int img, float x, float y, float w, float h, float u, float v,
+                       float du, float dv, const uint32_t c[4], int flag);
+/* 0x421a20: a quad in integer 640 x 480 units from image img of the bank, its source rectangle in texels (u, v, du,
+ * dv; du or dv < 0 mirrors), uv = (s + 0.5) / W and 1 - (t + 0.5) / H, clipped to the screen; flag 0x107 or 0x207 */
+void text_quad_int(TextList *l, const TextBank *b, int img, int x, int y, int w, int h, int u, int v, int du, int dv,
+                   const uint32_t c[4], int flag);
+/* 0x422330: four corners v0..v3 in 640 x 480 units with their texel uvs, not clipped */
+void text_quad_free(TextList *l, const TextBank *b, int img, const float xy[4][2], const float st[4][2],
+                    const uint32_t c[4], int flag);
 
 /* ---- the font object (vtable 0x4bc3c8): mode 3, a 640 x 480 screen ---- */
 typedef struct {

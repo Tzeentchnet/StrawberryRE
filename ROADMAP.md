@@ -501,8 +501,11 @@ graphics API directly.
       friends talk for as long as their voice lines last, timed as the original's controller `0x4718b0`
       ([docs/VOICE.md](docs/VOICE.md)). Since 2026-12-05 the subtitles are drawn: the cloud box and the text box
       `App+0x8c` in the common bank's font, with the shadow, the fades and the `@1`/`@2` highlights; on Garden, Level_03
-      and Level_05 every 2D quad equals the original's ([docs/TEXT.md](docs/TEXT.md)). Not drawn yet: the sound, the
-      other objects the classes move themselves, the rest of the 2D (HUD, menus). The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      and Level_05 every 2D quad equals the original's ([docs/TEXT.md](docs/TEXT.md)). Since 2026-12-05 the HUD is
+      drawn once the scripts' message 1151 lets it show: the outfit icon, the collection panel with its turning sprites
+      and count, and on the story levels the tools' gauge and the tool wheel. On Level_02, Garden and Level_07 every
+      HUD quad equals the original's, apart from the count of collectibles taken ([docs/HUD.md](docs/HUD.md)). Not
+      drawn yet: the sound, the other objects the classes move themselves, the HUD's particles, the menus' 2D. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
@@ -989,3 +992,25 @@ decompile → document the recipe → port → compare live with the tracer.
       `0x44bc40`'s box. Message 1060 (the script's text box) is never sent.
 
       Next: the HUD and menus' 2D (the same quads and font), or the tools in use and type 320's swarm.
+48. ~~The HUD.~~ Done 2026-12-05 ([docs/HUD.md](docs/HUD.md)):
+    - `0x402d10` calls the HUD object's `0x458da0` before the voice lines and the text box, unless the VM's `+0x10`
+      (message 1150 sets it, 1151 clears it; every level but Level_07 hides the HUD for its intro) or `+8` (1172 /
+      1173) is set. By the level index it draws the outfit icon `0x457f70`, the collection panel `0x458000` (two frames,
+      three sprites that turn once in 2 s about (60, 145), and "x N" in the common font at size 25 with a shadow,
+      N = `[0x5593e0]`, the type-20 collectibles taken), and on the story levels the tool's change `0x4590f0`
+      (message 368 through `0x459070`: the gauge and the wheel slide to the middle, the new tool bounces, then back),
+      the gauge `0x458540` (its fill `[0x5451a8]` follows the player's `+0xbac` at 1 a second) and the wheel `0x458290`
+      / `0x458e90` (up to four tools, the held one large in the middle, a 0.2 s turn at a change).
+    - The sprites come from the table `0x4cdc98` through three helpers: `0x457b50` (integer, `0x421a20`), `0x457c10`
+      (centred, `0x421ed0`) and `0x457d20` (turned, by the 512-step tables `0x5cc814`/`0x5cb804`, through `0x422330`).
+      Flag `0x207` is additive (`SPRITE_ADD`): the 2D list now carries each quad's blend.
+    - The player's ctor gives her tools by the level index at difficulty 0 (`0x450987`: tool 1 past index 2, 3 past
+      4, 4 past 6, 2 past 7; all of them at a higher difficulty), so Level_01/Level_02 show no gauge or wheel.
+    - The shim writes the HUD's clocks, fill, dt and count with a shot; `tools/textcmp.py` passes the clocks to
+      `--view --hud-clock` and compares the blends too. Level_02 12/12 and Garden 12/12 quads equal the original's;
+      Level_07 21/21, the count's digit aside (the original had taken 2). The subtitle checks are unchanged.
+    - Not ported: the dashboard's particles (`0x472d80`, `0x490ce0`), the KeyFinder `0x459250`, the mini-games' HUD
+      (`0x4908b0`, `0x458b30`), and the collectibles' pickup that would change the count.
+
+      Next: the collectibles (type 20) and their count, or the menus' 2D (the widgets `0x44d2e0`), or the tools in
+      use and type 320's swarm.

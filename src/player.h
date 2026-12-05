@@ -57,6 +57,9 @@ typedef struct {
 typedef struct {
     /* kept */
     int32_t tool;      /* +0xba8: 1..4 (message 368 [player, k] = k + 1); the ctor's 1, or 0 early in a save */
+    uint8_t owned[5];   /* +0xbdc + tool: the tools she has (player_owned_init, message 368); the HUD counts 1..4 */
+    uint8_t be1;        /* +0xbe1: 1 from the ctor; the HUD's tool wheel turns this way with fewer than 3 tools */
+    float gauge;        /* +0xbac: the tools' gauge, 1 at her start (0x4515c0); her use of the tools is not ported */
     int32_t fidget;     /* +0x7f8: 0..4, the idle request 41 + fidget; 0 from the ctor (0x45086a) */
     float idle;         /* +0x270: seconds standing (0x47d080), 0 at the start (0x45148d) */
     float land;         /* +0x278, the hold: 0.5 at the start (0x4514a7), message 310 (cs / 100), counted down
@@ -106,7 +109,10 @@ typedef struct {
     int32_t picked;     /* the time (1/100 s) of the last pick, -1 = none yet */
 } Player;
 
-void player_init(Player *p, int early_save);   /* ctor 0x4505a0: tool 1, or 0 when progress <= 2 (0x4509c9) */
+void player_init(Player *p, int early_save);
+/* the ctor 0x4506d0 (0x450987): the tools she has at the level's start, by the difficulty App+0x3f4 and the level index
+ * App+0x3f0 */
+void player_owned_init(Player *p, int level_index, int difficulty);   /* ctor 0x4505a0: tool 1, or 0 when progress <= 2 (0x4509c9) */
 void player_start(Player *p);                  /* start 0x4513c0 (slot 2), the timers */
 /* her handler 0x454230 for the ids that change the choice: 331, 330, 325, 339, 368; 1 = handled */
 int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs);   /* also 316 */

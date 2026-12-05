@@ -1,0 +1,383 @@
+/* hud.c - the in-level HUD of Strawberry.exe (ROADMAP Phase 5, docs/HUD.md). See hud.h.
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#include "hud.h"
+#include <math.h>
+#include <string.h>
+
+/* the HUD's sprites, the table 0x4cdc98 (20 bytes an entry: the common image's reference 0x0001xxxx, then x0, y0, x1,
+ * y1 in texels); the entries this file draws */
+typedef struct { int img, x0, y0, x1, y1; } HudSprite;
+static const HudSprite k_sprite[] = {
+    [21] = { 78, 0, 0, 127, 127 },     /* the outfit icons 0x457f70 picks: +0xba4 + 1 = 0..5 -> 21..26, else 27 */
+    [22] = { 85, 0, 0, 127, 127 },
+    [23] = { 78, 0, 128, 127, 255 },
+    [24] = { 78, 128, 128, 255, 255 },
+    [25] = { 85, 0, 128, 127, 255 },
+    [26] = { 78, 128, 0, 255, 127 },
+    [27] = { 123, 0, 0, 127, 127 },
+    [28] = { 80, 0, 0, 111, 55 },      /* the tools of the wheel (0x458290's 28..31) */
+    [29] = { 80, 0, 56, 111, 129 },
+    [30] = { 80, 112, 0, 187, 71 },
+    [31] = { 80, 188, 0, 255, 71 },
+    [32] = { 49, 0, 0, 127, 127 },     /* the gauge's glow (0x4cdf18), added */
+    [33] = { 79, 15, 96, 117, 151 },   /* the gauge (0x4cdf2c): its frame, then its fill */
+    [35] = { 9, 0, 0, 127, 127 },      /* the panel's frame (0x4cdf54), added */
+    [36] = { 47, 63, 63, 0, 0 },       /* its basket (0x4cdf68), mirrored both ways */
+    [38] = { 11, 0, 0, 63, 63 },       /* the panel's sprite that turns (0x4cdf90), added */
+    [39] = { 81, 0, 0, 63, 63 },       /* the gauge's (0x4cdfa4), added */
+};
+
+/* the tables 0x4895f0 fills at start: 512 steps of 0x4bef94 = 2 pi / 512 */
+static float g_cos[512], g_sin[512];   /* 0x5cc814, 0x5cb804 */
+static int g_trig;
+
+static void trig_init(void)
+{
+    if (g_trig) return;
+    const float k = 0.012271846644580364f;   /* 0x4bef94 */
+    for (int i = 0; i < 512; i++) {
+        double a = (double)i * (double)k;   /* fild, fmul dword: the product kept in the x87's precision */
+        g_cos[i] = (float)cos(a);
+        g_sin[i] = (float)sin(a);
+    }
+    g_trig = 1;
+}
+
+void hud_init(Hud *h)
+{
+    memset(h, 0, sizeof *h);
+    trig_init();
+    h->turn = 1;          /* 0x4ce300's initial byte */
+    h->wheel_t = 10;      /* the ctor 0x457ae0 */
+    h->wheel_d = 10;
+    h->alpha = h->scale = 1;
+}
+
+int hud_msg(Hud *h, uint32_t id)
+{
+    switch (id) {
+    case 1150: h->vm10 = 1; return 1;   /* the 1000-range switch 0x44aab0 */
+    case 1151: h->vm10 = 0; return 1;
+    case 1172: h->vm8 = 1; return 1;
+    case 1173: h->vm8 = 0; return 1;
+    }
+    return 0;
+}
+
+int hud_shown(const Hud *h) { return !h->vm8 && !h->vm10; }
+
+/* tool 1, 2, 3, 4 -> the wheel's slot 0, 2, 1, 3 (0x458290's and 0x459070's switches); 0 otherwise */
+static int32_t tool_slot(int32_t tool) { return tool == 2 ? 2 : tool == 3 ? 1 : tool == 4 ? 3 : 0; }
+
+void hud_tool_given(Hud *h, int32_t tool)
+{
+    h->state = 1;         /* 0x459070 */
+    h->state_t = 0.5f;
+    h->slot = tool_slot(tool);
+    h->wheel_t = 10;
+}
+
+/* 0x47de80: the tools 1..4 she has */
+static int tools_owned(const HudIn *in)
+{
+    int n = 0;
+    for (int k = 1; k < 5 && in->owned; k++) n += in->owned[k] != 0;
+    return n;
+}
+
+/* the levels whose HUD has the tool's change, the gauge and the wheel: not the menu (15..17), Garden (14) nor the
+ * mini-games 1, 3, 5, 8, 10, 12 (0x458da0) */
+static int story(int lv) { return lv >= 0 && lv < 14 && lv != 1 && lv != 3 && lv != 5 && lv != 8 && lv != 10 && lv != 12; }
+static int menu(int lv) { return lv >= 15 && lv <= 17; }
+
+/* 0x4590f0: the tool's change, every frame: the slide, alpha and scale it leaves, then its clock */
+static void change_tick(Hud *h, const HudIn *in, float dt)
+{
+    h->slide = 0, h->alpha = 1, h->scale = 1;
+    switch (h->state) {
+    case 1:   /* the gauge and the wheel slide away over 0.5 s */
+        h->alpha = 0;
+        h->slide = 1 - 2 * h->state_t;
+        if ((h->state_t -= dt) <= 0) h->state = 2, h->state_t = 2;
+        break;
+    case 2: {   /* 2 s away: the alpha comes back, the scale bounces */
+        float u = 1 - h->state_t * 0.5f;
+        h->slide = 1;
+        h->alpha = u;
+        h->scale = sinf(u * 12.56f) * 0.2f + u;   /* 0x4bd3d8, 0x4bbde4 */
+        if ((h->state_t -= dt) <= 0) {
+            h->state = 3, h->state_t = 4;
+            if (in->gauge && (*in->gauge += 1) > 1) *in->gauge = 1;
+        }
+        break;
+    }
+    case 3:   /* 4 s */
+        h->slide = 1;
+        if ((h->state_t -= dt) <= 0) h->state = 4, h->state_t = 0.5f;
+        break;
+    case 4:   /* back over 0.5 s */
+        h->slide = 2 * h->state_t;
+        if ((h->state_t -= dt) <= 0) h->state = 0, h->state_t = 0;
+        break;
+    }
+}
+
+/* 0x458540's first half: the fill follows her gauge at 1 a second (at once when it falls with tool 4) */
+static void gauge_tick(Hud *h, const HudIn *in, float dt)
+{
+    float g = in->gauge ? *in->gauge : 1;
+    if (g < 0) g = 0;
+    if (in->tool == 4 && g < h->fill)
+        h->fill = g, h->fill_t += dt;
+    else if (h->fill == g)
+        ;
+    else if (fabsf(h->fill - g) < dt)
+        h->fill = g;
+    else if (g > h->fill)
+        h->fill += dt, h->fill_t += dt;
+    else
+        h->fill -= dt, h->fill_t += dt;
+    if (h->fill < 0) h->fill = 0;
+    else if (h->fill > 1) h->fill = 1;
+    if (h->fill_t > 0.08f) h->fill_t = 0;   /* 0x4bb24c: a sparkle at the fill's end, 0x490ce0 (not ported) */
+}
+
+/* 0x458290's first half: a new slot turns the wheel, the way [0x4ce300] says */
+static void wheel_tick(Hud *h, const HudIn *in, int n, float dt)
+{
+    int32_t s = tool_slot(in->tool), old = h->slot;
+    if (old != s) {
+        if (n > 2) h->turn = (old == 3 && s == 0) ? 0 : old >= s ? 1 : (old == 0 && s == 3) ? 1 : 0;
+        else h->turn = in->be1;
+        h->slot = s, h->wheel_t = 0;
+    }
+    h->wheel_d = h->wheel_t;
+    if (n >= 1 && h->wheel_t < 0.2f) h->wheel_t += dt;   /* 0x4bbde4 */
+}
+
+void hud_tick(Hud *h, const HudIn *in, float dt)
+{
+    if (!hud_shown(h) || menu(in->level)) return;
+    if (in->level != 8 && in->level != 3) {   /* 0x458000's clock after its draw */
+        h->spin_d = h->spin;
+        if (h->spin > 2.0f) h->spin = 0;   /* 0x4bbdc0 */
+        h->spin += dt;
+    }
+    if (!story(in->level)) return;
+    change_tick(h, in, dt);
+    int n = tools_owned(in);
+    if (n >= 1) {
+        gauge_tick(h, in, dt);
+        h->spin2_d = h->spin2;
+        if (h->spin2 > 2.0f) h->spin2 = 0;
+        h->spin2 += dt;
+    }
+    wheel_tick(h, in, n, dt);
+}
+
+/* ---- the draws ---- */
+
+static uint32_t rgb_scale(uint32_t c, float k)   /* 0x459a50: r, g and b times k, rounded (fistp) */
+{
+    uint32_t r = (uint32_t)lrintf((float)((c >> 16) & 0xff) * k), g = (uint32_t)lrintf((float)((c >> 8) & 0xff) * k),
+             b = (uint32_t)lrintf((float)(c & 0xff) * k);
+    return (c & 0xff000000u) + ((r << 8 | g) << 8) + b;
+}
+
+static uint32_t alpha_scale(uint32_t c, float k)   /* 0x459a10: the alpha times k */
+{
+    return (c & 0xffffffu) + ((uint32_t)lrintf((float)(c >> 24) * k) << 24);
+}
+
+static void quad4(uint32_t cc[4], uint32_t c) { cc[0] = cc[1] = cc[2] = cc[3] = c; }
+
+/* 0x457b50(x, y, sprite, sx, sy, colour, flag): the sprite at (x, y) in 640 x 480 units, its size the source's
+ * times (sx, sy) rounded (fistp) and made positive, through 0x421a20 */
+static void sprite_int(TextList *l, const TextBank *b, int x, int y, const HudSprite *s, float sx, float sy, uint32_t c,
+                       int flag)
+{
+    int w = (int)lrintf((float)(s->x1 - s->x0) * sx), hh = (int)lrintf((float)(s->y1 - s->y0) * sy);
+    uint32_t cc[4];
+    quad4(cc, c);
+    text_quad_int(l, b, s->img, x, y, w < 0 ? -w : w, hh < 0 ? -hh : hh, s->x0, s->y0, s->x1 - s->x0, s->y1 - s->y0, cc,
+                  flag);
+}
+
+/* 0x457c10(x, y, sprite, sx, sy, colour, flag, tex): the sprite centred on (x, y), through 0x421ed0 */
+static void sprite_centred(TextList *l, const TextBank *b, float x, float y, const HudSprite *s, float sx, float sy,
+                           uint32_t c, int flag)
+{
+    float du = (float)(s->x1 - s->x0), dv = (float)(s->y1 - s->y0);
+    float w = fabsf(du * sx), hh = fabsf(dv * sy);
+    uint32_t cc[4];
+    quad4(cc, c);
+    text_quad_virtual(l, b, s->img, x - w * 0.5f, y - hh * 0.5f, w, hh, (float)s->x0, (float)s->y0, du, dv, cc, flag);
+}
+
+/* 0x457d20(x, y, sprite, angle, sx, sy, colour, flag, tex): the sprite centred on (x, y), turned by angle (512 a
+ * turn), through 0x422330 */
+static void sprite_turned(TextList *l, const TextBank *b, float x, float y, const HudSprite *s, int angle, float sx,
+                          float sy, uint32_t c, int flag)
+{
+    float hw = fabsf((float)(s->x1 - s->x0) * sx * 0.5f), hh = fabsf((float)(s->y1 - s->y0) * sy * 0.5f);
+    int a = angle & 0x1ff, q = (angle - 128) & 0x1ff;
+    float ca = g_cos[a] * hw, sa = g_sin[a] * hw, cq = g_cos[q] * hh, sq = g_sin[q] * hh;
+    const float xy[4][2] = {
+        { x - ca - cq, y + sa + sq },
+        { x - ca + cq, y + sa - sq },
+        { x + ca + cq, y - sa - sq },
+        { x + ca - cq, y - sa + sq },
+    };
+    const float st[4][2] = { { (float)s->x0, (float)s->y0 }, { (float)s->x0, (float)s->y1 },
+                             { (float)s->x1, (float)s->y1 }, { (float)s->x1, (float)s->y0 } };
+    uint32_t cc[4];
+    quad4(cc, c);
+    text_quad_free(l, b, s->img, xy, st, cc, flag);
+}
+
+/* 0x4288f0 -> 0x4288a0: n (0 when negative) in decimal, the digits' codes from the font's string 0x20000 (vtable slot
+ * 2, 0x446840 -> [0x4cb438], set by 0x403e70) */
+static void digits(uint16_t *out, int32_t n, const uint16_t *d)
+{
+    char tmp[16];
+    int k = 0, m = 0;
+    if (n < 0) n = 0;
+    do tmp[k++] = (char)(n % 10), n /= 10;
+    while (n && k < 15);
+    while (k) out[m++] = d[(int)tmp[--k]];
+    out[m] = 0;
+}
+
+/* 0x458000: the collection panel */
+static void panel(const Hud *h, TextList *l, TextFont *f, const TextBank *b, const HudIn *in)
+{
+    sprite_int(l, b, -2, 83, &k_sprite[35], 1, 1, 0xffaaaaaau, 0x207);
+    sprite_int(l, b, 40, 125, &k_sprite[36], 0.7f, 0.7f, 0xff808080u, 0x107);
+    float ang = h->spin_d * 0.5f * -512.0f;   /* 0x4bbd50, 0x4bd48c; stored as a float */
+    int r = (int)lrintf(ang);
+    for (int i = 0, e = 0; i < 0x1fe; i += 0xaa, e += 30) {   /* three, 170 / 512 of a turn apart */
+        int k = (i + r) & 0x1ff;
+        sprite_turned(l, b, g_cos[k] * 23.0f + 60.0f, g_sin[k] * 23.0f + 145.0f, &k_sprite[38], e + r, 0.7f, 0.7f,
+                      0xfe909090u, 0x207);   /* 0x4bd488, 0x4bd480, 0x4bd484 */
+    }
+    /* "x" (string 0x20319), the second code of string 0x20018 (a space), the count's digits; 0x4287d0, 0x428810,
+     * 0x4288f0, 0x428840 */
+    const uint16_t *x = text_string(b, 0x20319), *sp = text_string(b, 0x20018), *dg = text_string(b, 0x20000);
+    if (!x || !sp || !sp[0] || !dg || !f) return;
+    uint16_t s[64];
+    int n = 0;
+    while (x[n] && n < 40) s[n] = x[n], n++;
+    s[n++] = sp[1];
+    digits(s + n, in->count, dg);
+    text_font_size(f, 25);   /* 0x41c80000 */
+    float px = 82, py = 137;
+    f->colour = 0xc8330033u;   /* the shadow */
+    text_font_draw(f, l, &px, &py, s);
+    px = 80, py = 135;
+    f->colour = 0xaaff66ccu;
+    text_font_draw(f, l, &px, &py, s);
+}
+
+/* 0x458540's draw: the glow, the gauge's frame and fill, the three sprites on an ellipse about its middle */
+static void gauge(const Hud *h, TextList *l, const TextBank *b, int n)
+{
+    float k = n == 1 ? h->alpha : 1;
+    float X = 464 - h->slide * 202, Y = h->slide * 150 + 30;   /* 0x4bd4c4, 0x4bd49c, 0x4bbd8c, 0x4bd470 */
+    uint32_t cc[4];
+    const HudSprite *s = &k_sprite[32];
+    quad4(cc, rgb_scale(0xffffffffu, k));
+    text_quad_virtual(l, b, s->img, X - 118, Y - 64, 346.5f, 185.6f, (float)s->x0 + 0.5f, (float)s->y0 + 0.5f,
+                      (float)(s->x1 - s->x0) + 0.5f, (float)(s->y1 - s->y0) + 0.5f, cc, 0x207);   /* 0x4bd4b8, 0x4bd4bc */
+    uint32_t b1 = (uint32_t)lrintf(h->fill * 126) & 0xff, b2 = (uint32_t)lrintf(h->fill * 80) & 0xff;   /* 0x4bd4b4/b0 */
+    uint32_t c = (b1 << 24 | b2 << 16 | b2 << 8 | b2) + 0x80303030u;   /* lea ecx, [edx + eax - 0x7fcfcfd0] */
+    s = &k_sprite[33];
+    float du = (float)(s->x1 - s->x0), dv = (float)(s->y1 - s->y0) + 0.5f;
+    quad4(cc, alpha_scale(c, k));
+    text_quad_virtual(l, b, s->img, X, Y, 105, 58, (float)s->x0 + 0.5f, (float)s->y0 + 0.5f, du + 0.5f, dv, cc, 0x107);
+    quad4(cc, alpha_scale(0xff909090u, k));
+    text_quad_virtual(l, b, s->img, X, Y, h->fill * 105, 58, (float)s->x0 + 0.5f, (float)s->y0 + 0.5f,
+                      du * h->fill + 0.5f, dv, cc, 0x107);
+    /* 0x472d80(1): the dashboard's particles, not ported */
+    float a = h->spin2_d * 0.5f, ang = a * -512.0f, step = a * 512.0f;   /* 0x4bd48c, 0x4bd4ac */
+    float xc = X + 55, yc = Y + 35;   /* 0x4bd4a4, 0x4bd4a8 */
+    uint32_t sc = rgb_scale(0xfeeeeeeeu, k);
+    for (int i = 0; i < 0x1fe; i += 0xaa) {
+        int r = (int)lrintf(ang), q = (i + r) & 0x1ff;
+        sprite_turned(l, b, g_cos[q] * 78.0f + xc, g_sin[q] * 50.0f + yc, &k_sprite[39], (int)lrintf((float)i - step),
+                      0.7f, 0.7f, sc, 0x207);   /* 0x4bd4a0, 0x4bbdac */
+    }
+}
+
+/* 0x458e90(f, icons, x, y, alpha, scale): up to four tools from left to right; f = how far the wheel has turned */
+static void wheel_icons(TextList *l, const TextBank *b, float f, const int32_t icon[4], float X, float Y, float ka,
+                        float ks)
+{
+    static const float s0[4] = { 0, 0.7f, 1, 0.7f }, s1[4] = { 0.7f, 1, 0.7f, 0 };
+    static const float bx[4] = { 30, 20, 95, 170 }, dx[4] = { -10, 75, 75, 0 };
+    static const float by[4] = { -15, 0, 15, 0 }, dy[4] = { 15, 15, -15, -15 };
+    static const int32_t sign[4] = { 1, 1, -1, -1 };
+    static const uint32_t base[4] = { 0x00808080u, 0x80808080u, 0xff808080u, 0x80808080u };
+    uint32_t a = (uint32_t)lrintf(f * 127) << 24;   /* 0x4bc06c */
+    for (int i = 0; i < 4; i++) {
+        if (icon[i] < 28 || icon[i] > 31) continue;   /* -1: none */
+        float s = (s1[i] - s0[i]) * f + s0[i];
+        uint32_t c = (uint32_t)sign[i] * a + base[i];
+        float x = f * dx[i] + bx[i] + X, y = f * dy[i] + by[i] + Y;
+        if (i == 2) {   /* her tool: the change's alpha and scale */
+            c = (c & 0xffffffu) + ((uint32_t)lrintf((float)(int32_t)(c >> 24) * ka) << 24);
+            s *= ks;
+        }
+        sprite_centred(l, b, x, y, &k_sprite[icon[i]], s, s, c, 0x107);
+    }
+}
+
+/* 0x458290's draw: which tools the wheel shows, by how many she has and which she holds */
+static void wheel(const Hud *h, TextList *l, const TextBank *b, const HudIn *in, int n)
+{
+    static const int32_t T[4] = { 30, 28, 31, 29 };   /* 0x4ce304 */
+    int32_t e0 = 30, e1 = 28, e2 = 31, e3 = 29, s = h->slot;
+    switch (n) {
+    case 1: e0 = -1, e1 = -1, e2 = 30, e3 = -1; break;
+    case 2:
+        if (in->tool == 1) e0 = 30, e1 = 28, e2 = 30, e3 = 28;
+        else e0 = 28, e1 = 30, e2 = 28, e3 = 30;
+        break;
+    case 3:
+        if (in->tool == 1) e0 = 28, e1 = 29, e2 = 30, e3 = 28;
+        else if (in->tool == 3) e0 = 29, e1 = 30, e2 = 28, e3 = 29;
+        else if (in->tool == 4) e0 = 30, e1 = 28, e2 = 29, e3 = 30;
+        break;
+    case 4: e0 = T[(s + 2) & 3], e1 = T[(s + 3) & 3], e2 = T[s & 3], e3 = T[(s + 1) & 3]; break;
+    }
+    float X = 422 - h->slide * 202, Y = h->slide * 150 + 90;   /* 0x4bd498, 0x4bd494 */
+    float f = 0;
+    int32_t icon[4] = { -1, e1, e2, e3 };
+    if (h->wheel_d < 0.2f) {
+        f = h->wheel_d * 5;   /* 0x4bd490 */
+        if (!h->turn) {
+            f = 1 - f;
+            icon[0] = e0, icon[1] = e1, icon[2] = e2, icon[3] = e3;
+        } else
+            icon[0] = e1, icon[1] = e2, icon[2] = e3, icon[3] = n == 3 ? e1 : e0;
+    }
+    wheel_icons(l, b, f, icon, X, Y, h->alpha, h->scale);
+}
+
+void hud_draw(const Hud *h, TextList *l, TextFont *f, const TextBank *b, const HudIn *in)
+{
+    if (!hud_shown(h)) return;
+    int lv = in->level;
+    /* 0x4908b0 on MG_01, MG_03, MG_05, MG_06 and 0x472d80(0), the dashboard's particles: not ported */
+    if (lv != 8) {   /* 0x457f70: the outfit's icon */
+        int k = in->outfit + 1;
+        sprite_int(l, b, 15, 5, &k_sprite[k >= 0 && k <= 5 ? 21 + k : 27], 1, 1, 0xff808080u, 0x107);
+    }
+    /* 0x459250 at difficulty 0, the KeyFinder: not ported */
+    if (menu(lv)) return;
+    if (lv != 8 && lv != 3) panel(h, l, f, b, in);
+    if (!story(lv)) return;   /* the mini-games' 0x458b30: not ported */
+    int n = tools_owned(in);
+    if (n < 1) return;
+    gauge(h, l, b, n);
+    wheel(h, l, b, in, n);
+}

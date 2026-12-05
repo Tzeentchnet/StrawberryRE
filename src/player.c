@@ -360,8 +360,23 @@ void player_init(Player *p, int early_save)
     p->slope[1] = 1;
 }
 
+void player_owned_init(Player *p, int level_index, int difficulty)
+{
+    memset(p->owned, 0, sizeof p->owned);
+    p->be1 = 1;
+    if (difficulty > 0) {   /* all of them */
+        memset(p->owned, 1, sizeof p->owned);
+        return;
+    }
+    if (level_index > 2) p->owned[1] = 1;   /* +0xbdd from MG_02 on */
+    if (level_index > 4) p->owned[3] = 1;   /* +0xbdf from MG_03 */
+    if (level_index > 6) p->owned[4] = 1;   /* +0xbe0 from Level_05 */
+    if (level_index > 7) p->owned[2] = 1;   /* +0xbde from MG_04 */
+}
+
 void player_start(Player *p)
 {
+    p->gauge = 1;       /* 0x4515c0 */
     p->idle = 0;        /* 0x45148d -> 0x47d310 */
     p->land = 0.5f;     /* 0x4514a7 */
     p->speed = 0;       /* 0x4514bd */
@@ -398,6 +413,7 @@ int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs)
     case 368:   /* 0x454999: her tool, 0..3 (else 0); also marks +0xbdc + tool and tells the HUD (0x459070) */
         if (nargs < 2) return 0;
         p->tool = args[1] <= 3 ? (int32_t)args[1] + 1 : 0;
+        p->owned[p->tool] = 1;   /* 0x4549ca */
         return 1;
     }
     return 0;

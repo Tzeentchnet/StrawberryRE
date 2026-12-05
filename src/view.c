@@ -42,6 +42,7 @@
 #include "npc.h"
 #include "tool.h"
 #include "text.h"
+#include "hud.h"
 #include "voice.h"
 #include "player.h"
 #include "soft.h"
@@ -229,6 +230,11 @@ typedef struct {
     TextFont font;       /* 0x30000 */
     TextBox box;         /* App+0x8c: the subtitles' text box */
     TextList q2d;        /* the 2D quads of the frame, in draw order */
+    Hud hud;             /* [App+0x98]: the HUD 0x458da0 (src/hud.c) */
+    int level_index;     /* App+0x3f0 (VM.md 9.1) */
+    int difficulty;      /* App+0x3f4 */
+    float hud_clock[2];  /* --hud-clock S,G: the panel's and the gauge's clocks at the shot frame (tools/textcmp.py),
+                          * < 0 = their own */
     RhiTexture **ttex;   /* the bank's images, then its font pages; made at their first draw */
 } World;
 
@@ -1508,6 +1514,7 @@ static void class_start(World *w, Obj *o)
             ani_blend_autos(ps->blend, t, n);
         }
         player_init(&w->player, w->early_save);   /* the ctor 0x4505a0, then the start 0x4513c0 */
+        player_owned_init(&w->player, w->level_index, w->difficulty);
         player_start(&w->player);
         w->player_slot = (int32_t)(o - w->obj);
         w->logged_req = -2;
@@ -2037,6 +2044,21 @@ static void dial_log_cam(World *w)
  *   to n % per second (clear_tick_all, obj_alpha). */
 static float class_radius(uint32_t type);
 
+/* what the HUD 0x458da0 reads: the level index, her outfit +0xba4 (no message of the levels changes it: -1), the
+ * collectibles taken [0x5593e0] (type 20 is not ported: 0; on Garden App+0xc0's +4, the save's, also 0 for now), her
+ * tool, the tools she has and her gauge */
+static HudIn hud_in(World *w)
+{
+    HudIn hi = { w->level_index, -1, 0, 0, NULL, 1, NULL };
+    if (w->player_slot >= 0) {
+        hi.tool = w->player.tool;
+        hi.owned = w->player.owned;
+        hi.be1 = w->player.be1;
+        hi.gauge = &w->player.gauge;
+    }
+    return hi;
+}
+
 static void script_drain(World *w, Script *sc)
 {
     EkoVM *vm = sc->vm;
@@ -2051,6 +2073,7 @@ static void script_drain(World *w, Script *sc)
             if (script_anim(w, sc, m) && sc->ndefer < MAX_DEFER) sc->defer[sc->ndefer++] = *m;
             continue;
         }
+        if (hud_msg(&w->hud, m->id)) continue;   /* 1150, 1151, 1172, 1173: the VM's +0x10 and +8 (src/hud.c) */
         if (m->id == 1061 && m->nargs >= 4) {   /* [line, text 2, text 3, var] (0x44b275): a voice line, 0x471c80 */
             VoiceHost vh = voice_host(w);
             voice_start(&w->voice, &vh, m->args[0], m->args[1], m->args[2], (int32_t)(m->args[3] & 0xffffff));
@@ -2134,7 +2157,9 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 5) way_set_prio(&w->ways, slot, (int32_t)m->args[1]);
             break;
         case 310: case 316: case 325: case 330: case 331: case 339: case 368:   /* hold, Ways, walk, speed, flags, tool */
-            if (o->type == 1 && (int32_t)slot == w->player_slot) player_msg(&w->player, m->id, m->args, m->nargs);
+            if (o->type == 1 && (int32_t)slot == w->player_slot && player_msg(&w->player, m->id, m->args, m->nargs) &&
+                m->id == 368)
+                hud_tool_given(&w->hud, w->player.tool);   /* 0x4549d8 -> 0x459070 */
             break;
         case 495:   /* [player, kind 0..3, obj] (0x454904): one of her four tools (+0xc98, +0xc7c, +0xcb8), detached */
             if (o->type == 1 && m->nargs >= 3 && msg_obj(w, m->args[2])) {
@@ -2399,6 +2424,10 @@ static void script_run(World *w, Script *sc, int32_t t)
             DialogHost h = dial_host(w);
             dialog_tick(w->dial, &h, &w->cam, 0.01f, sc->vm->time * 0.01f);
             dial_log_cam(w);
+        }
+        {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
+            HudIn hi = hud_in(w);
+            hud_tick(&w->hud, &hi, 0.01f);
         }
         {   /* 0x44cac0 from 0x402d10, the end of Game::Frame (0x4032f6): the voice lines, then the text box */
             VoiceHost vh = voice_host(w);
@@ -2907,18 +2936,23 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
 {
     if (!w->have_text) return;
     w->q2d.n = 0;
+    {   /* 0x402d10: the HUD 0x458da0 first, then 0x44cac0 */
+        HudIn hi = hud_in(w);
+        hud_draw(&w->hud, &w->q2d, &w->font, &w->bank, &hi);
+    }
     if (w->voice.placed) text_cloud_box(&w->q2d, &w->bank, w->voice.box_y);
     textbox_draw(&w->box, &w->font, &w->q2d);
     FILE *f = dump ? _wfopen(dump, L"w") : NULL;
-    if (w->q2d.n) rhi_set_pipeline(dev, RHI_PIPE_SPRITE);
+    int pipe = -1;
     for (int i = 0; i < w->q2d.n; i++) {
         const TextQuad *q = &w->q2d.q[i];
+        if (pipe != q->add) rhi_set_pipeline(dev, q->add ? RHI_PIPE_SPRITE_ADD : RHI_PIPE_SPRITE), pipe = q->add;
         rhi_set_texture(dev, 0, text_texture(dev, w, q->tex));
         rhi_draw_immediate(dev, RHI_TRIANGLES, q->v, 6, sizeof q->v[0]);
         if (!f) continue;
         int tw = q->tex >= TEXT_TEX_FONT ? (int)w->bank.page : w->bank.img[q->tex].w;
         int th = q->tex >= TEXT_TEX_FONT ? (int)w->bank.page : w->bank.img[q->tex].h;
-        fprintf(f, "q2d %d prim 4 n 2 tex %d %dx%d blend 1 5/6", i, q->tex, tw, th);
+        fprintf(f, "q2d %d prim 4 n 2 tex %d %dx%d blend 1 %s", i, q->tex, tw, th, q->add ? "2/2" : "5/6");
         for (int k = 0; k < 6; k++)
             fprintf(f, "  (%.3f %.3f %.3f %.3f #%08lx %.5f %.5f)", q->v[k].x, q->v[k].y, q->v[k].z, q->v[k].rhw,
                     (unsigned long)q->v[k].c, q->v[k].u, q->v[k].v);
@@ -3053,7 +3087,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                   *objdump = NULL, *animlog = NULL, *wallrep = NULL;
     float vispos[3];
     int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG;
-    float npc_speed = 0;
+    float npc_speed = 0, hud_clock[2] = { -1, -1 };
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
@@ -3092,6 +3126,11 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--shot") && i + 1 < argc) shot = argv[++i];
         else if (!wcscmp(a, L"--cam") && i + 1 < argc) cam = argv[++i];
         else if (!wcscmp(a, L"--px-dump") && i + 1 < argc) pxdump = argv[++i];   /* the packets of frame 3 */
+        else if (!wcscmp(a, L"--hud-clock") && i + 1 < argc) {   /* a test */
+            const wchar_t *v = argv[++i], *c = wcschr(v, L',');
+            hud_clock[0] = (float)_wtof(v);
+            if (c) hud_clock[1] = (float)_wtof(c + 1);
+        }
         else if (!wcscmp(a, L"--q2d-dump") && i + 1 < argc) q2ddump = argv[++i];   /* the 2D quads of frame 3 */
         else if (!wcscmp(a, L"--no-vis")) use_vis = 0;
         else if (!wcscmp(a, L"--vis-dump") && i + 1 < argc) visdump = argv[++i];  /* the lookup of frame 3 */
@@ -3138,7 +3177,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
-                L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--debug]\n"
+                L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
         return 1;
     }
@@ -3155,6 +3194,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     w.early_save = early_save || (difficulty <= 0 && (!_wcsicmp(level, L"Level_01") || !_wcsicmp(level, L"MG_01") ||
                                                       !_wcsicmp(level, L"Level_02")));
     w.npc_speed = npc_speed;
+    w.difficulty = difficulty;
     {   /* the level index App+0x3f0: the slot of the level table 0x4c585c (VM.md 9.1) */
         static const wchar_t *const order[] = { L"Level_01", L"MG_01", L"Level_02", L"MG_02", L"Level_03", L"MG_03",
                                                 L"Level_04", L"Level_05", L"MG_04", L"Level_06", L"MG_05", L"Level_07",
@@ -3163,6 +3203,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         for (int k = 0; k < (int)(sizeof order / sizeof order[0]); k++)
             if (!_wcsicmp(level, order[k])) index = k;
         voice_init(&w.voice, lang, index);
+        w.level_index = index;
     }
     {   /* MainInit 0x403ca0: StrawData\common.<ext>, the extension of the language (App+0x184) */
         static const wchar_t *const ext[] = { L"fra", L"eng", L"dan", L"nor" };
@@ -3181,6 +3222,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             w.have_text = 1;
             text_font_init(&w.font, &w.bank, (float)rw, (float)rh);
             textbox_init(&w.box);
+            hud_init(&w.hud);
+            w.hud_clock[0] = hud_clock[0], w.hud_clock[1] = hud_clock[1];
             w.voice.box = &w.box;
             w.voice.font = &w.font;
             w.q2d.sw = (float)rw, w.q2d.sh = (float)rh;
@@ -3463,6 +3506,10 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, t, sc.vm ? sc.vm->time * 0.01f : 0, sd);
         if (sd) fclose(sd);
         if (objdump && frame == 2) dump_objs(objdump, &w, sc.vm ? sc.vm->time : 0);
+        if (frame == 2) {   /* the original's clocks at its shot */
+            if (w.hud_clock[0] >= 0) w.hud.spin_d = w.hud_clock[0];
+            if (w.hud_clock[1] >= 0) w.hud.spin2_d = w.hud_clock[1];
+        }
         draw_2d(dev, &w, q2ddump && frame == 2 ? q2ddump : NULL);
 
         frame++;

@@ -45,10 +45,14 @@ def compare(orig_txt, view_q2d):
           % (len(o), len(untex), ', '.join('#%08x' % q['v'][0][2] for q in untex) or '-', len(v)))
     n = min(len(o), len(v))
     dpos = duv = 0.0
-    dcol = size_diff = 0
+    dcol = size_diff = nblend = 0
     worst = None
     for i in range(n):
         a, b = o[i], v[i]
+        if a['blend'] != b['blend']:
+            nblend += 1
+            if nblend <= 5:
+                print('  quad %d: blend %s / %s' % (i, a['blend'], b['blend']))
         if a['size'] != b['size'] or len(a['v']) != len(b['v']):
             size_diff += 1
             if size_diff <= 5:
@@ -64,11 +68,21 @@ def compare(orig_txt, view_q2d):
                 dcol += 1
                 if dcol <= 5:
                     print('  quad %d: colour #%08x / #%08x' % (i, p[2], q[2]))
-    print('  %d compared: %d differ in texture size; worst position difference %.3f px (quad %s), worst uv '
-          'difference %.5f, %d vertex colours differ' % (n, size_diff, dpos, worst, duv, dcol))
+    print('  %d compared: %d differ in texture size, %d in blend; worst position difference %.3f px (quad %s), worst '
+          'uv difference %.5f, %d vertex colours differ' % (n, size_diff, nblend, dpos, worst, duv, dcol))
     if len(o) != len(v):
         print('  the counts differ by %d' % (len(v) - len(o)))
-    return size_diff == 0 and dcol == 0 and len(o) == len(v)
+    return size_diff == 0 and nblend == 0 and dcol == 0 and len(o) == len(v)
+
+
+def read_hud(path):
+    """the shim's "hud" line: the panel's clock [0x5451a4] at the frame's first 2D draw, the gauge's, dt, the count"""
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            if line.startswith('hud '):
+                w = line.split()
+                return {w[i]: float(w[i + 1]) for i in range(1, len(w) - 1, 2)}
+    return None
 
 
 def main():
@@ -110,6 +124,11 @@ def main():
         '--shot', os.path.join(a.out, 'view_%s.png' % a.level), '--q2d-dump', dump]
     if tick is not None:
         vcmd += ['--time', '%.2f' % (tick / 100.0)]
+    hud = read_hud(orig + '.txt')
+    if hud:   # 0x458000 drew with the clock before its "+= dt" (docs/HUD.md)
+        print('hud: original clocks %.4f, %.4f (dt %.4f), fill %.3f, %d taken' % (hud['spin'], hud['gauge'], hud['dt'],
+                                                                              hud.get('fill', -1), hud['count']))
+        vcmd += ['--hud-clock', '%.6f,%.6f' % (max(hud['spin'] - hud['dt'], 0.0), max(hud['gauge'] - hud['dt'], 0.0))]
     subprocess.run(vcmd, check=True, stdout=subprocess.DEVNULL)
     sys.exit(0 if compare(orig + '.txt', dump) else 1)
 

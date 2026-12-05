@@ -115,6 +115,28 @@ static struct {
 static int g_nq2d;
 static unsigned char (*g_q2dv)[28];
 static UINT g_nq2dv;
+/* the HUD's state at the frame's first 2D draw (docs/HUD.md): the spinner's clock [0x5451a4], the gauge's [0x5451b0]
+ * and fill [0x5451a8], the frame's dt [[0x50d174]+0x28] and the collectibles taken [0x5593e0]; read in the process
+ * (no relocations) */
+static int g_hud_ok;
+static float g_hud_spin, g_hud_gauge, g_hud_dt, g_hud_fill;
+static int g_hud_count;
+
+static void read_hud(void)
+{
+    g_hud_ok = 0;
+    if (IsBadReadPtr((const void *)0x5451a4, 16) || IsBadReadPtr((const void *)0x5593e0, 4) ||
+        IsBadReadPtr((const void *)0x50d174, 4))
+        return;
+    const unsigned char *clock = *(unsigned char *const *)0x50d174;
+    if (!clock || IsBadReadPtr(clock + 0x28, 4)) return;
+    memcpy(&g_hud_spin, (const void *)0x5451a4, 4);
+    memcpy(&g_hud_gauge, (const void *)0x5451b0, 4);
+    memcpy(&g_hud_fill, (const void *)0x5451a8, 4);
+    memcpy(&g_hud_dt, clock + 0x28, 4);
+    memcpy(&g_hud_count, (const void *)0x5593e0, 4);
+    g_hud_ok = 1;
+}
 
 /* the skinned draws of the shot frame */
 #define MAX_SKIN 1024
@@ -285,6 +307,7 @@ static HRESULT STDMETHODCALLTYPE hk_DPUP(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t
         UINT nv = t == D3DPT_TRIANGLELIST ? n * 3 : t == D3DPT_TRIANGLESTRIP || t == D3DPT_TRIANGLEFAN ? n + 2 : 0;
         if (!g_q2dv) g_q2dv = malloc(sizeof *g_q2dv * MAX_Q2DV);
         if (fvf == 0x144 && nv && g_q2dv && g_nq2dv + nv <= MAX_Q2DV) {
+            if (!g_nq2d) read_hud();
             g_q2d[g_nq2d].t = t, g_q2d[g_nq2d].n = n, g_q2d[g_nq2d].first = g_nq2dv, g_q2d[g_nq2d].nv = nv;
             memcpy(g_q2dv[g_nq2dv], v, 28 * nv);
             g_nq2dv += nv;
@@ -381,6 +404,9 @@ static void write_sky(FILE *f, const char *png)
 
 static void write_q2d(FILE *f, const char *png)
 {
+    if (g_nq2d && g_hud_ok)
+        fprintf(f, "hud spin %.9g gauge %.9g fill %.9g dt %.9g count %d\n", g_hud_spin, g_hud_gauge, g_hud_fill,
+                g_hud_dt, g_hud_count);
     for (int i = 0; i < g_nq2d; i++) {
         int same = -1;
         for (int j = 0; j < i && same < 0; j++)
