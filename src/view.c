@@ -16,9 +16,11 @@
  * the SENDNOWs 9, 482, 1175 and 1181. The mocap (.ani) clips are played where a class or the code picks them
  * (FORMAT_ANI.md §8): birds and bats (types 100, 101) stand on request 0 of their animation controller, the player
  * chooses hers as src/player.c does (the scripts' walks, standing, her idle fidgets; FORMAT_ANI.md §9), and type 190
- * plays the clips the scripts name (445..447). Not drawn yet: the other classes' clips (the friends, types 110/200).
+ * plays the clips the scripts name (445..447). Not drawn yet: the friends' dialogue cards (types 110/200). The player
+ * and the friends blink, pull faces and talk through their texture lists (src/face.c, docs/FACE.md), and the clips'
+ * CSTM events reach their listeners.
  * --anim-log FILE runs the code and the classes for --time S without a window and logs the player's requests, picks
- * and volume changes (tools/animcmp.py).
+ * and volume changes (tools/animcmp.py), and the faces and events (tools/facecmp.py).
  * The characters are drawn as the original draws them (FORMAT_VSH.md §4.4): objects whose +0x128 has 0x20 go through
  * SkinnedCartoon and the toon ramp, lit by the key light that follows the camera when they ask for lights (0x41).
  * SPDX-License-Identifier: GPL-3.0-or-later */
@@ -33,6 +35,7 @@
 #include "view.h"
 #include "crtrand.h"
 #include "ekovm.h"
+#include "face.h"
 #include "png.h"
 #include "parallax.h"
 #include "player.h"
@@ -40,6 +43,10 @@
 #include "way.h"
 #include "level/level.h"
 #include "render/rhi.h"
+
+static FILE *g_facelog;      /* --anim-log: the FACE lines go here too */
+static int32_t g_facetime;   /* the VM time they are logged at */
+static uintptr_t g_obj0;     /* the address of World.obj, to name the object */
 
 void say(const wchar_t *fmt, ...);
 void say_err(const wchar_t *fmt, ...);
@@ -125,6 +132,8 @@ typedef struct {
     uint32_t color;          /* +0x134: the ambient c5, 0x00RRGGBB / 128 (0xFF404040 from 0x434860 with shaders) */
     Soft *soft;              /* +0x98: message 122 [inst, 3], the soft press (src/soft.c); NULL = none */
     uint8_t touched;         /* the player has stood on it (--anim-log writes its SOFT line every tick from then) */
+    TexList tex;             /* inst+0x120/0x124: its model's materials with more than one frame (src/face.c) */
+    Face *face;              /* the face controller: the player's +0xc58, type 200's +0x16c; NULL = none */
 } Obj;
 
 /* A mocap file, loaded once by name (LoadMocap 0x406ff0 loads the level's set; 0x468ac0 those the scripts name) */
@@ -189,6 +198,7 @@ typedef struct {
 static void world_free(RhiDevice *dev, World *w)
 {
     if (w->animlog) fclose(w->animlog), w->animlog = NULL;
+    g_facelog = NULL;
     if (w->batch)
         for (uint32_t i = 0; i < w->sts.nbatch; i++) {
             rhi_buffer_destroy(dev, w->batch[i].vb);
@@ -210,6 +220,8 @@ static void world_free(RhiDevice *dev, World *w)
         for (uint32_t i = 0; i < (w->ins.nslots ? w->ins.nslots : 1); i++) {
             free(w->obj[i].ctl);
             soft_free(w->obj[i].soft);
+            free(w->obj[i].tex.e);
+            free(w->obj[i].face);
         }
     free(w->obj);
     free(w->head);
@@ -453,6 +465,56 @@ static void obj_detach(World *w, uint32_t slot)
 }
 
 /* the object table as the level loader leaves it: every .ins instance attached in file order (0x41e27e) */
+/* the loader 0x41db3a: per instance, its model's UV-group materials with more than one frame (in their first layer,
+ * or more than one layer), each once in the order they first appear, all shown at frame 0 (mode 0) */
+static int obj_tex(World *w, Obj *o)
+{
+    const InsModel *md = &w->ins.model[o->model];
+    if (!(o->tex.e = calloc(md->nmatref ? md->nmatref : 1, sizeof *o->tex.e))) return -1;
+    for (uint32_t k = 0; k < md->nmatref; k++) {
+        if (md->matref[k] >= w->mat.nmat) continue;
+        const Material *mt = &w->mat.mat[md->matref[k]];
+        if (mt->nlayers && (mt->nframes[0] > 1 || mt->nlayers > 1)) o->tex.e[o->tex.n++].mat = md->matref[k];
+    }
+    return 0;
+}
+
+static void face_logged(void *user, int32_t k)
+{
+    const Obj *o = user;
+    if (g_facelog) fprintf(g_facelog, "FACE %d %u %d\n", g_facetime, (uint32_t)(((uintptr_t)o - g_obj0) / sizeof *o), k);
+}
+
+static void face_rand_logged(void *user, int kind)
+{
+    const Obj *o = user;
+    if (g_facelog)
+        fprintf(g_facelog, "FRAND %d %u %08x %d\n", g_facetime, (uint32_t)(((uintptr_t)o - g_obj0) / sizeof *o),
+                crt_rand_seed(), kind);
+}
+
+/* SetTypeInstance's face (types 1 and 200): 0x47beb0 finds the eyes and the mouth by their materials' tags */
+static void obj_face(World *w, Obj *o)
+{
+    free(o->face);
+    o->face = NULL;
+    uint32_t *tag = malloc((o->tex.n ? o->tex.n : 1) * sizeof *tag);
+    if (o->model >= 0 && tag && (o->face = calloc(1, sizeof *o->face))) {
+        for (uint32_t i = 0; i < o->tex.n; i++) tag[i] = w->mat.mat[o->tex.e[i].mat].tag;
+        if (w->animlog) {   /* each 0x47c090 as FACE lines (tools/facecmp.py) */
+            o->face->on_set = face_logged;
+            o->face->on_rand = face_rand_logged;
+            o->face->user = o;
+        }
+        face_init(o->face, &o->tex, tag);
+        if (g_facelog)
+            fprintf(g_facelog, "FACEINIT %d %u type=%u n=%u mouth=%d a=%d b=%d attached=%d\n", g_facetime,
+                    (uint32_t)(o - w->obj), o->type, o->tex.n, o->face->mouth, o->face->eye_a, o->face->eye_b,
+                    o->sector >= 0);
+    }
+    free(tag);
+}
+
 static int obj_setup(World *w)
 {
     uint32_t n = w->ins.nslots ? w->ins.nslots : 1;
@@ -478,6 +540,7 @@ static int obj_setup(World *w)
             if (slot >= w->ins.nslots) continue;
             w->obj[slot].model = (int32_t)m;
             w->obj[slot].inst = (int32_t)k;
+            if (obj_tex(w, &w->obj[slot])) return -1;
             obj_attach(w, slot);
         }
     return 0;
@@ -1217,6 +1280,11 @@ static void class_start(World *w, Obj *o)
 {
     free(o->ctl);
     o->ctl = NULL;
+    free(o->face);
+    o->face = NULL;
+    /* the face (0x47beb0, then 0x47bef0): type 200's init 0x462040 (+0x16c), the player's ctor 0x4505a0 (+0xc58,
+     * reset by her start 0x4513c0) */
+    if (o->type == 1 || o->type == 200) obj_face(w, o);
     /* +0x128 (copied from the instance by 0x4342e0, so earlier bits stay): the player 0x61 (0x4506d0), types 100 and
      * 101 0x60 (their init 0x462230), type 111 0x60 (0x45e3d0) */
     if (o->type == 1) o->look |= 0x61;
@@ -1242,6 +1310,59 @@ static void class_start(World *w, Obj *o)
     anim_ctl_post(o->ctl, 0);
 }
 
+/* The CSTM events' listeners (inst+0x30 slot 0, FORMAT_ANI.md §2.4), as far as they touch the port: the faces (type
+ * 7) and the rand() a footstep draws (type 1, rand() % (b - a + 1) for its sound: 0x41ffc0).
+ * - the player's 0x454be0: 0 a sound, 1 a footstep unless a type-310 lock is active (0x467c80; the locks start
+ *   inactive and only a collected bonus activates one), 6 a sound, 7 her face (0x47c5b0), the others 0x44a9b0;
+ * - the characters' 0x44a9b0 (types 100..102): 0 a sound, 1 a footstep, 5 a random texture frame (none in the data);
+ * - type 200's 0x4620d0: 7 its face, the others to the player's listener (0x456be0 -> 0x44cab0(0)).
+ * Plain instances never run the window: their slot 5 is empty (and their listener a pure call) */
+typedef struct {
+    World *w;
+    Obj *o;
+    int32_t anim;            /* the object's +0xd4 */
+} EvCtx;
+
+static void footstep(const AniEvent *e)
+{
+    int32_t a, b;
+    if (!e->rec || e->nrec < 8) return;
+    memcpy(&a, e->rec, 4);
+    memcpy(&b, e->rec + 4, 4);
+    if (b - a + 1 != 0) crt_rand();   /* the pick only chooses the sound */
+}
+
+static void on_event(void *user, const AniEvent *e)
+{
+    EvCtx *c = user;
+    World *w = c->w;
+    Obj *o = c->o;
+    if (w->animlog)
+        fprintf(w->animlog, "EV %d %u %d %.4f %u\n", g_facetime, (uint32_t)(o - w->obj), e->clip, e->time, e->type);
+    if (o->type >= 100 && o->type <= 102) {
+        if (e->type == 1) footstep(e);
+        return;
+    }
+    if (o->type == 200 && e->type == 7) {
+        if (o->face && e->nrec >= 12) face_event(o->face, e->rec, c->anim);
+        return;
+    }
+    if (e->type == 1) footstep(e);
+    else if (e->type == 7 && w->player_slot >= 0) {
+        Obj *p = &w->obj[w->player_slot];
+        if (p->face && p->model >= 0 && e->nrec >= 12)
+            face_event(p->face, e->rec, w->astate[p->model][p->inst].slot[0]);
+    }
+}
+
+/* slot 5 (0x456c10, the characters' 0x44a730, the player's 0x451b70) after the pose: 0x435200. The original runs it
+ * for the objects posed this frame (+0x64); the viewer, which has no game camera, for every attached one */
+static void obj_events(World *w, Obj *o, InsAnimState *st, int32_t frame)
+{
+    EvCtx c = { w, o, st->slot[0] };
+    anim_events(st, frame, on_event, &c);
+}
+
 /* The classes' share of a tick (dt = 1/100 s). Types 100 and 101 (0x462940, slot 51 from their tick 0x463a90) post
  * request 0 while perched (+0x2f8 clear), 1 or 2 when flying; nothing here makes them fly, so they stay on 0. The
  * player's request comes from src/player.c: the scripts' walks, standing and her idle fidgets (FORMAT_ANI.md §9);
@@ -1251,13 +1372,25 @@ static void class_tick(World *w, float now)
     if (!w->obj) return;
     for (uint32_t i = 0; i < w->ins.nslots; i++) {
         Obj *o = &w->obj[i];
-        if (!o->ctl || o->model < 0) continue;
+        if (o->model < 0 || !w->astate) continue;
         InsAnimState *st = &w->astate[o->model][o->inst];
         const InsModel *md = &w->ins.model[o->model];
         int me = o->type == 1 && (int32_t)i == w->player_slot;
         int32_t t = (int32_t)lroundf(now * 100);
+        if (!o->ctl) {   /* type 200's tick (slot 6, 0x462080): the base's 0x456920, then its face 0x47bf60; the
+                          * original ticks the frame's listed objects (0x402990), the viewer every attached one */
+            if (o->type == 200 && o->face && o->sector >= 0) {
+                int a;
+                float f;
+                face_tick(o->face, 0.01f, st->slot[0]);
+                anim_clock(st, md, now, &a, &f);
+                obj_events(w, o, st, t);
+            }
+            continue;
+        }
         int32_t picked = me ? w->player.picked : -1;
         if (me) {
+            if (o->face) face_tick(o->face, 0.01f, st->slot[0]);   /* 0x451e48: first in her update */
             if (w->animlog)   /* her feet and this frame's walk as her update finds them (tools/movecmp.py) */
                 fprintf(w->animlog, "POS %d %.3f %.3f %.3f %g %d state=%d way=%d rev=%d dir=%.4f,%.4f,%.4f "
                         "face=%.4f,%.4f\n", t, w->player.pos[0], w->player.pos[1], w->player.pos[2], w->player.speed,
@@ -1301,6 +1434,7 @@ static void class_tick(World *w, float now)
             float f;
             anim_clock(st, md, now, &a, &f);
         }
+        if (me || o->sector >= 0) obj_events(w, o, st, t);
         if (me && w->animlog) {
             if (w->player.picked != picked)
                 fprintf(w->animlog, "PICK %d %08x %d\n", t, w->player.pick_seed, w->player.tool);
@@ -1475,7 +1609,7 @@ static void script_drain(World *w, Script *sc)
             o->look |= m->id == 1191 ? 0x61 : 0x60;
             continue;
         }
-        if (!o || m->nargs < 2) continue;
+        if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452)) continue;
         switch (m->id) {
         case 30:
             if (m->args[1]) obj_attach(w, slot);
@@ -1569,6 +1703,12 @@ static void script_drain(World *w, Script *sc)
             break;
         case 60:
             o->look |= (uint32_t)m->args[1] & 0x63;
+            break;
+        case 21: case 23: case 24: case 25:   /* the base handler 0x43a7d0 (cases 16..19): the texture list */
+            tex_msg(&o->tex, m->id, m->args, (uint32_t)m->nargs, vm->time * 0.01f);
+            break;
+        case 450: case 451: case 452:   /* 0x47c3d0, from type 200's handler 0x4620a0 and the player's 0x454230 */
+            if (o->face) face_msg(o->face, m->id, m->args, (uint32_t)m->nargs);
             break;
         case 65:
             if (m->nargs >= 4)
@@ -1725,6 +1865,7 @@ static void script_run(World *w, Script *sc, int32_t t)
     if (t - sc->vm->time > 1000) t = sc->vm->time + 1000;   /* a long stall: catch up a little at a time */
     while (sc->vm->time < t) {
         sc->vm->time++;
+        g_facetime = sc->vm->time;
         eko_tick(sc->vm);
         script_drain(w, sc);
         class_tick(w, sc->vm->time * 0.01f);
@@ -2074,6 +2215,21 @@ static void dump_objs(const wchar_t *path, const World *w, int32_t tick)
  * the posed matrix of palette node k times translate(-tail) (ins_skin). Opaque and alpha-tested packs first, then the
  * blended ones. Mode 7 objects through 2bones_skin with no light (ambient x vertex colour, which MODULATE2X makes
  * texture x vertex colour at the default 0.5); mode 5 through SkinnedCartoon and the ramp (obj_look). */
+/* The frame an object's pack shows: the .ins path 0x442790 asks 0x4a9bc0 for a material with more than one frame
+ * (in its first layer, or more than one layer) when the instance has a texture list, which then holds it: frame 0
+ * unless messages 21..25 or a face set it. Otherwise the material's own clock (0x431a80) */
+static uint32_t obj_frame(const World *w, const Obj *o, uint32_t mi, double t, float now)
+{
+    const Material *m = &w->mat.mat[mi];
+    if (o->tex.n && m->nlayers && (m->nframes[0] > 1 || m->nlayers > 1)) {
+        uint32_t total = 0;
+        for (uint32_t l = 0; l < m->nlayers && l < 4; l++) total += m->nframes[l];
+        for (uint32_t k = 0; k < o->tex.n; k++)
+            if (o->tex.e[k].mat == mi) return m->first + tex_frame(&o->tex.e[k], m->nframes[0], total, now);
+    }
+    return material_frame(m, t);
+}
+
 static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, float ys, const float eye[3], double t,
                         float now, FILE *dump)
 {
@@ -2139,7 +2295,7 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
                 }
                 rhi_set_constants(dev, 0, &cb, sizeof cb);
                 rhi_set_pipeline(dev, (RhiPipeline)pipe);
-                rhi_set_texture(dev, 0, w->tex[material_frame(&w->mat.mat[p->material], t)]);
+                rhi_set_texture(dev, 0, w->tex[obj_frame(w, o, p->material, t, now)]);
                 rhi_set_texture(dev, 1, pipe == RHI_PIPE_CARTOON ? w->ramp : NULL);
                 rhi_draw_indexed(dev, RHI_TRIANGLES, 3 * p->first_tri, 3 * p->ntri, 0);
             }
@@ -2413,6 +2569,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         world_free(NULL, &w);
         return 1;
     }
+    g_facelog = w.animlog;
+    g_obj0 = (uintptr_t)w.obj;
     Script sc;
     memset(&sc, 0, sizeof sc);
     if (have_ins) {
@@ -2430,6 +2588,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     if (w.animlog) {   /* --anim-log: the level's code and the classes only, no window */
         fclose(w.animlog);
         w.animlog = NULL;
+        g_facelog = NULL;
         if (w.wallrep) fclose(w.wallrep);
         say(L"%ls written (%.2f s of the level's code)\n", animlog, sc.vm ? sc.vm->time * 0.01f : 0);
         script_free(&sc);

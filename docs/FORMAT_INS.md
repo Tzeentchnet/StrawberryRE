@@ -135,8 +135,9 @@ triangles (3 × u16 index, pad, 24 bytes of UVs). Which groups it keeps depends 
 
 The file size does not depend on the branch. In the data, `keep` is 0 or 2, and only 7 of 2,208 groups have it set.
 
-Each material used by a group (or a polygon) whose texture has more than one frame is added once to a per-instance
-list of animated materials (`inst+0x120/0x124`, 16 bytes each; the stamp at `material+0x134` against `0x50c56c`).
+Each material used by a group whose texture has more than one frame is added once to a per-instance list of
+animated materials (`inst+0x120/0x124`, 16 bytes each; the stamp at `material+0x134` against `0x50c56c`). Polygons do
+not add any. What the entries hold and who sets them: [FACE.md](FACE.md) §1.
 
 ## 3. INSTANCES (engine object 0x160 bytes, ctor `0x4345b0`)
 

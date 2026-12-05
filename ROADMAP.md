@@ -484,8 +484,9 @@ graphics API directly.
       Since 2026-12-04 the soft presses sink and spring back under her (`src/soft.c`, message 122 [inst, 3],
       [docs/SOFT_PRESS.md](docs/SOFT_PRESS.md)), and the instances' matrices follow them. Since 2026-12-04 the walls
       push her out (`0x414e10`, PLAYER_MOVE.md §9), and she slides down slopes that are too steep (PLAYER_MOVE.md
-      §10). Not drawn yet: the
-      friends' clips (types 110 and 200), the objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      §10). Since 2026-12-04 the player and the friends blink, pull faces and talk through their texture lists, and
+      the clips' events reach their listeners ([docs/FACE.md](docs/FACE.md)). Not drawn yet: the friends' dialogue
+      cards (types 110 and 200), the objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
@@ -834,3 +835,24 @@ decompile → document the recipe → port → compare live with the tracer.
       - Garden, Level_01–08, MG_03 and MG_05 are unchanged, paths and clips.
 
       Next: the friends (types 110 and 200: their clips and the scripts' moves).
+40. ~~The faces.~~ Done 2026-12-04 ([docs/FACE.md](docs/FACE.md)):
+    - Type 200's "behaviour object" (`+0x16c`, `0x47beb0`..`0x47c640`) is a face controller, which the player also has
+      (`+0xc58`). It picks the frames of the eyes and the mouth (materials tagged 3001, 3002, 3000) through the
+      instance's texture list (`inst+0x120/0x124`): blinks in runs of 1–3 from `rand()`, expressions (message 450),
+      talking (452, a fixed mouth pattern every 0.1 s), resets (451).
+    - The texture list: the `.ins` loader keeps each model's multi-frame UV-group materials (`src/level/ins.c`). The
+      instance pass asks `0x4a9bc0` for their frame: 0, a clock mode, or a fixed one (mode 7). Messages 21/23/24/25
+      play, loop, stop or fix them (`src/face.c`). So an instance shows frame 0 of a clock-animated material until
+      a script starts it.
+    - The `CSTM` events: the window `0x435200` (`src/level/anim.c`, with the controller's restart) and
+      `0x4aa350` (`src/level/ani.c`). The listeners of the player, the characters and type 200 are in `src/view.c`:
+      type 7 holds a face frame or talks, type 1 (a footstep) draws a `rand()`.
+    - `tools/facecmp.py` breaks on the original's `0x47c090`, its blink `rand()`s and its events. Every viewer blink
+      step follows the formula on 8 levels (13–27 steps each; the one miss is message 450 shutting her eyes). The CSTM
+      events are the same in order on 7 levels, 28 of 29 on MG_02, mostly within 0.1 s. Shots show her eyes shut and
+      open.
+    - Every friend (type 200) is a type-110 dialogue card (message 372), so in the world nothing but the init touches
+      their faces. In the original one friend per level talks during a dialogue: not ported.
+
+      Next: the type-110 dialogue cards (373 shows a card in front of the camera, `0x45c920`; `0x45cdb0` makes the
+      speaker talk), then the friends' clips.

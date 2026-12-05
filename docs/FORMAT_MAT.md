@@ -101,9 +101,9 @@ have `a = (0, 2, 0, 0)`, which is per layer there (below).
 single-layer one (tag 0) in Level_05, Level_06, LvlMenu, MG_01 and MG_04. Level_04's 0x100 material has one frame of
 64², so it is not kept, and that level draws no backdrop this way.
 
-The face tags come in sets of three, one set per talking character. The face controller (`0x47beb0`, class with
-vtable `0x4beda0`) searches the model's texture list (`model+0x120` count, `+0x124` 16-byte entries) with `0x47c410`. It
-keeps the mouth's index at `+0x30` and the eyes' at `+0x28` and `+0x2c`, then picks their frames to blink and talk.
+The face tags come in sets of three, one set per talking character. The face controller (`0x47beb0`) searches the
+instance's texture list (`inst+0x120` count, `+0x124` 16-byte entries) with `0x47c410`. It keeps the mouth's index at
+`+0x30` and the eyes' at `+0x28` and `+0x2c`, then picks their frames to blink and talk ([FACE.md](FACE.md)).
 
 ## 4. Engine objects
 
@@ -151,7 +151,8 @@ post-pass points the material's first frame at slot `b[0]` and sets slot `+4` = 
 
 All 12 animated materials loop (mode 4) over 0.45 or 0.5 s: 11 have 16 or 32 frames and one has 6. The other
 multi-frame materials (the face sets, the backdrops and some 2–7-frame ones) are not animated by the clock: code picks
-their frames.
+their frames. On an instance, the instance's own texture list decides instead, with the same modes plus mode 7 (a
+fixed frame), set by messages 21..25 and the faces ([FACE.md](FACE.md) §1).
 
 ## 6. Checks (`python tools/matparse.py`, all 16 levels)
 

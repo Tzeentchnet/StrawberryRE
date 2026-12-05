@@ -118,7 +118,8 @@ total, 155 of them in `Mocapfin`/`Mocapint`). Common shapes:
 **Dispatch** (`0x435200`, per frame for ids ≥ 1000; `0x4aa350` does the work): every event with `t0 ≤ time < t1` of the
 current clip is sent to slot 0 of the instance's listener interface at `inst+0x30` (virtual base), as
 `{clip, time, type, record*}`. When the clip changed, or when a looping clip wrapped, the old clip's window runs up to
-t = 1000.0 and the new one from 0. What each type does is up to the receiving class (open, §7).
+t = 1000.0 and the new one from 0. What each type does is up to the receiving class: [FACE.md](FACE.md) §3 (type 7 the
+faces, type 1 a footstep's `rand()`; the sounds are open, §7).
 
 ## 3. Sampling
 
@@ -225,7 +226,9 @@ sides.
 
 ## 7. Open points
 
-1. What each `CSTM` event type does: the listener at `inst+0x30` slot 0, per class (sound ids, footstep surfaces).
+1. What each `CSTM` event type does: the listener at `inst+0x30` slot 0, per class. *Partly answered (2026-12-04,
+   [FACE.md](FACE.md) §3):* the window `0x435200`, the listeners of the player, the characters and type 200; type 7
+   sets the faces, type 1 is a footstep whose sound `rand()` picks. The sounds themselves (types 0, 1, 6) are open.
 2. `inst+0x90` set: the pose takes rotation and position from `0x441f70` instead (blending between two clips, or an
    override), not traced.
 3. *Answered (2026-12-04):* the `.hsm` palette is `M_pose · translate(−tail)`. The palettes the original uploads

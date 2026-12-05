@@ -243,6 +243,7 @@ void anim_state_init(InsAnimState *s)
     memset(s, 0, sizeof *s);
     s->slot[1] = s->slot[2] = s->slot[3] = -1;
     s->loops = -1;   /* 0x434860 */
+    s->ev_frame = -1;   /* 0x4346a0 */
 }
 
 /* the instance message handler 0x43a7d0, cases 1..5, 7 and 8 (Woody's 1..5, 12, 13). arg[0] is the instance, then
@@ -359,6 +360,27 @@ void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float 
     else *frame = s->slot[0] >= 0 && (uint32_t)s->slot[0] < m->nanim ? (float)m->anim[s->slot[0]].nframes * phase : 0;
 }
 
+/* 0x435200. A pass that wrapped (+0xc0 with +0xe4 = 1, speed not 0) or another clip splits the window: the old
+ * clip's events up to t = 1000, then the new one's from 0, unless the old window was left at 1e9 (the controller
+ * without sync). The .ins animations' node events are 0x434f90's, and none of the data has any */
+void anim_events(InsAnimState *s, int32_t frame, AniEventFn fn, void *user)
+{
+    int32_t a = s->slot[0];
+    if (a < 1000) return;
+    float pos = s->pos;
+    if (s->ev_frame == frame - 1) {
+        int wrap = s->ended && s->loops == 1 && s->speed != 0;
+        if (s->ev_anim == a && !wrap) ani_events(s->ani, a - 1000, s->ev_pos, pos, fn, user);
+        else {
+            if (s->ev_anim >= 1000) ani_events(s->ani, s->ev_anim - 1000, s->ev_pos, 1000.0f, fn, user);
+            if (s->ev_pos < 1000.0f) ani_events(s->ani, a - 1000, 0, pos, fn, user);
+        }
+    }
+    s->ev_frame = frame;
+    s->ev_anim = a;
+    s->ev_pos = pos;
+}
+
 /* ---- the animation request controller ---- */
 void anim_ctl_init(AnimCtl *c, const AnimDesc *table, uint32_t ntable)
 {
@@ -413,5 +435,10 @@ void anim_ctl_tick(AnimCtl *c, InsAnimState *s, const InsModel *m, float dt, flo
     for (int k = 0; k < 4; k++)
         s->slot[k] = anim_valid(s, m, d->anim[k]) ? d->anim[k] : s->ani ? 1000 : 0;
     s->speed = s->base_speed = d->speed;
-    if (d->sync) s->start = now;
+    if (d->sync) {   /* slot 0, then the event window from 0 of the new clip (0 when the instance cannot play it) */
+        s->start = now;
+        s->ev_anim = anim_valid(s, m, d->anim[0]) ? d->anim[0] : 0;
+        s->ev_pos = 0;
+    } else
+        s->ev_pos = 1e9f;
 }

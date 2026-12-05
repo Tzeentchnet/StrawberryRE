@@ -140,6 +140,8 @@ typedef struct {
     uint32_t npt;
     float bbox_pt[8][3];    /* the bbox node's points, minus its pivot as the loader leaves them (S+0x1c) */
     InsNode *node;
+    uint32_t nmatref;       /* the UV groups' materials, each once, in file order (bit 31 ones left out): the loader */
+    uint32_t *matref;       /* 0x41db3a keeps those with more than one frame as each instance's inst+0x120/0x124 */
     uint32_t ninst;
     InsInstance *inst;
 } InsModel;
@@ -180,12 +182,26 @@ typedef struct {
     AniClip *clip;
     const unsigned char *entry;   /* 'ANIM': nclip x ntrack u32, bits 0..7 flags (1 position, 2 rotation), 8.. offset */
     const unsigned char *keys;    /* 'KEYS' */
+    const unsigned char **ev;     /* 'CSTM': per clip its 'CMKL' block (ani+0x28): u32 n, n x {f32 time, u16 offset,
+                                   * u16 type}, the records at block + 4 + offset (FORMAT_ANI.md §2.4) */
+    uint32_t *nev_bytes;          /* per clip, the block's size */
     uint32_t nkeys;
     unsigned char *data;
 } Ani;
 
 int ani_load(const wchar_t *path, Ani *out, char *err, size_t errn);   /* 0 = loaded */
 void ani_free(Ani *a);
+
+typedef struct {             /* one CSTM event as 0x4aa350 hands it to the listener at inst+0x30 */
+    int32_t clip;
+    float time;
+    uint32_t type;           /* 0 a sound, 1 a footstep, 6 one u32, 7 a face (FORMAT_ANI.md §2.4) */
+    const unsigned char *rec;
+    uint32_t nrec;           /* the record's bytes inside the block */
+} AniEvent;
+typedef void (*AniEventFn)(void *user, const AniEvent *e);
+/* 0x4aa350: the events of clip with t0 <= time < t1, in order, to fn; returns how many (0 without the clip) */
+int ani_events(const Ani *a, int32_t clip, float t0, float t1, AniEventFn fn, void *user);
 
 typedef struct {             /* the base instance's clock fields (0x4345b0: +0xc0 .. +0xe0) */
     int32_t slot[4];         /* +0xd4: the animation, then the queue (-1 = empty) */
@@ -196,6 +212,9 @@ typedef struct {             /* the base instance's clock fields (0x4345b0: +0xc
     const Ani *ani;          /* +0x94: the mocap file (0x435900), NULL = none; ids 1000 + clip need one */
     const int32_t *bind;     /* node+0x28 per node (0x43f800): the track of node k + 1 in bind[k], -1 = none */
     int loops;               /* +0xe4: the clock found slot 0 = slot 1 (a loop), -1 before the first clock */
+    int32_t ev_frame;        /* +0xec: the frame the event window last ran (0x435200), -1 = never */
+    int32_t ev_anim;         /* +0xf0: the animation it ran for */
+    float ev_pos;            /* +0xf4: up to where (s); 1e9 = nothing of the next clip until it wraps */
 } InsAnimState;
 
 /* ---- the animation request controller (vtable 0x4bc2f4, ctor 0x435980; FORMAT_ANI.md §8) ----
@@ -234,6 +253,9 @@ void anim_state_init(InsAnimState *s);
 /* instance messages 1..5, 7, 8 (arg[0] = the instance); returns 1 = not now, offer it again next frame */
 int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *arg, uint32_t nargs, float now);
 void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float *frame);
+/* 0x435200 (base slot 5), for an instance posed in frame (the clock's frame count +0x00): the CSTM events of the mocap
+ * clip playing between the last frame's position and this one's, to fn; nothing unless it also ran in frame - 1 */
+void anim_events(InsAnimState *s, int32_t frame, AniEventFn fn, void *user);
 /* GetAnimDuration 0x435920: the length of anim in seconds (the .ani clip's for 1000 + clip), 0 when there is none */
 float anim_len(const InsAnimState *s, const InsModel *m, int anim);
 /* 0x435e70: anim is a valid id for this instance (-1 .. nanim - 1, or 1000 + a clip of its .ani) */

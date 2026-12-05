@@ -88,6 +88,7 @@ void ins_free(Ins *s)
             }
             free(s->model[i].node);
             free(s->model[i].anim);
+            free(s->model[i].matref);
             for (uint32_t k = 0; s->model[i].inst && k < s->model[i].ninst; k++) {
                 free(s->model[i].inst[k].vol);
                 free(s->model[i].inst[k].traj);
@@ -298,9 +299,14 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     if (!m->pt) free(pt);
     uint32_t ngroups = u32(r);                /* UV triangle groups */
     skip(r, 12);
+    if (ngroups > (r->n - r->o) / 16 || !(m->matref = malloc(4 * (size_t)(ngroups ? ngroups : 1))))
+        return "bad group count";
     for (uint32_t g = 0; g < ngroups && !r->bad; g++) {
-        skip(r, 12);                          /* material, field4, keep */
+        uint32_t mat = u32(r), k = 0;         /* material (bit 31: none), then field4, keep */
+        skip(r, 8);
         skip(r, 36 * (uint64_t)u32(r));
+        while (k < m->nmatref && m->matref[k] != mat) k++;   /* first appearance (the stamp material+0x134) */
+        if (!(mat & 0x80000000u) && k == m->nmatref) m->matref[m->nmatref++] = mat;
     }
     if (r->bad) return "truncated geometry";
 

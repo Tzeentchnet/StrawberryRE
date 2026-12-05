@@ -14,6 +14,8 @@ void ani_free(Ani *a)
 {
     free(a->name);
     free(a->clip);
+    free(a->ev);
+    free(a->nev_bytes);
     free(a->data);
     memset(a, 0, sizeof *a);
 }
@@ -26,8 +28,8 @@ static uint32_t rd32(const unsigned char *p)
 }
 
 /* Every chunk is tag, u32 size, size bytes; BNAM, ANIH, ANIM, KEYS, CSTM in this order (0x447140 reads them in
- * sequence without looking at the tags). The CSTM events are not kept: what each event type does is up to the
- * receiving class (FORMAT_ANI.md §2.4) */
+ * sequence without looking at the tags). CSTM: u32 pool, then per clip 'CMKL', u32 size, the block (0x4213d0); what
+ * each event type does is up to the receiving class (FORMAT_ANI.md §2.4) */
 int ani_load(const wchar_t *path, Ani *a, char *err, size_t errn)
 {
     static const char tags[5][5] = { "BNAM", "ANIH", "ANIM", "KEYS", "CSTM" };
@@ -65,6 +67,18 @@ int ani_load(const wchar_t *path, Ani *a, char *err, size_t errn)
         memcpy(&a->clip[c].last, q + 4, 4);
         memcpy(&a->clip[c].duration, q + 8, 4);
     }
+    a->ev = calloc(a->nclip ? a->nclip : 1, sizeof *a->ev);
+    a->nev_bytes = calloc(a->nclip ? a->nclip : 1, sizeof *a->nev_bytes);
+    if (!a->ev || !a->nev_bytes || len[4] < 4) goto bad;
+    for (uint32_t c = 0, p = 4; c < a->nclip; c++) {   /* each block holds its n events */
+        uint32_t n;
+        if (p + 8 > len[4] || memcmp(ch[4] + p, "CMKL", 4) || (n = rd32(ch[4] + p + 4)) > len[4] - p - 8 || n < 4 ||
+            rd32(ch[4] + p + 8) > (n - 4) / 8)
+            goto bad;
+        a->ev[c] = ch[4] + p + 8;
+        a->nev_bytes[c] = n;
+        p += 8 + n;
+    }
     a->entry = ch[2];
     a->keys = ch[3];
     a->nkeys = len[3];
@@ -79,6 +93,32 @@ bad:
     ani_free(a);
     snprintf(err, errn, "not a .ani file, or a damaged one");
     return -1;
+}
+
+/* 0x4aa350 (ani, clip, t0, t1): none for a clip the file does not have; else every event of the clip from the first
+ * on, while its time is below t1, the ones at t0 or later. The record is what the event's offset points at, up to the
+ * block's end (the listeners read 4..24 bytes of it) */
+int ani_events(const Ani *a, int32_t clip, float t0, float t1, AniEventFn fn, void *user)
+{
+    if (!a || clip < 0 || (uint32_t)clip >= a->nclip) return 0;
+    const unsigned char *b = a->ev[clip];
+    uint32_t n = rd32(b), size = a->nev_bytes[clip];
+    int sent = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        AniEvent e;
+        memcpy(&e.time, b + 4 + 8 * (size_t)i, 4);
+        if (!(e.time < t1)) break;
+        if (e.time < t0) continue;
+        uint32_t off = (uint32_t)b[8 + 8 * i] | (uint32_t)b[9 + 8 * i] << 8;
+        e.clip = clip;
+        e.type = (uint32_t)b[10 + 8 * i] | (uint32_t)b[11 + 8 * i] << 8;
+        e.rec = b + 4 + off;
+        e.nrec = 4 + off <= size ? size - 4 - off : 0;
+        if (!e.nrec) e.rec = NULL;
+        fn(user, &e);
+        sent++;
+    }
+    return sent;
 }
 
 void ani_bind(const Ani *a, const InsModel *m, const Mb2 *names, int32_t *bind)
