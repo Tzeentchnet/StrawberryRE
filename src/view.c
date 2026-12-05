@@ -40,6 +40,7 @@
 #include "png.h"
 #include "parallax.h"
 #include "npc.h"
+#include "tool.h"
 #include "player.h"
 #include "soft.h"
 #include "way.h"
@@ -201,6 +202,7 @@ typedef struct {
     int light_fixed;     /* level index 3 (MG_02): 0x402df0 leaves light 0 where the load put it */
     Player player;       /* the type-1 object's state (src/player.c); one player at most (0x404ea0) */
     int32_t player_slot; /* her object slot, -1 = none */
+    Tools tools;         /* her tools' controllers +0xc98, +0xc7c, +0xcb8 (src/tool.c), set by message 495 */
     uint32_t player_id;  /* her instance id (inst+4), the actor of her volume events */
     Ways ways;           /* the WAY_2D objects (type 5) in the order messages 1200 made them (src/way.c) */
     uint32_t *floor_stamp;   /* per .gel polygon, the floor query that tested it last (poly+4) */
@@ -210,7 +212,7 @@ typedef struct {
     int32_t wall_inst;       /* 0x4ec204 after a wall hit of type 3: the object's slot */
     FILE *wallrep;           /* --wall-replay: the original's WALL lines (tools/movecmp.py), asked again here */
     int player_started;      /* her start (0x450c40) is done: the Ways exist then */
-    int early_save;      /* --early-save: her tool starts at 0 (progress <= 2, 0x4509c9) */
+    int early_save;      /* her tool starts at 0 (0x4509c9: level index <= 2 at difficulty 0, or --early-save) */
     FILE *animlog;       /* --anim-log: her requests (REQ time req) and fidget picks (PICK time seed tool) */
     float npc_speed;     /* --npc-speed: > 0 overrides the NPCs' +0x1c8 at each step (tools/npccmp.py --speed) */
     int32_t logged_req;
@@ -1683,13 +1685,16 @@ static void class_tick(World *w, float now)
  * code 0x44c9f8 calls on the object in front of it. Crossing 0.9 upward sets +8 bit 0x40 and crossing it downward
  * clears it: the queries of the base class (the floor 0x438bd0, the walls 0x439950 and 0x438520, 0x439210, 0x43c180,
  * 0x43ca80) skip such an object, so one faded out can no longer be stood on. The draw does not test it (0x402f4c).
- * The original ticks the frame's listed objects (0x402990), the viewer every attached one */
+ * The original ticks the frame's listed objects (0x402990), the viewer every attached one. A plain .ins instance
+ * (vtable 0x4bc270, no message 1200) has 0x4358f0 in slot 6 instead: no fade tick, so what sets its +0x78 (her
+ * tools, src/tool.c) keeps it */
 static void clear_tick_all(World *w, float dt)
 {
     if (!w->obj) return;
     for (uint32_t i = 0; i < w->ins.nslots; i++) {
         Obj *o = &w->obj[i];
         if (o->model < 0 || (o->sector < 0 && (int32_t)i != w->player_slot)) continue;
+        if (o->type == 0xFFFFFFFFu) continue;
         float old = o->clear;
         if (o->clear < o->clear_to) {
             o->clear += dt * o->clear_rate;
@@ -1700,6 +1705,63 @@ static void clear_tick_all(World *w, float dt)
         }
         if (o->clear > 0.9f && !(old > 0.9f)) o->gone = 1;          /* 0x456a08 */
         else if (o->clear < 0.9f && !(old < 0.9f)) o->gone = 0;     /* 0x456a31 */
+    }
+}
+
+/* Her slot 4 0x451a60, which 0x402990 runs after the listed objects' slot 3 (so on her pose of this frame): the
+ * tool controllers +0xc98, +0xc7c and +0xcb8 (src/tool.c, docs/TOOLS.md). A tool put at her hand takes the world
+ * matrix of the first of her mesh nodes (S+0x30) whose N+0xc holds 0x10000000 (0x452ee0(0), 0x435360(0x10000000,
+ * m, 2) -> 0x435510) as its axes +0x34..+0x4c and position +0xc, is re-celled there (0x413b10, 0x413a50) and posed
+ * (slot 3); kinds 0 and 2 show frame +0xba4 + 1 of their first texture entry (mode 7; +0xba4 = -1, the outfit, is
+ * not modelled). --anim-log: a TOOL line per controller and tick (tools/toolcmp.py) */
+static void tool_tick_all(World *w, float dt, float now)
+{
+    if (w->player_slot < 0) return;
+    Obj *me = &w->obj[w->player_slot];
+    if (me->model < 0) return;
+    const InsModel *md = &w->ins.model[me->model];
+    int32_t anim = w->astate ? w->astate[me->model][me->inst].slot[0] : -1;
+    int hand = -1, posed = 0;
+    for (uint32_t i = 0; i < md->nmesh && hand < 0; i++)
+        if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head2 & 0x10000000))
+            hand = (int)md->mesh[i];
+    if (w->animlog && w->tools.ctl[0].obj >= 0)   /* the original's INFO line: tool index, +0xd4, layers (none) */
+        fprintf(w->animlog, "INFO %d tool %d anim %d layers 0 feet %.3f %.3f %.3f\n", (int)lroundf(now * 100),
+                w->player.tool, anim, w->player.pos[0], w->player.pos[1], w->player.pos[2]);
+    for (int k = 0; k < TOOL_NCTL; k++) {
+        int32_t slot = w->tools.ctl[k].obj;
+        if (slot < 0 || (uint32_t)slot >= w->ins.nslots || w->obj[slot].model < 0) continue;
+        Obj *o = &w->obj[slot];
+        int shown = w->player.tool == tool_pick(k) && tool_anim_holds(anim);
+        int r = tool_step(&w->tools, k, &o->clear, shown, dt);
+        if (r & TOOL_DETACH) obj_detach(w, (uint32_t)slot);
+        if ((r & TOOL_PLACE) && hand > 0 && w->pose) {
+            if (!posed) {
+                int a;
+                float f;
+                obj_pose(w, me, now, &a, &f);
+                posed = 1;
+            }
+            const float (*m)[4] = w->pose[hand].m;
+            const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+            for (int rr = 0; rr < 3; rr++) {
+                for (int c = 0; c < 3; c++) o->rows[rr][c] = m[rr][c] * in->scale[c];
+                o->rows[rr][3] = m[rr][3];
+            }
+            o->placed = 1;
+            float p[3] = { m[0][3], m[1][3], m[2][3] };
+            obj_detach(w, (uint32_t)slot);
+            obj_attach_at(w, (uint32_t)slot, p);
+            if (k != 1 && o->tex.n) o->tex.e[0].mode = 7, o->tex.e[0].frame = 0;
+        }
+        if (w->animlog) {   /* the position +0xc and the axis +0x34 (unscaled) */
+            const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+            float ax[3];
+            for (int rr = 0; rr < 3; rr++) ax[rr] = o->placed && in->scale[0] ? o->rows[rr][0] / in->scale[0] : 0.0f;
+            fprintf(w->animlog, "TOOL %d %d %d %d %.4f %d %.3f %.3f %.3f %.4f %.4f %.4f\n", (int)lroundf(now * 100), k,
+                    slot, w->tools.ctl[k].on, o->clear, o->sector, o->placed ? o->rows[0][3] : 0.0f,
+                    o->placed ? o->rows[1][3] : 0.0f, o->placed ? o->rows[2][3] : 0.0f, ax[0], ax[1], ax[2]);
+        }
     }
 }
 
@@ -2016,7 +2078,10 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 1 && (int32_t)slot == w->player_slot) player_msg(&w->player, m->id, m->args, m->nargs);
             break;
         case 495:   /* [player, kind 0..3, obj] (0x454904): one of her four tools (+0xc98, +0xc7c, +0xcb8), detached */
-            if (o->type == 1 && m->nargs >= 3 && msg_obj(w, m->args[2])) obj_detach(w, m->args[2] & 0xffffff);
+            if (o->type == 1 && m->nargs >= 3 && msg_obj(w, m->args[2])) {
+                obj_detach(w, m->args[2] & 0xffffff);
+                tools_set(&w->tools, m->args[1], (int32_t)(m->args[2] & 0xffffff));
+            }
             break;
         case 372:   /* [owner, i, obj], type 110's handler 0x45c7c0 (0x45c7df): obj gets MocapCha (App+0x50, 0x435900),
                      * the listener +0x9c = 0x4d62ec, +8 and +0x128 bit 0x20 and a blender (0x4348d0) when it has
@@ -2263,6 +2328,7 @@ static void script_run(World *w, Script *sc, int32_t t)
         script_drain(w, sc);
         class_tick(w, sc->vm->time * 0.01f);
         clear_tick_all(w, 0.01f);
+        tool_tick_all(w, 0.01f, sc->vm->time * 0.01f);
         if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
             DialogHost h = dial_host(w);
             dialog_tick(w->dial, &h, &w->cam, 0.01f, sc->vm->time * 0.01f);
@@ -2512,8 +2578,17 @@ static void obj_base(const World *w, const Obj *o, Mat34 *base)
     if (o->soft) memcpy(base->m, o->soft->rows, sizeof base->m);
     else if (o->placed) memcpy(base->m, o->rows, sizeof base->m);
     else instance_rows(&w->ins.model[o->model].inst[o->inst], base->m);
-    if (o->type == 1 && (int32_t)(o - w->obj) == w->player_slot)   /* she stands on the floor (player_feet) */
+    if (o->type == 1 && (int32_t)(o - w->obj) == w->player_slot) {   /* she stands on the floor (player_feet) */
+        if (w->player_started) {   /* and turns with her facing f (S+0x1c): +0x34 = (fz, 0, -fx), +0x40 = -f,
+                                    * +0x4c = (0, 1, 0), times her scale (read from the original, docs/TOOLS.md §4) */
+            const float *f = w->player.face;
+            const float *s = w->ins.model[o->model].inst[o->inst].scale;
+            const float ax[3][3] = { { f[2], 0, -f[0] }, { -f[0], 0, -f[2] }, { 0, 1, 0 } };
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++) base->m[r][c] = ax[c][r] * s[c];
+        }
         for (int r = 0; r < 3; r++) base->m[r][3] = w->player.pos[r];
+    }
 }
 
 /* the object's nodes posed at now from base into w->pose (its clock, then 0x43e1c0) */
@@ -2947,7 +3022,11 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     w.cam.c[0][0] = w.cam.c[1][1] = w.cam.c[2][2] = 1;
     w.sky = -1;
     w.player_slot = -1;
-    w.early_save = early_save;
+    tools_init(&w.tools);
+    /* 0x4509c9: tool 0 when the difficulty App+0x3f4 is 0 and the level index App+0x3f0 is at most 2 (Level_01,
+     * MG_01, Level_02; VM.md 9.1); --early-save forces it */
+    w.early_save = early_save || (difficulty <= 0 && (!_wcsicmp(level, L"Level_01") || !_wcsicmp(level, L"MG_01") ||
+                                                      !_wcsicmp(level, L"Level_02")));
     w.npc_speed = npc_speed;
     if (animlog && !(w.animlog = _wfopen(animlog, L"w"))) {
         say_err(L"%ls: cannot write\n", animlog);

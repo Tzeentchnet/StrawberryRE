@@ -17,7 +17,7 @@ its closed list of 32 pipelines measured on every level, [docs/RENDER_STATES.md]
 shader toolchain; the D3D11 backend, and `StrawberryRE.exe --view LEVEL` drawing the static world, culled as the
 original culls it, and the `.hsm` models on all 16 levels with the level's scripts running: node and mocap animation,
 the player's clips, walk, jump, fall, slide and bumpers, the soft presses, faces, dialogue cards, clip blends, the
-fade and the NPCs' paths, each checked against the original through the shim's captures and screenshots).
+fade, the NPCs' paths and the tools she holds, each checked against the original through the shim's captures and screenshots).
 Assessment date: 2026-12-02; status updated 2026-12-05.*
 
 ---
@@ -496,7 +496,8 @@ graphics API directly.
       say, are drawn see-through below 253/255 (depth and alpha first, then blended, far to near) and stop being floors
       and walls past 0.9 ([docs/FADE.md](docs/FADE.md)); Level_03's stars have the original's alpha. Since 2026-12-05 the birds and bats walk and fly
       along their NpcPaths, turning as they go ([docs/NPC.md](docs/NPC.md)); on Level_07 and Level_08 they keep to the
-      original's tracks within 0.85. Not drawn yet: the
+      original's tracks within 0.85. Since 2026-12-05 she turns with her facing, holds her picked tool at her hand and
+      the others fade out there at the start ([docs/TOOLS.md](docs/TOOLS.md)). Not drawn yet: the
       subtitles and the voice lines' talking (the voice controller `0x4718b0`, with the audio), the other objects the
       classes move themselves. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
@@ -937,3 +938,20 @@ decompile → document the recipe → port → compare live with the tracer.
       steps every attached NPC; the original only those on screen.
 
       Next: type 320's list and the tools she holds (re-celled at her hand every tick, `0x489f86`, `0x48a4b5`).
+45. ~~The tools she holds.~~ Done 2026-12-05 ([docs/TOOLS.md](docs/TOOLS.md)):
+    - Message 495 [player, kind, obj] gives her four tools at every level's start; her slot 4 `0x451a60` (after the
+      listed objects' slot 3 in `0x402990`) runs the controllers `+0xc98` (`0x48a2f0`, tool 1), `+0xc7c` (`0x48aa70`,
+      tool 3) and `+0xcb8` (`0x489880`, tool 2, with kind 3). The picked tool is shown while her animation is not
+      1029/1035..1039 (`0x454eb0`): `+0x78` = 0.95, then down at 3/s; the others climb at 5/s and are detached past
+      0.95. A tool is put at the world matrix of her first mesh node whose N`+0xc` holds `0x10000000` (`0x435360`,
+      `0x435510`) and re-celled; kind 2 every frame. The loader keeps the mesh list S`+0x30` and N`+0xc`.
+    - The tool index starts at 0 when the level index is at most 2 at difficulty 0 (`0x4509c9`), not a save's progress:
+      the viewer derives it. Plain `.ins` instances get no fade tick (slot 6 `0x4358f0`).
+    - Her matrix: `+0x34` = (fz, 0, −fx), `+0x40` = −facing, `+0x4c` = up (read from the original; the viewer drew her
+      with her `.ins` rotation before).
+    - `tools/toolcmp.py`: on Garden, Level_02/03/05/07/08 every shown flag, detach and end state as the original's;
+      at her hand within a median 0.008–4.7 of her feet (Level_03 12, her pose in the bounces); paths unchanged.
+    - Type 320 (415/416 list birds and bats; 417 from a volume sends them flying round her until she catches n, through
+      her input) documented, not ported.
+
+      Next: the tools in use and type 320's swarm need the player's input; or the voice/subtitle controller `0x4718b0`.

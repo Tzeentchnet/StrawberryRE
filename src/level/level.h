@@ -83,6 +83,7 @@ typedef struct {
     uint32_t id, flags;     /* id = name index in the .mb2; flags & 0xff = kind (FORMAT_INS.md §2) */
     uint32_t head0;         /* N+4: bit 0x800 = the camera-cut time snap 0x43edb0 */
     uint32_t head1;         /* N+8: a marker's mask, which 0x4372c0 matches */
+    uint32_t head2;         /* N+0xc: one bit, which 0x435510 matches on the mesh nodes (the player's hand 0x10000000) */
     uint32_t first_pt;      /* N+0x48: its first point, the sum of the npoints before it */
     uint32_t npoints;       /* N+0x44; the node's points follow those of the nodes before it */
     float pivot[3];
@@ -130,6 +131,7 @@ typedef struct {
     uint32_t first_top;     /* S+0x68: the first top-level node, where the pose walk starts */
     uint32_t bbox;          /* S+0x20: the bounding-box node (kind 2), nnode + 1 = none */
     uint32_t nmesh, nhull;  /* S+0x2c, S+0x34: the cull 0x435590 passes a model with neither at once */
+    uint32_t *mesh;         /* S+0x30: the mesh nodes, 1-based node numbers (0x435510 searches them) */
     uint32_t nvol;          /* S+0x44: the volume nodes (kind 8), 1-based node numbers in volnode (S+0x48) */
     uint32_t *volnode;
     uint32_t npress;        /* S+0x54: the press nodes (kind 1), 1-based node numbers in press (S+0x58) */

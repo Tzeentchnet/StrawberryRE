@@ -372,8 +372,9 @@ the level's first half second. Message 310 [player, n] (`0x4547f2`) sets it to n
 `0x4541d0`, which otherwise only raises it): the scripts hold her with 10000 or 999999 while they steer her and
 release her with −1. The count `+0x270` goes on while she is held, so the 3 s are usually long past at the release:
 no pick then, she plays the fidget picked last (41 from the ctor's 0) until the count reaches 3 + twice its length,
-which may be at once (a fidget of a few frames, Level_06), and the first pick comes 3 s later. The tool is 1 from the ctor, or 0 when the save's progress `App+0x3f0` is at most 2 and
-`App+0x3f4` is not set (`0x4509c9`); the viewer's `--early-save` gives 0.
+which may be at once (a fidget of a few frames, Level_06), and the first pick comes 3 s later. The tool is 1 from the ctor, or 0 when the level index `App+0x3f0` is at most 2 (Level_01, MG_01, Level_02)
+and the difficulty `App+0x3f4` is 0 (`0x4509c9`); the viewer derives it the same way since 2026-12-05, and
+`--early-save` forces 0 ([TOOLS.md](TOOLS.md) §1).
 
 So the pattern is: the stand for 3 s, a fidget, the stand again for the fidget's length plus 3 s, a new pick. On
 Level_07 (tool 1) the picks alternate between clip 30 (2.43 s, a period of 7.87 s) and clip 31 (5.20 s, 13.41 s).

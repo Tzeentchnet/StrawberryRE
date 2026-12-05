@@ -97,6 +97,7 @@ void ins_free(Ins *s)
             free(s->model[i].volnode);
             free(s->model[i].press);
             free(s->model[i].marker);
+            free(s->model[i].mesh);
             free(s->model[i].pt);
         }
     free(s->model);
@@ -161,7 +162,10 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     m->npress = npress;
     if (!(m->press = malloc((npress ? npress : 1) * sizeof *m->press))) return "out of memory";
     for (uint32_t i = 0; i < npress; i++) m->press[i] = u32(r);   /* S+0x58 */
-    uint32_t nmesh = m->nmesh = skip_list(r);
+    uint32_t nmesh = m->nmesh = u32(r);       /* mesh nodes (S+0x2c, S+0x30) */
+    if (r->bad || nmesh > (r->n - r->o) / 4) return "bad mesh list";
+    if (!(m->mesh = malloc((nmesh ? nmesh : 1) * sizeof *m->mesh))) return "out of memory";
+    for (uint32_t i = 0; i < nmesh; i++) m->mesh[i] = u32(r);
     if (r->bad) return "truncated model header";
 
     m->nnode = B - 1;
@@ -175,7 +179,8 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
         n->flags = u32(r);
         n->head0 = u32(r);                    /* head */
         n->head1 = u32(r);
-        skip(r, 8);
+        n->head2 = u32(r);
+        skip(r, 4);
         np[k] = 0;
         if (n->flags & 0x20) u32(r);          /* marker: a value, read where npolys is */
         else if (n->flags & 0x50) skip(r, 12);   /* light or helper */
