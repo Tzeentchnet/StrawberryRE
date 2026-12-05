@@ -1026,14 +1026,44 @@ static void player_sweep(World *w, float now, const float start[3], const float 
     }
 }
 
+/* where the ray from pt along -n meets g's plane, in parts of its length reach; -HUGE_VAL when it runs away */
+static double ray_plane(const GelFloor *g, const float pt[3], const float n[3], double reach)
+{
+    double dn = ((double)g->plane[0] * n[0] + (double)g->plane[1] * n[1]) + (double)g->plane[2] * n[2];
+    double h = (((double)g->plane[0] * pt[0] + (double)g->plane[1] * pt[1]) + (double)g->plane[2] * pt[2]) +
+               g->plane[3];
+    if (!(dn > 1e-5)) return -HUGE_VAL;
+    return h / dn / reach;
+}
+
+/* the port's ray: from g, the floor under pt, to the floor under each meeting point until the polygon stays */
+static double ray_meet(World *w, float now, const float pt[3], const float q[3], const float n[3], double reach,
+                       GelFloor *g)
+{
+    double frac = -1;
+    for (int it = 0; it < 4; it++) {
+        double fr = ray_plane(g, pt, n, reach);
+        if (fr == -HUGE_VAL) break;   /* a plane the ray runs away from: the last fraction stays */
+        frac = fr;
+        if (n[0] == 0 && n[2] == 0) break;   /* straight down: the floor under the start is the one */
+        float c[3];
+        for (int i = 0; i < 3; i++) c[i] = (float)(((double)q[i] - pt[i]) * frac + pt[i]);
+        c[1] = (float)((double)c[1] + PLAYER_PROBE);
+        GelFloor h2;
+        floor_query(w, c, now, &h2);
+        if (h2.type == 1 || (h2.type == g->type && h2.poly == g->poly && h2.inst == g->inst)) break;
+        *g = h2;
+    }
+    return frac;
+}
+
 /* Her physics 0x478f50: the sweep from her feet to feet + step, then the ground test 0x4b7210 (-1, feet + 43 n, 43,
  * n), n being the normal of the floor she stood on, or (0, 1, 0) once in the air (0x4b6aa0). It casts a ray from 43
  * along n down to 2.2 past her feet; a floor there puts her feet on it and she is on the ground (+0x26c), else she is
  * in the air. The port stands in for the ray with the floor query: it meets the plane of the floor below the ray's
  * start, then of the floor below that meeting point, until the polygon stays the same (a tilted n starts the ray up to
- * 13 units aside, over another polygon). The slide on slopes steeper than +0x204 (n.y < 0.71, 0x4798a0) is not
- * ported. Without a
- * floor in reach it asks the floor under the ray's start: within 43.2 she is still on the ground, flat (no floor at
+ * 13 units aside, over another polygon). Then 0x4798a0 keeps the floor's normal for the slide (player_slope). Without
+ * a floor in reach it asks the floor under the ray's start: within 43.2 she is still on the ground, flat (no floor at
  * all counts, at the ray's start). +0x264 is the floor's height, +0x268 her feet above it */
 static void player_move(World *w, float now)
 {
@@ -1053,30 +1083,31 @@ static void player_move(World *w, float now)
     for (int i = 0; i < 3; i++) q[i] = (float)((double)pt[i] - reach * n[i]);
     GelFloor f, g;
     floor_query(w, pt, now, &f);
+    const float *plane = f.type != 1 ? f.plane : NULL;   /* 0x4ec1e0 after the ground test */
     int ground = 0;
     int32_t contact = -1;
     if (f.type != 1) {
         /* the ray 0x416410: where it meets the floor's plane, if before its end. With a tilted n the floor under its
          * start need not be the polygon it meets, so the floor under each meeting point is asked again until the
-         * polygon stays the same */
+         * polygon stays the same. When that ends past the ray, the polygon under her feet is tried: a ray tilted
+         * down a slope starts over the floor beyond its foot (MG_02 at 3.8 s), yet meets the slope first */
         g = f;
-        double frac = -1;
-        for (int it = 0; it < 4; it++) {
-            double dn = ((double)g.plane[0] * n[0] + (double)g.plane[1] * n[1]) + (double)g.plane[2] * n[2];
-            double h = (((double)g.plane[0] * pt[0] + (double)g.plane[1] * pt[1]) + (double)g.plane[2] * pt[2]) +
-                       g.plane[3];
-            if (!(dn > 1e-5)) break;
-            frac = h / dn / reach;
-            if (n[0] == 0 && n[2] == 0) break;   /* straight down: the floor under the start is the one */
-            float c[3];
-            for (int i = 0; i < 3; i++) c[i] = (float)(((double)q[i] - pt[i]) * frac + pt[i]);
-            c[1] = (float)((double)c[1] + PLAYER_PROBE);
-            GelFloor h2;
-            floor_query(w, c, now, &h2);
-            if (h2.type == 1 || (h2.type == g.type && h2.poly == g.poly && h2.inst == g.inst)) break;
-            g = h2;
+        double frac = ray_meet(w, now, pt, q, n, reach, &g);
+        if (!(frac >= 0 && frac < 1) && (n[0] != 0 || n[2] != 0)) {
+            GelFloor h;
+            float c[3] = { s[0], (float)((double)s[1] + PLAYER_PROBE), s[2] };
+            floor_query(w, c, now, &h);
+            double fr = h.type != 1 ? ray_plane(&h, pt, n, reach) : -1;
+            if (fr >= 0 && fr < 1) {
+                for (int i = 0; i < 3; i++) c[i] = (float)(((double)q[i] - pt[i]) * fr + pt[i]);
+                c[1] = (float)((double)c[1] + PLAYER_PROBE);
+                GelFloor h2;
+                floor_query(w, c, now, &h2);
+                if (h2.type == h.type && h2.poly == h.poly && h2.inst == h.inst) g = h, frac = fr;
+            }
         }
         if (frac >= 0 && frac < 1) {
+            plane = g.plane;   /* the ray's polygon */
             for (int i = 0; i < 3; i++) p->pos[i] = (float)(((double)q[i] - pt[i]) * frac + pt[i]);
             memcpy(p->ground, g.plane, sizeof p->ground);
             p->floor_y = p->pos[1];
@@ -1098,6 +1129,7 @@ static void player_move(World *w, float now)
             p->ground[0] = 0, p->ground[1] = 1, p->ground[2] = 0;   /* 0x4b6aa0 */
         }
     }
+    player_slope(p, plane);   /* 0x4798a0, still with the last frame's +0x26c */
     p->on_ground = (uint8_t)ground;
     p->above = (float)((double)p->pos[1] - p->floor_y);
     /* 0x4795b9: the weight comes off the last object she pressed (its behaviour's slot 3), then, on the ground, goes
@@ -1245,6 +1277,11 @@ static void class_tick(World *w, float now)
                 fprintf(w->animlog, "JUMP %d js=%d k=%d t=%.5f y=%.4f vy=%.4f dy=%.4f f2c=%.3f floor=%.3f "
                         "above=%.3f g=%d\n", t, j->state, j->set, j->t, j->y, j->vy, j->dy, j->fall,
                         w->player.floor_y, w->player.above, w->player.on_ground);
+                const Player *pl = &w->player;   /* the slide (S+0x8c, S+0xf4, S+0x100, +0x28c, S+0x124) */
+                fprintf(w->animlog, "SLIDE %d sp=%.4f mode=%d up=%.5f down=%.5f dir=%.4f,%.4f,%.4f n=%.4f,%.4f,%.4f "
+                        "on=%d steep=%d air=%d\n", t, pl->slide.speed, pl->slide.mode, pl->slide.up, pl->slide.down,
+                        pl->slide.dir[0], pl->slide.dir[1], pl->slide.dir[2], pl->slope[0], pl->slope[1], pl->slope[2],
+                        pl->sliding, pl->steep, pl->slide_air);
             }
             float y0 = w->player.pos[1];
             if (w->player.state == 3) player_fly(&w->player, &w->ways, o->ctl, 0.01f);   /* 0x47d500 */

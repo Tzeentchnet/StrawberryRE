@@ -6,8 +6,8 @@ walk into a step, and the floor query that puts her feet down. Ported in `src/wa
 `src/view.c` (`--view`), checked live against the original with `tools/movecmp.py` (§6). Written for ROADMAP Phase 5
 (2026-12-04). The bumper flight (message 410) is ported since the same day (§7), and so are the jumper `+0x5f8` (the
 scripts' jumps, message 338, and her falls) and the vertical half of the sweep with the ground test (§8). So are the
-soft presses that sink under her, such as Level_03's mushrooms ([SOFT_PRESS.md](SOFT_PRESS.md)), and the sweep's
-walls (§9). What is left is in §10.
+soft presses that sink under her, such as Level_03's mushrooms ([SOFT_PRESS.md](SOFT_PRESS.md)), the sweep's
+walls (§9) and the slide down slopes that are too steep (§10). What is left is in §11.
 
 The x87 code runs at 53-bit precision: the port keeps in `double` what stays on the FPU stack and rounds to `float`
 where the original stores.
@@ -113,9 +113,7 @@ S`+0x10` and S`+0x1c` get the result.
 on the floor (§8.3). On a slope the two give: uphill, the ray along the floor's normal brings her back onto the plane,
 which is the step less its part along the normal, v − n(n·v), as the live data shows on Level_02; downhill, the sweep
 lets her down vertically by up to 32 and the step's xz stays whole. On MG_02 at 3.8 s the slope is 45° (n.y = 0.706,
-under `+0x204` = 0.71): `0x4798a0` sets the slide `+0x28c` and she gains speed down it, about 2,700 units/s². The slide
-is not ported (§10): `+0x28c` only picks her clip in the air (`0x47cfa2`), and the walls (§9) do not push her there in
-the port, so the speed comes from elsewhere.
+under `+0x204` = 0.71), and she slides down it (§10).
 
 ## 4. Her start and the teleport
 
@@ -201,12 +199,12 @@ the lag in ticks.
 |---|---|
 | Level_02 | 417 of 418 ticks of 4.5 s on the path, within 0.53 off it. The start matches exactly (732.7747, 264.8806); the lag is a steady −9 ticks (the original's first frames). The bumper flight (§7) follows the original's curve within 0.3 and lands on the same point (1553.71, −1064.49, 190.73); her facing agrees within 0.3° through it; then the walk along the next Way |
 | Level_04 | 547 of 549 ticks of 6 s: the bumper at 2.6 s flies her on the original's path (0.00 off it) and lands her on its point (−35586.67, 0.22, −359.03). The one tick off is the flight's first, logged before the update |
-| MG_02 | 1,564 of 1,984 ticks within 1 unit (1,505 before the sweep of §8.3), with the teleport's facing and reverse (§4). Two gaps: the 45° slope at 3.8 s (§3, she slides in the original) leaves her about 12 off the path (53 before) until she rejoins it at 8 s; and at 13 s an object (`0x10000a0`) that moves only in the original leaves a volume, which starts a scripted run (331 at 600) |
+| MG_02 | 1,946 of 1,949 ticks of 20 s within 1 unit since the slide (§10; 1,534 before it against the same run, 1,505 before the sweep of §8.3), with the teleport's facing and reverse (§4). The 3 off are the teleport's first frames. Before the slide, the 45° slope at 3.8 s left her about 12 off the path until 8 s, and from 13 s a volume she reached at another time started a scripted run (331 at 600) late |
 | Level_03 | 4 s: the path within 0.73 through three jumps, a bumper and the walk after it; the jumps start and land at the original's heights, on the soft presses (§8.4) |
 
 The animation requests (tools/animcmp.py, FORMAT_ANI.md §9) gain from her movement: Level_02 13 of 15 with the
 bumper (10 with the walk alone, 9 before), Level_04 7 of 7,
-MG_02 12 of 18 (11 before the jump and the sweep, 10 before the Ways), Level_03 19 of 32 against a later run of the
+MG_02 13 of 17 (12 of 18 before the slide, 11 before the jump and the sweep, 10 before the Ways), Level_03 19 of 32 against a later run of the
 original (22 of 35 against the earlier one; 13 before the jump, 1 before the Ways).
 
 ## 7. The bumper (message 410, state 3)
@@ -476,22 +474,120 @@ original).
   the side of mushroom 1163 for 0.4 s, 47 contacts, all of type 3. All but the first agree with the port within
   0.0015 in the push (the first is the tick before the original's log has the mushroom's matrix). In the other runs
   she clears it, and no wall touches her in 6 s; neither does any in the viewer's own run, which jumps clear too.
-- MG_02: no contact in 15 s on either side, so the walls do not explain its slope (§3).
+- MG_02: no contact in 15 s on either side; its slope is the slide (§10).
 - Garden, Level_01, 02, 04, 05, 06, 07, 08, MG_03 and MG_05: no contact in the original's first 10 s (2,500–2,900
   queries each), and none in the viewer. While the scripts steer her she keeps off the walls, so the `.gel` half
   (type 2) has not met a live contact yet; it is the same code as the objects' half after the gathering.
 
-## 10. Not ported
+## 10. The slide (`0x4798a0`, `0x47b140`)
+
+On a floor steeper than her table's `+0x204` (0.71: n.y below it, 45° on MG_02 at 3.8 s) the steering S gives her a
+velocity down the slope. It is one of three speed ramps that S sums into its velocity; with no input the other two
+(the input's S`+0x58` and the push S`+0xc0`) are 0.
+
+### 10.1 The speed ramp (`0x482fa0` … `0x483160`)
+
+| Field | Meaning |
+|---|---|
+| R`+0` | the direction |
+| R`+0xc` | the speed now |
+| R`+0x10` | the target speed, which modes 0 and 2 hold |
+| R`+0x14` | the full speed |
+| R`+0x1c`, R`+0x20` | the seconds to rise and to fall |
+| R`+0x24`, R`+0x28` | the seconds into the rise and into the fall |
+| R`+0x2c` | the mode: 0 held, 1 rising, 2 at the target, 3 falling |
+| R`+0x30` | dt counts twice (start and stop clear it) |
+
+- `0x482fa0` resets it: the direction, speed, target, times and mode to 0.
+- `0x482fc0`, the start: speed / full (not below 0) is the curve's height. Mode 1, and the rise's time =
+  √height · R`+0x1c`, so the rise goes on from the speed it has.
+- `0x483010`, the stop: (full − speed) / full, mode 3, and the fall's time = √that · R`+0x20`.
+- `0x483060`(dt, from full), the step:
+  - A negative target is taken at once.
+  - Rising: t += dt. The speed is (t / R`+0x1c`)² · target, and the target once t reaches R`+0x1c` (mode 2).
+  - Falling: f = t / R`+0x20`, 1 at its end (mode 0). The speed is full − f² · full (target − f² · target when not from full).
+  - Modes 0 and 2: the speed is the target.
+
+The slide's ramp is S`+0x8c` (`+0x6d8`; its speed S`+0x98` is `+0x6e4`). `0x47b8c0` copies its parameters from her
+physics table: the full speed `+0x1c4` = 800, the rise `+0x1c8` = 0.25 s, the fall `+0x1cc` = 0.25 s.
+
+### 10.2 The floor's normal (`0x4798a0`)
+
+Her physics (`0x478f50`) calls it right after the ground test, before it sets `+0x26c`. So the ground flag it reads
+is the last frame's. When she was on the ground and the plane of the last floor query (`0x4ec1e0`: the ray's polygon,
+or the floor under the ray's start) has n.y ≥ 0, that normal goes to S`+0xf4` (`+0x740`). Otherwise S`+0xf4` is
+(0, 1, 0). n.y < `+0x204` sets `+0x28c`.
+
+### 10.3 The slide in the steering (`0x47b140`, from `0x47b9a0`)
+
+S`+0xf4` is normalized first. S`+0x128` is her ground flag at the steering, again from the last physics.
+
+- n.y < `+0x204` and on the ground: if no slide runs (S`+0x100` = 0), one starts. S`+0x100` = 1, the target is the
+  full speed, then the start. The direction is n × (n × (0, 1, 0)) (`0x4103d0` twice) with y = 0, which is n's xz times
+  n.y, the way down the slope. It stays the same for the whole slide: on MG_02 (−0.9959, 0, −0.0908).
+- Else, when a slide runs, it ends (S`+0x100` = 0):
+  - On the ground the target becomes 0 and the ramp stops. The input's ramp S`+0x58` is reset along her facing.
+  - In the air the ramp is left as it is, and S`+0x124` = 10.
+- Then the ramp's step (dt, from full) and its direction normalized.
+
+### 10.4 The velocity (`0x47b5c0`, `0x454f00`)
+
+V = the input's ramp + the slide's + the push's, each its direction times its speed.
+
+- The input's part is kept only while S`+0x129` is set, S`+0x180` > 0, S`+0x140` > 0 (the facing turn, §7.3) or
+  S`+0x188` is set. Otherwise it counts as 0.
+- The push's part (S`+0xc0`, started by `0x479d10` for S`+0x110` seconds) follows the Way's tangent while she is on a
+  Way, and then the input's part counts as 0.
+- While S`+0x124` > 0 and the slide's part is longer than 0.01, V is the input's part scaled by its cosine with the
+  slide's (0 when there is no input). S`+0x124` counts down, and at 0 the slide's ramp is reset (`0x482fa0`).
+
+S`+0x40` = V normalized and S`+0x108` = |V| · dt. `0x454f00` gives state 0 their product, which it adds to the step
+with the jumper's vector (§8.2).
+
+`0x479b70` (§3) resets all three ramps, S`+0x100`, S`+0x124` and S`+0xf4` = (0, 1, 0).
+
+### 10.5 Her clip
+
+`0x47d320` asks the ground choice `0x47c710` only while the jumper is on the ground and the slide's speed is 0.
+Otherwise it asks the air choice `0x47cf10`, which takes a sliding speed on the ground for state 3 (falling).
+There:
+
+- Request 23 (the landing) only when she is on the ground, the slide's speed is 0 and `+0x28c` is clear.
+- Otherwise 21, or 22 from a ledge.
+
+`0x47cf10` clears `+0x28c` on every path, so the flag lasts a frame. On MG_02 she plays 21 from 3.93 s, as in the
+original.
+
+### 10.6 Check
+
+`tools/movecmp.py` logs the ramp, S`+0xf4`, S`+0x100`, `+0x28c` and S`+0x124` (SLIDE), in the original and in the
+viewer. On MG_02 they agree:
+
+- The original starts the slide the frame after the slope's normal (−0.7056, 0.7056, −0.0643) appears, with the
+  same direction.
+- The speed rises on the same curve: 251.26 when she reaches the flat floor at the slope's foot, 250.88 in the
+  viewer (dt 0.0078–0.0095 against 0.01).
+- The ramp then falls to 0 within 0.05 s: from 251 the fall starts 0.207 s into its 0.25 s.
+
+The port's ray (§8.3) also had to change for this. Her contact normal tilted 45° starts the ray 30 units down the
+slope, past its foot. The floor under that point is the flat floor, which the ray meets only past its end, so she was
+in the air for 4 frames. That ended the slide (S`+0x124`), and the original never leaves the ground there. Now,
+when the first answer lies past the ray's end, the port also tries the polygon under her feet. It takes that polygon
+when the ray meets its plane within its length and the floor at the meeting point is that same polygon.
+
+The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, MG_05).
+
+## 11. Not ported
 
 - Her input: the jump button, the cut jump, the coyote and late jumps (§8.2 has them, with pressed always 0).
-- The slide on slopes steeper than `+0x204` (n.y < 0.71, `+0x28c`, `0x4798a0`), MG_02 at 3.8 s.
 - The sweep's head check (two rays `0x416410` up to 11 above her head), the platform motion (`0x4b6ac0`); the real
-  ray `0x416410` (§8.3); the walls' dynamic list and the frame `+0x2a8` (§9).
+  ray `0x416410` (§8.3, §10.6); the walls' dynamic list and the frame `+0x2a8` (§9).
+- The slide's input part: the input's ramp S`+0x58`, its states (`0x47b460`), and its reset at a slide's end (§10).
 - The behaviours of message 122 other than the soft press (kinds 1 and other, [SOFT_PRESS.md](SOFT_PRESS.md) §1), and
   the soft press's world collision and sounds (§7 there).
 - A long fall's hurt (`+0x2fc`, `0x4523c4`: request 25, `0x454b80`, sounds).
 - The dynamic floor list.
-- Her input and the steering velocity `0x454f00`.
+- Her input, and the push S`+0xc0` (`0x479d10`, `0x47b350`) in the steering velocity.
 - The branches of `0x47a260` that read the input (S`+0x134`, S`+0x138`, S`+0x110`).
 - The objects the scripts move: the friends, the carts.
 - The bumper's camera, sounds and blend time (§7.1); the physics `0x478f50` during the flight (§7.2).

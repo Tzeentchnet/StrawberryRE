@@ -483,8 +483,8 @@ graphics API directly.
       say so and falls off ledges (the jumper `+0x5f8`, message 338, the sweep's vertical half and the ground test).
       Since 2026-12-04 the soft presses sink and spring back under her (`src/soft.c`, message 122 [inst, 3],
       [docs/SOFT_PRESS.md](docs/SOFT_PRESS.md)), and the instances' matrices follow them. Since 2026-12-04 the walls
-      push her out (`0x414e10`, PLAYER_MOVE.md §9).
-      Not drawn yet: the slide, the
+      push her out (`0x414e10`, PLAYER_MOVE.md §9), and she slides down slopes that are too steep (PLAYER_MOVE.md
+      §10). Not drawn yet: the
       friends' clips (types 110 and 200), the objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
@@ -812,3 +812,25 @@ decompile → document the recipe → port → compare live with the tracer.
       list.
 
       Next: the slide (where MG_02's speed comes from), then the friends.
+39. ~~The slide.~~ Done 2026-12-04 (PLAYER_MOVE.md §10):
+    - MG_02's speed on its 45° slope comes from the steering's velocity (`0x454f00`), which state 0 adds to her step.
+      It sums three speed ramps (`0x482fa0` … `0x483060`: a speed that eases to a target as (t / T)²). With no input
+      only the slide's (S`+0x8c`) moves.
+    - After the ground test, `0x4798a0` keeps the floor's normal (S`+0xf4`, with the last frame's ground flag) and sets
+      `+0x28c` below n.y 0.71. The steering (`0x47b140`) then starts the slide on the ground. Its ramp rises to 800 in
+      0.25 s along n × (n × up) flattened, a direction kept for the whole slide. A gentler floor ends it: on the ground
+      the ramp falls back in 0.25 s; in the air the velocity is held at 0 for 10 frames (S`+0x124`), then the ramp is
+      reset. `0x479b70` resets it all.
+    - Her clip: a sliding speed sends the choice to the air's (`0x47d320`), which counts it as falling (21/22) and
+      holds back the landing's 23 while `+0x28c` is set.
+    - The port's ray had to change too. Her 45° contact normal starts it 30 units down the slope, past its foot, so the
+      floor under that point missed and she was in the air for 4 frames. Now the polygon under her feet is tried when
+      the first answer lies past the ray's end.
+    - `tools/movecmp.py` logs the slide (SLIDE) on both sides:
+      - MG_02: the same start, direction and curve (251.26 at the slope's foot in the original, 250.88 in the viewer).
+      - MG_02's path: 1,946 of 1,949 ticks within 1 unit (1,534 against the same run before; the 3 are the teleport's
+        first frames).
+      - animcmp MG_02: 13 of 17 (12 of 18).
+      - Garden, Level_01–08, MG_03 and MG_05 are unchanged, paths and clips.
+
+      Next: the friends (types 110 and 200: their clips and the scripts' moves).

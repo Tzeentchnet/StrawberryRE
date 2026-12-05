@@ -25,6 +25,150 @@ enum {
 #define JUMP_VMAX    2000.0f   /* +0x200 */
 #define JUMP_LONG    1000.0f   /* +0x208 (0x47bdf0) */
 
+#define SLIDE_FULL   800.0f    /* +0x1c4 (P+0x40), copied to S+0xa0 by 0x47b8c0 */
+#define SLIDE_UP     0.25f     /* +0x1c8 -> S+0xa8 */
+#define SLIDE_DOWN   0.25f     /* +0x1cc -> S+0xac */
+#define SLIDE_LIMIT  0.71f     /* +0x204 (P+0x80, 0x47bdf0): a floor with n.y below it is too steep */
+
+/* ---- the steering's speed ramps (0x482fa0 .. 0x483060) ---- */
+
+static void ramp_reset(Ramp *r)   /* 0x482fa0: the direction, speed, target, times and mode to 0 */
+{
+    r->dir[0] = r->dir[1] = r->dir[2] = 0;
+    r->speed = r->target = 0;
+    r->mode = 0;
+    r->up = r->down = 0;
+    r->twice = 0;
+}
+
+static void ramp_start(Ramp *r)   /* 0x482fc0: rise to the target from the speed it has, on the same curve */
+{
+    r->twice = 0;
+    if (r->speed < 0) r->speed = 0;
+    r->speed = (float)((double)r->speed / r->full);
+    if (r->speed < 0) r->speed = 0;
+    r->mode = 1;
+    r->up = (float)(sqrt((double)r->speed) * r->t_up);
+}
+
+static void ramp_stop(Ramp *r)    /* 0x483010: fall to 0 from the speed it has */
+{
+    r->twice = 0;
+    if (r->speed < 0) r->speed = 0;
+    r->speed = (float)(((double)r->full - r->speed) / r->full);
+    if (r->speed < 0) r->speed = 0;
+    r->mode = 3;
+    r->down = (float)(sqrt((double)r->speed) * r->t_down);
+}
+
+static void ramp_update(Ramp *r, float dt, int from_full)   /* 0x483060 (dt, from_full) */
+{
+    if (r->target < 0) {
+        r->twice = 0;
+        r->speed = r->target;
+        return;
+    }
+    if (r->mode == 1) {
+        double t = (double)dt + r->up;
+        r->up = (float)t;
+        if (r->twice) r->up = (float)(t + dt);
+        if (!((double)r->up < r->t_up)) {
+            r->mode = 2;
+            r->speed = r->target;
+        } else {
+            double f = (double)r->up / r->t_up;
+            r->speed = (float)(f * f * r->target);
+        }
+    } else if (r->mode == 3) {
+        double t = (double)dt + r->down;
+        r->down = (float)t;
+        if (r->twice) r->down = (float)(t + dt);
+        double f;
+        if (!((double)r->down < r->t_down)) {
+            f = 1.0;
+            r->mode = 0;
+        } else f = (double)r->down / r->t_down;
+        double k = f * f;
+        double base = from_full ? r->full : r->target;
+        r->speed = (float)(base - k * base);
+    } else r->speed = r->target;
+}
+
+static void normalize3(float v[3])   /* the x87 pattern: 1 / len, then each component times it */
+{
+    double len = sqrt(((double)v[0] * v[0] + (double)v[1] * v[1]) + (double)v[2] * v[2]);
+    if (!(len > 0)) return;
+    double k = 1.0 / len;
+    for (int i = 0; i < 3; i++) v[i] = (float)(k * v[i]);
+}
+
+/* 0x47b140: the slide. On the ground (S+0x128, from the last physics) with a floor steeper than the limit, a slide
+ * that has not started starts: the ramp rises to its full speed along n × (n × up) flattened, the way down the
+ * slope. On a gentler floor a running slide ends: on the ground the ramp falls back to 0 (and the input's ramp S+0x58
+ * is reset along her facing, none here); in the air it is left as it is, and S+0x124 = 10 frames of no velocity
+ * follow (0x47b5c0). Then the ramp's step, falling from its full speed, and its direction normalized */
+static void slide_steer(Player *p, float dt)
+{
+    Ramp *r = &p->slide;
+    normalize3(p->slope);
+    const float *n = p->slope;
+    if (n[1] < SLIDE_LIMIT && p->on_ground) {
+        if (!p->sliding) {
+            r->target = r->full;   /* 0x47b1dc */
+            ramp_start(r);
+            p->sliding = 1;
+            float t1[3] = {   /* 0x4103d0: n × (0, 1, 0) */
+                (float)((double)n[1] * 0 - (double)n[2] * 1), (float)((double)n[2] * 0 - (double)n[0] * 0),
+                (float)((double)n[0] * 1 - (double)n[1] * 0)
+            };
+            float t2[3] = {   /* n × t1 */
+                (float)((double)n[1] * t1[2] - (double)n[2] * t1[1]), 0,
+                (float)((double)n[0] * t1[1] - (double)n[1] * t1[0])
+            };
+            r->dir[0] = t2[0], r->dir[1] = 0, r->dir[2] = t2[2];
+        }
+    } else if (p->sliding) {
+        if (p->on_ground) {
+            r->target = 0;
+            ramp_stop(r);
+            p->sliding = 0;
+        } else {
+            p->sliding = 0;
+            p->slide_air = 10;
+        }
+    }
+    ramp_update(r, dt, 1);
+    normalize3(r->dir);
+}
+
+/* 0x47b5c0 with no input: the velocity V is the slide's ramp (the input's S+0x58 and the push S+0xc0 are 0). For
+ * S+0x124 frames after a slide ended in the air, V is the input's part scaled by its cosine with the slide's, 0 here,
+ * and the slide's ramp is reset when they run out. S+0x40 = V normalized, S+0x108 = |V| dt; 0x454f00 gives their
+ * product to state 0 */
+static void steer_velocity(Player *p, float dt, float v[3])
+{
+    Ramp *r = &p->slide;
+    float s[3];
+    for (int i = 0; i < 3; i++) s[i] = (float)((double)r->speed * r->dir[i]);
+    float dir[3] = { 0, 0, 0 };
+    double sl = sqrt(((double)s[2] * s[2] + (double)s[1] * s[1]) + (double)s[0] * s[0]);
+    if (p->slide_air > 0 && sl > 0.01f) {
+        if (--p->slide_air <= 0) ramp_reset(r);
+    } else
+        for (int i = 0; i < 3; i++) dir[i] = s[i];
+    double len = sqrt(((double)dir[0] * dir[0] + (double)dir[1] * dir[1]) + (double)dir[2] * dir[2]);
+    float per = (float)((double)(float)len * dt);   /* S+0x104, then S+0x108 */
+    normalize3(dir);
+    for (int i = 0; i < 3; i++) v[i] = (float)((double)dir[i] * per);
+}
+
+void player_slope(Player *p, const float n[3])
+{
+    if (n && !(n[1] < 0) && p->on_ground) memcpy(p->slope, n, sizeof p->slope);
+    else p->slope[0] = 0, p->slope[1] = 1, p->slope[2] = 0;
+    if (p->slope[1] < SLIDE_LIMIT) p->steep = 1;   /* 0x4798ff, against +0x204 */
+}
+
 /* 0x44cb90: the parameter set; +0xbfc = 2 (not modelled) would make vmax 0 */
 static void jump_params(Jumper *j, int32_t set)
 {
@@ -212,6 +356,8 @@ void player_init(Player *p, int early_save)
     p->way_mode = 1;   /* 0x45094f */
     p->on_ground = 1;
     player_jump_reset(p);   /* 0x44cb20 from 0x4506d0 */
+    p->slide.full = SLIDE_FULL, p->slide.t_up = SLIDE_UP, p->slide.t_down = SLIDE_DOWN;   /* 0x47b8c0 */
+    p->slope[1] = 1;
 }
 
 void player_start(Player *p)
@@ -278,6 +424,10 @@ void player_face(Player *p, const float dir[3])
     if (sqrt((double)v[0] * v[0] + (double)v[2] * v[2]) < 0.01f) v[0] = 1, v[2] = 0;   /* 0x4bb28c */
     memcpy(p->face, v, sizeof v);
     p->turn_left = 0;   /* 0x479c94 */
+    ramp_reset(&p->slide);   /* 0x479b7b; and the ramps S+0xc0 and S+0x58 */
+    p->slope[0] = 0, p->slope[1] = 1, p->slope[2] = 0;   /* 0x479c67 */
+    p->sliding = 0;     /* 0x479c71 */
+    p->slide_air = 0;   /* 0x479cac */
 }
 
 /* The turn keeps the yaw quaternions of the facing at the call (S+0x158) and of dir (S+0x148, by the frame 0x4103d0
@@ -400,10 +550,13 @@ void player_steer(Player *p, const Ways *w, float dt)
         }
     }
     player_turn_tick(p, dt);   /* 0x47acf0, after 0x47a260 */
+    slide_steer(p, dt);        /* 0x47b140 */
+    float v[3];
+    steer_velocity(p, dt, v);  /* 0x47b5c0, then 0x454f00 */
     /* 0x453491: the jumper, unless +0x280 holds it (0 here); with no input nothing is pressed or allowed */
     jump_update(p, 0, 0, dt);
-    /* 0x453585: the jumper's vector (0, rise, 0) plus the steering velocity (none without input), then along the Way */
-    p->step[0] = 0, p->step[1] = p->jump.dy, p->step[2] = 0;
+    /* 0x453585: the jumper's vector (0, rise, 0) plus the steering velocity, then along the Way */
+    p->step[0] = (float)(0.0 + v[0]), p->step[1] = (float)((double)p->jump.dy + v[1]), p->step[2] = (float)(0.0 + v[2]);
     if (p->on_way)
         for (int i = 0; i < 3; i++) p->step[i] = (float)((double)p->step[i] + (double)dt * p->speed * p->walk_dir[i]);
 }
@@ -449,18 +602,22 @@ static int player_ground(Player *p, AnimCtl *c)
     return 0;
 }
 
-/* 0x47cf10, while the jumper is not on the ground (+0x6e4 = 0 here): rising 20; falling 21, or 22 from a ledge
- * (J+0x4d), and the frame she lands 23 (+0x658 = 0; the slide +0x28c and the carry +0x2a5 are not modelled); the long
- * fall's landing 25 (it also sets +0x2fc, whose hurt in the next update is not ported); nothing once landed.
- * Never standing */
+/* 0x47cf10, while the jumper is not on the ground or the slide's ramp (+0x6e4) runs, which on the ground counts as
+ * falling: rising 20; falling 21, or 22 from a ledge (J+0x4d), and the frame she lands 23 (+0x658 = 0), unless she
+ * slides or the floor was steep (+0x28c; the carry +0x2a5 is not modelled); the long fall's landing 25 (it also sets
+ * +0x2fc, whose hurt in the next update is not ported); nothing once landed. It clears +0x28c. Never standing */
 static int player_air(Player *p, AnimCtl *c)
 {
-    switch (p->jump.state) {
+    int32_t st = p->jump.state;
+    if (p->slide.speed != 0 && p->on_ground) st = 3;   /* 0x47cf42 */
+    uint8_t steep = p->steep;
+    p->steep = 0;   /* 0x47cf75, 0x47d05c */
+    switch (st) {
     case 0: case 1:
         anim_ctl_post(c, 20);
         break;
     case 3:
-        anim_ctl_post(c, p->on_ground ? 23 : p->jump.ledge ? 22 : 21);
+        anim_ctl_post(c, p->on_ground && p->slide.speed == 0 && !steep ? 23 : p->jump.ledge ? 22 : 21);
         break;
     case 4:
         anim_ctl_post(c, p->on_ground ? 25 : 21);   /* 25 when +0xd28 and +0xd2c are 0 */
@@ -475,7 +632,7 @@ void player_update(Player *p, AnimCtl *c, const InsAnimState *s, const InsModel 
     /* 0x47c6c0 -> 0x47d320: 0x47c710 with the jumper on the ground, else 0x47cf10. Standing when the choice says so,
      * she is on the ground (+0x26c), +0x25c = 0 and no tool is in use (0x454150); otherwise the count starts over
      * (0x47d310). In the bumper flight (+0x25c = 3) 0x47d320 still runs: the jumper stays on the ground there */
-    int stand = p->jump.state == 2 ? player_ground(p, c) : player_air(p, c);
+    int stand = p->jump.state == 2 && p->slide.speed == 0 ? player_ground(p, c) : player_air(p, c);   /* 0x47d320 */
     if (stand && p->on_ground && p->state == 0) player_idle(p, c, s, m, dt, vm_time);
     else p->idle = 0;
     p->speed = 0;   /* 0x452ded */

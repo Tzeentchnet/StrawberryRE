@@ -68,6 +68,11 @@ def run_original(a, path):
                           t, u(0x60c), u(0x610), f(0x614), f(0x618), f(0x61c), f(0x620), f(0x604), f(0x624),
                           b[0x62c], b[0x644], b[0x646], b[0x647], b[0x648], f(0x264), f(0x268), f(0x250), f(0x254),
                           f(0x258), b[0x26c], b[0x26d], f(0x630), f(0x634), f(0x638), f(0x63c)))
+            # the slide (docs/PLAYER_MOVE.md §10): the steering's ramp S+0x8c (+0x6d8: speed +0x6e4, mode +0x704, the
+            # times +0x6fc/+0x700), the floor's normal S+0xf4 (+0x740), S+0x100 (+0x74c), +0x28c, S+0x124 (+0x770)
+            out.write('SLIDE %d sp=%.4f mode=%d up=%.5f down=%.5f dir=%.4f,%.4f,%.4f n=%.4f,%.4f,%.4f on=%d steep=%d '
+                      'air=%d\n' % (t, f(0x6e4), u(0x704), f(0x6fc), f(0x700), f(0x6d8), f(0x6dc), f(0x6e0), f(0x740),
+                                    f(0x744), f(0x748), u(0x74c), b[0x28c], u(0x770)))
             # what she stands on: the contact +0x314 (0 the world, 2 an object) and its object +0x318 (its id +4)
             cobj = u(0x318)
             out.write('ON %d type=%d obj=%08x id=%08x\n' % (t, u(0x314), cobj, dbg.u32(cobj + 4) if cobj else 0))

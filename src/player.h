@@ -41,9 +41,22 @@ typedef struct {
     uint8_t below;      /* J+0x50: past the end of the parabola, falling at the blended speed */
 } Jumper;
 
+/* A speed ramp of the steering (0x482fa0 .. 0x483160; S+0x58 the input's, S+0x8c the slide's, S+0xc0 the push's):
+ * a direction and a speed that eases to the target in t_up seconds, (t / t_up)² of it, and back down in t_down */
+typedef struct {
+    float dir[3];       /* R+0 */
+    float speed;        /* R+0xc: now */
+    float target;       /* R+0x10: what it eases to (0x483060 holds it in modes 0 and 2) */
+    float full;         /* R+0x14: the full speed (her table +0x1c4 for the slide, by 0x47b8c0) */
+    float t_up, t_down; /* R+0x1c, R+0x20 (+0x1c8, +0x1cc) */
+    float up, down;     /* R+0x24, R+0x28: the seconds into each */
+    int32_t mode;       /* R+0x2c: 0 held, 1 rising, 2 at the target, 3 falling */
+    uint8_t twice;      /* R+0x30: dt counts twice (cleared by start and stop; nothing here sets it) */
+} Ramp;
+
 typedef struct {
     /* kept */
-    int32_t tool;       /* +0xba8: 1..4 (message 368 [player, k] = k + 1); the ctor's 1, or 0 early in a save */
+    int32_t tool;      /* +0xba8: 1..4 (message 368 [player, k] = k + 1); the ctor's 1, or 0 early in a save */
     int32_t fidget;     /* +0x7f8: 0..4, the idle request 41 + fidget; 0 from the ctor (0x45086a) */
     float idle;         /* +0x270: seconds standing (0x47d080), 0 at the start (0x45148d) */
     float land;         /* +0x278, the hold: 0.5 at the start (0x4514a7), message 310 (cs / 100), counted down
@@ -63,6 +76,13 @@ typedef struct {
     float floor_y;      /* +0x264: the floor's height under her (her feet when on the ground) */
     float above;        /* +0x268: her feet above that floor */
     Jumper jump;        /* +0x5f8 */
+    /* the slide (docs/PLAYER_MOVE.md §10): on a floor steeper than +0x204 the steering's ramp S+0x8c pushes her
+     * down it at up to 800 */
+    Ramp slide;         /* S+0x8c (+0x6d8): its speed S+0x98 is +0x6e4, which the clip choice asks */
+    float slope[3];     /* S+0xf4 (+0x740): the floor's normal after her physics (0x4798a0), (0, 1, 0) in the air */
+    uint8_t sliding;    /* S+0x100: the slide started on the slope and has not been ended */
+    uint8_t steep;      /* +0x28c: this frame's floor was steeper than +0x204; cleared by the air choice */
+    int32_t slide_air;  /* S+0x124: frames without the steering's velocity after a slide ended in the air */
     /* the facing turn of 0x47ba50 (S+0x140 the time left, S+0x144 its length), run by 0x47acf0: a slerp from the
      * facing at the call to the direction asked, kept here as the yaw angles */
     float turn_left, turn_len;
@@ -92,7 +112,8 @@ void player_start(Player *p);                  /* start 0x4513c0 (slot 2), the t
 int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs);   /* also 316 */
 /* her steering and state 0 (0x47b9a0 -> 0x47a260, then 0x453370): the Way at her feet gives walk_dir, the jumper
  * (0x44cc50) its rise, and a walk (message 331, or the speed of 330) moves her dt * speed along the Way: step
- * (+0x250) = (0, rise, 0) + the walk. Her input and the steering velocity (0x454f00) are not modelled */
+ * (+0x250) = (0, rise, 0) + the steering velocity (0x454f00: the slide, docs/PLAYER_MOVE.md §10) + the walk. Her
+ * input is not modelled */
 struct Ways;
 void player_steer(Player *p, const struct Ways *w, float dt);
 /* 0x44cb40: the jumper on the ground (state 2, set 0, ready); the ctor (0x4506d0) and the drop 0x479910 */
@@ -101,6 +122,9 @@ void player_jump_reset(Player *p);
  * (set 0); both start at once (0x44d150, one step of dt) and cannot be cut. The controller is reset (slot 6) first.
  * 0 = an unknown kind ("START_JUMPER : Type de saut inconnu !!!") */
 int player_jump_msg(Player *p, AnimCtl *c, uint32_t kind, float dt);
+/* 0x4798a0, after the ground test in her physics: the floor's normal n (the floor query's plane 0x4ec1e0) becomes
+ * S+0xf4 when she is on the ground and n.y >= 0, else (0, 1, 0); steeper than +0x204 (0.71) sets +0x28c */
+void player_slope(Player *p, const float n[3]);
 /* after her physics (0x45244f): the jumper's fall J+0x2c sums the drop in y, J+0x30 the net rise */
 void player_moved(Player *p, float y_before);
 /* 0x451690: pos onto the Way, the point nearest the point nearest pos (two queries ahead); dir (may be NULL) gets
