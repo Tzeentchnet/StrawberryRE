@@ -25,6 +25,8 @@ sys.path.insert(0, here)
 import vmtrace  # noqa: E402
 
 BP_UPDATE = 0x451e10   # her frame update (ecx = player), before anything moves her
+BP_WALL = 0x4b774f     # in the sweep 0x4b7490, just after its wall test 0x414e10 returned
+BP_WALL2 = 0x4b79b0    # ... and after it took the push back through her frame's inverse
 
 
 def run_original(a, path):
@@ -92,12 +94,48 @@ def run_original(a, path):
                 out.flush()
                 dbg.kill()
 
+        def on_wall(ctx):
+            # just after the sweep's wall test 0x414e10(&S, radius, up, down, 0, frame) returned (its arguments still
+            # on the stack): keep them and the hit type 0x4ec1f0; the push is read at BP_WALL2, in world space
+            st['walls'] = st.get('walls', 0) + 1
+            st['wall'] = None
+            if not st['lvl'] or st['done']:
+                return
+            typ = dbg.u32(0x4ec1f0)
+            if not typ:
+                return
+            a0 = struct.unpack('<IfffII', dbg.read(ctx.Esp, 24))
+            s = struct.unpack('<3f', dbg.read(a0[0], 12))
+            fr = ''
+            if a0[5] and not st.get('frame'):
+                st['frame'] = True
+                fr = ' frame=' + ','.join('%.4f' % v for v in struct.unpack('<12f', dbg.read(a0[5], 48)))
+            st['wall'] = (dbg.u32(vmtrace.VAR_TIME), typ, s, a0[1], a0[2], a0[3], fr, dbg.u32(0x4ec204))
+
+        def on_wall2(ctx):
+            # 0x4b79b0: the push 0x4ec1d4..dc taken back through the inverse of her frame (0x4b775f), in world space
+            w = st.get('wall')
+            if not w:
+                return
+            st['wall'] = None
+            push = struct.unpack('<3f', dbg.read(0x4ec1d4, 12))
+            if w[1] == 3:   # the object she pushes against: its SOFT line from now on, as for those she stands on
+                ob = dbg.u32(dbg.u32(dbg.u32(0x4eb1b8) + 0x40) + 4 * (w[7] & 0xffff))
+                if ob:
+                    st.setdefault('touched', {})[ob] = dbg.u32(ob + 4) & 0xffffff
+            out.write('WALL %d type=%d S=%.3f,%.3f,%.3f r=%g up=%g down=%g push=%.4f,%.4f,%.4f inst=%d%s\n' % (
+                w[0], w[1], w[2][0], w[2][1], w[2][2], w[3], w[4], w[5], push[0], push[1], push[2],
+                w[7] & 0xffff if w[1] == 3 else -1, w[6]))
+
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
         dbg.pre_bps[BP_UPDATE] = on_update
+        dbg.pre_bps[BP_WALL] = on_wall
+        dbg.pre_bps[BP_WALL2] = on_wall2
 
     argv = [a.gamedir, '--level', a.level, '--seconds', str(a.seconds + 90), '--quiet-ticks',
             '--out', os.path.join(a.out, 'trace_move_%s.txt' % a.level)]
     vmtrace.main(argv, setup)
+    out.write('WALLS %d tests\n' % st.get('walls', 0))
     out.close()
     if not st['done']:
         sys.exit('the original did not reach %g s of %s (see %s)' % (a.seconds, a.level, path))

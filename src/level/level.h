@@ -331,6 +331,14 @@ typedef struct {
 /* 0x416ad0: stamp has npoly entries, gen is this query's (0x4ec268, one more each query) */
 void gel_floor_world(const Gel *g, const float p[3], int32_t cell, uint32_t *stamp, uint32_t gen, GelFloor *out);
 
+/* the walls of the player's sweep (docs/PLAYER_MOVE.md §9). 0x417700: the cells the band [c.y - down, c.y + up] of
+ * radius r touches, from cell (-1 = c's), flooding through the links; stamp has ncell entries, gen is this query's;
+ * out has room for ncell. 0x4179c0 / 0x43d010: the body against one polygon (v in world space, pl its plane) */
+uint32_t gel_walk_cyl(const Gel *g, const float c[3], float r, float up, float down, int32_t cell, uint32_t *stamp,
+                      uint32_t gen, int32_t *out);
+int gel_cyl_poly(const float (*v)[3], uint32_t n, const float pl[4], const float c[3], float r, float up, float down,
+                 float mx[3], float mn[3]);
+
 /* ---- .vis: per sector, what can be seen from each floor group (FORMAT_COL_VIS_LIT.md §2; loader 0x414420) ---- */
 typedef struct {
     uint32_t id;             /* the floor group (.gel group) the viewer stands on */

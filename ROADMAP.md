@@ -482,8 +482,9 @@ graphics API directly.
       bumpers fly her along the original's curve (message 410, state 3). Since 2026-12-04 she jumps when the scripts
       say so and falls off ledges (the jumper `+0x5f8`, message 338, the sweep's vertical half and the ground test).
       Since 2026-12-04 the soft presses sink and spring back under her (`src/soft.c`, message 122 [inst, 3],
-      [docs/SOFT_PRESS.md](docs/SOFT_PRESS.md)), and the instances' matrices follow them.
-      Not drawn yet: the slide, the walls, the
+      [docs/SOFT_PRESS.md](docs/SOFT_PRESS.md)), and the instances' matrices follow them. Since 2026-12-04 the walls
+      push her out (`0x414e10`, PLAYER_MOVE.md §9).
+      Not drawn yet: the slide, the
       friends' clips (types 110 and 200), the objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
@@ -789,3 +790,25 @@ decompile → document the recipe → port → compare live with the tracer.
       Level_04, Level_06).
 
       Next: the sweep's walls (`0x414e10`) and the slide; then the friends.
+38. ~~The sweep's walls.~~ Done 2026-12-04 (PLAYER_MOVE.md §9):
+    - `src/level/gel.c`: the flood over the cells the body's band touches (`0x417700`, `0x417600`, the bbox test
+      `0x417470`: Woody's) and the body against one polygon (`0x4179c0`, and `0x43d010` for an object's). It differs
+      from Woody's in three ways. The polygon is clipped into the part above the centre and the part below. The body
+      below the centre is a frustum down to a radius of 13.75, not a cone. The push points away from the contact,
+      not along the polygon's normal.
+    - `src/view.c`: an object's share (slot `0x30` = `0x439950`: the radius cull, the press polygons in world space,
+      a node with S inside it touches without pushing, head bit 8 never pushes) and the query (`wall_test`: the
+      largest push each way per axis). The sweep pushes S by 0.9 of it, again while it is longer than 5, at most 5
+      times a substep; the band starts at her feet + 34 when she started on the ground, + 2 in the air. Her frame
+      `+0x2a8` (a turn about her vertical) is left out, as it changes only the rounding.
+    - `tools/movecmp.py` logs the original's wall contacts (WALL: the query and its push in world space) and the
+      matrix of the object she pushes against. `--view --wall-replay ORIGLOG` asks the port the same questions, with
+      the original's soft-press matrices. Level_03, in the runs where a long frame makes the first jump low and she
+      flies into mushroom 1163: 46 of the 47 contacts agree within 0.0015. On Garden, Level_01/02/04–08, MG_02,
+      MG_03 and MG_05 no wall touches her in 10–15 s, and the paths are unchanged. So no live contact with a `.gel`
+      polygon yet: that half waits for her input.
+    - Still different: the slide on MG_02's 45° slope (`+0x28c` only picks her clip in the air, and the walls do not
+      push her there, so its speed comes from elsewhere); the head check (the ray `0x416410`); the walls' dynamic
+      list.
+
+      Next: the slide (where MG_02's speed comes from), then the friends.

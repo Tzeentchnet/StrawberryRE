@@ -174,6 +174,10 @@ typedef struct {
     Ways ways;           /* the WAY_2D objects (type 5) in the order messages 1200 made them (src/way.c) */
     uint32_t *floor_stamp;   /* per .gel polygon, the floor query that tested it last (poly+4) */
     uint32_t floor_gen;      /* 0x4ec268 */
+    uint32_t *cell_stamp;    /* per .gel cell, the wall query whose flood reached it last (cell+4, 0x4ec21c) */
+    int32_t *wall_cell;      /* the cells the wall query's flood listed (0x4ec210 / 0x4ec20c) */
+    int32_t wall_inst;       /* 0x4ec204 after a wall hit of type 3: the object's slot */
+    FILE *wallrep;           /* --wall-replay: the original's WALL lines (tools/movecmp.py), asked again here */
     int player_started;      /* her start (0x450c40) is done: the Ways exist then */
     int early_save;      /* --early-save: her tool starts at 0 (progress <= 2, 0x4509c9) */
     FILE *animlog;       /* --anim-log: her requests (REQ time req) and fidget picks (PICK time seed tool) */
@@ -213,6 +217,8 @@ static void world_free(RhiDevice *dev, World *w)
     free(w->gmark);
     free(w->listed);
     free(w->floor_stamp);
+    free(w->cell_stamp);
+    free(w->wall_cell);
     gel_free(&w->gel);
     vis_free(&w->vis);
     if (w->astate)
@@ -796,12 +802,155 @@ static void floor_query(World *w, const float p[3], float now, GelFloor *f)
     f->height = (float)((double)p[1] - f->dist);
 }
 
+/* 0x439950 (base slot 0x30), an instance's share of the wall query (docs/PLAYER_MOVE.md §9.3). Skipped as the floor's
+ * 0x438bd0 is (detached, tested in this query, no press nodes, the phase mask). Per press node: unless out of reach
+ * (farther in xz than its radius times the scale plus r, or its origin more than that plus up above c, or plus down
+ * below), its polygons in world space (the posed matrix times the points) with the plane n' = M n, times 1 / scale
+ * (uniform) or normalized (0x43a4b7), d = -n'.v0. A polygon c is not more than 0.001 in front of counts as behind;
+ * the others go to 0x43d010 (gel_cyl_poly). Any contact makes the hit type 3 (*type); a node with the head bit 8 gives
+ * no push. A node whose every polygon is behind c (c inside it) is a hit of type 3 with no push. Returns 1 with
+ * mx / mn the instance's largest pushes when a polygon pushed */
+static int inst_wall(World *w, Obj *o, const float c[3], float r, float up, float down, uint32_t ref, float now,
+                     float mx[3], float mn[3], int *type)
+{
+    if (o->model < 0 || o->sector < 0 || o->fstamp == w->floor_gen) return 0;
+    const InsModel *md = &w->ins.model[o->model];
+    if (!md->npress || !md->pt) return 0;
+    int anim;
+    float frame;
+    obj_pose(w, o, now, &anim, &frame);
+    float ph = anim >= 0 && anim < 1000 && (uint32_t)anim < md->nanim && md->anim[anim].nframes ?
+                   frame / (float)md->anim[anim].nframes : 0;
+    uint32_t mask = (1u << lrintf((ph < 1 ? ph : 1) * 15.0f)) << 16;   /* 0x443cd6 */
+    if (!(mask & ref & 0xffff0000u)) return 0;
+    o->fstamp = w->floor_gen;
+    const InsInstance *in = &md->inst[o->inst];
+    const float *sc = in->scale;
+    int uniform = sc[0] == sc[1] && sc[0] == sc[2];
+    float big = uniform ? sc[0] : fmaxf(fabsf(sc[0]), fmaxf(fabsf(sc[1]), fabsf(sc[2])));   /* 0x43a0ca */
+    float inv = uniform ? (float)(1.0 / sc[0]) : 1.0f;
+    int got = 0;
+    for (uint32_t i = 0; i < md->npress; i++) {
+        uint32_t nd = md->press[i];
+        const InsNode *n = &md->node[nd - 1];
+        const float (*m)[4] = w->pose[nd].m;
+        double dx = (double)m[0][3] - c[0], dz = (double)m[2][3] - c[2];
+        float R = (float)((double)n->radius * big);
+        double Rr = (double)R + r;
+        if (Rr * Rr < dz * dz + dx * dx) continue;
+        double dy = (double)m[1][3] - c[1];
+        if (dy > 0) {
+            if (dy > (double)R + up) continue;
+        } else if ((double)R + down < -dy) continue;
+        uint32_t behind = 0;
+        for (uint32_t k = 0; k < n->npoly; k++) {
+            const InsPoly *y = &n->poly[k];
+            if (!y->n || y->n > 32) continue;
+            float v[32][3];
+            for (uint32_t e = 0; e < y->n; e++) {
+                const float *p = md->pt[y->idx[e]];
+                for (int a = 0; a < 3; a++)
+                    v[e][a] = (float)((((double)p[2] * m[a][2] + (double)p[1] * m[a][1]) + (double)p[0] * m[a][0]) +
+                                      m[a][3]);
+            }
+            const float *pn = y->plane;
+            float pl[4];
+            for (int a = 0; a < 3; a++)
+                pl[a] = (float)((((double)pn[0] * m[a][0] + (double)pn[2] * m[a][2]) + (double)m[a][1] * pn[1]));
+            if (uniform)
+                for (int a = 0; a < 3; a++) pl[a] = (float)((double)pl[a] * inv);
+            else {
+                double len = sqrt(((double)pl[2] * pl[2] + (double)pl[1] * pl[1]) + (double)pl[0] * pl[0]);
+                if (len > 0)
+                    for (int a = 0; a < 3; a++) pl[a] = (float)(1.0 / len * pl[a]);
+            }
+            pl[3] = (float)-((((double)v[0][0] * pl[0] + (double)v[0][2] * pl[2]) + (double)v[0][1] * pl[1]));
+            double dist = (((double)pl[0] * c[0] + (double)pl[2] * c[2]) + (double)pl[1] * c[1]) + pl[3];
+            if (!(dist > 0.001f)) {   /* 0x4bbe94 */
+                behind++;
+                continue;
+            }
+            float a1[3], a2[3];
+            if (!gel_cyl_poly((const float (*)[3])v, y->n, pl, c, r, up, down, a1, a2)) continue;
+            *type = 3;
+            w->wall_inst = (int32_t)(ref & 0xffff);   /* 0x4ec204 */
+            o->touched = 1;
+            if (n->head0 & 8) continue;   /* N+4 bit 8: a contact without a push */
+            if (!got) {
+                got = 1;
+                memcpy(mx, a1, sizeof a1);
+                memcpy(mn, a2, sizeof a2);
+            } else
+                for (int a = 0; a < 3; a++) {
+                    if (a1[a] > mx[a]) mx[a] = a1[a];
+                    if (a2[a] < mn[a]) mn[a] = a2[a];
+                }
+        }
+        if (n->npoly && behind == n->npoly) {   /* 0x43a05e: c inside the node */
+            *type = 3;
+            w->wall_inst = (int32_t)(ref & 0xffff);
+        }
+    }
+    return got;
+}
+
+/* 0x414e10 (c, r, up, down, 0, frame): the body against the walls. The cells its band touches (0x417700, flooding
+ * from c's cell), each of their .gel polygons once (the stamp +4) through 0x4179c0, then the objects their .col refs
+ * name through their slot 0x30 (inst_wall); the dynamic list 0x4eb1d4 is not modelled (as for the floor). The push
+ * is the largest positive plus the most negative of every contact, per axis. Returns the hit type 0x4ec1f0: 0 none,
+ * 2 a .gel polygon, 3 an object (the last to touch wins). The frame (her +0x2a8, a turn about her feet's vertical,
+ * through which the original takes the polygons and the push back) is left out: a turn about the body's axis changes
+ * nothing but the rounding */
+static int wall_test(World *w, const float c[3], float r, float up, float down, float now, float push[3])
+{
+    push[0] = push[1] = push[2] = 0;
+    if (!w->cell_stamp) return 0;
+    uint32_t gen = ++w->floor_gen;
+    uint32_t nc = gel_walk_cyl(&w->gel, c, r, up, down, -1, w->cell_stamp, gen, w->wall_cell);
+    float mx[3] = { 0, 0, 0 }, mn[3] = { 0, 0, 0 };
+    int type = 0;
+    for (uint32_t k = 0; k < nc; k++) {
+        const GelCell *cl = &w->gel.cell[w->wall_cell[k]];
+        for (uint32_t j = 0; j < cl->np; j++) {
+            uint32_t pi = cl->poly[j];
+            const GelPoly *q = &w->gel.poly[pi];
+            if (pi >= w->gel.npoly || w->floor_stamp[pi] == gen) continue;
+            w->floor_stamp[pi] = gen;
+            if (!q->n || q->n > 32) continue;
+            float v[32][3], a1[3], a2[3];
+            for (uint32_t e = 0; e < q->n; e++) memcpy(v[e], &w->gel.vert[3 * q->idx[e]], sizeof v[e]);
+            if (!gel_cyl_poly((const float (*)[3])v, q->n, q->plane, c, r, up, down, a1, a2)) continue;
+            type = 2;
+            for (int a = 0; a < 3; a++) {
+                if (a1[a] > mx[a]) mx[a] = a1[a];
+                if (a2[a] < mn[a]) mn[a] = a2[a];
+            }
+        }
+    }
+    for (uint32_t k = 0; k < nc && w->obj; k++) {
+        const GelCell *cl = &w->gel.cell[w->wall_cell[k]];
+        for (uint32_t j = 0; j < cl->nref; j++) {
+            uint32_t slot = cl->ref[j] & 0xffff;
+            float a1[3], a2[3];
+            if (slot >= w->ins.nslots || !inst_wall(w, &w->obj[slot], c, r, up, down, cl->ref[j], now, a1, a2, &type))
+                continue;
+            for (int a = 0; a < 3; a++) {
+                if (a1[a] > mx[a]) mx[a] = a1[a];
+                if (a2[a] < mn[a]) mn[a] = a2[a];
+            }
+        }
+    }
+    for (int a = 0; a < 3; a++) push[a] = (float)((double)mx[a] + mn[a]);
+    return type;
+}
+
 /* Her body (docs/PLAYER_MOVE.md §3, §8): +0x184 = 43 (column 0 of 0x4d11d4), the height the drop and the ground test
  * probe from; the sweep's centre is half her height above her feet, 0x478f20 = +0x190 (170) x +0x60 (1) / 2 */
 #define PLAYER_PROBE 43.0f
 #define PLAYER_HALF  85.0f
 #define SWEEP_STEP   20.0f   /* the sweep's substep length (its 7th argument) */
-#define SWEEP_SNAP   32.0f   /* how far below her feet the floor may fall away and she still follows it (6th) */
+#define SWEEP_SNAP   32.0f
+#define PLAYER_RADIUS 50.0f  /* +0x188, the sweep's 4th argument */   /* how far below her feet the floor may fall away and she still follows it (6th) */
 
 /* 0x479910: her feet raised by +0x184 (43) and put down by the floor query's dist from there; with no floor at all
  * (dist 0) she stays 43 higher. Then she is on the ground, the jumper too (0x44cb40). Her start and the teleport 311
@@ -824,9 +973,10 @@ static void player_drop(World *w, float now)
  * above her feet. Its mode: rising (3) or falling (2) when the target is more than 0.1 above or below the start, else
  * level (1) when the start stood within 1 of the floor, or 0. It moves S to the target in substeps of at most 20, and
  * after each one asks the floor under S (0x4169e0; no floor = S's own height): falling, her feet are not let below it;
- * level, they follow it down by less than 32. Not ported: the walls (0x414e10, a capsule pushed out up to 5 times a
- * substep, with a step-up of 34 when she starts on the ground) and the head check (two rays 0x416410 up to 11 above her
- * head) */
+ * level, they follow it down by less than 32. Before that, the walls (0x414e10, wall_test): the body of radius 50
+ * from her feet + the step-up (2, or 34 = 32 + 2 when she starts within 1 of the floor) to her head is pushed out by
+ * 0.9 of the push in xz, again while the push is longer than 5 (25 = 0x4bead8 squared), at most 5 times a substep.
+ * Not ported: the head check (two rays 0x416410 up to 11 above her head) */
 static void player_sweep(World *w, float now, const float start[3], const float target[3], float out[3])
 {
     const double hh = PLAYER_HALF;
@@ -845,9 +995,25 @@ static void player_sweep(World *w, float now, const float start[3], const float 
     memcpy(out, start, 3 * sizeof(float));
     GelFloor f;
     floor_query(w, S, now, &f);
-    if ((double)S[1] - hh - 1.0f < (double)S[1] - f.dist && mode == 0) mode = 1;
+    float stepup = 2.0f;   /* [esp+0x90]: 2, or the 6th argument + 2 on the ground (0x4b760d) */
+    if ((double)S[1] - hh - 1.0f < (double)S[1] - f.dist) {
+        stepup = SWEEP_SNAP + 2.0f;
+        if (mode == 0) mode = 1;
+    }
     for (int k = 0; k < count; k++) {
         for (int i = 0; i < 3; i++) S[i] = (float)((double)D[i] + S[i]);
+        float band = (float)(((double)S[1] - hh) + stepup), head = (float)(((double)S[1] - hh) + 2 * hh);
+        for (int pass = 1;; pass++) {   /* 0x4b76bc */
+            float push[3];
+            float up = (float)((double)head - S[1]), down = (float)((double)S[1] - band);
+            if (!wall_test(w, S, PLAYER_RADIUS, up, down, now, push)) break;
+            if (w->animlog)   /* as tools/movecmp.py logs the original's: S before the push */
+                fprintf(w->animlog, "WALL %d S=%.3f,%.3f,%.3f up=%g down=%g push=%.4f,%.4f,%.4f inst=%d\n",
+                        (int)lroundf(now * 100), S[0], S[1], S[2], up, down, push[0], push[1], push[2], w->wall_inst);
+            S[0] = (float)((double)push[0] * 0.9f + S[0]);   /* 0x4bbd40; y only through a tilted frame */
+            S[2] = (float)((double)push[2] * 0.9f + S[2]);
+            if (pass >= 5 || !((double)push[2] * push[2] + (double)push[0] * push[0] > 25.0f)) break;
+        }
         floor_query(w, S, now, &f);
         float fy = f.type == 1 ? S[1] : (float)((double)S[1] - f.dist);
         double feet = (double)S[1] - hh;
@@ -948,6 +1114,70 @@ static void player_move(World *w, float now)
     }
 }
 
+/* --wall-replay: each WALL line of the original's log (tools/movecmp.py: "WALL t type=T S=x,y,z r=R up=U down=D
+ * push=x,y,z") up to tick t asked again of wall_test at the same S, written to the --anim-log as WALLREP (the
+ * original's type and push, then the port's). The soft presses the original logged (its SOFT lines: position, then
+ * the matrix in the order --anim-log writes rows) are put where the original had them for the query, so only the
+ * wall code is compared, not where the springs left them */
+#define REP_SOFT 16
+static void wall_replay(World *w, int32_t t, float now)
+{
+    static char line[1024];
+    static int have, nsoft;
+    static uint32_t sslot[REP_SOFT];
+    static float srows[REP_SOFT][3][4];
+    for (;;) {
+        if (!have) {
+            if (!fgets(line, sizeof line, w->wallrep)) return;
+            if (strncmp(line, "WALL ", 5) && strncmp(line, "SOFT ", 5)) continue;
+            have = 1;
+        }
+        int lt;
+        if (sscanf(line + 5, "%d", &lt) != 1) {
+            have = 0;
+            continue;
+        }
+        if (lt > t) return;
+        have = 0;
+        if (line[0] == 'S') {
+            unsigned slot;
+            float v[12];
+            if (sscanf(line, "SOFT %*d %u %f %f %f %f %f %f %f %f %f %f %f %f", &slot, &v[0], &v[1], &v[2], &v[3],
+                       &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10], &v[11]) != 13)
+                continue;
+            int k = 0;
+            while (k < nsoft && sslot[k] != slot) k++;
+            if (k == REP_SOFT) continue;
+            if (k == nsoft) sslot[nsoft++] = slot;
+            for (int r = 0; r < 3; r++) {
+                srows[k][r][3] = v[r];
+                for (int c = 0; c < 3; c++) srows[k][r][c] = v[3 + 3 * c + r];
+            }
+            continue;
+        }
+        int typ;
+        float S[3], r, up, down, op[3];
+        if (sscanf(line, "WALL %*d type=%d S=%f,%f,%f r=%f up=%f down=%f push=%f,%f,%f", &typ, &S[0], &S[1], &S[2], &r,
+                   &up, &down, &op[0], &op[1], &op[2]) != 10)
+            continue;
+        float keep[REP_SOFT][3][4];
+        for (int k = 0; k < nsoft; k++)
+            if (sslot[k] < w->ins.nslots && w->obj[sslot[k]].soft) {
+                memcpy(keep[k], w->obj[sslot[k]].soft->rows, sizeof keep[k]);
+                memcpy(w->obj[sslot[k]].soft->rows, srows[k], sizeof srows[k]);
+            }
+        float push[3];
+        w->wall_inst = -1;
+        int pt = wall_test(w, S, r, up, down, now, push);
+        for (int k = 0; k < nsoft; k++)
+            if (sslot[k] < w->ins.nslots && w->obj[sslot[k]].soft)
+                memcpy(w->obj[sslot[k]].soft->rows, keep[k], sizeof keep[k]);
+        fprintf(w->animlog, "WALLREP %d S=%.3f,%.3f,%.3f orig type=%d push=%.4f,%.4f,%.4f port type=%d "
+                "push=%.4f,%.4f,%.4f inst=%d\n", lt, S[0], S[1], S[2], typ, op[0], op[1], op[2], pt, push[0],
+                push[1], push[2], w->wall_inst);
+    }
+}
+
 /* SetTypeInstance 0x404ea0 for the classes that play mocap: the case binds the file (type 1: App+0x38, 100: +0x44,
  * 101: +0x40), the init (slot 1) makes the controller and the start (slot 2) posts the first request. The player's
  * controller is made in 0x451710 (+0x7dc), that of 100 and 101 in 0x462230 (+0x32c); 0x462360 posts request 0 */
@@ -1024,6 +1254,7 @@ static void class_tick(World *w, float now)
             }
             player_moved(&w->player, y0);
             player_update(&w->player, o->ctl, st, md, 0.01f, t);
+            if (w->wallrep && w->animlog) wall_replay(w, t, now);
         }
         else anim_ctl_post(o->ctl, 0);
         anim_ctl_tick(o->ctl, st, md, 0.01f, now);
@@ -1964,7 +2195,7 @@ static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
 int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 {
     const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *visdump = NULL, *skindump = NULL,
-                  *objdump = NULL, *animlog = NULL;
+                  *objdump = NULL, *animlog = NULL, *wallrep = NULL;
     float vispos[3];
     int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
@@ -1987,6 +2218,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--obj-dump") && i + 1 < argc) objdump = argv[++i];     /* the object list of frame 3 */
         else if (!wcscmp(a, L"--anim-log") && i + 1 < argc) animlog = argv[++i];   /* the player's requests; no window */
         else if (!wcscmp(a, L"--early-save")) early_save = 1;
+        else if (!wcscmp(a, L"--wall-replay") && i + 1 < argc) wallrep = argv[++i];   /* with --anim-log */
         else if (!wcscmp(a, L"--difficulty") && i + 1 < argc) {   /* 0..4, what the scripts ask with 1181 */
             difficulty = _wtoi(argv[++i]);
             if (difficulty < 0 || difficulty > 4) {
@@ -2057,6 +2289,10 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         say_err(L"%ls: cannot write\n", animlog);
         return 1;
     }
+    if (wallrep && !(w.wallrep = _wfopen(wallrep, L"r"))) {
+        say_err(L"%ls: cannot read\n", wallrep);
+        return 1;
+    }
     wchar_t path[MAX_PATH * 2];
     char err[512];
     _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.mat", gamedir, level, level);
@@ -2075,7 +2311,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     if (use_vis) {
         _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.gel", gamedir, level, level);
         if (gel_load(path, &w.gel, err, sizeof err)) say_err(L"%ls: %hs; no culling\n", path, err);
-        else if (!(w.floor_stamp = calloc(w.gel.npoly ? w.gel.npoly : 1, sizeof *w.floor_stamp))) {
+        else if (!(w.floor_stamp = calloc(w.gel.npoly ? w.gel.npoly : 1, sizeof *w.floor_stamp)) ||
+                 !(w.cell_stamp = calloc(w.gel.ncell ? w.gel.ncell : 1, sizeof *w.cell_stamp)) ||
+                 !(w.wall_cell = calloc(w.gel.ncell ? w.gel.ncell : 1, sizeof *w.wall_cell))) {
             say_err(L"out of memory\n");
             return 1;
         } else {
@@ -2155,6 +2393,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     if (w.animlog) {   /* --anim-log: the level's code and the classes only, no window */
         fclose(w.animlog);
         w.animlog = NULL;
+        if (w.wallrep) fclose(w.wallrep);
         say(L"%ls written (%.2f s of the level's code)\n", animlog, sc.vm ? sc.vm->time * 0.01f : 0);
         script_free(&sc);
         world_free(NULL, &w);

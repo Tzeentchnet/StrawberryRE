@@ -6,8 +6,8 @@ walk into a step, and the floor query that puts her feet down. Ported in `src/wa
 `src/view.c` (`--view`), checked live against the original with `tools/movecmp.py` (§6). Written for ROADMAP Phase 5
 (2026-12-04). The bumper flight (message 410) is ported since the same day (§7), and so are the jumper `+0x5f8` (the
 scripts' jumps, message 338, and her falls) and the vertical half of the sweep with the ground test (§8). So are the
-soft presses that sink under her, such as Level_03's mushrooms ([SOFT_PRESS.md](SOFT_PRESS.md)). The sweep's walls are
-not ported yet (§9).
+soft presses that sink under her, such as Level_03's mushrooms ([SOFT_PRESS.md](SOFT_PRESS.md)), and the sweep's
+walls (§9). What is left is in §10.
 
 The x87 code runs at 53-bit precision: the port keeps in `double` what stays on the FPU stack and rounds to `float`
 where the original stores.
@@ -114,7 +114,8 @@ on the floor (§8.3). On a slope the two give: uphill, the ray along the floor's
 which is the step less its part along the normal, v − n(n·v), as the live data shows on Level_02; downhill, the sweep
 lets her down vertically by up to 32 and the step's xz stays whole. On MG_02 at 3.8 s the slope is 45° (n.y = 0.706,
 under `+0x204` = 0.71): `0x4798a0` sets the slide `+0x28c` and she gains speed down it, about 2,700 units/s². The slide
-is not ported (§9).
+is not ported (§10): `+0x28c` only picks her clip in the air (`0x47cfa2`), and the walls (§9) do not push her there in
+the port, so the speed comes from elsewhere.
 
 ## 4. Her start and the teleport
 
@@ -342,9 +343,9 @@ height (85) above her feet.
 
 1. **The mode.** The target more than 0.1 above the start: rising (3); more than 0.1 below: falling (2); else 0. The
    floor under S at the start: her feet less 1 below it makes mode 0 level (1), and the step-up 34 (32 + 2, used by the
-   walls).
-2. **The substeps.** S goes to the target in ⌊len / 20⌋ + 1 equal steps. After each, the walls (`0x414e10`, not
-   ported), then the floor under S (`0x4169e0`; type 1, no floor, counts as S's own height): falling, her feet are not
+   walls; 2 otherwise).
+2. **The substeps.** S goes to the target in ⌊len / 20⌋ + 1 equal steps. After each, the walls (`0x414e10`, §9),
+   then the floor under S (`0x4169e0`; type 1, no floor, counts as S's own height): falling, her feet are not
    let below it; level, she follows it down when it is less than 32 below her feet. Then the head check (two rays
    `0x416410` up to 11 above her head when the frame's `+0x10` > 0.99; not ported).
 3. Her feet = S − 85.
@@ -383,11 +384,109 @@ first 3 s against three in movecmp's run, and the viewer makes three jumps.
 
 The path in xz holds within 0.79 through the three jumps, the bumper at 2.2 s and the walk after it.
 
-## 9. Not ported
+## 9. The walls (`0x414e10`)
+
+Ported 2026-12-04: the flood and the polygon test in `src/level/gel.c` (`gel_walk_cyl`, `gel_cyl_poly`), the
+query, the objects' share and the sweep's loop in `src/view.c` (`wall_test`, `inst_wall`, `player_sweep`). The engine
+is Woody's (WoodyRE PERSO_MOVE.md §6.5) with a different body and push (§9.2).
+
+### 9.1 In the sweep
+
+After each substep's move (§8.3), with her feet f = S.y − 85 at that point:
+
+- the band runs from f + the step-up (2 in the air, 34 when the sweep started on the ground) up to f + 170: the query
+  is `0x414e10`(S, 50, up = f + 170 − S.y, down = S.y − f − step-up, 0, frame `+0x2a8`);
+- when it hits (type 0x4ec1f0 ≠ 0), S.x and S.z move by 0.9 (`0x4bbd40`) of the push; S.y only by the push's y times
+  √(m1² + m7²) of the frame, which is 0 for her;
+- again while the push is longer than 5 in xz (25 = `0x4bead8`), at most 5 times (`0x4b7a00`);
+- then the floor clamps of §8.3.
+
+The frame `+0x2a8` is her facing as a turn about the vertical through her feet (live on Level_03: the 3 × 3 of
+yaw (−0.9745, 0, −0.2242) and that translation). The query takes the polygons through it (in place in the `.gel`'s
+vertex array, put back after) and the sweep takes the push back through its inverse (cofactors over the determinant,
+`0x4b775f`). The body is round about that axis, so the port leaves the frame out; the push is the same but for the
+rounding.
+
+### 9.2 The query: cells, polygons, the body
+
+1. **The cells** (`0x417700`). From S's cell (`0x414330`, listed whatever the test says), a flood over the six links:
+   a local subtree is walked whole, the ≤ child first (`0x417600`); a cell is stamped (`+4`, `0x4ec21c`) and, when
+   `0x417470` says the band touches its bbox, listed (`0x4ec210`, count `0x4ec20c`) and its links walked.
+   `0x417470`: out when S.y + up < ymin or S.y − down > ymax; then by S's region in xz (x > xmax 8, x < xmin 4,
+   z > zmax 2, z < zmin 1): inside, within r of the face beyond, or within r of the corner. Woody's `0x40aa30`.
+2. **The polygons.** Each listed cell's `.gel` polygons, once a query (the stamp `+4`, `0x4ec268`, which the floor
+   query shares), go to `0x4179c0`(S, r, up, down, &max, &min). A contact makes the type 2.
+3. **The objects.** Then each listed cell's `.col` refs through the object's slot `0x30` (§9.3). Then the dynamic
+   list `0x4eb1d4` (as for the floor, §5; not modelled).
+4. **The push** (`0x415327`): per axis the largest positive plus the most negative of every contact's, into
+   `0x4ec1d4`.
+
+**`0x4179c0`** (and `0x43d010`, the same code over a vertex array, §9.3):
+
+- c behind the polygon (n·S + d < 0): nothing. The band's two ends, n·S + d − down n.y and + up n.y, both at or
+  beyond −r or both at or beyond r: nothing.
+- **Two lists.** Relative to S, the polygon is clipped into U, the part in [0, up], and B, the part in [−down, 0]
+  (switch `0x418fac` on code(prev) + 4 code(cur) − 1, code(y) = (y < up) + (y < 0) + (y < −down)). Each edge keeps
+  its start in the list of its band, and its crossings of y = up (U), y = 0 (both) and y = −down (B) in the order it
+  meets them. Woody kept one list of the whole band and a second of the y = 0 chord.
+- **The body.** Above the centre a cylinder of radius r; below it a frustum whose radius falls from r at the centre to
+  13.75 (`0x4bbea0`) at −down: r(y) = (K + down + y) r / (K + down), K = 13.75 down / (r − 13.75). Woody's cone came
+  to a point.
+- **The edges.** U's edges as a ring; then B's from its closing edge on, one short of the ring (`0x418e4a` switches
+  lists after U's last edge with its counter at 0, and the loop's test then ends one edge early); when U is empty, B
+  as a whole ring. Per edge P → Q: r0 and dr as Woody (the frustum when either end is below −0.01), a = |Q − P|²xz −
+  dr², skipped unless a > 0.01; b, c and the two roots; no contact when t1 > 1 or t2 < 0. The contact is at tm =
+  (t1 + t2) / 2 clamped to [0, 1]; its depth is r(y) − its distance from the axis below the centre (0 when r(y) ≤ 0.01),
+  r − √(a tm² + b tm + r² + c) above.
+- **The push** (`0x418d39`): depth times the contact's direction from the axis in xz, normalized, negated: away from
+  the contact, not along the polygon's normal as in Woody. Its y is 0 · depth, never kept. Each axis's value goes to
+  max when positive and above it, to min when negative and below it; the first contact of the call clears both.
+- **No edge touched**: when S's axis is inside U's outline in xz (every cross product of a ring edge's ends ≤ 0, or
+  every one ≥ 0), or else inside B's, it is a contact with no push.
+
+### 9.3 An object's share: slot `0x30` = `0x439950`
+
+Skipped, as the floor's `0x438bd0` (§5.1): detached, already tested in this query (`+0x20` against `0x4eb190`, which
+both queries bump), flag `0x40`, no press nodes, or the phase mask. Per press node (the mask N`+0x20` / `+0x110`
+passes, as for the floor):
+
+1. **The cull.** Its origin (the node matrix's translation) farther than its radius N`+0x5c` × scale + r from S in
+   xz, more than that radius + up above S, or more than the radius + down below: skipped. The scale is the instance's
+   own when uniform (`+0x58` = `+0x5c` = `+0x60`), else the largest of the three in size (`0x43a0ca`).
+2. **The polygons** in world space: the node's points through the node's matrix (frame-turned, §9.1); the plane n' =
+   M n, times 1 / scale when uniform, else divided by its length (`0x43a4b7`); d = −n'·v0.
+3. A polygon S is not more than 0.001 in front of (`0x4bbe94`) counts as behind. The others go to `0x43d010`. A
+   contact makes the type 3, with `0x4ec204` = the object's slot and `0x4ec208` = the node (and `0x4a9b80` registers
+   it once a node), and unless the node's head N`+4` has bit 8, its max and min join the object's.
+4. A node whose every polygon is behind S (S inside it) is a contact of type 3 with no push.
+
+The return is 1 when a polygon pushed; `0x414e10` then merges the object's max and min.
+
+### 9.4 Check
+
+`tools/movecmp.py` logs every wall contact of the original's sweep (breakpoints `0x4b774f` after the query, for its
+arguments and type, and `0x4b79b0`, for the push back in world space): WALL with the tick, the type, S, r, up, down,
+the push and the object. From then on it also logs the object's matrix (SOFT), as for those she stands on.
+`--view LEVEL --anim-log FILE --wall-replay ORIGLOG` asks the port's query the same questions at the same ticks and
+writes WALLREP lines with both answers; the soft presses the original logged are put where the original had them for
+each query (their springs do not swing in step: on Level_03 at 0.39 s mushroom 1163 stood 5 units higher in the
+original).
+
+- Level_03, in the runs where a long frame at the first jump's start (69 ms) makes the jump lower: she flies into
+  the side of mushroom 1163 for 0.4 s, 47 contacts, all of type 3. All but the first agree with the port within
+  0.0015 in the push (the first is the tick before the original's log has the mushroom's matrix). In the other runs
+  she clears it, and no wall touches her in 6 s; neither does any in the viewer's own run, which jumps clear too.
+- MG_02: no contact in 15 s on either side, so the walls do not explain its slope (§3).
+- Garden, Level_01, 02, 04, 05, 06, 07, 08, MG_03 and MG_05: no contact in the original's first 10 s (2,500–2,900
+  queries each), and none in the viewer. While the scripts steer her she keeps off the walls, so the `.gel` half
+  (type 2) has not met a live contact yet; it is the same code as the objects' half after the gathering.
+
+## 10. Not ported
 
 - Her input: the jump button, the cut jump, the coyote and late jumps (§8.2 has them, with pressed always 0).
 - The slide on slopes steeper than `+0x204` (n.y < 0.71, `+0x28c`, `0x4798a0`), MG_02 at 3.8 s.
-- The sweep's walls (`0x414e10`) and head check, the platform motion (`0x4b6ac0`); the real ray `0x416410` (§8.3).
+- The sweep's head check (two rays `0x416410` up to 11 above her head), the platform motion (`0x4b6ac0`); the real
+  ray `0x416410` (§8.3); the walls' dynamic list and the frame `+0x2a8` (§9).
 - The behaviours of message 122 other than the soft press (kinds 1 and other, [SOFT_PRESS.md](SOFT_PRESS.md) §1), and
   the soft press's world collision and sounds (§7 there).
 - A long fall's hurt (`+0x2fc`, `0x4523c4`: request 25, `0x454b80`, sounds).
