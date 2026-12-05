@@ -311,7 +311,7 @@ nonzero.
   group).
 - *Distance cut*, when `+0x118` is set (94 [inst, on]): lim = cut0 + cut1·r·0.01, with `[0x4efd80]+0xc8..+0xd0` =
   (cut0, cut1, cut2), 4000, 1200 and 400 by default. The object is out when d > lim, and fades from lim − cut2 to lim
-  (`+0x7c`).
+  (`+0x7c`; drawn as [FADE.md](FADE.md) §4 says).
 
 **Checked.** `tools/shotcmp.py` reads the original's object table, its list and each listed object's flags and
 sphere at the shot (`.insts`), and `--view --obj-dump` writes the same from the port. On the 10 levels captured

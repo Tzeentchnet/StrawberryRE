@@ -138,6 +138,9 @@ typedef struct {
     int cut;                 /* +0x118: message 94, the distance cut of 0x435590 */
     float center[3], radius; /* +0xb0, +0xbc: the bounding sphere 0x435590 computed last */
     float fade;              /* +0x7c: 0, or how far into the last 400 units before the cut */
+    float clear;             /* +0x78: how far faded out (0 = opaque), moved toward clear_to by the tick 0x456920 */
+    float clear_to, clear_rate; /* +0x158, +0x15c: message 320's target (n / 100) and 321's rate (n / 100 per s) */
+    uint8_t gone;            /* +8 bit 0x40: faded past 0.9 (clear_tick_all); the floor and wall queries skip it */
     int drawn;               /* +8 bit 0x80 this frame */
     AnimCtl *ctl;            /* the class's animation controller (types 1, 100, 101), NULL = none */
     int32_t own_ani;         /* type 190: the .ani message 445 loaded (+0x16c), an index of World.ani; -1 = none */
@@ -562,6 +565,7 @@ static int obj_setup(World *w)
         o->model = o->inst = o->sector = o->floor = o->floor2 = o->next = o->own_ani = -1;
         o->color = 0xFF404040u;
         o->type = 0xFFFFFFFFu;
+        o->clear_rate = 100;   /* the base init 0x456800 (slot 1 of 0x4bbc0c): +0x78 = +0x158 = 0, +0x15c = 100 */
     }
     w->cut[0] = 4000, w->cut[1] = 1200, w->cut[2] = 400;
     w->contact = w->soft_last = -1;
@@ -856,16 +860,17 @@ static int obj_marker_dir(World *w, const Obj *o, float now, float dir[3])
 }
 
 /* 0x438bd0, the instance's share of the floor query (docs/PLAYER_MOVE.md §4.2): ref is the .col (or dynamic) entry
- * that named it. Tested once a query (the stamp +0x20), when attached and its pose's phase bit (+0xfc, 0x443cd6) is in
- * the ref's mask. Per press node: unless the node is out of reach (uniform scale only: farther in xz than its radius
- * times the scale, or its origin higher above p than that), p and p - (0, 1, 0) go into the node's frame (the
+ * that named it. Tested once a query (the stamp +0x20), when attached, not faded out (+8 bit 0x40) and its pose's
+ * phase bit (+0xfc, 0x443cd6) is in the ref's mask. Per press node: unless the node is out of reach (uniform scale
+ * only: farther in xz than its radius times the scale, or its origin higher above p than that), p and p - (0, 1, 0)
+ * go into the node's frame (the
  * inverse of its posed matrix); a polygon p is in front of, whose edges all see the ray on the same side
  * (dir . (a x b) > 0), with the ray not parallel to it (|dir . n| > 1e-5), is hit at t = -(n.lp + d) / (dir . n),
  * which must be below the best so far. The world's best starts the query, 0 when it found nothing: an instance is
  * only found above the world's floor */
 static void inst_floor(World *w, Obj *o, const float p[3], uint32_t ref, float now, GelFloor *f)
 {
-    if (o->model < 0 || o->sector < 0 || o->fstamp == w->floor_gen) return;
+    if (o->model < 0 || o->sector < 0 || o->fstamp == w->floor_gen || o->gone) return;
     const InsModel *md = &w->ins.model[o->model];
     if (!md->npress || !md->pt) return;
     int anim;
@@ -961,8 +966,8 @@ static void floor_query(World *w, const float p[3], float now, GelFloor *f)
 }
 
 /* 0x439950 (base slot 0x30), an instance's share of the wall query (docs/PLAYER_MOVE.md §9.3). Skipped as the floor's
- * 0x438bd0 is (detached, tested in this query, no press nodes, the phase mask). Per press node: unless out of reach
- * (farther in xz than its radius times the scale plus r, or its origin more than that plus up above c, or plus down
+ * 0x438bd0 is (detached, tested in this query, faded out, no press nodes, the phase mask). Per press node: unless out
+ * of reach (farther in xz than its radius times the scale plus r, or its origin more than that plus up above c, or plus down
  * below), its polygons in world space (the posed matrix times the points) with the plane n' = M n, times 1 / scale
  * (uniform) or normalized (0x43a4b7), d = -n'.v0. A polygon c is not more than 0.001 in front of counts as behind;
  * the others go to 0x43d010 (gel_cyl_poly). Any contact makes the hit type 3 (*type); a node with the head bit 8 gives
@@ -971,7 +976,7 @@ static void floor_query(World *w, const float p[3], float now, GelFloor *f)
 static int inst_wall(World *w, Obj *o, const float c[3], float r, float up, float down, uint32_t ref, float now,
                      float mx[3], float mn[3], int *type)
 {
-    if (o->model < 0 || o->sector < 0 || o->fstamp == w->floor_gen) return 0;
+    if (o->model < 0 || o->sector < 0 || o->fstamp == w->floor_gen || o->gone) return 0;
     const InsModel *md = &w->ins.model[o->model];
     if (!md->npress || !md->pt) return 0;
     int anim;
@@ -1377,6 +1382,11 @@ static void class_start(World *w, Obj *o)
     o->ctl = NULL;
     free(o->face);
     o->face = NULL;
+    /* SetTypeInstance's copy 0x4342e0 keeps +0x78, then the class's init: 0x456800 (from 18 of them) clears the
+     * fade and sets the rate back to 100 */
+    o->clear = o->clear_to = 0;
+    o->clear_rate = 100;
+    o->gone = 0;   /* the base reset 0x456840 (slot 2) clears +8 bit 0x40 */
     /* the face (0x47beb0, then 0x47bef0): type 200's init 0x462040 (+0x16c), the player's ctor 0x4505a0 (+0xc58,
      * reset by her start 0x4513c0) */
     if (o->type == 1 || o->type == 200) obj_face(w, o);
@@ -1560,6 +1570,33 @@ static void class_tick(World *w, float now)
             if (o->ctl->cur != w->logged_req) fprintf(w->animlog, "REQ %d %d\n", t, o->ctl->cur);
             w->logged_req = o->ctl->cur;
         }
+    }
+}
+
+/* The fade, in the base tick 0x456920 (slot 6 of 0x4bbc0c; the classes' own ticks call it too: the player 0x44a690,
+ * the sphere classes 0x466390, types 11, 60, 130, 150, 200, 270): +0x78 moves toward +0x158 by dt x +0x15c and stops
+ * there. The draw then gives the object the alpha (1 - +0x78)(1 - +0x7c) (0x442790). Not ported: the hold of slot 31
+ * 0x4568f0 (target 0.75 at 4 per s while something calls it every frame, else back to 0 at 4 per s), which the camera
+ * code 0x44c9f8 calls on the object in front of it. Crossing 0.9 upward sets +8 bit 0x40 and crossing it downward
+ * clears it: the queries of the base class (the floor 0x438bd0, the walls 0x439950 and 0x438520, 0x439210, 0x43c180,
+ * 0x43ca80) skip such an object, so one faded out can no longer be stood on. The draw does not test it (0x402f4c).
+ * The original ticks the frame's listed objects (0x402990), the viewer every attached one */
+static void clear_tick_all(World *w, float dt)
+{
+    if (!w->obj) return;
+    for (uint32_t i = 0; i < w->ins.nslots; i++) {
+        Obj *o = &w->obj[i];
+        if (o->model < 0 || (o->sector < 0 && (int32_t)i != w->player_slot)) continue;
+        float old = o->clear;
+        if (o->clear < o->clear_to) {
+            o->clear += dt * o->clear_rate;
+            if (o->clear > o->clear_to) o->clear = o->clear_to;
+        } else if (o->clear > o->clear_to) {
+            o->clear -= dt * o->clear_rate;
+            if (o->clear < o->clear_to) o->clear = o->clear_to;
+        }
+        if (o->clear > 0.9f && !(old > 0.9f)) o->gone = 1;          /* 0x456a08 */
+        else if (o->clear < 0.9f && !(old < 0.9f)) o->gone = 0;     /* 0x456a31 */
     }
 }
 
@@ -1776,7 +1813,9 @@ static void dial_log_cam(World *w)
  * - how an object is lit (+0x128, +0x134; FORMAT_VSH.md §4.4): 1191 / 1192 [obj] (0x44abc7, 0x44ac12) set its
  *   +0x128 bits 0x61 / 0x60, 60 [inst, bits] (0x43b634) ORs bits 1, 2, 0x20 and 0x40 of bits in, 65 [inst, r, g, b]
  *   (0x43b6b3) sets the colour; the classes that take an object over mark it as well (372: 0x20, 302: 0x60, the player's
- *   332: 0x61, 415 and 416 of type 320: 0x60, which also detach it, 0x45cfc0). */
+ *   332: 0x61, 415 and 416 of type 320: 0x60, which also detach it, 0x45cfc0);
+ * - its fade (the base handler 0x456a40): 320 [obj, n] fades it toward n % (100 = gone), 321 [obj, n] sets the speed
+ *   to n % per second (clear_tick_all, obj_alpha). */
 static float class_radius(uint32_t type);
 
 static void script_drain(World *w, Script *sc)
@@ -1933,6 +1972,13 @@ static void script_drain(World *w, Script *sc)
         case 94:
             o->cut = m->args[1] != 0;
             break;
+        case 320:   /* [obj, n], the base handler 0x456a40 -> slot 29 0x4568c0(n * 0.01, 0): fade toward n % (100 =
+                     * gone), no snap; the tick moves +0x78 there */
+            if (m->nargs >= 2) o->clear_to = (float)m->args[1] * 0.01f;
+            break;
+        case 321:   /* [obj, n], 0x456a40 -> slot 28 0x4065d0: the fade's rate +0x15c = n * 0.01 per second */
+            if (m->nargs >= 2) o->clear_rate = (float)m->args[1] * 0.01f;
+            break;
         case 1200:
             o->type = m->args[1];
             obj_detach(w, slot);
@@ -2075,6 +2121,7 @@ static void script_run(World *w, Script *sc, int32_t t)
         eko_tick(sc->vm);
         script_drain(w, sc);
         class_tick(w, sc->vm->time * 0.01f);
+        clear_tick_all(w, 0.01f);
         if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
             DialogHost h = dial_host(w);
             dialog_tick(w->dial, &h, &w->cam, 0.01f, sc->vm->time * 0.01f);
@@ -2218,14 +2265,14 @@ static void light_place(World *w, const float eye[3], float yaw, float pitch)
  * the renderer's ambient (0x423660: white) x 0.5. Mode 5 takes its lights from the query 0x434950 ran in the object's
  * tick when +0x128 has 0x41 (0x41fc20, list 2): the lights whose sphere reaches the object's, dist < +0xbc + range, by
  * weight, at most 4; c13.xy = (1, 0) with light 0, (0, 1) without. Mode 7 takes the renderer's list (+0x407b8), empty
- * in every scene probed. The fade alpha (c6.w, (1 - +0x78)(1 - +0x7c)) is not modelled. Returns the mode */
-static int obj_look(const World *w, const Obj *o, SkinBlock *cb)
+ * in every scene probed. c6.w = the object's alpha (obj_alpha). Returns the mode */
+static int obj_look(const World *w, const Obj *o, SkinBlock *cb, float alpha)
 {
     int mode = o->look & 0x20 ? 5 : 7;
     for (int k = 0; k < 3; k++) cb->ambient[k] = (float)(o->color >> (16 - 8 * k) & 0xFF) * (1.0f / 128);
     cb->ambient[3] = 1;
     for (int k = 0; k < 4; k++) {
-        cb->modulate[k] = mode == 5 && k < 3 ? 0.5f : 1;
+        cb->modulate[k] = k == 3 ? alpha : mode == 5 ? 0.5f : 1;
         cb->add[k] = 0;
         cb->light_pos[k][0] = cb->light_pos[k][1] = cb->light_pos[k][2] = 1e10f, cb->light_pos[k][3] = 1;
         cb->inv_radius[k] = 1e10f;
@@ -2247,7 +2294,8 @@ static int obj_look(const World *w, const Obj *o, SkinBlock *cb)
 }
 
 /* the skinned pipeline for a material, by its blend mode as the world pass picks them (0x423780 sets the states;
- * which instance flags give the *_A / *_ALPHAONLY / *_2S variants is still open, RENDER_STATES.md §8). -1 = skip */
+ * the faded objects' *_ALPHAONLY / *_ZWRITE_A are draw_obj's, docs/FADE.md §4; the *_2S, SKIN_BLEND_A and SKIN_ADD_*
+ * variants are still open, RENDER_STATES.md §8). -1 = skip */
 static int skin_pipeline(const World *w, uint32_t mi, int pass)
 {
     if (mi >= w->mat.nmat) return -1;   /* 0xFFFFFFFF: no material, nothing to draw */
@@ -2259,6 +2307,21 @@ static int skin_pipeline(const World *w, uint32_t mi, int pass)
     case MAT_MODE_ADD: return pass == 1 ? RHI_PIPE_SKIN_ADD : -1;
     default: return pass == 0 ? RHI_PIPE_SKIN : -1;
     }
+}
+
+/* The alpha of 0x442790: a = (1 - +0x78)(1 - +0x7c). At 0.99216 (253/255) and above the object is opaque (a = 1, render
+ * mode 0). Below, its opaque and alpha-tested packs get render mode 1 when the distance cut fades it (+0x7c != 0),
+ * else 3 (only +0x78); blended and additive packs keep their own modes (4 or 1, 5), and additive ones also get
+ * c6.rgb x a (0x442e73). *fmode = 0, 1 or 3 */
+static float obj_alpha(const Obj *o, int *fmode)
+{
+    float a = (1 - o->clear) * (1 - o->fade);
+    if (!(a < 0.99215686f)) {
+        *fmode = 0;
+        return 1;
+    }
+    *fmode = o->fade != 0 ? 1 : 3;
+    return a;
 }
 
 /* The instances' animation state: every instance starts on animation 0, held at its start (ctor 0x4345b0), until a
@@ -2442,13 +2505,99 @@ static uint32_t obj_frame(const World *w, const Obj *o, uint32_t mi, double t, f
     return material_frame(m, t);
 }
 
+/* The packs of one object for one pass: 0 = opaque (pass 0 of skin_pipeline), 1 = blended, 2 and 3 = the two halves
+ * of the fade pass (the opaque and alpha-tested packs of an object with an alpha below 1).
+ * Fade pass, as the original drew Level_03's stars (alpha 0.5, render mode 3: each one twice, the shot's skinned
+ * draws, and the pipelines of the instance pass 0x425c00 that only these give, RENDER_STATES.md §4): for mode 3 first
+ * the depth and alpha only (SKIN_BLEND_ALPHAONLY), then the colour blended with depth write (SKIN_BLEND_ZWRITE_A), so
+ * the object shows as one layer; mode 1 (the distance cut) once, SKIN_BLEND_ZWRITE (slot 7 of the renderer, 0x423960:
+ * SRCALPHA / INVSRCALPHA over the sorted list 1; logged on MG_05 and MG_06 only). A SkinnedCartoon object keeps the
+ * blend off (CARTOON_A: no blended cartoon draw was ever logged), so only its destination alpha fades.
+ * Returns 1 when something was drawn */
+static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int pass, int32_t *bound, double t,
+                    float now, FILE *dump)
+{
+    static const uint32_t offs[HSM_NSTREAM] = { 0 };
+    uint32_t mi = (uint32_t)o->model, ii = (uint32_t)o->inst;
+    const HsmObject *ho = &w->hsm.obj[mi];
+    const InsModel *md = &w->ins.model[mi];
+    int fmode, cartoon = (o->look & 0x20) != 0;
+    float alpha = obj_alpha(o, &fmode);
+    if (!w->mesh[mi].ib) return 0;
+    if ((pass >= 2) != (fmode != 0) && pass != 1) return 0;   /* opaque packs: pass 0, or 2 and 3 when faded */
+    if (pass == 2 && (fmode == 1 || cartoon)) return 0;      /* one draw: the second half only */
+    int any = 0;
+    for (uint32_t k = 0; k < ho->npack && !any; k++) any = skin_pipeline(w, ho->pack[k].material, pass == 1) >= 0;
+    if (!any) return 0;
+    if (*bound != (int32_t)mi) {
+        rhi_set_vertex_buffers(dev, HSM_NSTREAM, w->mesh[mi].vb, hsm_stride, offs);
+        rhi_set_index_buffer(dev, w->mesh[mi].ib, 0);
+        *bound = (int32_t)mi;
+    }
+    int a;
+    float f;
+    obj_pose(w, o, now, &a, &f);   /* same now: the clock gives the same anim and frame */
+    int mode = obj_look(w, o, cb, alpha);
+    if (dump && pass != 1 && pass != 2) {   /* c5, c6, c8, c12, c13 as uploaded, for tools/skincmp.py --view */
+        fprintf(dump, "look %u %u %d %x", mi, ii, mode, o->look);
+        const float *r[5] = { cb->ambient, cb->modulate, cb->light_pos[0], cb->inv_radius, cb->light_color[0] };
+        for (int q = 0; q < 5; q++) fprintf(dump, " %.7g %.7g %.7g %.7g", r[q][0], r[q][1], r[q][2], r[q][3]);
+        fputc('\n', dump);
+    }
+    float rgb[3] = { cb->modulate[0], cb->modulate[1], cb->modulate[2] };
+    for (uint32_t k = 0; k < ho->npack; k++) {
+        const HsmPack *p = &ho->pack[k];
+        int pipe = skin_pipeline(w, p->material, pass == 1);
+        if (pipe < 0 || !p->ntri) continue;
+        if (pass >= 2)
+            pipe = cartoon ? RHI_PIPE_CARTOON_A : fmode == 1 ? RHI_PIPE_SKIN_BLEND_ZWRITE
+                 : pass == 2 ? RHI_PIPE_SKIN_BLEND_ALPHAONLY : RHI_PIPE_SKIN_BLEND_ZWRITE_A;
+        /* mode 5 keeps the material's states and changes the program and stage 1: no blended or
+         * alpha-tested SkinnedCartoon draw was ever logged (RENDER_STATES.md §4) */
+        else if (mode == 5 && (pipe == RHI_PIPE_SKIN || pipe == RHI_PIPE_SKIN_AT)) pipe = RHI_PIPE_CARTOON;
+        float s = pipe == RHI_PIPE_SKIN_ADD ? alpha : 1;   /* render mode 5: c6.rgb x the alpha */
+        for (int c = 0; c < 3; c++) cb->modulate[c] = rgb[c] * s;
+        for (uint32_t b = 0; b < p->npal && b < 16; b++)
+            ins_skin(md, w->pose, p->pal[b], (float (*)[4])cb->bone[3 * b]);
+        if (dump && pass != 2) {   /* --skin-dump: what tools/skincmp.py --view recomputes */
+            if (a >= 1000 && k == 0) fprintf(dump, "ani %u %u %s\n", mi, ii, ani_name(w, w->astate[mi][ii].ani));
+            fprintf(dump, "skin %u %u %u %d %.6f", mi, ii, k, a, f);
+            for (uint32_t b = 0; b < p->npal && b < 16; b++)
+                for (int r = 0; r < 3; r++)
+                    for (int c = 0; c < 4; c++) fprintf(dump, " %.7g", cb->bone[3 * b + r][c]);
+            fputc('\n', dump);
+        }
+        rhi_set_constants(dev, 0, cb, sizeof *cb);
+        rhi_set_pipeline(dev, (RhiPipeline)pipe);
+        rhi_set_texture(dev, 0, w->tex[obj_frame(w, o, p->material, t, now)]);
+        rhi_set_texture(dev, 1, pipe == RHI_PIPE_CARTOON || pipe == RHI_PIPE_CARTOON_A ? w->ramp : NULL);
+        rhi_draw_indexed(dev, RHI_TRIANGLES, 3 * p->first_tri, 3 * p->ntri, 0);
+    }
+    return 1;
+}
+
+/* the view depth of a listed object's sphere centre (+0xb0), for the far-to-near order of 0x4261b0 */
+static const World *g_sort_world;
+static const float *g_sort_eye;
+static int by_depth(const void *x, const void *y)
+{
+    const Obj *a = &g_sort_world->obj[*(const int32_t *)x], *b = &g_sort_world->obj[*(const int32_t *)y];
+    float da = 0, db = 0;
+    for (int r = 0; r < 3; r++) {
+        float ea = a->center[r] - g_sort_eye[r], eb = b->center[r] - g_sort_eye[r];
+        da += ea * ea, db += eb * eb;
+    }
+    return da < db ? 1 : da > db ? -1 : *(const int32_t *)x - *(const int32_t *)y;
+}
+
+/* Opaque packs, then the faded objects far to near (the instance pass 0x425c00 sorts its lists by the depth of each
+ * object's sphere into 256 bins and draws the farthest first), then the blended and additive packs */
 static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, float ys, const float eye[3], double t,
                         float now, FILE *dump)
 {
     static SkinBlock cb;
     memcpy(cb.vp, vp->m, sizeof cb.vp);
     cb.cam[0] = eye[0], cb.cam[1] = eye[1], cb.cam[2] = eye[2], cb.cam[3] = 1;
-    static const uint32_t offs[HSM_NSTREAM] = { 0 };
     uint32_t nm = w->ins.nmodel < w->hsm.nobj ? w->ins.nmodel : w->hsm.nobj;
     if (!w->astate || !w->pose || !w->obj) return;
     for (uint32_t mi = 0; mi < nm; mi++)   /* the clocks once a frame, whatever is drawn */
@@ -2457,62 +2606,26 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
             float f;
             anim_clock(&w->astate[mi][ii], &w->ins.model[mi], now, &a, &f);
         }
+    int32_t *faded = malloc((w->nlisted ? w->nlisted : 1) * sizeof *faded);
+    uint32_t nfaded = 0;
     for (uint32_t i = 0; i < w->nlisted; i++) {
         Obj *o = &w->obj[w->listed[i]];
         o->drawn = (uint32_t)o->model < nm && obj_cull(w, o, vp, xs, ys, eye, now);
+        int fmode;
+        if (o->drawn && faded && (obj_alpha(o, &fmode), fmode)) faded[nfaded++] = w->listed[i];
     }
-    for (int pass = 0; pass < 2; pass++) {
-        int32_t bound = -1;
-        for (uint32_t i = 0; i < w->nlisted; i++) {
-            const Obj *o = &w->obj[w->listed[i]];
-            uint32_t mi = (uint32_t)o->model, ii = (uint32_t)o->inst;
-            if (!o->drawn) continue;
-            const HsmObject *ho = &w->hsm.obj[mi];
-            const InsModel *md = &w->ins.model[mi];
-            if (!w->mesh[mi].ib) continue;
-            int any = 0;
-            for (uint32_t k = 0; k < ho->npack && !any; k++) any = skin_pipeline(w, ho->pack[k].material, pass) >= 0;
-            if (!any) continue;
-            if (bound != (int32_t)mi) {
-                rhi_set_vertex_buffers(dev, HSM_NSTREAM, w->mesh[mi].vb, hsm_stride, offs);
-                rhi_set_index_buffer(dev, w->mesh[mi].ib, 0);
-                bound = (int32_t)mi;
-            }
-            int a;
-            float f;
-            obj_pose(w, o, now, &a, &f);   /* same now: the clock gives the same anim and frame */
-            int mode = obj_look(w, o, &cb);
-            if (dump && pass == 0) {   /* c5, c6, c8, c12, c13 as uploaded, for tools/skincmp.py --view */
-                fprintf(dump, "look %u %u %d %x", mi, ii, mode, o->look);
-                const float *r[5] = { cb.ambient, cb.modulate, cb.light_pos[0], cb.inv_radius, cb.light_color[0] };
-                for (int q = 0; q < 5; q++) fprintf(dump, " %.7g %.7g %.7g %.7g", r[q][0], r[q][1], r[q][2], r[q][3]);
-                fputc('\n', dump);
-            }
-            for (uint32_t k = 0; k < ho->npack; k++) {
-                const HsmPack *p = &ho->pack[k];
-                int pipe = skin_pipeline(w, p->material, pass);
-                if (pipe < 0 || !p->ntri) continue;
-                /* mode 5 keeps the material's states and changes the program and stage 1: no blended or
-                 * alpha-tested SkinnedCartoon draw was ever logged (RENDER_STATES.md §4) */
-                if (mode == 5 && (pipe == RHI_PIPE_SKIN || pipe == RHI_PIPE_SKIN_AT)) pipe = RHI_PIPE_CARTOON;
-                for (uint32_t b = 0; b < p->npal && b < 16; b++)
-                    ins_skin(md, w->pose, p->pal[b], (float (*)[4])cb.bone[3 * b]);
-                if (dump) {   /* --skin-dump: what tools/skincmp.py --view recomputes */
-                    if (a >= 1000 && k == 0) fprintf(dump, "ani %u %u %s\n", mi, ii, ani_name(w, w->astate[mi][ii].ani));
-                    fprintf(dump, "skin %u %u %u %d %.6f", mi, ii, k, a, f);
-                    for (uint32_t b = 0; b < p->npal && b < 16; b++)
-                        for (int r = 0; r < 3; r++)
-                            for (int c = 0; c < 4; c++) fprintf(dump, " %.7g", cb.bone[3 * b + r][c]);
-                    fputc('\n', dump);
-                }
-                rhi_set_constants(dev, 0, &cb, sizeof cb);
-                rhi_set_pipeline(dev, (RhiPipeline)pipe);
-                rhi_set_texture(dev, 0, w->tex[obj_frame(w, o, p->material, t, now)]);
-                rhi_set_texture(dev, 1, pipe == RHI_PIPE_CARTOON ? w->ramp : NULL);
-                rhi_draw_indexed(dev, RHI_TRIANGLES, 3 * p->first_tri, 3 * p->ntri, 0);
-            }
-        }
+    int32_t bound = -1;
+    for (uint32_t i = 0; i < w->nlisted; i++)
+        if (w->obj[w->listed[i]].drawn) draw_obj(dev, w, &w->obj[w->listed[i]], &cb, 0, &bound, t, now, dump);
+    if (nfaded) {
+        g_sort_world = w, g_sort_eye = eye;
+        qsort(faded, nfaded, sizeof *faded, by_depth);
+        for (uint32_t i = 0; i < nfaded; i++)
+            for (int pass = 2; pass < 4; pass++) draw_obj(dev, w, &w->obj[faded[i]], &cb, pass, &bound, t, now, dump);
     }
+    free(faded);
+    for (uint32_t i = 0; i < w->nlisted; i++)
+        if (w->obj[w->listed[i]].drawn) draw_obj(dev, w, &w->obj[w->listed[i]], &cb, 1, &bound, t, now, dump);
 }
 
 /* ---- window ---- */

@@ -232,7 +232,10 @@ renders the export from the original's camera. On Garden it lays over the screen
 2. The shadow pass: which count darkens, the quad colour, and the volume vertex colour (§4.1, §4.2).
 3. What triggers the downsample chain (§6), and whether `Renderer+0x38` ever flips, which would make the two main
    targets ping-pong.
-4. Which materials or instance flags give the skinned `*_A` / `*_ALPHAONLY` / `*_2S` variants.
+4. Which materials or instance flags give the skinned `*_A` / `*_ALPHAONLY` / `*_2S` variants. *Partly answered
+   (2026-12-05, [FADE.md](FADE.md) §4):* an object with an alpha below 253/255 (`+0x78`, the scripts' message 320) is
+   drawn by `0x425c00` twice, `SKIN_BLEND_ALPHAONLY` then `SKIN_BLEND_ZWRITE_A` (Level_03's stars). The `*_2S`,
+   `SKIN_BLEND_A` and `SKIN_ADD_*` variants are still open.
 5. ~~A screenshot of the original from the shim.~~ Done 2026-12-03 (§7).
 
 ## 9. The sky

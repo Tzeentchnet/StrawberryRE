@@ -490,8 +490,11 @@ graphics API directly.
       clips through the pose blender `inst+0x90` ([docs/DIALOG.md](docs/DIALOG.md)). On Garden and Level_06 the
       events match the original's in order and spacing, and on Garden the card lies over the original's picture.
       Since 2026-12-05 the player's clip changes blend as the original's do (the count's table `0x441e70`, the
-      bumper's own starts; DIALOG.md §3.1). Not drawn yet: the subtitles and the voice lines' talking (the voice
-      controller `0x4718b0`, with the audio), the other objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      bumper's own starts; DIALOG.md §3.1). Since 2026-12-05 objects fade in and out as the scripts' messages 320/321
+      say, are drawn see-through below 253/255 (depth and alpha first, then blended, far to near) and stop being floors
+      and walls past 0.9 ([docs/FADE.md](docs/FADE.md)); Level_03's stars have the original's alpha. Not drawn yet: the
+      subtitles and the voice lines' talking (the voice controller `0x4718b0`, with the audio), the other objects the
+      classes move themselves. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
@@ -891,3 +894,24 @@ decompile → document the recipe → port → compare live with the tracer.
       and the bumper. The rest are request differences that were there before (animcmp unchanged).
 
       Next: the other objects the classes move themselves, or the fade alpha.
+43. ~~The fade alpha.~~ Done 2026-12-05 ([docs/FADE.md](docs/FADE.md)):
+    - `+0x78` is how far an object is faded out. The base handler `0x456a40` takes message 320 [obj, n] (target
+      `+0x158` = n / 100, slot 29 `0x4568c0`) and 321 [obj, n] (rate `+0x15c` = n / 100 per second, slot 28). The base
+      tick `0x456920` moves `+0x78` toward the target. Crossing 0.9 sets or clears `+8` bit `0x40`, which the six
+      queries of the base class (the floor `0x438bd0`, the walls `0x439950` and four more) skip. Level_02, Level_03,
+      Level_07 and MG_02 fade dozens of objects in and out this way.
+    - The draw (`0x443320`, `0x442790`): alpha a = (1 − `+0x78`)(1 − `+0x7c`). Below 253/255 the opaque packs get render
+      mode 1 (distance cut) or 3. `c6.w` = a for every pack, and additive packs also get `c6.rgb` × a (FORMAT_VSH.md §4.4
+      corrected: that is the pack's render mode 5, not SkinnedCartoon).
+    - Mode 3 is drawn twice, far to near: depth and alpha only (`SKIN_BLEND_ALPHAONLY`), then the colour blended
+      (`SKIN_BLEND_ZWRITE_A`). This answers part of RENDER_STATES.md §8 item 4. Mode 1 is drawn once with
+      `SKIN_BLEND_ZWRITE` (MG_05/MG_06 only, not compared draw by draw). Cartoon objects keep the blend off.
+    - Checked: of the 15 levels' shots only Level_03 has faded draws, six of the Star at `c6` = (1, 1, 1, 0.5): three
+      stars, two draws each. `tools/skincmp.py --view` gives the three the same alpha (difference 0.00), and they are
+      now see-through in the picture. No other level's viewer has a faded object at its shot, apart from Level_05's
+      object 667 (faded out, `+8` = `0xc1` in the original, which has no skinned draws in that shot). `tools/movecmp.py`
+      paths on Garden, Level_01–08, MG_02, MG_03 and MG_05 are the same as before.
+    - Not ported: the hold `0x4568f0` (the camera fading the object in front of it), the classes that set `+0x78`
+      themselves (types 60, 110, 310, 24–26, the player's `+0xc10`).
+
+      Next: the other objects the classes move themselves (types 100/101 flying, type 320's list, the tools she holds).

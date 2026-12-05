@@ -236,7 +236,8 @@ The ids that attach or detach objects (30, 1180, 1110/1111, the player's 332–3
 four other classes) are listed in [FORMAT_INS.md](FORMAT_INS.md) §9 with their handlers. SENDNOW 1181 [var] writes the
 difficulty (`[[0x534cf0]+0x3f4]`, 0..4) into var, and the original's level warp plays at 0. Two more instance messages
 feed the cull: 93 [inst, other] sets `+0x80` to other's floor group and 94 [inst, on] turns on the distance cut
-`+0x118`.
+`+0x118`. 320 [obj, n] fades an object toward n % (100 = gone) and 321 [obj, n] sets the speed to n % per second
+([FADE.md](FADE.md)).
 
 The mocap messages are listed in [FORMAT_ANI.md](FORMAT_ANI.md) §8: 445 [obj, name], 446 and 447 [obj, clip, inst,
 var] of type 190, and SENDNOW 9 [inst, anim, var], which writes GetAnimDuration(anim) × 100 into var (`0x43aab3`). The

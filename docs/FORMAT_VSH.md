@@ -196,8 +196,10 @@ The other fields of the block (`0x442790`):
   without (`0x4cb388`, set at `0x40374a`, applied by `0x434860`). Instance message 65 [inst, r, g, b] (`0x43b6b3`)
   sets it; Garden, Level_01, Level_02 and Level_08 send it.
 - `c6.rgb` = 1 for mode 7. For mode 5 it is the renderer's ambient colour (`Renderer+0x41c..+0x424`, set by `0x423660`
-  from `0x402580`; white in every scene) × 0.5, then × the alpha. `c6.w` = the alpha (1 − `+0x78`)(1 − `+0x7c`); 1 for
-  fully visible objects. The fog modes of `[0x50d3b8]` scale `c6` (mode 1) or set `c7` (mode 2).
+  from `0x402580`; white in every scene) × 0.5. `c6.w` = the alpha (1 − `+0x78`)(1 − `+0x7c`), 1 for fully visible
+  objects ([FADE.md](FADE.md)). Only an additive pack (render mode 5, `0x442e73`) also gets `c6.rgb` × the alpha; the
+  test is on the pack's render mode, not on shader mode 5. Level_03's faded stars (mode 7) have `c6` = (1, 1, 1, 0.5).
+  The fog modes of `[0x50d3b8]` scale `c6` (mode 1) or set `c7` (mode 2).
 - Lights for mode 7 come from the renderer's list (`+0x407b8` count, ids from `+0x407bc`). It was empty in every scene
   probed: no `2bones_skin` draw had a light.
 - Lights for mode 5 come from the object's light record `+0x130`. The base tick `0x434950` (vtable slot 3 of every
@@ -307,6 +309,6 @@ Open:
 2. Whether any level, cutscene or mini-game has type-4 (lit) or type-5 (outlined) render nodes. The other nine levels
    and the cutscenes were not probed.
 3. *Answered (§4.4):* `c5` is the instance colour `+0x134` (0x404040 by default, message 65); `c6` is 1 or the
-   renderer's ambient × 0.5, times the fade alpha.
+   renderer's ambient × 0.5, with the alpha in `c6.w` ([FADE.md](FADE.md)).
 4. The contents of the bone matrices (FORMAT_ANI.md §7 item 3): the upload side is §4.1, and the pose maths is not
    traced.
