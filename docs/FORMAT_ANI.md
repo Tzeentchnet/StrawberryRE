@@ -238,7 +238,7 @@ sides.
 4. *Answered (2026-12-04):* `Mocapint` and `Mocapfin` are the cutscene files the scripts load through type 190 (§8).
 5. The player's choice of request: *standing, the scripts' walks and the idle fidgets answered (2026-12-04, §9)*. Still
    open: her input, the slide, the vehicles and the tools (the Ways, the bumper, the jumps and falls `+0x5f8` are
-   ported, PLAYER_MOVE.md), the flying requests 1 and 2 of types 100/101 (`+0x2f8`), and the friends' clips (type 110 `+0x9c` =
+   ported, PLAYER_MOVE.md), the flying requests 1 and 2 of types 100/101 (`+0x2f8`; *answered 2026-12-05, [NPC.md](NPC.md) §5: 1, or 2 while waiting, only when flying at height 0*), and the friends' clips (type 110 `+0x9c` =
    `0x4d62ec`, type 200's behaviour object at `+0x16c`, `0x47beb0`/`0x47bf60`).
 
 ## 8. Who plays which clip

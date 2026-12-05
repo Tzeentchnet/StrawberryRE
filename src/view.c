@@ -14,7 +14,7 @@
  * messages (1..5, 7, 8) start. --time S runs it S seconds before the first frame. Of the engine it gets the player's
  * volume events, for a player who stands where she starts (player_volumes, FORMAT_INS.md §10), and the answers to
  * the SENDNOWs 9, 482, 1175 and 1181. The mocap (.ani) clips are played where a class or the code picks them
- * (FORMAT_ANI.md §8): birds and bats (types 100, 101) stand on request 0 of their animation controller, the player
+ * (FORMAT_ANI.md §8): birds and bats (types 100, 101) walk their NpcPaths (src/npc.c) on the request 0x462940 picks, the player
  * chooses hers as src/player.c does (the scripts' walks, standing, her idle fidgets; FORMAT_ANI.md §9), and type 190
  * plays the clips the scripts name (445..447). Not drawn yet: the friends' dialogue cards (types 110/200). The player
  * and the friends blink, pull faces and talk through their texture lists (src/face.c, docs/FACE.md), and the clips'
@@ -39,6 +39,7 @@
 #include "face.h"
 #include "png.h"
 #include "parallax.h"
+#include "npc.h"
 #include "player.h"
 #include "soft.h"
 #include "way.h"
@@ -150,7 +151,10 @@ typedef struct {
     uint8_t touched;         /* the player has stood on it (--anim-log writes its SOFT line every tick from then) */
     TexList tex;             /* inst+0x120/0x124: its model's materials with more than one frame (src/face.c) */
     Face *face;              /* the face controller: the player's +0xc58, type 200's +0x16c; NULL = none */
-    int placed;              /* a class wrote its matrix (type 110's card, 0x45c920): rows replace the .ins placement */
+    int placed;              /* a class wrote its matrix (type 110's card, 0x45c920; the NPCs, 0x463b80): rows replace
+                              * the .ins placement */
+    Npc *npc;                /* types 100 and 101: their walk along an NpcPath (src/npc.c); NULL = none */
+    NpcPoint *npts;          /* type 50, an NpcPath: its records per trajectory point (+0x16c, message 304) */
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
 } Obj;
 
@@ -208,6 +212,7 @@ typedef struct {
     int player_started;      /* her start (0x450c40) is done: the Ways exist then */
     int early_save;      /* --early-save: her tool starts at 0 (progress <= 2, 0x4509c9) */
     FILE *animlog;       /* --anim-log: her requests (REQ time req) and fidget picks (PICK time seed tool) */
+    float npc_speed;     /* --npc-speed: > 0 overrides the NPCs' +0x1c8 at each step (tools/npccmp.py --speed) */
     int32_t logged_req;
     int32_t contact;     /* her contact's object (+0x318) after the last physics, -1 = the world or none */
     int32_t soft_last;   /* +0x3d4: the last object with a behaviour she pressed, -1 = none */
@@ -242,6 +247,8 @@ static void world_free(RhiDevice *dev, World *w)
             soft_free(w->obj[i].soft);
             free(w->obj[i].tex.e);
             free(w->obj[i].face);
+            free(w->obj[i].npc);
+            free(w->obj[i].npts);
         }
     free(w->obj);
     free(w->head);
@@ -1373,6 +1380,48 @@ static void wall_replay(World *w, int32_t t, float now)
     }
 }
 
+/* the NPCs' floor (src/npc.c): 0x4169e0's hit type and distance down */
+typedef struct {
+    World *w;
+    float now;
+} NpcHost;
+
+static int npc_floor(void *user, const float p[3], float *dist)
+{
+    NpcHost *h = user;
+    if (!h->w->floor_stamp) return -1;
+    GelFloor f;
+    floor_query(h->w, p, h->now, &f);
+    *dist = f.dist;
+    return f.type;
+}
+
+static void instance_rows(const InsInstance *in, float rows[3][4]);
+
+/* 0x413ab0 at an NPC's point: out of its sector's list, then at the head of the one there */
+static void npc_recell(World *w, Obj *o, float up)
+{
+    float p[3] = { o->npc->pos[0], (float)((double)o->npc->pos[1] + up), o->npc->pos[2] };
+    uint32_t slot = (uint32_t)(o - w->obj);
+    obj_detach(w, slot);
+    obj_attach_at(w, slot, p);
+}
+
+/* the NPC's matrix in the object's rows: 0x463b80's axes times the .ins scale, its position in column 3 */
+static void npc_rows(World *w, Obj *o, int axes)
+{
+    const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+    if (!o->placed) instance_rows(in, o->rows);
+    o->placed = 1;
+    if (axes) {
+        float rot[3][3];
+        npc_axes(o->npc, rot);
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++) o->rows[r][c] = rot[c][r] * in->scale[c];
+    }
+    for (int r = 0; r < 3; r++) o->rows[r][3] = o->npc->pos[r];
+}
+
 /* SetTypeInstance 0x404ea0 for the classes that play mocap: the case binds the file (type 1: App+0x38, 100: +0x44,
  * 101: +0x40), the init (slot 1) makes the controller and the start (slot 2) posts the first request. The player's
  * controller is made in 0x451710 (+0x7dc), that of 100 and 101 in 0x462230 (+0x32c); 0x462360 posts request 0 */
@@ -1390,6 +1439,29 @@ static void class_start(World *w, Obj *o)
     /* the face (0x47beb0, then 0x47bef0): type 200's init 0x462040 (+0x16c), the player's ctor 0x4505a0 (+0xc58,
      * reset by her start 0x4513c0) */
     if (o->type == 1 || o->type == 200) obj_face(w, o);
+    free(o->npc);
+    o->npc = NULL;
+    free(o->npts);
+    o->npts = NULL;
+    if (o->type == 50 && o->model >= 0) {   /* NpcPath: its init 0x46d8e0 makes a zeroed record per point */
+        const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+        if (in->ntraj) o->npts = calloc(in->ntraj, sizeof *o->npts);
+    }
+    if ((o->type == 100 || o->type == 101) && o->model >= 0 && (o->npc = malloc(sizeof *o->npc))) {
+        /* the init 0x462230 (0x463690: lifted to 70 above the world's floor, 2 rand()s) and the reset 0x462360 */
+        const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+        float rows[3][4], rot[3][3];
+        instance_rows(in, rows);
+        for (int k = 0; k < 3; k++)
+            for (int r = 0; r < 3; r++) rot[k][r] = in->scale[k] != 0 ? rows[r][k] / in->scale[k] : rows[r][k];
+        NpcHost h = { w, g_facetime * 0.01f };
+        npc_init(o->npc, in->pos, rot, npc_floor, &h);
+        o->placed = 0;
+        npc_rows(w, o, 0);
+        if (w->animlog)   /* tools/npccmp.py: against the original's first step before a path */
+            fprintf(w->animlog, "NPCINIT %d %u %.3f %.3f %.3f %.4f\n", g_facetime, (uint32_t)(o - w->obj),
+                    o->npc->pos[0], o->npc->pos[1], o->npc->pos[2], o->npc->turn.b);
+    }
     if (o->type == 110) {   /* the ctor 0x45c4a0 makes it the holder ([0x558638]), the reset (slot 1) clears it */
         if (!w->dial) w->dial = malloc(sizeof *w->dial);
         if (w->dial) dialog_reset(w->dial, (int32_t)(o - w->obj));
@@ -1480,8 +1552,36 @@ static void obj_events(World *w, Obj *o, InsAnimState *st, int32_t frame)
     anim_events(st, frame, on_event, &c);
 }
 
-/* The classes' share of a tick (dt = 1/100 s). Types 100 and 101 (0x462940, slot 51 from their tick 0x463a90) post
- * request 0 while perched (+0x2f8 clear), 1 or 2 when flying; nothing here makes them fly, so they stay on 0. The
+/* An NPC's step 0x462470 (src/npc.c), for a shown one: the follower and the turn, then 0x413ab0 at its point 20
+ * up (12.5 up for a flying one, which slot 49 re-cells last) and the matrix 0x463b80. Hidden at the end of its path
+ * with sub-id 47 (0x4638f0: detached, the fade snapped to 1). --anim-log writes its state first, as tools/npccmp.py
+ * reads the original's at the step's start */
+static void npc_tick(World *w, Obj *o, float now, int32_t t)
+{
+    Npc *n = o->npc;
+    uint32_t slot = (uint32_t)(o - w->obj);
+    if (w->animlog) {
+        const float *sc = w->ins.model[o->model].inst[o->inst].scale;
+        float f[3];
+        for (int r = 0; r < 3; r++) f[r] = sc[1] != 0 ? o->rows[r][1] / sc[1] : o->rows[r][1];
+        fprintf(w->animlog, "NPC %d %u %.3f %.3f %.3f %.4f %d %d %.3f %.3f 0 %d %.4f %.4f %.4f\n", t, slot, n->pos[0],
+                n->pos[1], n->pos[2], n->turn.b, n->on_path ? n->i : -1, n->on_path ? n->j : -1,
+                n->on_path ? n->speed : 0, n->on_path ? n->wait : 0, n->on_path, f[0], f[1], f[2]);
+    }
+    NpcHost h = { w, now };
+    if (w->npc_speed > 0 && n->on_path) n->speed_max = w->npc_speed;
+    if (npc_step(n, 0.01f, npc_floor, &h)) {
+        obj_detach(w, slot);
+        o->clear = o->clear_to = 1;
+        o->gone = 1;
+        return;
+    }
+    npc_recell(w, o, n->flying ? 12.5f : 20.0f);
+    npc_rows(w, o, 1);
+}
+
+/* The classes' share of a tick (dt = 1/100 s). Types 100 and 101 step along their NpcPath (npc_tick) and post the
+ * request 0x462940 picks (slot 51 from their tick 0x463a90): 0, or 1 / 2 when flying at height 0. The
  * player's request comes from src/player.c: the scripts' walks, standing and her idle fidgets (FORMAT_ANI.md §9);
  * the original runs it once a rendered frame, the viewer once a tick. Then the controller runs */
 static void class_tick(World *w, float now)
@@ -1545,7 +1645,10 @@ static void class_tick(World *w, float now)
             player_update(&w->player, o->ctl, st, md, 0.01f, t);
             if (w->wallrep && w->animlog) wall_replay(w, t, now);
         }
-        else anim_ctl_post(o->ctl, 0);
+        else {
+            if (o->npc && o->sector >= 0) npc_tick(w, o, now, t);
+            anim_ctl_post(o->ctl, o->npc ? o->npc->req : 0);
+        }
         anim_ctl_tick(o->ctl, st, md, 0.01f, now);
         {   /* then the object's tick (slot 3, 0x434950) runs the clock 0x4438a0, which sets +0xe4 for the next
              * choice: 0x4028b0 updates the player (0x451e10) before her objects' slot 3 */
@@ -1844,6 +1947,10 @@ static void script_drain(World *w, Script *sc)
         case 30:
             if (m->args[1]) obj_attach(w, slot);
             else obj_detach(w, slot);
+            if (o->npc) {   /* 0x4628be: 0x463910 shows it (fade snapped to 0), 0x4638f0 hides it (snapped to 1) */
+                o->clear = o->clear_to = m->args[1] == 1 ? 0.0f : 1.0f;
+                o->gone = m->args[1] != 1;
+            }
             sc->obj_applied++;
             break;
         case 1180:   /* [inst, mask] (0x44ad62): kept only when mask has the difficulty's bit, else detached */
@@ -1932,12 +2039,46 @@ static void script_drain(World *w, Script *sc)
                 dialog_msg(w->dial, &h, m->id, m->args, (uint32_t)m->nargs, vm->time * 0.01f);
             }
             break;
-        case 302:   /* [owner, 44, obj, n], the handler 0x4626e0 of types 100 and 101 (vtable 0x4bd7dc; 102 reaches it
-                     * through 0x463600): the owner carries obj (+0x300), detached (0x4627ca); the other sub-ids
-                     * 40..50 set its state */
+        case 302:   /* [owner, sub, a, n], the handler 0x4626e0 of types 100 and 101 (vtable 0x4bd7dc; 102 reaches it
+                     * through 0x463600), sub-ids 40..50 (src/npc.c): 40 [path] walks it along an NpcPath, 41 its
+                     * height, 42 its speed, 43 flying, 44 [obj, n] it carries obj (+0x300), detached (0x4627ca),
+                     * 45 the path again from its start, 46 the same when hidden, 47 hidden at the path's end, 48
+                     * the volumes, 49 facing as placed, 50 [obj] a list (not ported) */
             if (o->type >= 100 && o->type <= 102 && m->args[1] == 44 && m->nargs >= 3 && msg_obj(w, m->args[2])) {
                 msg_obj(w, m->args[2])->look |= 0x60;   /* 0x462802, 0x462816 */
                 obj_detach(w, m->args[2] & 0xffffff);
+            }
+            if (o->npc && m->nargs >= 3) {
+                Npc *n = o->npc;
+                int32_t ps = -1;
+                if (m->args[1] == 40) {   /* 0x46271b: the follower's slot 4 (0x480570), then slot 54 (0x463960) */
+                    const Obj *b2 = msg_obj(w, m->args[2]);
+                    if (b2 && b2->model >= 0) ps = (int32_t)(m->args[2] & 0xffffff);
+                } else if (m->args[1] == 45 || (m->args[1] == 46 && o->sector < 0))   /* 0x462830, 0x462822 */
+                    ps = n->path;
+                else
+                    npc_msg(n, m->args[1], (int32_t)m->args[2]);
+                if (ps >= 0) {
+                    const Obj *b2 = &w->obj[ps];
+                    const InsInstance *in = &w->ins.model[b2->model].inst[b2->inst];
+                    if (in->ntraj < 2) fprintf(stderr, "A path for an Npc must have at least 2 vertex\n");
+                    else {
+                        npc_set_path(n, ps, (const float (*)[3])in->traj, (int32_t)in->ntraj, b2->npts);
+                        if (o->sector >= 0) npc_recell(w, o, 12.5f);   /* 0x481411 */
+                        npc_rows(w, o, 0);
+                    }
+                }
+            }
+            break;
+        case 304:   /* [path, point, kind, n, obj], NpcPath's handler 0x46d9a0: the point's record (+0x16c) */
+            if (o->type == 50 && o->npts && m->nargs >= 3) {
+                const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+                uint32_t k = m->args[1], kind = m->args[2];
+                if (k < in->ntraj && kind <= 8 && kind != 5 && kind != 6) {
+                    o->npts[k].kind = (int32_t)kind;
+                    if (kind >= 1 && kind <= 4 && m->nargs >= 4) o->npts[k].value = (float)(int32_t)m->args[3] * 0.01f;
+                    if (kind == 2 && m->nargs >= 5) o->npts[k].obj = (int32_t)(m->args[4] & 0xffffff);
+                }
             }
             break;
         case 415: case 416:   /* [owner, obj], type 320's handler 0x45d0f0: obj joins its list (+0x16c, 0x45cfc0) */
@@ -2716,6 +2857,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                   *objdump = NULL, *animlog = NULL, *wallrep = NULL;
     float vispos[3];
     int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0;
+    float npc_speed = 0;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
@@ -2737,6 +2879,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--anim-log") && i + 1 < argc) animlog = argv[++i];   /* the player's requests; no window */
         else if (!wcscmp(a, L"--early-save")) early_save = 1;
         else if (!wcscmp(a, L"--wall-replay") && i + 1 < argc) wallrep = argv[++i];   /* with --anim-log */
+        else if (!wcscmp(a, L"--npc-speed") && i + 1 < argc) npc_speed = (float)_wtof(argv[++i]);   /* a test */
         else if (!wcscmp(a, L"--difficulty") && i + 1 < argc) {   /* 0..4, what the scripts ask with 1181 */
             difficulty = _wtoi(argv[++i]);
             if (difficulty < 0 || difficulty > 4) {
@@ -2805,6 +2948,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     w.sky = -1;
     w.player_slot = -1;
     w.early_save = early_save;
+    w.npc_speed = npc_speed;
     if (animlog && !(w.animlog = _wfopen(animlog, L"w"))) {
         say_err(L"%ls: cannot write\n", animlog);
         return 1;

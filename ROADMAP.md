@@ -14,9 +14,11 @@ message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.m
 [docs/FORMAT_STS.md](docs/FORMAT_STS.md), [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md),
 [docs/FORMAT_RCK.md](docs/FORMAT_RCK.md), [docs/FORMAT_VSH.md](docs/FORMAT_VSH.md)), Phase 5 started (the render interface with
 its closed list of 32 pipelines measured on every level, [docs/RENDER_STATES.md](docs/RENDER_STATES.md); the HLSL
-shader toolchain; the D3D11 backend, and `StrawberryRE.exe --view LEVEL` drawing the static world and the `.hsm` models at their instances (bind pose) on all 16 levels,
-checked against screenshots of the original from the shim).
-Assessment date: 2026-12-02.*
+shader toolchain; the D3D11 backend, and `StrawberryRE.exe --view LEVEL` drawing the static world, culled as the
+original culls it, and the `.hsm` models on all 16 levels with the level's scripts running: node and mocap animation,
+the player's clips, walk, jump, fall, slide and bumpers, the soft presses, faces, dialogue cards, clip blends, the
+fade and the NPCs' paths, each checked against the original through the shim's captures and screenshots).
+Assessment date: 2026-12-02; status updated 2026-12-05.*
 
 ---
 
@@ -492,7 +494,9 @@ graphics API directly.
       Since 2026-12-05 the player's clip changes blend as the original's do (the count's table `0x441e70`, the
       bumper's own starts; DIALOG.md §3.1). Since 2026-12-05 objects fade in and out as the scripts' messages 320/321
       say, are drawn see-through below 253/255 (depth and alpha first, then blended, far to near) and stop being floors
-      and walls past 0.9 ([docs/FADE.md](docs/FADE.md)); Level_03's stars have the original's alpha. Not drawn yet: the
+      and walls past 0.9 ([docs/FADE.md](docs/FADE.md)); Level_03's stars have the original's alpha. Since 2026-12-05 the birds and bats walk and fly
+      along their NpcPaths, turning as they go ([docs/NPC.md](docs/NPC.md)); on Level_07 and Level_08 they keep to the
+      original's tracks within 0.85. Not drawn yet: the
       subtitles and the voice lines' talking (the voice controller `0x4718b0`, with the audio), the other objects the
       classes move themselves. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
@@ -915,3 +919,21 @@ decompile → document the recipe → port → compare live with the tracer.
       themselves (types 60, 110, 310, 24–26, the player's `+0xc10`).
 
       Next: the other objects the classes move themselves (types 100/101 flying, type 320's list, the tools she holds).
+44. ~~The NPCs along their paths.~~ Done 2026-12-05 ([docs/NPC.md](docs/NPC.md)):
+    - Types 100 and 101 (the birds and bats, vtable `0x4bd7dc`) walk an NpcPath (type 50) as message 302 sets them up
+      (sub-ids 40 path, 41 height, 42 speed, 43 flying, 45/46 restart, 47 hidden at the end, 49 the placed facing).
+      The follower `0x4805a0` takes the path's trajectory as a closed Catmull-Rom curve, ten samples a span, speeds up
+      at 700/s, slows within 30 of a stop and waits there (NpcPath's message 304 records). The turn controller
+      `+0x280` turns it at 6.28/s, and the matrix `0x463b80` is made from the heading every step.
+    - The init `0x463690` puts every NPC 70 above the world's floor and draws two `rand()`s; a flying one keeps its
+      height above the floor every step (slot 49 `0x462ba0`). The request `0x462940` is posted (1/2 only when flying
+      at height 0).
+    - `tools/npccmp.py`: on Level_07 and Level_08 (the levels whose NPCs walk on screen from the start) all 11
+      walking NPCs stay within 0.85 of the viewer's track (6 within 0.04), the viewer 0.13–0.22 s ahead (the
+      original's first frames); Level_04's bats with `--speed 200` within 0.18; 14 of 15 initial positions exact; the
+      matrix axis within 0.0001. Player paths and blends unchanged.
+    - Not ported: type 102 (its own step `0x4634c0`), the butterfly mode the player's code starts, the list (sub-id
+      50) and the path's kinds 7/8, the volumes, the player's push, the sound timers and their `rand()`s. The viewer
+      steps every attached NPC; the original only those on screen.
+
+      Next: type 320's list and the tools she holds (re-celled at her hand every tick, `0x489f86`, `0x48a4b5`).

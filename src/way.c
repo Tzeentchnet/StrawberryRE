@@ -135,6 +135,11 @@ static void catmull(const float P[4][3], float (*out)[3], int n, float a, float 
     }
 }
 
+void way_catmull(const float P[4][3], float (*out)[3], int n, float a, float b)
+{
+    catmull(P, out, n, a, b);
+}
+
 /* 0x4aa2a0(ctrl, out, t): one point of the same curve; here t^2 and t^3 are stored as floats first */
 void way_curve_point(const float P[4][3], float t, float out[3])
 {

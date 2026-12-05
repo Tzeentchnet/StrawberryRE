@@ -34,6 +34,9 @@ void way_set_prio(Ways *w, uint32_t slot, int32_t prio);   /* message 315 */
  * point and tangent may be NULL */
 int way_query(const Ways *w, float pos[3], float dir[3], int fwd, float point[3], float tangent[3]);
 
+/* 0x4aa0d0 + 0x4aa1d0: n points of the same span, t from a to b (the NPC path's ten samples, src/npc.c) */
+void way_catmull(const float P[4][3], float (*out)[3], int n, float a, float b);
+
 /* 0x4aa2a0: the point at t (0..1) of the Catmull-Rom span between P[1] and P[2]; the bumper flight's curve */
 void way_curve_point(const float P[4][3], float t, float out[3]);
 
