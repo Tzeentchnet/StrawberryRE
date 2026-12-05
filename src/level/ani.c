@@ -341,6 +341,7 @@ AniBlend *ani_blend_new(uint32_t nnode)
     if (!b) return NULL;
     b->nnode = nnode;
     b->dur = -1;   /* 0x441e50 */
+    b->last = -1;
     for (int k = 0; k < 2; k++) {   /* operator new leaves them as they come; the port starts them at the identity */
         if (!(b->slot[k] = calloc(nnode ? nnode : 1, sizeof *b->slot[k]))) {
             ani_blend_free(b);
@@ -357,6 +358,13 @@ void ani_blend_free(AniBlend *b)
     free(b->slot[0]);
     free(b->slot[1]);
     free(b);
+}
+
+void ani_blend_autos(AniBlend *b, const AniAuto *t, uint32_t n)
+{
+    if (!b) return;
+    b->autos = t;
+    b->nauto = n;
 }
 
 void ani_blend_start(AniBlend *b, float t, float now)

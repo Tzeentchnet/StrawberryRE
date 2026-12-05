@@ -95,19 +95,21 @@ The card is drawn like any listed object. 372 sets `+8` bit `0x20` (drawn withou
 | Offset | Meaning |
 |---|---|
 | `+0x00` | the instance |
-| `+0x04` | the animation at the last tick |
-| `+0x08` | the clock's pass fraction (`0x443d23`) |
+| `+0x04` | the animation at the last count, −1 at the start (`0x441e50`) |
+| `+0x08` | the clock's phase at the last count, 0..1 (`0x443d23`) |
 | `+0x0c`, `+0x10` | the blend's length and its time left; −1 and 0 when idle (`0x441e50`) |
 | `+0x14`, `+0x18` | two slot sets, 32 bytes per node: the track's quaternion, then its position |
 | `+0x1c`, `+0x20` | the set each pose writes, the set it blends from (0 and 1 at the start) |
-| `+0x24`, `+0x28` | a list of automatic blends between two animations (`0x441e70`, the player's); not ported |
+| `+0x24`, `+0x28` | the automatic blends: a table of 16-byte entries and their count (`0x441e70`, the player's; §3.1) |
 | `+0x2c`..., `+0x1ac` | up to 16 layers of 24 bytes (`0x4423c0`, a node mask per layer); not ported |
 
 - **Start** `0x442390(t)`: unless `+0xc` == `+0x10` (a blend started this frame and not counted yet), `+0xc` = `+0x10`
   = t and the two sets swap. The set the last frame wrote becomes the one to blend from.
 - **Count** `0x441e90(dt)`: the clock `0x4438a0` calls it once per frame the instance is posed (`+0x64`), with the
-  frame's dt (`0x443d14`). It runs before the pose, so the frame that starts a blend already poses at dt / `+0xc`. When
-  `+0x10` > 0 it goes down by dt; otherwise `+0xc` = −1 and `+0x10` = 0.
+  frame's dt (`0x443d14`), after the clip and its phase are known and before the pose. First the automatic blends
+  (§3.1). Then, when `+0x10` > 0, it goes down by dt; otherwise `+0xc` = −1 and `+0x10` = 0. So the frame that starts a
+  blend already poses at dt / `+0xc`. Last, `+0x04` = the animation `inst+0xd4`, and after the call the clock sets
+  `+0x08` = the phase.
 - **Pose** `0x441f70`: both walks call it, the mocap one `0x43e730` and the `.ins` one `0x43e1c0`. The mocap walk
   calls it for every node with a track and skips the others (`node+0x28` = −1). It samples the rotation (`0x43f1d0`) and the
   position (`0x43ec80`). With no rotation, the result is the identity and a zero position (`0x4cb428`, `0x50d38c`); no
@@ -116,16 +118,52 @@ The card is drawn like any listed object. 372 sets `+8` bit `0x20` (drawn withou
   r · from + (1 − r) · new. The result goes into the write set. The walk then turns it into the node's matrix
   (FORMAT_ANI.md §4).
 
-**Who starts one.** Type 110 (0.3 s, §1), type 190's mocap messages (`0x468c30`), and the player
-(`0x451e10`, `0x454fb0`, `0x47d500`, `0x47d8e0`, `0x47f750`, `0x480020`). On Garden the player's blends were 0.25 s
-at the start and 0.15 s at 5.2 s.
+**Who starts one.** Type 110 (0.3 s, §1), type 190's mocap messages (`0x468c30`), the count's table (§3.1), and the
+player's own calls, on the instance `0x452ee0` returns (her own, or the one she was moved to):
+
+| Caller | Length | When |
+|---|---|---|
+| `0x47d8e0` | 0.3 s | the bumper's start (message 410, PLAYER_MOVE.md §7) |
+| `0x47d500` | 0.3 s | the bumper's landing (state 3 → 0) |
+| `0x451e10` (`0x452301`) | 0.2 s | the end of state 1 (`0x479a90`), after `0x479b70` and the jumper's reset `0x44cb40`; not ported |
+| `0x454fb0` (`0x4552b6`) | 0.2 s | a branch of `0x47dc90`'s that otherwise sets the layers (`0x4423c0`); not ported |
+| `0x47f750` | 0.2 s | from 0x454230's message handler, with `+0xb7c` = 1; not ported |
+| `0x480020` | 0.2 s | the dream's start ("No Butterfly set for the dream..."): clip 1000 at speed 1, request 46; not ported |
+
+### 3.1 The automatic blends (`0x441e70`, `0x441e90`)
+
+The player's ctor (`0x4506d0`) gives her blender a table, and `0x454230` gives the same to an instance she is moved
+to. The table depends on the level index (`[0x534cf0]+0x3f0`, VM.md §9.1):
+
+| Level index | Levels | Table | Entries |
+|---|---|---|---|
+| 5 | MG_03 | `0x4cd568` | 21 |
+| 1, 12 | MG_01, MG_06 | `0x4cd6b8` | 21 (the same as MG_03's) |
+| 10 | MG_05 | `0x4cd808` | 12 |
+| the rest | Garden, Level_01–08, MG_02, MG_04 | `0x4ccec8` | 106 |
+
+An entry is {from, to, t, keep} (16 bytes, the flag a byte at `+0xc`); −1 matches any animation. When the
+animation `inst+0xd4` differs from `+0x04` and `+0x04` ≥ 0, the count takes the first entry with from = `+0x04` or −1
+and to = `+0xd4` or −1. It starts a blend of t (`0x442390`, which does nothing when a blend started this frame), and
+with keep = 0 calls `0x435ce0(inst, +0x08)`: `+0xcc` = now − length / `+0xc4` × `+0x08`, so the new clip goes on at
+the phase the old one had. The clock has already computed this frame's phase, so that shows from the next frame.
+
+In the 106 entries: 0.25 s from the stands (1000, 1025) to 1007–1009, 1004, 1012 and the fidgets (1029–1031,
+1049, 1050), and back; 0.2 s from a fidget to a walk's start (1001, 1003) and between the clips of 1002, 1004, 1024,
+1041, 1007–1009, 1011 and 1013; 0.15 s from a walk or run (1002, 1004, 1024, 1041) to a stand. Only the ten entries
+among 1002, 1004, 1024 and 1041 have keep = 0: a change of pace keeps her step. Seven entries have −1: into 1028,
+1032 and 1035–1039 from anything (0.1–0.3 s), out of 1028 and 1035 to anything. The mini-games' tables blend 0.25 s
+among 1000–1005 (and 1009 on MG_05).
 
 **The port.** `AniBlend` (`src/level/level.h`) on `InsAnimState.blend`; `ani_pose_blend` (`src/level/ani.c`) is the
 mocap walk with `blend_node` = `0x441f70` without layers. The port counts from the start time rather than down by
-frame: +0x10 = `dur` − (now − `start`) − 0.01, with the viewer's 0.01 s ticks as its frames. Only the cards get a
-blender so far. The player's blends and type 190's are not ported, and neither are `+0x24` and the layers. The port
-starts the slot sets at the identity; the original leaves them as `operator new` returns them, and poses the card
-before any blend can read them.
+frame: +0x10 = `dur` − (now − `start`) − 0.01, with the viewer's 0.01 s ticks as its frames. The cards and the
+player have a blender (`src/view.c`: the class start of type 1 gives it her level's table, `player_autos`). The count's
+first half is `blend_count` in `anim_clock` (`src/level/anim.c`). As the port clocks an instance more than once a frame,
+`0x435ce0`'s new start is kept and set at the next frame's first clock, unless something set `+0xcc` in between (as the
+original's later write would win). Of the player's own calls only the bumper's two are ported. Type 190's blends and
+the layers are not ported. The port starts the slot sets at the identity; the original leaves them as `operator new`
+returns them, and poses the card before any blend can read them.
 
 ## 4. The port (`--view`)
 
@@ -192,3 +230,24 @@ her talk again (§5).
 Level_07 and MG_02 give the same results as before. On Garden, animcmp aligns 12 of 15 requests (12 of 13 before)
 with 5 fidget picks in the viewer (4 before). The talking face draws more `rand()` numbers, so the shared stream moves
 (FACE.md §6), and every pick still follows its formula.
+
+**The player's blends** (`python tools/blendcmp.py LEVEL`, 15 s; 2026-12-05). The original breaks on `0x442390` for
+her blender (logging the caller) and on `0x435ce0`; the viewer logs the same from her clock (`--anim-log`). The
+alignment is `difflib`'s on (length, from, and to for the table's blends):
+
+| level | original / viewer / same | what differs |
+|---|---|---|
+| Garden | 4 / 3 / 3 | the original's first frames play 1025 before the stand (request 1) |
+| Level_02 | 8 / 6 / 4 | that start; the fidgets come at other times (the `rand()` stream) |
+| Level_03 | 12 / 13 / 9 | that start; the viewer jumps (1004 → 1007) 0.05 s before the bumper |
+| Level_04 | 4 / 4 / 3 | that start; the fidget's time |
+| Level_07 | 5 / 5 / 3 | that start; the fidgets |
+| MG_02 | 7 / 3 / 3 | that start; at 13 s the original walks again for 0.1 s |
+| MG_03 | 0 / 0 / 0 | |
+
+Every blend on both sides comes 0.07–0.11 s early, the offset of the original's two long first frames (§4).
+This covers the table's walk/stand, jump/fall/landing (1004 → 1007 → 1009 → 1004) and fidget entries, and the
+bumper's own 0.3 s starts at the flight and the landing. The differences are all in the requests, the same before
+the port (`tools/animcmp.py` on Garden, Level_03, Level_07 and MG_02 gives the same results with and without it). No
+run changed pace between 1002, 1004, 1024 and 1041, so the phase sync (keep = 0) has not been seen live on either side.
+`movecmp` on Garden, Level_03 and MG_02 and `dialcmp` on Garden and Level_06 are unchanged.

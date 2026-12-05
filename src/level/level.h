@@ -208,19 +208,39 @@ int ani_events(const Ani *a, int32_t clip, float t0, float t1, AniEventFn fn, vo
  * Per node two 32-byte slots (+0x14, +0x18: the track's quaternion, then its position), +0x1c the one each pose
  * writes, +0x20 the one it blends from; a start swaps them. The original counts +0x10 down by the frame's dt in the
  * clock 0x4438a0 (0x441e90), once per frame the instance is posed; the port counts from the start time instead */
+/* one entry of an automatic-blend table (0x441e70 gives the blender one; 16 bytes): a change of the animation from
+ * `from` to `to` (-1 = any) blends over t s; with keep 0 the new clip also starts at the phase the old one had
+ * (0x435ce0). The player's four tables are in src/view.c */
+typedef struct {
+    int32_t from, to;
+    float t;
+    uint8_t keep;            /* +0x0c: 1 = the new clip starts where it starts; 0 = 0x435ce0 */
+} AniAuto;
+
 typedef struct {
     float dur;               /* +0x0c: the blend's length (s), -1 = none */
     float start;             /* when the blend started (the clock's time); +0x10 = dur - (now - start) - dt */
     int cur;                 /* +0x1c: 0 or 1, the slot set the next pose writes; the other is blended from */
     uint32_t nnode;
     float (*slot[2])[8];     /* +0x14, +0x18: per node {qx, qy, qz, qw, px, py, pz, -} */
+    int32_t last;            /* +0x04: the animation at the last count, -1 = none (0x441e50) */
+    float frac;              /* +0x08: the clock's phase at the last count (0x443d23) */
+    const AniAuto *autos;    /* +0x24, +0x28: the automatic blends (0x441e70), NULL = none */
+    uint32_t nauto;
+    /* 0x435ce0's write of +0xcc in the count comes after the clock's phase, so the original sees it the next frame;
+     * the port poses an instance more than once a frame and applies it at the next frame's first clock, unless
+     * something wrote +0xcc in between (as the original's later write would win) */
+    int sync;
+    float sync_now, sync_old, sync_start;
 } AniBlend;
 
 AniBlend *ani_blend_new(uint32_t nnode);   /* 0x441dc0 + 0x441e50 */
 void ani_blend_free(AniBlend *b);
 /* 0x442390: blend over t s from the pose of the last frame, unless a blend started this very frame (+0xc = +0x10) */
 void ani_blend_start(AniBlend *b, float t, float now);
-/* 0x4423c0's layers and 0x441e70's automatic blends between two animations are not ported (the cards use neither) */
+/* 0x441e70: the automatic blends, n entries of t (kept, not copied) */
+void ani_blend_autos(AniBlend *b, const AniAuto *t, uint32_t n);
+/* 0x4423c0's layers are not ported (nothing the port runs uses them) */
 
 typedef struct {             /* the base instance's clock fields (0x4345b0: +0xc0 .. +0xe0) */
     int32_t slot[4];         /* +0xd4: the animation, then the queue (-1 = empty) */

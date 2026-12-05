@@ -679,6 +679,70 @@ static const char *ani_name(const World *w, const Ani *a)
     return "?";
 }
 
+/* The player's automatic blends (0x441e70 from her ctor 0x4506d0, and from 0x454230 when she moves to another
+ * instance), by the level index [0x534cf0]+0x3f0: 5 (MG_03), 1 and 12 (MG_01, MG_06; the same entries as MG_03's),
+ * 10 (MG_05), the rest (Garden, the story levels, MG_02, MG_04). docs/DIALOG.md §3 */
+static const AniAuto blend_story[106] = {   /* 0x4ccec8 */
+    { 1000, 1007, 0.25f, 1 }, { 1000, 1008, 0.25f, 1 }, { 1000, 1009, 0.25f, 1 }, { 1025, 1007, 0.25f, 1 },
+    { 1025, 1008, 0.25f, 1 }, { 1025, 1009, 0.25f, 1 }, { 1000, 1025, 0.25f, 1 }, { 1025, 1000, 0.25f, 1 },
+    { 1000, 1004, 0.25f, 1 }, { 1000, 1029, 0.25f, 1 }, { 1000, 1030, 0.25f, 1 }, { 1000, 1031, 0.25f, 1 },
+    { 1000, 1049, 0.25f, 1 }, { 1000, 1050, 0.25f, 1 }, { 1029, 1000, 0.25f, 1 }, { 1030, 1000, 0.25f, 1 },
+    { 1031, 1000, 0.25f, 1 }, { 1049, 1000, 0.25f, 1 }, { 1050, 1000, 0.25f, 1 }, { 1029, 1001, 0.20f, 1 },
+    { 1030, 1001, 0.20f, 1 }, { 1031, 1001, 0.20f, 1 }, { 1049, 1001, 0.20f, 1 }, { 1050, 1001, 0.20f, 1 },
+    { 1029, 1003, 0.20f, 1 }, { 1030, 1003, 0.20f, 1 }, { 1031, 1003, 0.20f, 1 }, { 1049, 1003, 0.20f, 1 },
+    { 1050, 1003, 0.20f, 1 }, { 1012, 1012, 0.25f, 1 }, { 1000, 1012, 0.25f, 1 }, { 1001, 1012, 0.25f, 1 },
+    { 1040, 1012, 0.25f, 1 }, { 1002, 1012, 0.25f, 1 }, { 1024, 1012, 0.25f, 1 }, { 1041, 1012, 0.25f, 1 },
+    { 1004, 1012, 0.25f, 1 }, { 1003, 1012, 0.25f, 1 }, { 1012, 1000, 0.25f, 1 }, { 1012, 1002, 0.25f, 1 },
+    { 1012, 1024, 0.25f, 1 }, { 1012, 1041, 0.25f, 1 }, { 1012, 1004, 0.25f, 1 }, { 1012, 1005, 0.25f, 1 },
+    { 1012, 1007, 0.25f, 1 }, { 1012, 1011, 0.25f, 1 }, { 1004, 1000, 0.15f, 1 }, { 1002, 1000, 0.15f, 1 },
+    { 1041, 1000, 0.15f, 1 }, { 1024, 1000, 0.15f, 1 }, { 1004, 1025, 0.15f, 1 }, { 1002, 1025, 0.15f, 1 },
+    { 1024, 1025, 0.15f, 1 }, { 1025, 1026, 0.15f, 1 }, { 1004, 1002, 0.20f, 0 }, { 1004, 1024, 0.20f, 0 },
+    { 1004, 1041, 0.20f, 0 }, { 1002, 1004, 0.20f, 0 }, { 1002, 1024, 0.20f, 0 }, { 1002, 1041, 0.20f, 0 },
+    { 1024, 1004, 0.20f, 0 }, { 1024, 1002, 0.20f, 0 }, { 1041, 1002, 0.20f, 0 }, { 1041, 1004, 0.20f, 0 },
+    { 1007, 1002, 0.20f, 1 }, { 1008, 1002, 0.20f, 1 }, { 1009, 1002, 0.20f, 1 }, { 1007, 1024, 0.20f, 1 },
+    { 1008, 1024, 0.20f, 1 }, { 1009, 1024, 0.20f, 1 }, { 1007, 1041, 0.20f, 1 }, { 1008, 1041, 0.20f, 1 },
+    { 1009, 1041, 0.20f, 1 }, { 1007, 1004, 0.20f, 1 }, { 1008, 1004, 0.20f, 1 }, { 1007, 1011, 0.20f, 1 },
+    { 1008, 1011, 0.20f, 1 }, { 1009, 1011, 0.20f, 1 }, { 1009, 1004, 0.20f, 1 }, { 1002, 1007, 0.20f, 1 },
+    { 1024, 1007, 0.20f, 1 }, { 1041, 1007, 0.20f, 1 }, { 1011, 1024, 0.20f, 1 }, { 1011, 1041, 0.20f, 1 },
+    { 1011, 1002, 0.20f, 1 }, { 1004, 1007, 0.20f, 1 }, { 1005, 1000, 0.20f, 1 }, { 1006, 1000, 0.20f, 1 },
+    { 1007, 1009, 0.20f, 1 }, { 1007, 1000, 0.20f, 1 }, { 1008, 1000, 0.20f, 1 }, { 1009, 1000, 0.20f, 1 },
+    { 1013, 1001, 0.20f, 1 }, { 1013, 1003, 0.20f, 1 }, { 1013, 1004, 0.20f, 1 }, { 1013, 1002, 0.20f, 1 },
+    { 1018, 1000, 0.20f, 1 }, { -1, 1032, 0.20f, 1 }, { -1, 1028, 0.20f, 1 }, { 1028, -1, 0.20f, 1 },
+    { -1, 1035, 0.30f, 1 }, { -1, 1039, 0.20f, 1 }, { -1, 1038, 0.20f, 1 }, { -1, 1036, 0.10f, 1 },
+    { -1, 1037, 0.10f, 1 }, { 1035, -1, 0.15f, 1 },
+};
+static const AniAuto blend_mg03[21] = {   /* 0x4cd568 */
+    { 1000, 1001, 0.25f, 1 }, { 1000, 1002, 0.25f, 1 }, { 1000, 1003, 0.25f, 1 }, { 1000, 1004, 0.25f, 1 },
+    { 1000, 1005, 0.25f, 1 }, { 1001, 1002, 0.25f, 1 }, { 1001, 1003, 0.25f, 1 }, { 1001, 1004, 0.25f, 1 },
+    { 1001, 1005, 0.25f, 1 }, { 1002, 1001, 0.25f, 1 }, { 1002, 1003, 0.25f, 1 }, { 1002, 1004, 0.25f, 1 },
+    { 1002, 1005, 0.25f, 1 }, { 1003, 1001, 0.25f, 1 }, { 1003, 1002, 0.25f, 1 }, { 1003, 1004, 0.25f, 1 },
+    { 1003, 1005, 0.25f, 1 }, { 1004, 1001, 0.25f, 1 }, { 1004, 1002, 0.25f, 1 }, { 1004, 1003, 0.25f, 1 },
+    { 1004, 1005, 0.25f, 1 },
+};
+static const AniAuto blend_mg01[21] = {   /* 0x4cd6b8 */
+    { 1000, 1001, 0.25f, 1 }, { 1000, 1002, 0.25f, 1 }, { 1000, 1003, 0.25f, 1 }, { 1000, 1004, 0.25f, 1 },
+    { 1000, 1005, 0.25f, 1 }, { 1001, 1002, 0.25f, 1 }, { 1001, 1003, 0.25f, 1 }, { 1001, 1004, 0.25f, 1 },
+    { 1001, 1005, 0.25f, 1 }, { 1002, 1001, 0.25f, 1 }, { 1002, 1003, 0.25f, 1 }, { 1002, 1004, 0.25f, 1 },
+    { 1002, 1005, 0.25f, 1 }, { 1003, 1001, 0.25f, 1 }, { 1003, 1002, 0.25f, 1 }, { 1003, 1004, 0.25f, 1 },
+    { 1003, 1005, 0.25f, 1 }, { 1004, 1001, 0.25f, 1 }, { 1004, 1002, 0.25f, 1 }, { 1004, 1003, 0.25f, 1 },
+    { 1004, 1005, 0.25f, 1 },
+};
+static const AniAuto blend_mg05[12] = {   /* 0x4cd808 */
+    { 1000, 1009, 0.25f, 1 }, { 1009, 1000, 0.25f, 1 }, { 1000, 1001, 0.25f, 1 }, { 1000, 1002, 0.25f, 1 },
+    { 1000, 1003, 0.25f, 1 }, { 1000, 1004, 0.25f, 1 }, { 1001, 1002, 0.25f, 1 }, { 1001, 1004, 0.25f, 1 },
+    { 1001, 1003, 0.25f, 1 }, { 1002, 1001, 0.25f, 1 }, { 1002, 1004, 0.25f, 1 }, { 1002, 1003, 0.25f, 1 },
+};
+
+static void player_autos(const wchar_t *level, const AniAuto **t, uint32_t *n)
+{
+#define PICK(x) (*t = (x), *n = sizeof (x) / sizeof (x)[0])
+    if (!_wcsicmp(level, L"MG_03")) PICK(blend_mg03);
+    else if (!_wcsicmp(level, L"MG_01") || !_wcsicmp(level, L"MG_06")) PICK(blend_mg01);
+    else if (!_wcsicmp(level, L"MG_05")) PICK(blend_mg05);
+    else PICK(blend_story);
+#undef PICK
+}
+
 /* The descriptor tables of the two controller subclasses: the player's (0x4d1358, slot 3 0x47c6a0) and that of types
  * 100..102 (0x4d1c60, 0x4809f0): {animation and queue, priority, speed, sync} */
 static const AnimDesc player_anims[] = {
@@ -1331,6 +1395,14 @@ static void class_start(World *w, Obj *o)
     if (!(o->ctl = malloc(sizeof *o->ctl))) return;
     if (o->type == 1) {
         anim_ctl_init(o->ctl, player_anims, sizeof player_anims / sizeof player_anims[0]);
+        InsAnimState *ps = &w->astate[o->model][o->inst];   /* her blender: 0x4348d0, then 0x441e70 (0x4506d0) */
+        if (!ps->blend) ps->blend = ani_blend_new(w->ins.model[o->model].nnode);
+        if (ps->blend) {
+            const AniAuto *t;
+            uint32_t n;
+            player_autos(w->level, &t, &n);
+            ani_blend_autos(ps->blend, t, n);
+        }
         player_init(&w->player, w->early_save);   /* the ctor 0x4505a0, then the start 0x4513c0 */
         player_start(&w->player);
         w->player_slot = (int32_t)(o - w->obj);
@@ -1452,8 +1524,10 @@ static void class_tick(World *w, float now)
                         pl->sliding, pl->steep, pl->slide_air);
             }
             float y0 = w->player.pos[1];
-            if (w->player.state == 3) player_fly(&w->player, &w->ways, o->ctl, 0.01f);   /* 0x47d500 */
-            else {
+            if (w->player.state == 3) {
+                player_fly(&w->player, &w->ways, o->ctl, 0.01f);   /* 0x47d500 */
+                if (w->player.state != 3) ani_blend_start(st->blend, 0.3f, now);   /* 0x47d8b8: the landing's */
+            } else {
                 player_steer(&w->player, &w->ways, 0.01f);
                 player_move(w, now);
             }
@@ -1467,7 +1541,17 @@ static void class_tick(World *w, float now)
              * choice: 0x4028b0 updates the player (0x451e10) before her objects' slot 3 */
             int a;
             float f;
+            AniBlend *b = st->blend;
+            int32_t from = b ? b->last : -1;
+            float frac = b ? b->frac : 0;
+            int own = b && b->dur >= 0 && b->start == now;   /* started before the clock: one of her own calls */
             anim_clock(st, md, now, &a, &f);
+            if (me && b && w->animlog) {   /* tools/blendcmp.py: 0x442390 and 0x435ce0 */
+                if (b->dur >= 0 && b->start == now)
+                    fprintf(w->animlog, "PBLEND %d %d %.4f %d %d %s\n", t, (int)i, b->dur, from, st->slot[0],
+                            own ? "own" : "441f03");
+                if (b->sync && b->sync_now == now) fprintf(w->animlog, "PSYNC %d %d %.4f\n", t, (int)i, frac);
+            }
         }
         if (me || o->sector >= 0) obj_events(w, o, st, t);
         if (me && w->animlog) {
@@ -1775,6 +1859,8 @@ static void script_drain(World *w, Script *sc)
                 }
                 player_bumper(&w->player, end, w->ins.model[mid->model].inst[mid->inst].pos, dir,
                               (float)((double)(int32_t)m->args[3] * 0.01f));
+                if (o->model >= 0 && w->astate)   /* 0x47da78: a 0.3 s blend into the flight */
+                    ani_blend_start(w->astate[o->model][o->inst].blend, 0.3f, vm->time * 0.01f);
             }
             break;
         case 315:   /* [way, prio], WAY_2D's handler 0x46f000 */

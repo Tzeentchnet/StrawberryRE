@@ -350,8 +350,38 @@ int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *ar
 
 /* the clock (0x443xxx, Woody's 0x43eee0): the animation and frame to pose at now. A one-shot stops on its last (or,
  * backward, first) frame; a loop moves on to the next slot without losing time */
+/* 0x441e90's first half, from the clock after the phase: when the animation changed since the last count, the first
+ * table entry that matches (from = the last or -1, to = the new one or -1) starts a blend (0x442390); with keep 0,
+ * 0x435ce0 sets +0xcc = now - L / +0xc4 x +0x08, so the new clip goes on at the old one's phase (next frame). Then
+ * +0x04 = the animation and +0x08 = the phase. Its second half, +0x10 down by dt, is the port's weight from the start
+ * time (anim_pose) */
+static void blend_count(InsAnimState *s, const InsModel *m, AniBlend *b, float now, float phase)
+{
+    int32_t cur = s->slot[0];
+    if (b->last != cur && b->last >= 0 && b->autos)
+        for (uint32_t i = 0; i < b->nauto; i++) {
+            const AniAuto *e = &b->autos[i];
+            if ((e->from != b->last && e->from != -1) || (e->to != cur && e->to != -1)) continue;
+            ani_blend_start(b, e->t, now);
+            if (!e->keep && s->speed != 0) {
+                b->sync = 1;
+                b->sync_now = now;
+                b->sync_old = s->start;
+                b->sync_start = now - anim_len(s, m, cur) / s->speed * b->frac;
+            }
+            break;
+        }
+    b->last = cur;
+    b->frac = phase;
+}
+
 void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float *frame)
 {
+    AniBlend *b = s->blend;
+    if (b && b->sync && now != b->sync_now) {   /* the count's 0x435ce0 of the last frame */
+        if (s->start == b->sync_old) s->start = b->sync_start;
+        b->sync = 0;
+    }
     float L = anim_len(s, m, s->slot[0]), phase;
     s->now = now;
     if (s->speed != 0 && L > 0) {
@@ -381,6 +411,7 @@ void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float 
     s->loops = s->slot[0] == s->slot[1];   /* 0x443c84 */
     if (phase > 1) phase = 1;   /* the frame is nframes x phase, unclamped in the original; the samplers hold the ends */
     if (phase < 0) phase = 0;
+    if (b) blend_count(s, m, b, now, phase);
     *anim = s->slot[0];
     if (s->slot[0] >= 1000) *frame = L * phase;   /* mocap: the time in s (0x43de80) */
     else *frame = s->slot[0] >= 0 && (uint32_t)s->slot[0] < m->nanim ? (float)m->anim[s->slot[0]].nframes * phase : 0;

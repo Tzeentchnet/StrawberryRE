@@ -489,8 +489,9 @@ graphics API directly.
       cards show in front of the camera (type 110: intro, talk with the queued clips, outro) and cross-fade their
       clips through the pose blender `inst+0x90` ([docs/DIALOG.md](docs/DIALOG.md)). On Garden and Level_06 the
       events match the original's in order and spacing, and on Garden the card lies over the original's picture.
-      Not drawn yet: the subtitles and the voice lines' talking (the voice controller `0x4718b0`, with the audio), the
-      player's blends, the other objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      Since 2026-12-05 the player's clip changes blend as the original's do (the count's table `0x441e70`, the
+      bumper's own starts; DIALOG.md §3.1). Not drawn yet: the subtitles and the voice lines' talking (the voice
+      controller `0x4718b0`, with the audio), the other objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
@@ -876,3 +877,17 @@ decompile → document the recipe → port → compare live with the tracer.
     - Not ported: the voice/subtitle controller `0x4718b0` (with the audio, Phase 6), the player's blends.
 
       Next: the player's blends (`0x451e10`, `0x454fb0`, `0x47d500`, `0x47d8e0`, `0x47f750`, `0x480020`).
+42. ~~The player's blends.~~ Done 2026-12-05 (DIALOG.md §3.1):
+    - The count `0x441e90` starts a blend of its own when the animation changed since the last frame: the first entry
+      of the blender's table (`+0x24`, `+0x28`; {from, to, t, keep}, −1 = any) that matches. With keep = 0,
+      `0x435ce0` starts the new clip at the old one's phase. The player's ctor `0x4506d0` picks one of four tables
+      by the level index: MG_03, MG_01/MG_06, MG_05, and the 106 entries of the rest.
+    - Her own calls: the bumper's 0.3 s at the flight (`0x47d8e0`) and the landing (`0x47d500`) are ported; the end of
+      state 1, the dream's start and two others are documented, not ported (states the port does not have).
+    - The port (`blend_count` in `anim_clock`) keeps `0x435ce0`'s new start for the next frame's first clock, as the
+      original's clock has already used the phase.
+    - `tools/blendcmp.py`: on Garden, Level_02–04, Level_07 and MG_02 every blend both sides share comes in the same
+      order, 0.07–0.11 s early (the original's long first frames). This covers walk/stand, jump/fall/landing, fidgets
+      and the bumper. The rest are request differences that were there before (animcmp unchanged).
+
+      Next: the other objects the classes move themselves, or the fade alpha.
