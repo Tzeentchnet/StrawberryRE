@@ -32,13 +32,18 @@ static int card_of(const Dialog *d, const DialogHost *h, DialogCard *c)
 
 /* 0x45cdb0 / 0x45cd60: the speaker's face talks (0x47bf20(9, 0)) or is reset (0x47bef0) when its class word (slot 8,
  * +0x164) has kind 1 or 2 and sub-kind 0x40: the friends' type 200 */
-static void face_talk(const Dialog *d, const DialogHost *h, int talk)
+void dialog_face(const Dialog *d, const DialogHost *h, int talk, const char *tag)
 {
     DialogCard c;
-    say(d, h, talk ? "DTALK" : "DRESET", 0, 0);
+    say(d, h, tag, 0, 0);
     if (!card_of(d, h, &c) || !c.face) return;
     if (talk) face_expr(c.face, 9, 0);
     else face_reset(c.face);
+}
+
+static void face_talk(const Dialog *d, const DialogHost *h, int talk)
+{
+    dialog_face(d, h, talk, talk ? "DTALK" : "DRESET");
 }
 
 /* 0x45c6c0: card i, held hold s after its intro */

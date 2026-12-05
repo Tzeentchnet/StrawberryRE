@@ -183,7 +183,7 @@ Differences:
 - The original's VM clock starts with two long frames after the load (0 → 0.10 → 0.19 s). The viewer's ticks are
   0.01 s, so everything the scripts start at a given tick comes about 0.2 s earlier in VM time (§6).
 
-## 5. Not ported: the voice and subtitle controller (`0x4718b0`)
+## 5. The voice and subtitle controller (`0x4718b0`)
 
 The function writes "m_fTimeSynchroStream". It runs every frame (`0x44cac0`) and has 6 states (`+0`). It plays a
 voice line from the table `0x4cfed8` (32 bytes per line, one length per language at `0x4cfee0`, the language
@@ -193,8 +193,8 @@ the face (`0x471e60`). While no line is starting or playing (`+0xc` and `+0xd` c
 every frame. `0x471c80` starts a line; its callers are `0x44aab0` (the App), types 321 and 111, and `0x4643b0`/`0x4649e0`.
 
 So in the original a friend talks for as long as her voice lines last: twice on Garden (1.29 s from the holder, 1.26 s
-from the voice), on Level_03 through several lines. The port has only the holder's talk at the end of the intro.
-This belongs with the audio (ROADMAP Phase 6).
+from the voice), on Level_03 through several lines. Since 2026-12-05 the controller's timing and talking are
+ported ([VOICE.md](VOICE.md), `src/voice.c`); the sound and the box are not.
 
 ## 6. Checks
 

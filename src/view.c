@@ -41,6 +41,7 @@
 #include "parallax.h"
 #include "npc.h"
 #include "tool.h"
+#include "voice.h"
 #include "player.h"
 #include "soft.h"
 #include "way.h"
@@ -220,6 +221,8 @@ typedef struct {
     int32_t soft_last;   /* +0x3d4: the last object with a behaviour she pressed, -1 = none */
     Dialog *dial;        /* [0x558638]: the type-110 holder of the dialogue cards (src/dialog.c), NULL = none */
     DialogCam cam;       /* the camera object as the frame leaves it for 0x45c920 */
+    Voice voice;         /* App+0x132c: the voice lines and their subtitle box (src/voice.c) */
+    EkoVM *vm;           /* the level's VM while it runs (the voice controller's variables) */
 } World;
 
 static void world_free(RhiDevice *dev, World *w)
@@ -1939,6 +1942,40 @@ static DialogHost dial_host(World *w)
     return h;
 }
 
+/* ---- the voice controller's host (src/voice.c): the holder's speaker and the VM's variables ---- */
+static void voice_face(void *user, int talk)
+{
+    World *w = user;
+    if (!w->dial) return;   /* [0x558638] = 0: 0x4718e4 skips the reset (the original's other calls would fault) */
+    DialogHost h = dial_host(w);
+    dialog_face(w->dial, &h, talk, talk ? "VTALK" : "VRESET");
+}
+
+static int32_t voice_get_var(void *user, uint32_t var)
+{
+    World *w = user;
+    var &= 0xffffff;
+    return w->vm && var < w->vm->nvars ? w->vm->varval[var] : 0;
+}
+
+static void voice_set_var(void *user, uint32_t var, int32_t v)
+{
+    World *w = user;
+    if (w->vm) eko_set_var(w->vm, var, v);
+}
+
+static void voice_log(void *user, const char *tag, int32_t a, float f)
+{
+    World *w = user;
+    if (w->animlog) fprintf(w->animlog, "%s %d %d %d\n", tag, g_facetime, a, (int32_t)f);
+}
+
+static VoiceHost voice_host(World *w)
+{
+    VoiceHost h = { w, voice_face, voice_get_var, voice_set_var, voice_log };
+    return h;
+}
+
 /* 0x45c920's camera for the log (tools/dialcmp.py), once a second as the original's breakpoint writes it */
 static void dial_log_cam(World *w)
 {
@@ -1995,6 +2032,11 @@ static void script_drain(World *w, Script *sc)
         if (m->nargs < 1) continue;
         if ((m->id >= 1 && m->id <= 5) || m->id == 7 || m->id == 8) {
             if (script_anim(w, sc, m) && sc->ndefer < MAX_DEFER) sc->defer[sc->ndefer++] = *m;
+            continue;
+        }
+        if (m->id == 1061 && m->nargs >= 4) {   /* [line, text 2, text 3, var] (0x44b275): a voice line, 0x471c80 */
+            VoiceHost vh = voice_host(w);
+            voice_start(&w->voice, &vh, m->args[0], m->args[1], m->args[2], (int32_t)(m->args[3] & 0xffffff));
             continue;
         }
         Obj *o = msg_obj(w, m->args[0]), *b = m->nargs >= 2 ? msg_obj(w, m->args[1]) : NULL;
@@ -2248,6 +2290,7 @@ static void script_drain(World *w, Script *sc)
 
 static void script_free(Script *sc)
 {
+    if (sc->w && sc->w->vm == sc->vm) sc->w->vm = NULL;
     if (sc->vm) eko_free(sc->vm);
     free(sc->vm);
     free(sc->code);
@@ -2264,7 +2307,8 @@ static void script_free(Script *sc)
  * - 482 [obj, n, all] (type 22, the "Collector bonus" list, 0x464e80): n = the bonuses collected (0x558738), all = 1
  *   when that equals the list's count (480 adds, 481 clears) and is not 0. The viewer's player collects nothing: 0, 0.
  *   Level_07's opening waits on it before it makes her run (message 331);
- * - 1175 [var, x] (0x44ad01): var = Input::Pressed(6), the action button; no input here, 0 */
+ * - 1175 [var, x] (0x44ad01): var = Input::Pressed(6), the action button; no input here, 0;
+ * - 1064 [line, var] (0x44b252 -> 0x471bc0): var = (the voice line's length + 1.5 s) x 100 (src/voice.c) */
 static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
 {
     Script *sc = user;
@@ -2274,6 +2318,10 @@ static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
         eko_set_var(vm, m->args[2], 0);
     }
     if (m->id == 1175 && m->nargs >= 1) eko_set_var(vm, m->args[0], 0);
+    if (m->id == 1064 && m->nargs >= 2 && sc->w) {   /* [line, var] (0x44b252 -> 0x471bc0) */
+        VoiceHost vh = voice_host(sc->w);
+        voice_len(&sc->w->voice, &vh, m->args[0], (int32_t)(m->args[1] & 0xffffff));
+    }
     if (m->id == 9 && m->nargs >= 3 && sc->w && sc->w->astate) {
         World *w = sc->w;
         uint32_t slot = m->args[0] & 0xffffff;
@@ -2304,6 +2352,7 @@ static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wcha
     }
     sc->difficulty = difficulty;
     sc->w = w;
+    w->vm = sc->vm;
     sc->vm->on_now = script_now;
     sc->vm->user = sc;
     crt_srand(1);   /* LoadLevel 0x406760 */
@@ -2333,6 +2382,10 @@ static void script_run(World *w, Script *sc, int32_t t)
             DialogHost h = dial_host(w);
             dialog_tick(w->dial, &h, &w->cam, 0.01f, sc->vm->time * 0.01f);
             dial_log_cam(w);
+        }
+        {   /* 0x44cac0 from 0x402d10, the end of Game::Frame (0x4032f6) */
+            VoiceHost vh = voice_host(w);
+            voice_tick(&w->voice, &vh, 0.01f);
         }
         soft_tick_all(w, 0.01f);
         player_volumes(w, sc->vm, sc->vm->time * 0.01f);   /* for the next tick, as the original's frame */
@@ -2931,7 +2984,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *visdump = NULL, *skindump = NULL,
                   *objdump = NULL, *animlog = NULL, *wallrep = NULL;
     float vispos[3];
-    int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0;
+    int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG;
     float npc_speed = 0;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     float pscroll[PX_MAXLAYER][2];
@@ -2953,6 +3006,11 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--obj-dump") && i + 1 < argc) objdump = argv[++i];     /* the object list of frame 3 */
         else if (!wcscmp(a, L"--anim-log") && i + 1 < argc) animlog = argv[++i];   /* the player's requests; no window */
         else if (!wcscmp(a, L"--early-save")) early_save = 1;
+        else if (!wcscmp(a, L"--lang") && i + 1 < argc) {   /* App+0x18c: the voice lines' lengths */
+            const wchar_t *l = argv[++i];
+            lang = !_wcsicmp(l, L"fra") ? VOICE_FRA : !_wcsicmp(l, L"dan") ? VOICE_DAN
+                 : !_wcsicmp(l, L"nor") ? VOICE_NOR : VOICE_ENG;
+        }
         else if (!wcscmp(a, L"--wall-replay") && i + 1 < argc) wallrep = argv[++i];   /* with --anim-log */
         else if (!wcscmp(a, L"--npc-speed") && i + 1 < argc) npc_speed = (float)_wtof(argv[++i]);   /* a test */
         else if (!wcscmp(a, L"--difficulty") && i + 1 < argc) {   /* 0..4, what the scripts ask with 1181 */
@@ -3011,7 +3069,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
-                L"                [--debug]\n"
+                L"                [--lang eng|fra|dan|nor] [--debug]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
         return 1;
     }
@@ -3028,6 +3086,15 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     w.early_save = early_save || (difficulty <= 0 && (!_wcsicmp(level, L"Level_01") || !_wcsicmp(level, L"MG_01") ||
                                                       !_wcsicmp(level, L"Level_02")));
     w.npc_speed = npc_speed;
+    {   /* the level index App+0x3f0: the slot of the level table 0x4c585c (VM.md 9.1) */
+        static const wchar_t *const order[] = { L"Level_01", L"MG_01", L"Level_02", L"MG_02", L"Level_03", L"MG_03",
+                                                L"Level_04", L"Level_05", L"MG_04", L"Level_06", L"MG_05", L"Level_07",
+                                                L"MG_06", L"Level_08", L"Garden" };
+        int index = 15;   /* LvlMenu: 15..17 */
+        for (int k = 0; k < (int)(sizeof order / sizeof order[0]); k++)
+            if (!_wcsicmp(level, order[k])) index = k;
+        voice_init(&w.voice, lang, index);
+    }
     if (animlog && !(w.animlog = _wfopen(animlog, L"w"))) {
         say_err(L"%ls: cannot write\n", animlog);
         return 1;

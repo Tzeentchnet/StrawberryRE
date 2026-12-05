@@ -497,8 +497,9 @@ graphics API directly.
       and walls past 0.9 ([docs/FADE.md](docs/FADE.md)); Level_03's stars have the original's alpha. Since 2026-12-05 the birds and bats walk and fly
       along their NpcPaths, turning as they go ([docs/NPC.md](docs/NPC.md)); on Level_07 and Level_08 they keep to the
       original's tracks within 0.85. Since 2026-12-05 she turns with her facing, holds her picked tool at her hand and
-      the others fade out there at the start ([docs/TOOLS.md](docs/TOOLS.md)). Not drawn yet: the
-      subtitles and the voice lines' talking (the voice controller `0x4718b0`, with the audio), the other objects the
+      the others fade out there at the start ([docs/TOOLS.md](docs/TOOLS.md)). Since 2026-12-05 the
+      friends talk for as long as their voice lines last, timed as the original's controller `0x4718b0`
+      ([docs/VOICE.md](docs/VOICE.md)). Not drawn yet: the subtitles and the sound, the other objects the
       classes move themselves. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
@@ -955,3 +956,18 @@ decompile → document the recipe → port → compare live with the tracer.
       her input) documented, not ported.
 
       Next: the tools in use and type 320's swarm need the player's input; or the voice/subtitle controller `0x4718b0`.
+46. ~~The voice lines' timing and talking.~~ Done 2026-12-05 ([docs/VOICE.md](docs/VOICE.md)):
+    - The controller `App+0x132c` (`0x4718b0` .. `0x471ec0`, `src/voice.c`): message 1061 [line, text 2, text 3, var]
+      starts a line (`0x471c80`), and 1064 [line, var] asks its length + 1.5 s into var × 100 (`0x471bc0`, answered at
+      once). The table `0x4cfed8` holds 60 lines with a length per language (`App+0x18c`, `--lang eng|fra|dan|nor`);
+      `0x200d4` is skipped on Level_01.
+    - Six states: the box comes up over 1 s (0.5 s when no line is on the stream), the text shows and the line starts
+      playing (`0x471de0`, the holder's speaker talks), the talk stops 0.5 s before the line's length, the script's
+      variable ends it (`0x471e60`), 0.5 s, then down over 0.5 s; a new line while one is shown waits 0.5 s for its
+      text. While no line is queued or playing, the speaker's face is reset every frame.
+    - `tools/voicecmp.py`: on Garden, Level_01, Level_02 and Level_03 every event is the original's (34 of 34), in
+      order, the viewer 0.1 s ahead (Level_03 0.5 s: its script reaches 1064 sooner; the gaps within are the same).
+    - Not ported: the sound (the stream `[0x50ba54]`, Phase 6), the box's draw (`0x49b430`, `0x471fc0`; its height is
+      kept), the other callers (types 321 and 111, `0x4643b0` / `0x4649e0`).
+
+      Next: the subtitle box's draw (the text banks, `0x471fc0`), or the tools in use and type 320's swarm.

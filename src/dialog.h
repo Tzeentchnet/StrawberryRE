@@ -57,6 +57,9 @@ void dialog_reset(Dialog *d, int32_t self);   /* the ctor 0x45c4a0 and the reset
 int dialog_msg(Dialog *d, const DialogHost *h, uint32_t id, const uint32_t *arg, uint32_t nargs, float now);
 /* 0x45c5c0, from Game::Frame 0x40316d after the objects' ticks: dt = the frame's (0x55a110) */
 void dialog_tick(Dialog *d, const DialogHost *h, const DialogCam *cam, float dt, float now);
+/* 0x45cdb0 (talk) / 0x45cd60 (reset) on the current card's face; tag names the caller in the log (DTALK / DRESET for
+ * the holder's own, VTALK / VRESET for the voice controller's, src/voice.c) */
+void dialog_face(const Dialog *d, const DialogHost *h, int talk, const char *tag);
 /* 0x45c920's matrix: the card 540 in front of the eye, 100 s to the side and 190 s down, its axes (-c0, c2, c1) scaled
  * (s, 1, s), s = tan(fov / 2) / tan(17.5 degrees) */
 void dialog_place(const DialogCam *cam, float rows[3][4]);
