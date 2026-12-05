@@ -1,11 +1,13 @@
 /* voice.h - the voice and subtitle controller (App+0x132c, 0x4718b0 .. 0x471ec0; ROADMAP Phase 5, docs/VOICE.md):
  * a voice line of the table 0x4cfed8 played on the stream [0x50ba54] while its subtitle box (three text lines) slides
  * up from the bottom of the screen; the dialogue holder's speaker ([0x558638], src/dialog.c) talks while it plays.
- * No sound and no box are drawn yet: the clock, the states and the talking are, as the original runs them.
+ * The clock, the states, the talking and the box (its clouds and text, src/text.c) are ported; the sound is not.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef VOICE_H
 #define VOICE_H
 #include <stdint.h>
+
+#include "text.h"
 
 /* The game's language, App+0x18c (docs/SETUP.md): 0 FRA, 1 ENG (the constructor's, and the language screen's
  * highlighted item), 2 DAN, 3 NOR */
@@ -32,8 +34,11 @@ typedef struct {
     uint32_t text[3];   /* +0x18 .. +0x20: the box's three text ids (the first is the line's id) */
     int32_t var;     /* +0x24: the VM variable that ends the line when it is not 0, -1 = none */
     float box_y;     /* the box's height on the 640 x 480 screen this frame (490 down .. 310 up), before 0x49b430 */
+    int placed;      /* 0x49b430 drew the clouds this tick (every state but 0) */
     int shown;       /* the box is up (0x471de0 set its text; 0x4723d0 hides it) */
     int lang;        /* App+0x18c */
+    TextBox *box;    /* +0x04: the text box App+0x8c, with its font (NULL: no text) */
+    TextFont *font;
     int level;       /* App+0x3f0, the level index (VM.md 9.1) */
 } Voice;
 

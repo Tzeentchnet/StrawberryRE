@@ -25,7 +25,11 @@
  * frame is slow; it answers "which draw put this pixel there".
  * The skinned draws of that frame (an indexed list with a vertex shader bound, after the world pass) are listed as
  * "skin" lines: call site, base vertex, min vertex, vertex count, start index, triangle count, then the 65 constant
- * registers c0..c64 (c17.. = the bone palette, FORMAT_VSH.md §4). tools/skincmp.py matches them to the .hsm packs. */
+ * registers c0..c64 (c17.. = the bone palette, FORMAT_VSH.md §4). tools/skincmp.py matches them to the .hsm packs.
+ * The 2D of that frame (every DrawPrimitiveUP of FVF 0x144: the batches 0x423d00 flushes, docs/TEXT.md) is listed as
+ * "q2d" lines: primitive type, count, the texture (its size and an index; each texture's level 0 is written once as
+ * <name>.q2dN.png), the blend state and every vertex (x, y, z, rhw, colour, u, v). tools/textcmp.py compares them with
+ * --view's. */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -98,6 +102,19 @@ static int g_armed_frames;
 static int g_armed;                /* .req seen: 1 = save the target at the next world draw, 2 = then take the shot */
 
 static int save_rt(IDirect3DDevice9 *dev, const char *png);
+
+/* the 2D draws of the shot frame (FVF 0x144) */
+#define MAX_Q2D 2048
+#define MAX_Q2DV 65536
+static struct {
+    D3DPRIMITIVETYPE t;
+    UINT n, first, nv;
+    IDirect3DBaseTexture9 *tex;   /* not held */
+    DWORD blend, src, dst;
+} g_q2d[MAX_Q2D];
+static int g_nq2d;
+static unsigned char (*g_q2dv)[28];
+static UINT g_nq2dv;
 
 /* the skinned draws of the shot frame */
 #define MAX_SKIN 1024
@@ -262,6 +279,25 @@ static HRESULT STDMETHODCALLTYPE hk_DPUP(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t
             g_npx++;
         }
     }
+    if (g_armed == 2 && stride == 28 && g_nq2d < MAX_Q2D) {
+        DWORD fvf = 0;
+        IDirect3DDevice9_GetFVF(d, &fvf);
+        UINT nv = t == D3DPT_TRIANGLELIST ? n * 3 : t == D3DPT_TRIANGLESTRIP || t == D3DPT_TRIANGLEFAN ? n + 2 : 0;
+        if (!g_q2dv) g_q2dv = malloc(sizeof *g_q2dv * MAX_Q2DV);
+        if (fvf == 0x144 && nv && g_q2dv && g_nq2dv + nv <= MAX_Q2DV) {
+            g_q2d[g_nq2d].t = t, g_q2d[g_nq2d].n = n, g_q2d[g_nq2d].first = g_nq2dv, g_q2d[g_nq2d].nv = nv;
+            memcpy(g_q2dv[g_nq2dv], v, 28 * nv);
+            g_nq2dv += nv;
+            IDirect3DBaseTexture9 *tex = NULL;
+            IDirect3DDevice9_GetTexture(d, 0, &tex);
+            if (tex) IDirect3DBaseTexture9_Release(tex);
+            g_q2d[g_nq2d].tex = tex;
+            IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHABLENDENABLE, &g_q2d[g_nq2d].blend);
+            IDirect3DDevice9_GetRenderState(d, D3DRS_SRCBLEND, &g_q2d[g_nq2d].src);
+            IDirect3DDevice9_GetRenderState(d, D3DRS_DESTBLEND, &g_q2d[g_nq2d].dst);
+            g_nq2d++;
+        }
+    }
     HRESULT hr = g_DPUP(d, t, n, v, stride);
     probe_after(d, "DPUP", t, n, __builtin_return_address(0));
     return hr;
@@ -343,6 +379,40 @@ static void write_sky(FILE *f, const char *png)
     }
 }
 
+static void write_q2d(FILE *f, const char *png)
+{
+    for (int i = 0; i < g_nq2d; i++) {
+        int same = -1;
+        for (int j = 0; j < i && same < 0; j++)
+            if (g_q2d[j].tex == g_q2d[i].tex) same = j;
+        int idx = same < 0 ? i : same;
+        UINT w = 0, h = 0;
+        if (g_q2d[i].tex && IDirect3DBaseTexture9_GetType(g_q2d[i].tex) == D3DRTYPE_TEXTURE) {
+            D3DSURFACE_DESC sd;
+            if (SUCCEEDED(IDirect3DTexture9_GetLevelDesc((IDirect3DTexture9 *)g_q2d[i].tex, 0, &sd)))
+                w = sd.Width, h = sd.Height;
+        }
+        fprintf(f, "q2d %d prim %d n %u tex %d %ux%u blend %lu %lu/%lu", i, (int)g_q2d[i].t, g_q2d[i].n,
+                g_q2d[i].tex ? idx : -1, w, h, (unsigned long)g_q2d[i].blend, (unsigned long)g_q2d[i].src,
+                (unsigned long)g_q2d[i].dst);
+        for (UINT k = 0; k < g_q2d[i].nv; k++) {
+            float p[4], uv[2];
+            DWORD c;
+            memcpy(p, g_q2dv[g_q2d[i].first + k], 16);
+            memcpy(&c, g_q2dv[g_q2d[i].first + k] + 16, 4);
+            memcpy(uv, g_q2dv[g_q2d[i].first + k] + 20, 8);
+            fprintf(f, "  (%.3f %.3f %.3f %.3f #%08lx %.5f %.5f)", p[0], p[1], p[2], p[3], (unsigned long)c, uv[0],
+                    uv[1]);
+        }
+        fputc('\n', f);
+        if (same < 0 && g_q2d[i].tex) {
+            char name[MAX_PATH + 32];
+            snprintf(name, sizeof name, "%s.q2d%d.png", png, i);
+            dump_texture(g_q2d[i].tex, name);
+        }
+    }
+}
+
 /* the backbuffer -> <png>, the camera -> <png>.txt; both through a .tmp and a rename, the picture last */
 static int take(IDirect3DDevice9 *dev, const char *png)
 {
@@ -372,6 +442,7 @@ static int take(IDirect3DDevice9 *dev, const char *png)
     fprintf(f, "# StrawberryRE: screenshot of the original Strawberry.exe (src/shim/shot.c)\n");
     write_camera(f, (int)d.Width, (int)d.Height);
     write_sky(f, png);
+    write_q2d(f, png);
     for (int i = 0; i < g_nskin; i++) {
         fprintf(f, "skin %p %d %u %u %u %u", g_skin[i].site, g_skin[i].base, g_skin[i].minv, g_skin[i].nv,
                 g_skin[i].start, g_skin[i].n);
@@ -540,6 +611,8 @@ static HRESULT STDMETHODCALLTYPE hk_Present(IDirect3DDevice9 *d, const RECT *a, 
     g_nsky = 0;
     g_npx = 0;
     g_nskin = 0;
+    g_nq2d = 0;
+    g_nq2dv = 0;
     return g_Present(d, a, b, w, rg);
 }
 

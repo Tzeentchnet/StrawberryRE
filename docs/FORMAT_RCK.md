@@ -105,8 +105,9 @@ for numbers as in Woody), 2–14 = `@` + one character (`@X`, `@O`, `@C`, `@T`, 
 15–24 = single symbols, then the menus (26 `Quit`, 27 `Are you sure?`, …), level names, character names, the dialogue
 lines and the recipes. Many strings are left over from the PlayStation 2 version ("memory card (8MB) (for
 PlayStation®2)", "DUALSHOCK®2"). In the dialogue, `@1…@1` and `@2…@2` wrap highlighted words (`put some
-@1fences@1 in the way`, `press the @2JUMP@2 key (SPACE)`); strings 2–14 are presumably the markup table (its reader is
-not followed yet).
+@1fences@1 in the way`, `press the @2JUMP@2 key (SPACE)`). Strings 2–14 are the markup table: the text box reads their first two codes
+(`0x471fc0`) and draws `@X`…`@[` as button icons, `@@` as `@`, and `@1` / `@2` as red / green highlights
+(docs/TEXT.md §3).
 
 **Level-bank strings are leftovers.** Nine level banks hold 1 string, MG_01/MG_04/MG_06 hold 18 and four none. The single
 strings are a placeholder (`"Text Lvl"` in the English font order, garbled in others); the 18 of MG_01 are an English

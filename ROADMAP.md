@@ -499,8 +499,10 @@ graphics API directly.
       original's tracks within 0.85. Since 2026-12-05 she turns with her facing, holds her picked tool at her hand and
       the others fade out there at the start ([docs/TOOLS.md](docs/TOOLS.md)). Since 2026-12-05 the
       friends talk for as long as their voice lines last, timed as the original's controller `0x4718b0`
-      ([docs/VOICE.md](docs/VOICE.md)). Not drawn yet: the subtitles and the sound, the other objects the
-      classes move themselves. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      ([docs/VOICE.md](docs/VOICE.md)). Since 2026-12-05 the subtitles are drawn: the cloud box and the text box
+      `App+0x8c` in the common bank's font, with the shadow, the fades and the `@1`/`@2` highlights; on Garden, Level_03
+      and Level_05 every 2D quad equals the original's ([docs/TEXT.md](docs/TEXT.md)). Not drawn yet: the sound, the
+      other objects the classes move themselves, the rest of the 2D (HUD, menus). The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
@@ -971,3 +973,19 @@ decompile → document the recipe → port → compare live with the tracer.
       kept), the other callers (types 321 and 111, `0x4643b0` / `0x4649e0`).
 
       Next: the subtitle box's draw (the text banks, `0x471fc0`), or the tools in use and type 320's swarm.
+47. ~~The subtitles.~~ Done 2026-12-05 ([docs/TEXT.md](docs/TEXT.md)):
+    - `src/text.c` loads `StrawData\common.<lang>` (the images, strings and font) and ports the font (`0x428a70`,
+      `0x446bb0`: Woody's, with the colour at `+0x70` and y set, not added, per glyph). It also ports the 2D quads with
+      the original's clipping (`0x421ed0` in 640 × 480 units, `0x422630` in pixels) and the text box `App+0x8c`. The
+      layout `0x471fc0` starts at size 26 and goes down until every line fits, then draws at one size less, lines 28
+      apart. The frame `0x4724f0` fades in and out over 0.5 s and draws a `#330033` drop shadow 1.8 units off, with the
+      markup table of strings 2..14. The voice lines' cloud box `0x49b430` is three 170 × 170 quads of image 83. The
+      voice controller fills, hides and places the box (VOICE.md corrected: x is 190, not 176).
+    - The shim writes the shot frame's 2D (`q2d` lines: every `DrawPrimitiveUP` of FVF `0x144`), and `--view
+      --q2d-dump` writes the viewer's in the same form. `tools/textcmp.py` compares them: Garden 173, Level_05 165 (the
+      green `@2keys@2`) and Level_03 223 quads (long lines, size 23) are equal to the original's in position, uv and
+      colour. The original's other two draws are the shadow fill and the alpha mask.
+    - Not ported: the button icons (no subtitle uses them), the portrait (message 1063), message 1062's reset,
+      `0x44bc40`'s box. Message 1060 (the script's text box) is never sent.
+
+      Next: the HUD and menus' 2D (the same quads and font), or the tools in use and type 320's swarm.

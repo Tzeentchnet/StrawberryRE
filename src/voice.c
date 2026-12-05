@@ -109,6 +109,10 @@ void voice_init(Voice *v, int lang, int level)
 static void show(Voice *v, const VoiceHost *h)
 {
     v->shown = 1;
+    if (v->box && v->font) {
+        textbox_pos(v->box, 222, 345);
+        textbox_set(v->box, v->font, 1, 3, v->text[0], v->text[1], v->text[2], 0, 0xffff0000u, 0xffff66ccu, -1);
+    }
     say(h, "VSHOW", (int32_t)v->text[0], 0);
     if (v->starting) {
         h->face(h->user, 1);
@@ -137,6 +141,7 @@ void voice_start(Voice *v, const VoiceHost *h, uint32_t line, uint32_t text2, ui
     if (v->state == 2 || v->state == 3 || v->state == 4) {
         if (v->state == 2) {   /* the shown box hides (0x4723d0), half a second before the new text */
             v->shown = 0;
+            if (v->box) textbox_hide(v->box);
             v->t = 0.5f;
         }
         v->state = 4;
@@ -164,6 +169,7 @@ void voice_end(Voice *v, const VoiceHost *h)
     v->state = 3;
     v->t = 0.5f;
     v->shown = 0;   /* 0x4723d0 */
+    if (v->box) textbox_hide(v->box);
     if (v->playing) {   /* the stream's volume to 1 (0x42da50(1.0)), then 0x42da00(1.0, 0.5) */
         h->face(h->user, 0);
         v->playing = 0;
@@ -178,6 +184,7 @@ void voice_tick(Voice *v, const VoiceHost *h, float dt)
     case 0:   /* the clock runs on; a line still flagged as playing within its length stops (0x42da00(1.0, 0.5)) */
         v->clock += dt;
         if (v->clock < v->len && v->playing) v->playing = 0;
+        v->placed = 0;
         return;   /* 0x471941: the box is not placed */
     case 1: {   /* the box comes up over 1 s (0.5 s with no line on the stream), then shows its text */
         v->t += dt;
@@ -231,6 +238,12 @@ void voice_tick(Voice *v, const VoiceHost *h, float dt)
     default:
         break;
     }
-    /* 0x471b2b: (176, y, 0) through 0x49b430 (+0x28 = -1), then the box at x + 32, y + 35 (0x472ad0(1.0), 0x472ab0) */
+    /* 0x471b2b: (190, y, 0) through 0x49b430 (+0x28 = -1: no portrait), then the text at x + 32, y + 35, its colours'
+     * alpha byte 1 (0x472ad0(1.0), 0x472ab0) */
     v->box_y = y;
+    v->placed = 1;
+    if (v->box) {
+        textbox_alpha(v->box, 1.0f);
+        textbox_pos(v->box, 190 + 32, y + 35);
+    }
 }

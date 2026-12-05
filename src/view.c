@@ -41,6 +41,7 @@
 #include "parallax.h"
 #include "npc.h"
 #include "tool.h"
+#include "text.h"
 #include "voice.h"
 #include "player.h"
 #include "soft.h"
@@ -223,10 +224,26 @@ typedef struct {
     DialogCam cam;       /* the camera object as the frame leaves it for 0x45c920 */
     Voice voice;         /* App+0x132c: the voice lines and their subtitle box (src/voice.c) */
     EkoVM *vm;           /* the level's VM while it runs (the voice controller's variables) */
+    int have_text;       /* the common bank loaded: the text box and its font (src/text.c) */
+    TextBank bank;       /* StrawData\common.<lang>: strings, images, the font */
+    TextFont font;       /* 0x30000 */
+    TextBox box;         /* App+0x8c: the subtitles' text box */
+    TextList q2d;        /* the 2D quads of the frame, in draw order */
+    RhiTexture **ttex;   /* the bank's images, then its font pages; made at their first draw */
 } World;
 
 static void world_free(RhiDevice *dev, World *w)
 {
+    if (w->ttex) {
+        for (uint32_t i = 0; i < w->bank.nimg + w->bank.npages; i++)
+            if (w->ttex[i] && dev) rhi_texture_destroy(dev, w->ttex[i]);
+        free(w->ttex);
+        w->ttex = NULL;
+    }
+    free(w->q2d.q);
+    memset(&w->q2d, 0, sizeof w->q2d);
+    if (w->have_text) text_bank_free(&w->bank);
+    w->have_text = 0;
     if (w->animlog) fclose(w->animlog), w->animlog = NULL;
     g_facelog = NULL;
     if (w->batch)
@@ -2383,9 +2400,10 @@ static void script_run(World *w, Script *sc, int32_t t)
             dialog_tick(w->dial, &h, &w->cam, 0.01f, sc->vm->time * 0.01f);
             dial_log_cam(w);
         }
-        {   /* 0x44cac0 from 0x402d10, the end of Game::Frame (0x4032f6) */
+        {   /* 0x44cac0 from 0x402d10, the end of Game::Frame (0x4032f6): the voice lines, then the text box */
             VoiceHost vh = voice_host(w);
             voice_tick(&w->voice, &vh, 0.01f);
+            if (w->have_text) textbox_tick(&w->box, &w->font, 0.01f, voice_get_var, w);
         }
         soft_tick_all(w, 0.01f);
         player_volumes(w, sc->vm, sc->vm->time * 0.01f);   /* for the next tick, as the original's frame */
@@ -2859,6 +2877,56 @@ static int by_depth(const void *x, const void *y)
     return da < db ? 1 : da > db ? -1 : *(const int32_t *)x - *(const int32_t *)y;
 }
 
+/* ---- the 2D of the frame (src/text.c): the voice lines' clouds (0x49b430 from 0x4718b0) and the text box (0x4724f0),
+ * in the order 0x44cac0 queues them, drawn after the 3D as the flush 0x423d00 draws them: SPRITE (flag 0x107 >> 8 = 1,
+ * SRCALPHA / INVSRCALPHA). dump: the quads as the shim's "q2d" lines (src/shim/shot.c, tools/textcmp.py) ---- */
+static RhiTexture *text_texture(RhiDevice *dev, World *w, int tex)
+{
+    uint32_t i = tex >= TEXT_TEX_FONT ? w->bank.nimg + (uint32_t)(tex - TEXT_TEX_FONT) : (uint32_t)tex;
+    if (i >= w->bank.nimg + w->bank.npages) return NULL;
+    if (!w->ttex && !(w->ttex = calloc(w->bank.nimg + w->bank.npages, sizeof *w->ttex))) return NULL;
+    if (w->ttex[i]) return w->ttex[i];
+    if (i < w->bank.nimg) {   /* the file's rows in the file's order (0x4323b0), A forced to 255 without alpha */
+        const TextImage *im = &w->bank.img[i];
+        if (!im->px) return NULL;
+        uint32_t *px = malloc((size_t)im->w * im->h * 4);
+        if (!px) return NULL;
+        for (int k = 0; k < im->w * im->h; k++) px[k] = im->alpha ? im->px[k] : im->px[k] | 0xff000000u;
+        const void *lv = px;
+        w->ttex[i] = rhi_texture_create(dev, im->w, im->h, 1, &lv);
+        free(px);
+    } else {
+        uint32_t pg = i - w->bank.nimg, n = w->bank.page;
+        const void *lv = w->bank.pages + (size_t)pg * n * n;
+        w->ttex[i] = rhi_texture_create(dev, (int)n, (int)n, 1, &lv);
+    }
+    return w->ttex[i];
+}
+
+static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
+{
+    if (!w->have_text) return;
+    w->q2d.n = 0;
+    if (w->voice.placed) text_cloud_box(&w->q2d, &w->bank, w->voice.box_y);
+    textbox_draw(&w->box, &w->font, &w->q2d);
+    FILE *f = dump ? _wfopen(dump, L"w") : NULL;
+    if (w->q2d.n) rhi_set_pipeline(dev, RHI_PIPE_SPRITE);
+    for (int i = 0; i < w->q2d.n; i++) {
+        const TextQuad *q = &w->q2d.q[i];
+        rhi_set_texture(dev, 0, text_texture(dev, w, q->tex));
+        rhi_draw_immediate(dev, RHI_TRIANGLES, q->v, 6, sizeof q->v[0]);
+        if (!f) continue;
+        int tw = q->tex >= TEXT_TEX_FONT ? (int)w->bank.page : w->bank.img[q->tex].w;
+        int th = q->tex >= TEXT_TEX_FONT ? (int)w->bank.page : w->bank.img[q->tex].h;
+        fprintf(f, "q2d %d prim 4 n 2 tex %d %dx%d blend 1 5/6", i, q->tex, tw, th);
+        for (int k = 0; k < 6; k++)
+            fprintf(f, "  (%.3f %.3f %.3f %.3f #%08lx %.5f %.5f)", q->v[k].x, q->v[k].y, q->v[k].z, q->v[k].rhw,
+                    (unsigned long)q->v[k].c, q->v[k].u, q->v[k].v);
+        fputc('\n', f);
+    }
+    if (f) fclose(f);
+}
+
 /* Opaque packs, then the faded objects far to near (the instance pass 0x425c00 sorts its lists by the depth of each
  * object's sphere into 256 bins and draws the farthest first), then the blended and additive packs */
 static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, float ys, const float eye[3], double t,
@@ -2981,7 +3049,7 @@ static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
 
 int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 {
-    const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *visdump = NULL, *skindump = NULL,
+    const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *q2ddump = NULL, *visdump = NULL, *skindump = NULL,
                   *objdump = NULL, *animlog = NULL, *wallrep = NULL;
     float vispos[3];
     int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG;
@@ -3024,6 +3092,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--shot") && i + 1 < argc) shot = argv[++i];
         else if (!wcscmp(a, L"--cam") && i + 1 < argc) cam = argv[++i];
         else if (!wcscmp(a, L"--px-dump") && i + 1 < argc) pxdump = argv[++i];   /* the packets of frame 3 */
+        else if (!wcscmp(a, L"--q2d-dump") && i + 1 < argc) q2ddump = argv[++i];   /* the 2D quads of frame 3 */
         else if (!wcscmp(a, L"--no-vis")) use_vis = 0;
         else if (!wcscmp(a, L"--vis-dump") && i + 1 < argc) visdump = argv[++i];  /* the lookup of frame 3 */
         else if (!wcscmp(a, L"--vis-pos") && i + 1 < argc) {   /* look up visibility here, not at the eye */
@@ -3069,7 +3138,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
-                L"                [--lang eng|fra|dan|nor] [--debug]\n"
+                L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--debug]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
         return 1;
     }
@@ -3094,6 +3163,28 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         for (int k = 0; k < (int)(sizeof order / sizeof order[0]); k++)
             if (!_wcsicmp(level, order[k])) index = k;
         voice_init(&w.voice, lang, index);
+    }
+    {   /* MainInit 0x403ca0: StrawData\common.<ext>, the extension of the language (App+0x184) */
+        static const wchar_t *const ext[] = { L"fra", L"eng", L"dan", L"nor" };
+        wchar_t bp[MAX_PATH * 2];
+        char berr[256];
+        _snwprintf(bp, MAX_PATH * 2 - 1, L"%ls\\StrawData\\common.%ls", gamedir, ext[lang]);
+        bp[MAX_PATH * 2 - 1] = 0;
+        if (text_bank_load(bp, &w.bank, berr, sizeof berr)) {
+            say_err(L"%ls: %hs; no text\n", bp, berr);
+            if (lang != VOICE_ENG) {   /* only the installed language's bank may be there */
+                _snwprintf(bp, MAX_PATH * 2 - 1, L"%ls\\StrawData\\common.eng", gamedir);
+                if (!text_bank_load(bp, &w.bank, berr, sizeof berr)) say_err(L"%ls used instead\n", bp);
+            }
+        }
+        if (w.bank.have_font) {
+            w.have_text = 1;
+            text_font_init(&w.font, &w.bank, (float)rw, (float)rh);
+            textbox_init(&w.box);
+            w.voice.box = &w.box;
+            w.voice.font = &w.font;
+            w.q2d.sw = (float)rw, w.q2d.sh = (float)rh;
+        }
     }
     if (animlog && !(w.animlog = _wfopen(animlog, L"w"))) {
         say_err(L"%ls: cannot write\n", animlog);
@@ -3372,6 +3463,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, t, sc.vm ? sc.vm->time * 0.01f : 0, sd);
         if (sd) fclose(sd);
         if (objdump && frame == 2) dump_objs(objdump, &w, sc.vm ? sc.vm->time : 0);
+        draw_2d(dev, &w, q2ddump && frame == 2 ? q2ddump : NULL);
 
         frame++;
         if ((shot && frame == 3) || ui.shot_key) {

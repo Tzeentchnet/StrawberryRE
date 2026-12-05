@@ -3,8 +3,8 @@
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This page covers the controller at `App+0x132c`
 (`0x4718b0` .. `0x471ec0`): how Strawberry.exe plays a voice line, times its subtitle box and makes the speaker talk
 while the line plays. The port is in `src/voice.c` (`--view`). It covers the clock, the states, the lengths and the
-talking. The sound and the box are not drawn yet (Phase 6). Checked against the original with `tools/voicecmp.py`
-(§5). Written for ROADMAP Phase 5 (2026-12-05).
+talking. The box itself (its clouds and text) is drawn by `src/text.c`, documented in [TEXT.md](TEXT.md). The sound
+is not played yet (Phase 6). Checked against the original with `tools/voicecmp.py` (§5). Written for ROADMAP Phase 5 (2026-12-05).
 
 ## 1. The fields
 
@@ -68,8 +68,8 @@ holder. First, while no line is queued or playing, it resets the speaker's face,
 | 4 | 0.5 s, then state 2 and the next text |
 | 5 | the box goes down over 0.5 s, then state 0 |
 
-The box is placed at (176, y, 0) on the 640 × 480 screen through `0x49b430`, with the box at x + 32, y + 35
-(`0x472ad0(1.0)`, `0x472ab0`).
+The box is placed at (190, y, 0) on the 640 × 480 screen through `0x49b430` (the clouds, TEXT.md §5), with the text
+at x + 32, y + 35 (`0x472ad0(1.0)`, `0x472ab0`).
 
 So a friend talks for as long as her line lasts, less half a second. The script holds the box up after that
 until it sets the variable.
@@ -103,6 +103,5 @@ Results (2026-12-05, ENG, 25 s each):
 ## 6. Not ported
 
 - The sound: the stream `[0x50ba54]` and its volumes (Phase 6).
-- The box: its placing `0x49b430` and the text draw `0x471fc0`. The viewer keeps the box's height and whether it is
-  shown (`Voice.box_y`, `Voice.shown`).
+- The box's portrait (`+0x28`, message 1063). The clouds and the text are drawn since 2026-12-05 (TEXT.md).
 - The other callers of the start: types 321 and 111, `0x4643b0` / `0x4649e0`.

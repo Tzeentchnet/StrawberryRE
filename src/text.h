@@ -1,0 +1,97 @@
+/* text.h - the 2D text of Strawberry.exe (ROADMAP Phase 5, docs/TEXT.md): the common bank's strings, images and font
+ * (StrawData\common.<lang>, docs/FORMAT_RCK.md), the font's metrics and glyph quads (0x428a70, 0x446bb0), the 2D quads
+ * with the original's clipping (0x421ed0 in 640 x 480 units, 0x422630 in pixels), the text box App+0x8c (0x471f40,
+ * 0x471fc0, 0x4724f0) and the voice lines' cloud box (0x49b430).
+ * The quads are queued in a list in draw order, as the original queues them for its 2D flush 0x423d00; the caller
+ * draws them with the SPRITE pipeline (blend SRCALPHA / INVSRCALPHA: the flag 0x107 every quad here passes).
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef TEXT_H
+#define TEXT_H
+#include <stddef.h>
+#include <stdint.h>
+
+/* ---- the common bank (bank 0): images, strings and the font; sounds are skipped ---- */
+typedef struct {
+    int w, h;
+    const uint32_t *px;   /* w x h D3DCOLOR, the file's row order (bottom row first) */
+    int alpha;            /* 0: the engine forces A = 255 (0x4323b0) */
+} TextImage;
+
+typedef struct {
+    uint8_t *data;        /* the whole file */
+    uint32_t nimg, nstr;
+    TextImage *img;
+    const uint16_t **str; /* 0-terminated glyph codes */
+    /* the font (type 3): docs/FORMAT_RCK.md §3 */
+    int have_font;
+    uint32_t nglyph, npages, page;   /* page = the pages' width and height */
+    float H, B, M;                   /* line height, base, margin */
+    const uint8_t *glyph;            /* 20 bytes a glyph: f32 w, f32 adv, u16 x, y, w, h, page, junk */
+    const uint32_t *pages;           /* npages x page x page D3DCOLOR, top row first */
+} TextBank;
+
+int text_bank_load(const wchar_t *path, TextBank *b, char *err, size_t errlen);   /* 0 = done */
+void text_bank_free(TextBank *b);
+const uint16_t *text_string(const TextBank *b, uint32_t ref);   /* 0x446ec0 for 0x0002xxxx; NULL when absent */
+
+/* ---- the 2D quads ---- */
+typedef struct { float x, y, z, rhw; uint32_t c; float u, v; } TextVtx;   /* FVF 0x144, 28 bytes */
+#define TEXT_TEX_FONT 0x10000   /* a quad's texture: an image index, or TEXT_TEX_FONT + a font page */
+typedef struct {
+    int tex;
+    TextVtx v[6];   /* a triangle list: top left, bottom left, bottom right, top left, bottom right, top right */
+} TextQuad;
+typedef struct {
+    TextQuad *q;
+    int n, cap;
+    float sw, sh;   /* the render size in pixels ([0x4ec378]+4/+8) */
+} TextList;
+
+/* ---- the font object (vtable 0x4bc3c8): mode 3, a 640 x 480 screen ---- */
+typedef struct {
+    const TextBank *b;
+    float vw, vh, ow, oh;   /* +0x2c/+0x30 the virtual screen, +0x34/+0x38 the output size */
+    float size;             /* +0x4c */
+    float sx, sy, k;        /* +0x50/+0x54 = out / virtual, +0x58 = size / (H - B) */
+    float extra;            /* +0x28: 0 */
+    uint32_t colour;        /* +0x70 */
+} TextFont;
+
+void text_font_init(TextFont *f, const TextBank *b, float out_w, float out_h);
+void text_font_size(TextFont *f, float size);   /* 0x428b40 */
+void text_font_measure(const TextFont *f, const uint16_t *s, float *w, float *h);   /* 0x428c10 */
+void text_font_draw(TextFont *f, TextList *l, float *x, float *y, const uint16_t *s);   /* 0x446bb0 */
+
+/* ---- the text box App+0x8c ---- */
+typedef struct {
+    uint16_t mark[13][2];   /* +0x00: the first two codes of strings 2..14 (@X @O @C @T ... @@ @I @1 @2) */
+    int32_t state;          /* +0x38: 0 off, 1 fades in, 2 shown, 3 fades out */
+    struct { uint32_t id; float x, y; } line[3];   /* +0x3c */
+    int nlines;             /* +0x60 */
+    int32_t var;            /* +0x64: the VM variable that hides it when not 0, -1 = none */
+    float t;                /* +0x68 */
+    float size;             /* +0x6c */
+    int32_t rect[4];        /* +0x70: left, top, right, bottom (not drawn) */
+    uint32_t c80, c84, c88, c8c;   /* the first letter's, the text's and the two highlights' colours */
+    uint8_t dropcap;        /* +0x90 */
+    float px, py;           /* +0x94/+0x98 */
+    uint8_t shadow;         /* +0x9c */
+    uint8_t tog[3];         /* +0x9d..+0x9f, reset every frame */
+    uint32_t colour;        /* the font colour the state gave this frame (0x4724f0 before its draw) */
+} TextBox;
+
+void textbox_init(TextBox *t);                          /* 0x471f40 */
+void textbox_hide(TextBox *t);                          /* 0x4723d0 */
+void textbox_pos(TextBox *t, float x, float y);         /* 0x472ab0 */
+void textbox_alpha(TextBox *t, float a);                /* 0x472ad0: the alpha byte of +0x80 / +0x84 = ftol(a) */
+/* 0x471fc0(h_align, v_align, id1, id2, id3, dropcap, c80, c84, var): the box's lines, size and place */
+void textbox_set(TextBox *t, TextFont *f, int h_align, int v_align, uint32_t id1, uint32_t id2, uint32_t id3,
+                 int dropcap, uint32_t c80, uint32_t c84, int32_t var);
+/* 0x4724f0, its first half: the clock and the fade; get_var reads a VM variable. Then textbox_draw, its second half */
+void textbox_tick(TextBox *t, TextFont *f, float dt, int32_t (*get_var)(void *user, uint32_t var), void *user);
+void textbox_draw(TextBox *t, TextFont *f, TextList *l);
+
+/* 0x49b430: the voice lines' box, three quads of common image 83 at height y (640 x 480 units) */
+void text_cloud_box(TextList *l, const TextBank *b, float y);
+
+#endif
