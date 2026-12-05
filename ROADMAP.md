@@ -481,7 +481,9 @@ graphics API directly.
       floor of the world and its objects, put down after a teleport ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md)), and the
       bumpers fly her along the original's curve (message 410, state 3). Since 2026-12-04 she jumps when the scripts
       say so and falls off ledges (the jumper `+0x5f8`, message 338, the sweep's vertical half and the ground test).
-      Not drawn yet: the soft presses she bounces on, the slide, the walls, the
+      Since 2026-12-04 the soft presses sink and spring back under her (`src/soft.c`, message 122 [inst, 3],
+      [docs/SOFT_PRESS.md](docs/SOFT_PRESS.md)), and the instances' matrices follow them.
+      Not drawn yet: the slide, the walls, the
       friends' clips (types 110 and 200), the objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
@@ -764,3 +766,26 @@ decompile → document the recipe → port → compare live with the tracer.
 
       Next: the soft presses (`0x4b2160`, `0x4b5600`), the sweep's walls (`0x414e10`) and the slide; then the
       friends.
+37. ~~The soft presses.~~ Done 2026-12-04 ([docs/SOFT_PRESS.md](docs/SOFT_PRESS.md)):
+    - Message 122 [inst, 3] gives an object the behaviour of vtable `0x4bc354` (`src/soft.c`): its press nodes' points
+      in world space with springs along the polygons' edges and diagonals (init `0x4b2160`, reset `0x4b25b0`). A
+      0.02 s step (`0x4b3570`) applies gravity 1.32, her weight, a spring at the object's base, a push back home and
+      8 passes over the springs each way. The tick (`0x4b3210`) then rebuilds the instance's matrix from node 0's
+      first three points, so the model, its floor and its volumes sink and tilt under her. It runs only within 800
+      of the player (slot 9 `0x44f750`, `0x402990`). Message 123's parameter sets and fields are ported too, though
+      no script sends it. 122 [inst, 3] goes to 642 objects on the 8 story levels.
+    - Her physics (`0x4795b9`) lifts the weight off the last object she pressed and presses the one she stands on
+      (`0x4b5600`: up to 3 a substep under her feet, nothing 300 away). The ground test makes an instance's floor her
+      contact (`0x4b731e`).
+    - `tools/movecmp.py` logs the objects she stands on (SOFT: position, matrix, the body's first point) and
+      compares them at the lag that best fits. Level_03: mushroom 1162 within 0.03 for its first second, the three
+      she jumps to within 3–6. Her jumps start and land where the original's do: she lands on 1163 at −116.70 (the
+      original −115.53, 8–11 lower before), and the third jump lands on 185.27 on both sides. The path stays within
+      0.73. Level_02 418 of 419, Level_04 548 of 550, MG_02 1,564 of 1,984: unchanged. animcmp Level_03: the first
+      three jumps within 0.1 s, 19 of 32 against a new run of the original, which jumps a fourth time (its scripts
+      send 338 four times in that run, three in movecmp's).
+    - Still different: the soft press's world collision (message 123 [inst, 4, 7, n], never sent) and sounds; the
+      viewer ticks every soft press in range, seen or not (no game camera); behaviour kind 1 (`0x4bc324`: Garden,
+      Level_04, Level_06).
+
+      Next: the sweep's walls (`0x414e10`) and the slide; then the friends.

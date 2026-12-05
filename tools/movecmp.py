@@ -69,6 +69,20 @@ def run_original(a, path):
             # what she stands on: the contact +0x314 (0 the world, 2 an object) and its object +0x318 (its id +4)
             cobj = u(0x318)
             out.write('ON %d type=%d obj=%08x id=%08x\n' % (t, u(0x314), cobj, dbg.u32(cobj + 4) if cobj else 0))
+            # the objects she has stood on (docs/SOFT_PRESS.md): their position +0xc and matrix +0x34..+0x54, which
+            # the soft press of message 122 [inst, 3] (behaviour +0x98) rewrites, and its node 0's point 0
+            if cobj and u(0x314) == 2:
+                st.setdefault('touched', {})[cobj] = dbg.u32(cobj + 4) & 0xffffff
+            for ob, slot in st.get('touched', {}).items():
+                m = struct.unpack('<3f', dbg.read(ob + 0xc, 12)) + struct.unpack('<9f', dbg.read(ob + 0x34, 36))
+                beh = dbg.u32(ob + 0x98)
+                p0 = (0.0, 0.0, 0.0)
+                if beh and dbg.u32(beh) == 0x4bc354:
+                    nodes = dbg.u32(beh + 0x20)
+                    p0 = struct.unpack('<3f', dbg.read(dbg.u32(nodes + 0x10), 12))
+                out.write('SOFT %d %u %s p0=%.3f,%.3f,%.3f beh=%08x\n' % (
+                    t, slot, ' '.join('%.5f' % v if i >= 3 else '%.3f' % v for i, v in enumerate(m)), p0[0], p0[1],
+                    p0[2], dbg.u32(beh) if beh else 0))
             if not st.get('par'):
                 st['par'] = True
                 out.write('PAR %s\n' % ' '.join('%g' % f(0x184 + 4 * i) for i in range(0x2f)))
@@ -173,6 +187,52 @@ def main():
         worst_off, worst_y = max(worst_off, off), max(worst_y, abs(dyp))
     print('%s: %d of %d ticks on the viewer\'s path within 1 unit (xz and y); the largest gaps %.2f off the path, '
           '%.2f in y' % (a.level, n1, len(ts), worst_off, worst_y))
+    # the soft presses she stood on (SOFT lines): the original's object against the viewer's. Each body springs from
+    # its reset on, before she reaches it, and the original's first frames shift its clock as they shift her path: the
+    # two are aligned by the lag (-30..30 ticks) that best fits the object's height over its first 2 s
+    so, sv = load_soft(orig), load_soft(view)
+
+    def best_lag(o, v):
+        best = None
+        for lag in range(-30, 31):
+            d = [abs(o[t][1] - v[t - lag][1]) for t in sorted(o)[:200] if t - lag in v]
+            if len(d) > 50 and (best is None or sum(d) / len(d) < best[0]):
+                best = (sum(d) / len(d), lag)
+        return best[1] if best else 0
+    for slot in sorted(set(so) & set(sv)):
+        o, v = so[slot], sv[slot]
+        lag = best_lag(o, v)
+        to, tv = min(o), min(o) - lag
+        worst = [0.0, 0.0]
+        rows = []
+        for k in range(0, 400):
+            if to + k not in o or tv + k not in v:
+                continue
+            p, q = o[to + k], v[tv + k]
+            dp = max(abs(p[i] - q[i]) for i in range(3))
+            dm = max(abs(p[i] - q[i]) for i in range(3, 12))
+            worst = [max(worst[0], dp), max(worst[1], dm)]
+            if k % a.every == 0:
+                rows.append('    +%3d  y %9.3f %9.3f  m11 %.5f %.5f  pos gap %.3f  matrix gap %.5f' % (
+                    k, p[1], q[1], p[7], q[7], dp, dm))
+        print('soft press %d: stood on from %d (original) and %d (viewer); the viewer %+d ticks; the largest gaps %.3f '
+              'in the position, %.5f in the matrix' % (slot, min(o), min(v), -lag, worst[0], worst[1]))
+        print('\n'.join(rows))
+
+
+def load_soft(path):
+    """per object slot, per VM time: position and matrix (the original's memory order) at the first update of that
+    tick"""
+    out = {}
+    for line in open(path):
+        w = line.split()
+        if len(w) < 15 or w[0] != 'SOFT':
+            continue
+        d = out.setdefault(int(w[2]), {})
+        t = int(w[1])
+        if t not in d:
+            d[t] = [float(x) for x in w[3:15]]
+    return out
 
 
 if __name__ == '__main__':

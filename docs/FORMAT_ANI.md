@@ -394,7 +394,7 @@ lacks shifts the rest instead of failing it. With 310 and 311, 60 s of six level
 | Level_06 | 11 of 14 | her landing (request 0 at t = 0); then within 0.30 s until the picks differ |
 | Level_02 | 13 of 15 | her steered start along a Way, the bumper (47 in flight, 27 at the landing, PLAYER_MOVE.md §7) within 0.25 s; then the first fidget after the landing comes 2.75 s later in the original |
 | MG_02 | 12 of 18 | her runs along the Ways; an object that moves only in the original ends one |
-| Level_03 | 22 of 35 | she walks the Way and jumps (20, 21, 23 at the landing, 10) as the original, 1.1–1.3 s earlier: the run of the original logged here starts later and has a fourth jump, started in the air, that the soft presses give (PLAYER_MOVE.md §8.4); then the bumper within 0.6 s |
+| Level_03 | 19 of 32 | she walks the Way and makes the first three jumps (20, 21, 23 at the landing, 10) within 0.1 s of the original, on the soft presses (SOFT_PRESS.md); the run of the original logged here jumps a fourth time at 2.01 s (its scripts send 338 four times; three in movecmp's run, PLAYER_MOVE.md §8.4); then the bumper within 0.55 s |
 | Level_04 (20 s) | 7 of 7 | the bumper within 0.11 s; the first fidget after the landing 6.2 s later in the original |
 
 (Before her movement was ported, [PLAYER_MOVE.md](PLAYER_MOVE.md): Level_02 9 of 15, MG_02 10 of 17, Level_03 1 of

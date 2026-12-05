@@ -36,6 +36,7 @@
 #include "png.h"
 #include "parallax.h"
 #include "player.h"
+#include "soft.h"
 #include "way.h"
 #include "level/level.h"
 #include "render/rhi.h"
@@ -122,6 +123,8 @@ typedef struct {
     int32_t own_ani;         /* type 190: the .ani message 445 loaded (+0x16c), an index of World.ani; -1 = none */
     uint32_t look;           /* +0x128: 0x20 = drawn with SkinnedCartoon (mode 5), 0x41 = asks for lights (0x434950) */
     uint32_t color;          /* +0x134: the ambient c5, 0x00RRGGBB / 128 (0xFF404040 from 0x434860 with shaders) */
+    Soft *soft;              /* +0x98: message 122 [inst, 3], the soft press (src/soft.c); NULL = none */
+    uint8_t touched;         /* the player has stood on it (--anim-log writes its SOFT line every tick from then) */
 } Obj;
 
 /* A mocap file, loaded once by name (LoadMocap 0x406ff0 loads the level's set; 0x468ac0 those the scripts name) */
@@ -175,6 +178,8 @@ typedef struct {
     int early_save;      /* --early-save: her tool starts at 0 (progress <= 2, 0x4509c9) */
     FILE *animlog;       /* --anim-log: her requests (REQ time req) and fidget picks (PICK time seed tool) */
     int32_t logged_req;
+    int32_t contact;     /* her contact's object (+0x318) after the last physics, -1 = the world or none */
+    int32_t soft_last;   /* +0x3d4: the last object with a behaviour she pressed, -1 = none */
 } World;
 
 static void world_free(RhiDevice *dev, World *w)
@@ -198,7 +203,10 @@ static void world_free(RhiDevice *dev, World *w)
     free(w->tex);
     free(w->list);
     if (w->obj)
-        for (uint32_t i = 0; i < (w->ins.nslots ? w->ins.nslots : 1); i++) free(w->obj[i].ctl);
+        for (uint32_t i = 0; i < (w->ins.nslots ? w->ins.nslots : 1); i++) {
+            free(w->obj[i].ctl);
+            soft_free(w->obj[i].soft);
+        }
     free(w->obj);
     free(w->head);
     free(w->sect);
@@ -457,6 +465,7 @@ static int obj_setup(World *w)
         o->type = 0xFFFFFFFFu;
     }
     w->cut[0] = 4000, w->cut[1] = 1200, w->cut[2] = 400;
+    w->contact = w->soft_last = -1;
     for (uint32_t m = 0; m < w->ins.nmodel; m++)
         for (uint32_t k = 0; k < w->ins.model[m].ninst && k < 0x10000; k++) {
             uint32_t slot = w->ins.model[m].inst[k].id & 0xffffff;
@@ -652,6 +661,8 @@ static void player_begin(World *w)
 
 static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame);
 static int mat34_inverse(const Mat34 *a, Mat34 *o);
+static void obj_base(const World *w, const Obj *o, Mat34 *base);
+static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame);
 
 /* 0x4372c0 (mask 1, the first match), as the teleport 311 asks it of its target (0x4546b8): the first of the
  * model's marker nodes whose N+8 holds the mask, its points through the node's matrix; dir = the second minus the
@@ -877,6 +888,7 @@ static void player_move(World *w, float now)
     GelFloor f, g;
     floor_query(w, pt, now, &f);
     int ground = 0;
+    int32_t contact = -1;
     if (f.type != 1) {
         /* the ray 0x416410: where it meets the floor's plane, if before its end. With a tilted n the floor under its
          * start need not be the polygon it meets, so the floor under each meeting point is asked again until the
@@ -903,6 +915,7 @@ static void player_move(World *w, float now)
             memcpy(p->ground, g.plane, sizeof p->ground);
             p->floor_y = p->pos[1];
             ground = 1;
+            contact = g.type == 3 ? (int32_t)g.inst : -1;   /* 0x4b731e: an instance's floor makes it her contact */
         }
     }
     if (!ground) {   /* 0x4b72c1: the floor under the ray's start */
@@ -912,6 +925,7 @@ static void player_move(World *w, float now)
             if (f.type != 1) memcpy(p->ground, f.plane, sizeof p->ground);
             p->floor_y = p->pos[1];
             ground = 1;
+            contact = f.type == 3 ? (int32_t)f.inst : -1;
         } else {
             memcpy(p->pos, s, sizeof s);
             p->floor_y = (float)fy;
@@ -920,6 +934,18 @@ static void player_move(World *w, float now)
     }
     p->on_ground = (uint8_t)ground;
     p->above = (float)((double)p->pos[1] - p->floor_y);
+    /* 0x4795b9: the weight comes off the last object she pressed (its behaviour's slot 3), then, on the ground, goes
+     * on the object she stands on (slot 5, at the contact point +0x32c: her feet), which becomes the last (+0x3d4) */
+    w->contact = ground && contact >= 0 && (uint32_t)contact < w->ins.nslots ? contact : -1;
+    if (w->soft_last >= 0 && w->obj[w->soft_last].soft) soft_clear(w->obj[w->soft_last].soft);
+    if (w->contact >= 0) {
+        Obj *o = &w->obj[w->contact];
+        o->touched = 1;
+        if (o->soft) {
+            soft_press(o->soft, p->pos);
+            w->soft_last = w->contact;
+        }
+    }
 }
 
 /* SetTypeInstance 0x404ea0 for the classes that play mocap: the case binds the file (type 1: App+0x38, 100: +0x44,
@@ -975,6 +1001,15 @@ static void class_tick(World *w, float now)
                         "face=%.4f,%.4f\n", t, w->player.pos[0], w->player.pos[1], w->player.pos[2], w->player.speed,
                         w->player.walk, w->player.state, w->player.on_way, w->player.reverse, w->player.walk_dir[0],
                         w->player.walk_dir[1], w->player.walk_dir[2], w->player.face[0], w->player.face[2]);
+            if (w->animlog)   /* the soft presses she has stood on: their matrix and position (tools/movecmp.py) */
+                for (uint32_t k = 0; k < w->ins.nslots; k++) {
+                    const Obj *so = &w->obj[k];
+                    if (!so->touched || !so->soft) continue;
+                    const float (*r)[4] = so->soft->rows;
+                    fprintf(w->animlog, "SOFT %d %u %.3f %.3f %.3f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f\n", t, k,
+                            r[0][3], r[1][3], r[2][3], r[0][0], r[1][0], r[2][0], r[0][1], r[1][1], r[2][1], r[0][2],
+                            r[1][2], r[2][2]);
+                }
             if (w->animlog) {
                 const Jumper *j = &w->player.jump;
                 fprintf(w->animlog, "JUMP %d js=%d k=%d t=%.5f y=%.4f vy=%.4f dy=%.4f f2c=%.3f floor=%.3f "
@@ -1004,6 +1039,38 @@ static void class_tick(World *w, float now)
             if (o->ctl->cur != w->logged_req) fprintf(w->animlog, "REQ %d %d\n", t, o->ctl->cur);
             w->logged_req = o->ctl->cur;
         }
+    }
+}
+
+/* 0x402990's last loop: the behaviour (+0x98) of each listed object (+8 bit 0x80, kind 1) ticks (slot 1); when its
+ * slot 9 says so, as the soft press's 0x44f750 does, only within 800 of the player (App+0x9c: squared distance below
+ * 640000, 0x4bb25c). The viewer has no game camera, so every attached soft press in range ticks, seen or not */
+static void soft_tick_all(World *w, float dt)
+{
+    if (!w->obj) return;
+    for (uint32_t i = 0; i < w->ins.nslots; i++) {
+        Obj *o = &w->obj[i];
+        if (!o->soft || o->sector < 0) continue;
+        Mat34 b;
+        obj_base(w, o, &b);
+        if (w->player_slot >= 0) {
+            double dx = (double)w->player.pos[0] - b.m[0][3], dy = (double)w->player.pos[1] - b.m[1][3],
+                   dz = (double)w->player.pos[2] - b.m[2][3];
+            if (!((dz * dz + dy * dy) + dx * dx < 640000.0f)) continue;
+        }
+        float fp[3], tp[3];
+        const float *follow = NULL, *target = NULL;
+        if (o->soft->follow >= 0 && w->obj[o->soft->follow].model >= 0) {
+            obj_base(w, &w->obj[o->soft->follow], &b);
+            for (int r = 0; r < 3; r++) fp[r] = b.m[r][3];
+            follow = fp;
+        }
+        if (o->soft->target >= 0 && w->obj[o->soft->target].model >= 0) {
+            obj_base(w, &w->obj[o->soft->target], &b);
+            for (int r = 0; r < 3; r++) tp[r] = b.m[r][3];
+            target = tp;
+        }
+        soft_tick(o->soft, dt, follow, target);
     }
 }
 
@@ -1268,6 +1335,39 @@ static void script_drain(World *w, Script *sc)
         case 445: case 446: case 447:
             mocap_msg(w, sc, o, m);
             break;
+        case 122:   /* [inst, kind] (0x43a820): a behaviour at +0x98, its init (slot 11) and its reset (slot 2). Kind 3 is
+                     * the soft press (vtable 0x4bc354, src/soft.c), 137 on Level_03; kind 1 (0x4bc324: Level_04,
+                     * Level_06, Garden) and the others (0x4bc384, none in the scripts) are not ported */
+            if (m->args[1] == 3 && o->model >= 0) {
+                Mat34 rest;
+                int a;
+                float f;
+                obj_base(w, o, &rest);   /* the init keeps the matrix as it is (0x4b217a) */
+                obj_pose_at(w, o, &rest, vm->time * 0.01f, &a, &f);
+                soft_free(o->soft);
+                o->soft = soft_new(&w->ins.model[o->model], (const float (*)[4])rest.m, w->pose,
+                                   w->ins.model[o->model].inst[o->inst].traj != NULL);
+            }
+            break;
+        case 123:   /* [inst, sub, a, b] (0x43a8ba -> slot 6, 0x4b5120): 0 reset, 1 follow object a (B+0x18), 2 push
+                     * towards object a (B+0x94; also +8 |= 0x20), 3 parameter set a, 4 parameter a = b. The scripts
+                     * send none */
+            if (!o->soft) break;
+            if (m->args[1] == 0) {
+                Mat34 rest;
+                int a;
+                float f;
+                memcpy(rest.m, o->soft->rest, sizeof rest.m);
+                obj_pose_at(w, o, &rest, vm->time * 0.01f, &a, &f);
+                soft_reset(o->soft, &w->ins.model[o->model], w->pose);
+            } else if ((m->args[1] == 1 || m->args[1] == 2) && m->nargs >= 3 && msg_obj(w, m->args[2])) {
+                if (m->args[1] == 1) o->soft->follow = (int32_t)(m->args[2] & 0xffffff);
+                else o->soft->target = (int32_t)(m->args[2] & 0xffffff);
+            } else if (m->args[1] == 3 && m->nargs >= 3)
+                soft_preset(o->soft, (int32_t)m->args[2]);
+            else if (m->args[1] == 4 && m->nargs >= 4)
+                soft_param(o->soft, m->args[2], (int32_t)m->args[3]);
+            break;
         case 91: case 92: case 95:
             if (!w->have_vis || !b || o->floor < 0 || b->floor < 0) break;
             if (m->id == 91) vis_hide(&w->vis, o->floor, b->floor);
@@ -1360,6 +1460,7 @@ static void script_run(World *w, Script *sc, int32_t t)
         eko_tick(sc->vm);
         script_drain(w, sc);
         class_tick(w, sc->vm->time * 0.01f);
+        soft_tick_all(w, 0.01f);
         player_volumes(w, sc->vm, sc->vm->time * 0.01f);   /* for the next tick, as the original's frame */
     }
 }
@@ -1581,16 +1682,29 @@ static void obj_list(World *w, const VisEntry *e, int32_t floor)
         }
 }
 
-/* the object's nodes posed at now into w->pose (its clock, then 0x43e1c0 from its world matrix) */
-static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame)
+/* the object's world matrix (inst+0x34..+0x54, +0xc): the .ins placement, or what its soft press made of it */
+static void obj_base(const World *w, const Obj *o, Mat34 *base)
+{
+    if (o->soft) memcpy(base->m, o->soft->rows, sizeof base->m);
+    else instance_rows(&w->ins.model[o->model].inst[o->inst], base->m);
+    if (o->type == 1 && (int32_t)(o - w->obj) == w->player_slot)   /* she stands on the floor (player_feet) */
+        for (int r = 0; r < 3; r++) base->m[r][3] = w->player.pos[r];
+}
+
+/* the object's nodes posed at now from base into w->pose (its clock, then 0x43e1c0) */
+static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame)
 {
     const InsModel *md = &w->ins.model[o->model];
-    Mat34 base;
-    instance_rows(&md->inst[o->inst], base.m);
-    if (o->type == 1 && (int32_t)(o - w->obj) == w->player_slot)   /* she stands on the floor (player_feet) */
-        for (int r = 0; r < 3; r++) base.m[r][3] = w->player.pos[r];
     anim_clock(&w->astate[o->model][o->inst], md, now, anim, frame);
-    anim_pose(&w->astate[o->model][o->inst], md, &w->names, *anim, *frame, &base, w->pose);
+    anim_pose(&w->astate[o->model][o->inst], md, &w->names, *anim, *frame, base, w->pose);
+}
+
+/* the object's nodes posed at now into w->pose from its world matrix */
+static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame)
+{
+    Mat34 base;
+    obj_base(w, o, &base);
+    obj_pose_at(w, o, &base, now, anim, frame);
 }
 
 /* 0x4234e0 for one viewport: in view space scaled by the projection (x' = xs x, y' = ys y, z' = z) a sphere is out

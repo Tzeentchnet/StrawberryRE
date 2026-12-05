@@ -5,8 +5,9 @@ Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). How Strawberry.exe move
 walk into a step, and the floor query that puts her feet down. Ported in `src/way.c`, `src/player.c` and
 `src/view.c` (`--view`), checked live against the original with `tools/movecmp.py` (§6). Written for ROADMAP Phase 5
 (2026-12-04). The bumper flight (message 410) is ported since the same day (§7), and so are the jumper `+0x5f8` (the
-scripts' jumps, message 338, and her falls) and the vertical half of the sweep with the ground test (§8). The sweep's
-walls are not ported yet (§9).
+scripts' jumps, message 338, and her falls) and the vertical half of the sweep with the ground test (§8). So are the
+soft presses that sink under her, such as Level_03's mushrooms ([SOFT_PRESS.md](SOFT_PRESS.md)). The sweep's walls are
+not ported yet (§9).
 
 The x87 code runs at 53-bit precision: the port keeps in `double` what stays on the FPU stack and rounds to `float`
 where the original stores.
@@ -24,6 +25,8 @@ where the original stores.
 | `+0x264`, `+0x268` | the floor's height under her, and her feet above it (§8.3) |
 | `+0x26c` | on the ground: the ground test `0x4b7210` found a floor (§8.3) |
 | `+0x314` | what she stands on: 0 the world, 2 an object (`+0x318`); its normal is the ray's direction next frame |
+| `+0x32c` | the contact point: her feet on the ground (`0x479578`) |
+| `+0x3d4` | the last object with a behaviour she pressed ([SOFT_PRESS.md](SOFT_PRESS.md) §5) |
 | `+0x29c` | she follows the Ways: 1 from the ctor (`0x45094f`), message 316 [player, 0/1] |
 | `+0x29d` | message 325 |
 | `+0x29f` | she faces backwards along the Way |
@@ -198,12 +201,12 @@ the lag in ticks.
 | Level_02 | 417 of 418 ticks of 4.5 s on the path, within 0.53 off it. The start matches exactly (732.7747, 264.8806); the lag is a steady −9 ticks (the original's first frames). The bumper flight (§7) follows the original's curve within 0.3 and lands on the same point (1553.71, −1064.49, 190.73); her facing agrees within 0.3° through it; then the walk along the next Way |
 | Level_04 | 547 of 549 ticks of 6 s: the bumper at 2.6 s flies her on the original's path (0.00 off it) and lands her on its point (−35586.67, 0.22, −359.03). The one tick off is the flight's first, logged before the update |
 | MG_02 | 1,564 of 1,984 ticks within 1 unit (1,505 before the sweep of §8.3), with the teleport's facing and reverse (§4). Two gaps: the 45° slope at 3.8 s (§3, she slides in the original) leaves her about 12 off the path (53 before) until she rejoins it at 8 s; and at 13 s an object (`0x10000a0`) that moves only in the original leaves a volume, which starts a scripted run (331 at 600) |
-| Level_03 | 4 s: the path within 0.79 through three jumps, a bumper and the walk after it; the heights by jump (§8.4) |
+| Level_03 | 4 s: the path within 0.73 through three jumps, a bumper and the walk after it; the jumps start and land at the original's heights, on the soft presses (§8.4) |
 
 The animation requests (tools/animcmp.py, FORMAT_ANI.md §9) gain from her movement: Level_02 13 of 15 with the
 bumper (10 with the walk alone, 9 before), Level_04 7 of 7,
-MG_02 12 of 18 (11 before the jump and the sweep, 10 before the Ways), Level_03 22 of 35 (13 before the jump, 1
-before the Ways).
+MG_02 12 of 18 (11 before the jump and the sweep, 10 before the Ways), Level_03 19 of 32 against a later run of the
+original (22 of 35 against the earlier one; 13 before the jump, 1 before the Ways).
 
 ## 7. The bumper (message 410, state 3)
 
@@ -369,13 +372,14 @@ Level_03, 4 s: the viewer starts its three jumps 9, 8 and 8 ticks earlier than t
 her whole path (§6): she reaches each mushroom's volume earlier. Aligned by their starts:
 
 - the first jump follows the original within 2.4 in y for 54 ticks, rise, top (260 above the start) and fall;
-- the original lands on the mushroom (instance 1163, an object: contact type 2) 8–11 units higher than the viewer,
-  and it sinks under her as she stands (−116.4 to −119.7, the next 338 comes from there), while the viewer's stays at
-  −127: the mushrooms are **soft presses**. Message 122 [inst, 3] gives such an object a behaviour `+0x98` (vtable
-  `0x4bc354`, `0x4b2160` its init) that copies the press points and moves them by a spring around the point she
-  touches (`0x4b5600`; its parameters by the behaviour's messages, `0x4b5120`); the physics tells it where she stands.
-  Not ported, so the later jumps start 7–25 lower, and the original's run logged by animcmp has a fourth jump started
-  in the air.
+- she lands on the mushroom (instance 1163, an object: contact type 2) at −115.53 in the original and −116.70 in the
+  viewer, and it sinks under her as she stands. The mushrooms are **soft presses** (message 122 [inst, 3],
+  [SOFT_PRESS.md](SOFT_PRESS.md)): before they were ported, the static mushroom left her 8–11 lower, and the later
+  jumps started 7–25 lower. Now the second jump starts at −116.96 and −119.65, the third at 12.12 and 11.28, and both
+  land on 1165 at 185.27.
+
+The original does not jump the same way every run: in the run animcmp logged, its scripts send 338 four times in the
+first 3 s against three in movecmp's run, and the viewer makes three jumps.
 
 The path in xz holds within 0.79 through the three jumps, the bumper at 2.2 s and the walk after it.
 
@@ -384,7 +388,8 @@ The path in xz holds within 0.79 through the three jumps, the bumper at 2.2 s an
 - Her input: the jump button, the cut jump, the coyote and late jumps (§8.2 has them, with pressed always 0).
 - The slide on slopes steeper than `+0x204` (n.y < 0.71, `+0x28c`, `0x4798a0`), MG_02 at 3.8 s.
 - The sweep's walls (`0x414e10`) and head check, the platform motion (`0x4b6ac0`); the real ray `0x416410` (§8.3).
-- The soft presses (message 122 [inst, 3], §8.4) and the other behaviours of 122 (kinds 1 and other).
+- The behaviours of message 122 other than the soft press (kinds 1 and other, [SOFT_PRESS.md](SOFT_PRESS.md) §1), and
+  the soft press's world collision and sounds (§7 there).
 - A long fall's hurt (`+0x2fc`, `0x4523c4`: request 25, `0x454b80`, sounds).
 - The dynamic floor list.
 - Her input and the steering velocity `0x454f00`.
