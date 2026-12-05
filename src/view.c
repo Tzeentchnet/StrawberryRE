@@ -785,9 +785,16 @@ static void floor_query(World *w, const float p[3], float now, GelFloor *f)
     f->height = (float)((double)p[1] - f->dist);
 }
 
-/* 0x479910: her feet raised by +0x184 (85, the height the sweep probes from) and put down by the floor query's dist
- * from there; with no floor at all (dist 0) she stays 85 higher. Her start and the teleport 311 end with it */
-#define PLAYER_PROBE 85.0f
+/* Her body (docs/PLAYER_MOVE.md §3, §8): +0x184 = 43 (column 0 of 0x4d11d4), the height the drop and the ground test
+ * probe from; the sweep's centre is half her height above her feet, 0x478f20 = +0x190 (170) x +0x60 (1) / 2 */
+#define PLAYER_PROBE 43.0f
+#define PLAYER_HALF  85.0f
+#define SWEEP_STEP   20.0f   /* the sweep's substep length (its 7th argument) */
+#define SWEEP_SNAP   32.0f   /* how far below her feet the floor may fall away and she still follows it (6th) */
+
+/* 0x479910: her feet raised by +0x184 (43) and put down by the floor query's dist from there; with no floor at all
+ * (dist 0) she stays 43 higher. Then she is on the ground, the jumper too (0x44cb40). Her start and the teleport 311
+ * end with it */
 static void player_drop(World *w, float now)
 {
     Player *p = &w->player;
@@ -796,30 +803,123 @@ static void player_drop(World *w, float now)
     GelFloor f;
     floor_query(w, p->pos, now, &f);
     p->pos[1] = (float)((double)p->pos[1] - f.dist);
+    p->floor_y = p->pos[1];
+    p->on_ground = 1;
     if (f.type != 1) memcpy(p->ground, f.plane, sizeof p->ground);
+    player_jump_reset(p);
 }
 
-/* Her physics 0x478f50, for now: the step taken whole and her feet put on the floor found from 85 above them, as the
- * sweep 0x4b7490 asks it; no floor, no change in y. The sweep itself (substeps, the walls, the fall) is not ported
- * yet (docs/PLAYER_MOVE.md §3) */
+/* The sweep 0x4b7490 (feet, start, target, radius, height, 32, 20, +0x184, frame) with its centre S half her height
+ * above her feet. Its mode: rising (3) or falling (2) when the target is more than 0.1 above or below the start, else
+ * level (1) when the start stood within 1 of the floor, or 0. It moves S to the target in substeps of at most 20, and
+ * after each one asks the floor under S (0x4169e0; no floor = S's own height): falling, her feet are not let below it;
+ * level, they follow it down by less than 32. Not ported: the walls (0x414e10, a capsule pushed out up to 5 times a
+ * substep, with a step-up of 34 when she starts on the ground) and the head check (two rays 0x416410 up to 11 above her
+ * head) */
+static void player_sweep(World *w, float now, const float start[3], const float target[3], float out[3])
+{
+    const double hh = PLAYER_HALF;
+    float S[3] = { start[0], (float)(hh + start[1]), start[2] };
+    float ty = (float)(hh + target[1]);
+    int mode = 0;
+    double rise = (double)target[1] - start[1];
+    if (rise > 0.1f) mode = 3;
+    else if (rise < -0.1f) mode = 2;
+    float D[3] = { (float)((double)target[0] - S[0]), (float)((double)ty - S[1]), (float)((double)target[2] - S[2]) };
+    double len = sqrt(((double)D[2] * D[2] + (double)D[1] * D[1]) + (double)D[0] * D[0]) / SWEEP_STEP;
+    double nsub = floor(len) + 1.0;
+    int count = (int)(nsub + 0.5);
+    double inv = 1.0 / nsub;
+    for (int i = 0; i < 3; i++) D[i] = (float)(inv * D[i]);
+    memcpy(out, start, 3 * sizeof(float));
+    GelFloor f;
+    floor_query(w, S, now, &f);
+    if ((double)S[1] - hh - 1.0f < (double)S[1] - f.dist && mode == 0) mode = 1;
+    for (int k = 0; k < count; k++) {
+        for (int i = 0; i < 3; i++) S[i] = (float)((double)D[i] + S[i]);
+        floor_query(w, S, now, &f);
+        float fy = f.type == 1 ? S[1] : (float)((double)S[1] - f.dist);
+        double feet = (double)S[1] - hh;
+        if (mode == 2) {
+            if (feet < fy) S[1] = (float)((double)fy + hh);
+        } else if (mode == 1) {
+            if (feet - fy < SWEEP_SNAP && feet > fy) S[1] = (float)((double)fy + hh);
+        }
+        out[0] = S[0], out[1] = (float)((double)S[1] - hh), out[2] = S[2];
+    }
+}
+
+/* Her physics 0x478f50: the sweep from her feet to feet + step, then the ground test 0x4b7210 (-1, feet + 43 n, 43,
+ * n), n being the normal of the floor she stood on, or (0, 1, 0) once in the air (0x4b6aa0). It casts a ray from 43
+ * along n down to 2.2 past her feet; a floor there puts her feet on it and she is on the ground (+0x26c), else she is
+ * in the air. The port stands in for the ray with the floor query: it meets the plane of the floor below the ray's
+ * start, then of the floor below that meeting point, until the polygon stays the same (a tilted n starts the ray up to
+ * 13 units aside, over another polygon). The slide on slopes steeper than +0x204 (n.y < 0.71, 0x4798a0) is not
+ * ported. Without a
+ * floor in reach it asks the floor under the ray's start: within 43.2 she is still on the ground, flat (no floor at
+ * all counts, at the ray's start). +0x264 is the floor's height, +0x268 her feet above it */
 static void player_move(World *w, float now)
 {
     Player *p = &w->player;
     float t[3], s[3];
-    /* the sweep moves her along the floor: the step less its part along the floor's normal */
-    double dn = (double)p->ground[0] * p->step[0] + (double)p->ground[1] * p->step[1] + (double)p->ground[2] * p->step[2];
-    for (int i = 0; i < 3; i++) s[i] = (float)((double)p->step[i] - dn * p->ground[i]);
-    for (int i = 0; i < 3; i++) t[i] = (float)((double)p->pos[i] + s[i]);
-    if (w->floor_stamp) {
-        float q[3] = { t[0], (float)((double)t[1] + PLAYER_PROBE), t[2] };
-        GelFloor f;
-        floor_query(w, q, now, &f);
-        if (f.type != 1) {
-            t[1] = f.height;
-            memcpy(p->ground, f.plane, sizeof p->ground);
+    for (int i = 0; i < 3; i++) t[i] = (float)((double)p->pos[i] + p->step[i]);
+    if (!w->floor_stamp) {
+        memcpy(p->pos, t, sizeof t);
+        return;
+    }
+    player_sweep(w, now, p->pos, t, s);
+    float n[3] = { 0, 1, 0 };
+    if (p->on_ground && (p->ground[0] || p->ground[1] || p->ground[2])) memcpy(n, p->ground, sizeof n);
+    float pt[3], q[3];
+    const double reach = (double)PLAYER_PROBE + 2.2f;   /* 0x4bde28 */
+    for (int i = 0; i < 3; i++) pt[i] = (float)((double)n[i] * PLAYER_PROBE + s[i]);
+    for (int i = 0; i < 3; i++) q[i] = (float)((double)pt[i] - reach * n[i]);
+    GelFloor f, g;
+    floor_query(w, pt, now, &f);
+    int ground = 0;
+    if (f.type != 1) {
+        /* the ray 0x416410: where it meets the floor's plane, if before its end. With a tilted n the floor under its
+         * start need not be the polygon it meets, so the floor under each meeting point is asked again until the
+         * polygon stays the same */
+        g = f;
+        double frac = -1;
+        for (int it = 0; it < 4; it++) {
+            double dn = ((double)g.plane[0] * n[0] + (double)g.plane[1] * n[1]) + (double)g.plane[2] * n[2];
+            double h = (((double)g.plane[0] * pt[0] + (double)g.plane[1] * pt[1]) + (double)g.plane[2] * pt[2]) +
+                       g.plane[3];
+            if (!(dn > 1e-5)) break;
+            frac = h / dn / reach;
+            if (n[0] == 0 && n[2] == 0) break;   /* straight down: the floor under the start is the one */
+            float c[3];
+            for (int i = 0; i < 3; i++) c[i] = (float)(((double)q[i] - pt[i]) * frac + pt[i]);
+            c[1] = (float)((double)c[1] + PLAYER_PROBE);
+            GelFloor h2;
+            floor_query(w, c, now, &h2);
+            if (h2.type == 1 || (h2.type == g.type && h2.poly == g.poly && h2.inst == g.inst)) break;
+            g = h2;
+        }
+        if (frac >= 0 && frac < 1) {
+            for (int i = 0; i < 3; i++) p->pos[i] = (float)(((double)q[i] - pt[i]) * frac + pt[i]);
+            memcpy(p->ground, g.plane, sizeof p->ground);
+            p->floor_y = p->pos[1];
+            ground = 1;
         }
     }
-    memcpy(p->pos, t, sizeof t);
+    if (!ground) {   /* 0x4b72c1: the floor under the ray's start */
+        double fy = (double)pt[1] - f.dist;
+        if ((double)pt[1] - (fy + PLAYER_PROBE) < 0.2f) {   /* 0x4bbde4 */
+            p->pos[0] = pt[0], p->pos[1] = (float)fy, p->pos[2] = pt[2];
+            if (f.type != 1) memcpy(p->ground, f.plane, sizeof p->ground);
+            p->floor_y = p->pos[1];
+            ground = 1;
+        } else {
+            memcpy(p->pos, s, sizeof s);
+            p->floor_y = (float)fy;
+            p->ground[0] = 0, p->ground[1] = 1, p->ground[2] = 0;   /* 0x4b6aa0 */
+        }
+    }
+    p->on_ground = (uint8_t)ground;
+    p->above = (float)((double)p->pos[1] - p->floor_y);
 }
 
 /* SetTypeInstance 0x404ea0 for the classes that play mocap: the case binds the file (type 1: App+0x38, 100: +0x44,
@@ -875,11 +975,19 @@ static void class_tick(World *w, float now)
                         "face=%.4f,%.4f\n", t, w->player.pos[0], w->player.pos[1], w->player.pos[2], w->player.speed,
                         w->player.walk, w->player.state, w->player.on_way, w->player.reverse, w->player.walk_dir[0],
                         w->player.walk_dir[1], w->player.walk_dir[2], w->player.face[0], w->player.face[2]);
+            if (w->animlog) {
+                const Jumper *j = &w->player.jump;
+                fprintf(w->animlog, "JUMP %d js=%d k=%d t=%.5f y=%.4f vy=%.4f dy=%.4f f2c=%.3f floor=%.3f "
+                        "above=%.3f g=%d\n", t, j->state, j->set, j->t, j->y, j->vy, j->dy, j->fall,
+                        w->player.floor_y, w->player.above, w->player.on_ground);
+            }
+            float y0 = w->player.pos[1];
             if (w->player.state == 3) player_fly(&w->player, &w->ways, o->ctl, 0.01f);   /* 0x47d500 */
             else {
                 player_steer(&w->player, &w->ways, 0.01f);
                 player_move(w, now);
             }
+            player_moved(&w->player, y0);
             player_update(&w->player, o->ctl, st, md, 0.01f, t);
         }
         else anim_ctl_post(o->ctl, 0);
@@ -1064,6 +1172,11 @@ static void script_drain(World *w, Script *sc)
                 player_place(w, w->ins.model[b->model].inst[b->inst].pos, m->args[2] != 2, vm->time * 0.01f);
                 eko_actor_leave_all(vm, w->player_id);
             }
+            break;
+        case 338:   /* [player, kind] (0x4542c0, START_JUMPER): the scripts make her jump (src/player.c) */
+            if (o->type == 1 && (int32_t)slot == w->player_slot && o->ctl &&
+                !player_jump_msg(&w->player, o->ctl, m->args[1], 0.01f))
+                fprintf(stderr, "START_JUMPER : Type de saut inconnu !!!\n");
             break;
         case 410:   /* [player, target, middle, cs] (0x45481b): the bumper. The target's first marker (0x4372c0, mask 1)
                      * gives the direction she walks on, flat and normalized ("pas de vecteur dans l'objet destination

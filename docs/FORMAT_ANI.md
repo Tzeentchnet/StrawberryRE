@@ -233,8 +233,8 @@ sides.
    §8). The code that fills the per-instance array `0x426650` copies from is still not traced.
 4. *Answered (2026-12-04):* `Mocapint` and `Mocapfin` are the cutscene files the scripts load through type 190 (§8).
 5. The player's choice of request: *standing, the scripts' walks and the idle fidgets answered (2026-12-04, §9)*. Still
-   open: her steered movement (input, the "Way" paths of `0x46ec10`, jumps and falls `+0x5f8`, the vehicles, the
-   tools), the flying requests 1 and 2 of types 100/101 (`+0x2f8`), and the friends' clips (type 110 `+0x9c` =
+   open: her input, the slide, the vehicles and the tools (the Ways, the bumper, the jumps and falls `+0x5f8` are
+   ported, PLAYER_MOVE.md), the flying requests 1 and 2 of types 100/101 (`+0x2f8`), and the friends' clips (type 110 `+0x9c` =
    `0x4d62ec`, type 200's behaviour object at `+0x16c`, `0x47beb0`/`0x47bf60`).
 
 ## 8. Who plays which clip
@@ -327,6 +327,15 @@ and fall state `+0x5f8` (`0x44d020`): in state 2 with `+0x6e4` = 0 the ground fu
 states `0x47cf10` (requests 20, 21–23, 25, 26, 11, 12). Only `0x47c710` can say "standing", and then `0x47d080`
 chooses.
 
+**In the air** (`0x47cf10`, ported 2026-12-04 with the jump, PLAYER_MOVE.md §8). The state is the jumper's (`+0x60c`),
+taken as 3 when `+0x6e4` is set and she is on the ground. `+0x7f4` = −1. States 0 and 1 (rising) post 20. State 3
+(falling) posts, the frame she is on the ground with `+0x6e4` = 0 and `+0x28c` (the slide) clear, 23, or 11/12 (by
+`+0xd24`) with the sub-state `+0x658` = 2; otherwise 26 with `+0x2a5` (carrying), else 21, or 22 for a fall that began
+at a ledge (`+0x645`). State 4 (a fall of more than 1,000) posts 25 on the ground when `+0xd28` and `+0xd2c` are 0
+(and sets `+0x2fc`: the next update hurts her, `0x4523c4`), else 21. State 5 posts nothing. It never says standing, so
+the idle count starts over while she is in the air. A scripted walk (331) does not change these: the walk is read only
+by the ground function.
+
 **Walks** (`0x47c710`). Message 331 [player, speed] sets `+0x2a0` = speed and `+0x2a4` = 1 for one frame (`0x454621`);
 the end of each update clears `+0x2a0`, `+0x2a4`, `+0x29e` and `+0x29d` (`0x452ded`), so the scripts send it every
 tick of a DURING (98–1,385 times a level in the references). With `+0x2a4`: request 52 with `+0xd18`, 8 with
@@ -384,13 +393,14 @@ lacks shifts the rest instead of failing it. With 310 and 311, 60 s of six level
 | Garden | 12 of 15 | the first frame's request 1; then within 0.36 s until the picks differ |
 | Level_06 | 11 of 14 | her landing (request 0 at t = 0); then within 0.30 s until the picks differ |
 | Level_02 | 13 of 15 | her steered start along a Way, the bumper (47 in flight, 27 at the landing, PLAYER_MOVE.md §7) within 0.25 s; then the first fidget after the landing comes 2.75 s later in the original |
-| MG_02 | 11 of 17 | her runs along the Ways; an object that moves only in the original ends one |
-| Level_03 | 13 of 30 | she walks the Way, then the jump of message 338 (not ported) |
+| MG_02 | 12 of 18 | her runs along the Ways; an object that moves only in the original ends one |
+| Level_03 | 22 of 35 | she walks the Way and jumps (20, 21, 23 at the landing, 10) as the original, 1.1–1.3 s earlier: the run of the original logged here starts later and has a fourth jump, started in the air, that the soft presses give (PLAYER_MOVE.md §8.4); then the bumper within 0.6 s |
 | Level_04 (20 s) | 7 of 7 | the bumper within 0.11 s; the first fidget after the landing 6.2 s later in the original |
 
 (Before her movement was ported, [PLAYER_MOVE.md](PLAYER_MOVE.md): Level_02 9 of 15, MG_02 10 of 17, Level_03 1 of
-29; before the bumper, Level_02 10 of 15.)
+29; before the bumper, Level_02 10 of 15; before the jump, MG_02 11 of 17, Level_03 13 of 30.)
 
 Not ported: her landing at the start (the fall state resets the controller, `0x44ce59`, so the stand restarts at
 t = 0.2 s on Level_07); the first frame's request 1 (`+0x29e` is 173 before the first update clears it); everything she
-does when steered beyond the walk along the Ways and the bumper (PLAYER_MOVE.md §8): the jump and fall states.
+does when steered beyond the walk along the Ways, the bumper and the scripts' jumps (PLAYER_MOVE.md §9): her input,
+the slide, the hurt of a long fall.

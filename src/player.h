@@ -3,7 +3,8 @@
  * Her frame update 0x451e10 ends in 0x47c6c0, which posts one request to her animation controller (+0x7dc, the
  * descriptor table 0x4d1358) and runs it. Ported is what a player nobody steers does: the scripts' walks (message
  * 331), standing, and the idle fidgets of 0x47d080; her walk along the Ways and the bumper flight
- * (docs/PLAYER_MOVE.md). The jumps and falls, the input, the vehicles and the tools' actions are not (FORMAT_ANI.md §9).
+ * (docs/PLAYER_MOVE.md), the scripts' jumps and her falls (§8). The input, the vehicles and the tools' actions are not
+ * (FORMAT_ANI.md §9).
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #ifndef PLAYER_H
@@ -14,6 +15,31 @@
 
 /* +0x198: 400 live on every level compared (tools/animcmp.py); its writer is not traced */
 #define PLAYER_SPEED_REF 400.0f
+
+/* The jumper at +0x5f8 (docs/PLAYER_MOVE.md §8): a parabola in time that gives each frame's rise. Its parameters come
+ * from her physics table (+0x184, filled from column 0 of 0x4d11d4 by 0x47be80): set 0 is the jump, set 1 the big jump
+ * of message 338 type 0 */
+typedef struct {
+    float dy;           /* J+0xc: this frame's rise (the y of the vector J+8; x and z stay 0) */
+    int32_t state;      /* J+0x14: 0 started, 1 rising, 2 on the ground, 3 falling, 4 a long fall, 5 landed */
+    int32_t set;        /* J+0x18: the parameter set (0x44cb90) */
+    float span;         /* J+0x1c: 0.75 (rise) or 1.25 (fall) of J+0x38 */
+    float t;            /* J+0x20: the time on the parabola, from -span / time / 2 to 0 at the top */
+    float y;            /* J+0x24: the height on the parabola */
+    float vy;           /* J+0x28: the speed down */
+    float fall, rise;   /* J+0x2c, J+0x30: summed in her update (0x45246e): the drop and the net rise */
+    float c38;          /* J+0x38: +0x1f4 (330, set 0) or +0x1f8 (800, set 1) */
+    float time;         /* J+0x3c: +0x1e8 (400) */
+    float height;       /* J+0x40: +0x1ec (260, set 0) or +0x1f0 (900, set 1) */
+    float vmax;         /* J+0x44: +0x200 (2000), the speed a fall below the start reaches */
+    float coyote_t;     /* J+0x48 */
+    uint8_t forced;     /* J+0x34: a scripted jump (message 338), which letting go of the button does not cut */
+    uint8_t ready;      /* J+0x4c: the button may start a jump */
+    uint8_t ledge;      /* J+0x4d: the fall began at a ledge (0x44cc20(1)), not at the top of a jump */
+    uint8_t long_fall;  /* J+0x4e: the fall went past +0x208 (1000) */
+    uint8_t coyote;     /* J+0x4f: walked off a ledge while ready: a jump may still start for 0.15 s */
+    uint8_t below;      /* J+0x50: past the end of the parabola, falling at the blended speed */
+} Jumper;
 
 typedef struct {
     /* kept */
@@ -33,7 +59,10 @@ typedef struct {
     uint8_t reverse;    /* +0x29f: she faces backwards along the Way */
     uint8_t on_way;     /* S+0x130 (+0x77c): the Way query found one this frame */
     int32_t state;      /* +0x25c: 0 on the ground, 3 the bumper flight (0x453c50 keeps the last in +0x260) */
-    uint8_t on_ground;  /* +0x26c: 0 in the bumper flight, else 1 (the sweep that clears it is not ported) */
+    uint8_t on_ground;  /* +0x26c: the ground test 0x4b7210 found her feet on a floor; 0 in the bumper flight */
+    float floor_y;      /* +0x264: the floor's height under her (her feet when on the ground) */
+    float above;        /* +0x268: her feet above that floor */
+    Jumper jump;        /* +0x5f8 */
     /* the facing turn of 0x47ba50 (S+0x140 the time left, S+0x144 its length), run by 0x47acf0: a slerp from the
      * facing at the call to the direction asked, kept here as the yaw angles */
     float turn_left, turn_len;
@@ -61,11 +90,19 @@ void player_init(Player *p, int early_save);   /* ctor 0x4505a0: tool 1, or 0 wh
 void player_start(Player *p);                  /* start 0x4513c0 (slot 2), the timers */
 /* her handler 0x454230 for the ids that change the choice: 331, 330, 325, 339, 368; 1 = handled */
 int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs);   /* also 316 */
-/* her steering and state 0 (0x47b9a0 -> 0x47a260, then 0x453370): the Way at her feet gives walk_dir, and a walk
- * (message 331, or the speed of 330) moves her dt * speed along it: step (+0x250). Her input, the steering velocity
- * (0x454f00) and the jump machinery are not modelled */
+/* her steering and state 0 (0x47b9a0 -> 0x47a260, then 0x453370): the Way at her feet gives walk_dir, the jumper
+ * (0x44cc50) its rise, and a walk (message 331, or the speed of 330) moves her dt * speed along the Way: step
+ * (+0x250) = (0, rise, 0) + the walk. Her input and the steering velocity (0x454f00) are not modelled */
 struct Ways;
 void player_steer(Player *p, const struct Ways *w, float dt);
+/* 0x44cb40: the jumper on the ground (state 2, set 0, ready); the ctor (0x4506d0) and the drop 0x479910 */
+void player_jump_reset(Player *p);
+/* message 338 [player, kind] (0x4542c0): kind 0 the big jump (set 1, the hold +0x278 released), kind 1 the jump
+ * (set 0); both start at once (0x44d150, one step of dt) and cannot be cut. The controller is reset (slot 6) first.
+ * 0 = an unknown kind ("START_JUMPER : Type de saut inconnu !!!") */
+int player_jump_msg(Player *p, AnimCtl *c, uint32_t kind, float dt);
+/* after her physics (0x45244f): the jumper's fall J+0x2c sums the drop in y, J+0x30 the net rise */
+void player_moved(Player *p, float y_before);
 /* 0x451690: pos onto the Way, the point nearest the point nearest pos (two queries ahead); dir (may be NULL) gets
  * the second's direction (+0x414). 0 = no Way, pos unchanged but for the y the first query may have set. Her start
  * 0x4513c0 and the level's reset 0x450c40 put her there */
@@ -84,8 +121,9 @@ void player_bumper(Player *p, const float end[3], const float mid[3], const floa
  * (+0x29f by the Way's tangent against dir), and the landing: at end, state 0, +0x29c = 1, the controller reset
  * (slot 6, 0x4359d0) and request 27. Request 47 while she flies */
 void player_fly(Player *p, const struct Ways *w, AnimCtl *c, float dt);
-/* one update of dt seconds (0x451e10 from 0x452019 to 0x452e00): the landing countdown, the request of 0x47c6c0,
- * then the frame's flags cleared. The caller runs the controller after it. vm_time (1/100 s) is only logged */
+/* one update of dt seconds (0x451e10 from 0x452019 to 0x452e00): the landing countdown, the request of 0x47c6c0
+ * (0x47c710 on the ground, 0x47cf10 in a jump or fall), then the frame's flags cleared. The caller runs the
+ * controller after it. vm_time (1/100 s) is only logged */
 void player_update(Player *p, AnimCtl *c, const InsAnimState *s, const InsModel *m, float dt, int32_t vm_time);
 
 #endif

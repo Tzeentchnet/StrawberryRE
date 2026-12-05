@@ -4,8 +4,9 @@ Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). How Strawberry.exe move
 `0x4505a0`) when the level's scripts steer her: the "Way" paths she walks along, the steering that turns a script's
 walk into a step, and the floor query that puts her feet down. Ported in `src/way.c`, `src/player.c` and
 `src/view.c` (`--view`), checked live against the original with `tools/movecmp.py` (§6). Written for ROADMAP Phase 5
-(2026-12-04). The bumper flight (message 410) is ported since the same day (§7). The jump and fall states (`+0x5f8`)
-and the sweep's walls are not ported yet (§8).
+(2026-12-04). The bumper flight (message 410) is ported since the same day (§7), and so are the jumper `+0x5f8` (the
+scripts' jumps, message 338, and her falls) and the vertical half of the sweep with the ground test (§8). The sweep's
+walls are not ported yet (§9).
 
 The x87 code runs at 53-bit precision: the port keeps in `double` what stays on the FPU stack and rounds to `float`
 where the original stores.
@@ -15,17 +16,21 @@ where the original stores.
 | Field | Meaning |
 |---|---|
 | `+0xc` | her drawn position, a copy of `+0x240` |
-| `+0x184` | 85: the height above her feet that the floor is probed from |
+| `+0x184` | 43: the height above her feet that the drop and the ground test probe from (column 0 of the physics table `0x4d11d4`, §8.2) |
+| `+0x190` | 170, her height (× her scale `+0x60`, 1): the sweep's centre is half of it, 85, above her feet (`0x478f20`) |
 | `+0x240` | her feet, the physics position |
 | `+0x250` | this frame's step |
 | `+0x25c` | her state (0 = on the ground, walking or standing; 3 = the bumper flight); `0x453c50` sets it and keeps the last in `+0x260` |
-| `+0x26c` | on the ground |
+| `+0x264`, `+0x268` | the floor's height under her, and her feet above it (§8.3) |
+| `+0x26c` | on the ground: the ground test `0x4b7210` found a floor (§8.3) |
+| `+0x314` | what she stands on: 0 the world, 2 an object (`+0x318`); its normal is the ray's direction next frame |
 | `+0x29c` | she follows the Ways: 1 from the ctor (`0x45094f`), message 316 [player, 0/1] |
 | `+0x29d` | message 325 |
 | `+0x29f` | she faces backwards along the Way |
 | `+0x2a0`, `+0x2a4` | the walk of message 331 [player, speed]: speed, and "walking" (both cleared after each update) |
 | `+0x3ec` | the frame's dt |
 | `+0x414` | the direction her start's Way snap returned |
+| `+0x5f8` | the jumper J (§8.2): J`+0xc` this frame's rise, J`+0x14` its state |
 | `+0x64c` | the steering object S (`0x47b9a0`); its `+4` points back at her |
 | S`+0x10`, S`+0x1c` (`+0x65c`, `+0x668`) | her facing, flat and normalized |
 | S`+0x28` (`+0x674`) | the walk direction: the Way's tangent at her, negated when `+0x29f` |
@@ -101,12 +106,12 @@ back along the Way without turning her round.
 
 S`+0x10` and S`+0x1c` get the result.
 
-**The sweep** `0x4b7490` (from her physics `0x478f50`) moves her by the step and puts her on the floor, probing from
-85 above her feet (`+0x184`). The port takes the step whole, less its part along the floor's normal: v − n(n·v),
-which is what the live data shows on Level_02's slopes. It then puts her feet on the floor found under the new place,
-and keeps that floor's plane for the next frame. Downhill on a steep slope the original does something else. On MG_02
-at 3.8 s she gains speed down the slope, about 2,700 units/s², which is gravity, while staying in state 0 on the
-ground. That is the fall machinery, not ported (§8).
+**The sweep** `0x4b7490` (from her physics `0x478f50`) moves her by the step, and the ground test `0x4b7210` puts her
+on the floor (§8.3). On a slope the two give: uphill, the ray along the floor's normal brings her back onto the plane,
+which is the step less its part along the normal, v − n(n·v), as the live data shows on Level_02; downhill, the sweep
+lets her down vertically by up to 32 and the step's xz stays whole. On MG_02 at 3.8 s the slope is 45° (n.y = 0.706,
+under `+0x204` = 0.71): `0x4798a0` sets the slide `+0x28c` and she gains speed down it, about 2,700 units/s². The slide
+is not ported (§9).
 
 ## 4. Her start and the teleport
 
@@ -115,8 +120,10 @@ ground. That is the fall machinery, not ported (§8).
   (`0x479b70`, `0x451457`) and `+0x29f` = 0 (`0x4514fe`).
 - **After the init script.** `0x44b6a0` → `0x44b760`/`0x450cb0` runs the start again, then the reset `0x450c40`:
   pos = the `.ins` position (`+0x3fc`), `0x451690` again, now with every Way, then `0x479910`.
-- **The drop** `0x479910`. Her y goes up by `+0x184` (85). The floor query (§5) runs from there and y goes down by
-  its dist. With no floor at all, dist is 0 and she stays 85 higher. `+0x26c` = 1.
+- **The drop** `0x479910`. Her y goes up by `+0x184` (43; the port used 85 until the jump was ported, which gave the
+  same floors on the levels compared). The floor query (§5) runs from there and y goes down by its dist. With no floor
+  at all, dist is 0 and she stays 43 higher. `+0x26c` = 1, `+0x264` = her feet, and the jumper is reset (`0x44cb40`:
+  on the ground, ready).
 - **The teleport**, message 311 [player, inst, mode 0–2] (`0x45464c`). It reads the target object's position
   (`+0xc`) and asks `0x4372c0` (mask 1, index 0) for the target's first marker node whose N`+8` holds the mask.
 
@@ -148,8 +155,11 @@ It returns the distance down from a point to the nearest floor below it, and the
    - The walk stops at the first cell with a hit.
 2. **The instances.** For each walked cell's `.col` refs (FORMAT_COL_VIS_LIT.md §1), the instance's vt`[0x2c]` =
    `0x438bd0` runs (§5.1).
-3. **The dynamic list** `0x4eb1d4`, built by `0x402780` from the objects with `+8` bit 0x20 in the visible sectors.
-   Not modelled.
+3. **The dynamic list** `0x4eb1d4`, built each frame by `0x402780` (from `0x403000`) from the sectors seen from the
+   camera (`0x4143c0`): every attached object, once a frame (`+0x20`), with `+8` bit 0x20, kind 1 (`+8 & 0x1f`) and
+   press or volume nodes (S`+0x54`, S`+0x44`), at most 1,023. Each is tested with the ref `+4 | 0xffff0000` (every
+   phase). Bit 0x20 marks the objects that move: those posed along their trajectory (`0x43fe40`) and those the classes
+   carry (333, 334, 426, …). Not modelled.
 
 The height is p.y − dist.
 
@@ -187,12 +197,13 @@ the lag in ticks.
 |---|---|
 | Level_02 | 417 of 418 ticks of 4.5 s on the path, within 0.53 off it. The start matches exactly (732.7747, 264.8806); the lag is a steady −9 ticks (the original's first frames). The bumper flight (§7) follows the original's curve within 0.3 and lands on the same point (1553.71, −1064.49, 190.73); her facing agrees within 0.3° through it; then the walk along the next Way |
 | Level_04 | 547 of 549 ticks of 6 s: the bumper at 2.6 s flies her on the original's path (0.00 off it) and lands her on its point (−35586.67, 0.22, −359.03). The one tick off is the flight's first, logged before the update |
-| MG_02 | 1,505 of 1,984 ticks within 1 unit, with the teleport's facing and reverse (§4). Two gaps: the steep slope at 3.8 s (§3, she gains speed in the original) leaves her about 53 off the path until she rejoins it at 9 s; and at 13 s an object (`0x10000a0`) that moves only in the original leaves a volume, which starts a scripted run (331 at 600) |
-| Level_03 | the same until t = 0.17 s, when message 338 [player, 1] launches her (the jump, ground = 0) |
+| MG_02 | 1,564 of 1,984 ticks within 1 unit (1,505 before the sweep of §8.3), with the teleport's facing and reverse (§4). Two gaps: the 45° slope at 3.8 s (§3, she slides in the original) leaves her about 12 off the path (53 before) until she rejoins it at 8 s; and at 13 s an object (`0x10000a0`) that moves only in the original leaves a volume, which starts a scripted run (331 at 600) |
+| Level_03 | 4 s: the path within 0.79 through three jumps, a bumper and the walk after it; the heights by jump (§8.4) |
 
 The animation requests (tools/animcmp.py, FORMAT_ANI.md §9) gain from her movement: Level_02 13 of 15 with the
 bumper (10 with the walk alone, 9 before), Level_04 7 of 7,
-MG_02 11 of 17 (10), Level_03 13 of 30 (1).
+MG_02 12 of 18 (11 before the jump and the sweep, 10 before the Ways), Level_03 22 of 35 (13 before the jump, 1
+before the Ways).
 
 ## 7. The bumper (message 410, state 3)
 
@@ -262,10 +273,119 @@ For two yaws that is the angle turned evenly over the length, which is how the p
 Live on Level_02, the facing stops at the landing although the last turn's 1 − u (about 0.3 s) is not over. The
 landing sets S`+0x1c` = S`+0x10`, and in state 0 the facing follows S`+0x1c`, so the port ends the turn there.
 
-## 8. Not ported
+## 8. The jump and the fall (`+0x5f8`, message 338)
 
-- The jump and fall states (`+0x5f8`, message 338), gravity on steep slopes.
-- The full sweep `0x4b7490`: substeps and walls.
+Level_03's paths cross springy mushrooms: entering one's volume, the scripts send 338 [player, 1] and she jumps to the
+next while she walks on. Ported 2026-12-04 in `src/player.c` (the jumper, the choice of request) and `src/view.c` (the
+sweep, the ground test).
+
+### 8.1 Message 338 (`0x4542c0`, START_JUMPER)
+
+It resets her controller (slot 6) and clears `+0x2fc`. Kind 0: the hold `+0x278` = 0 (forced, `0x4541d0`), the big jump
+(set 1), sound 7. Kind 1: the jump (set 0). Any other kind logs "START_JUMPER : Type de saut inconnu !!!". Both go
+through `0x44d150`: J`+0x2c` = 0, J`+0x4e` = 0, then `0x44d0d0` (the set; state 0; the rise from its start; **one step
+of the last frame's dt at once**; J`+0x4c` = 0; a voice 0x48 + `rand() % 6`, and 0x64 when `+0xd28` > 0) and J`+0x34`
+= 1: a scripted jump cannot be cut short. Live on Level_03 the first update after it shows t = −0.29912 =
+−0.30937 + one dt.
+
+### 8.2 The jumper J = `+0x5f8` (`0x44cb40` … `0x44d170`)
+
+J`+0` = the player, J`+4` = her physics table `+0x184`: 32 floats copied by `0x47be80` from column 0 of `0x4d11d4` (her
+start, `0x4513c0`), then fixed values from `0x47bdf0` (`+0x208` = 1000, `+0x210` = 100, …). Live on Level_03: 43 50 30
+170 170 400 800 550 300 … (the 47 floats from `+0x184` are logged as PAR by `tools/movecmp.py`).
+
+| Field | Meaning |
+|---|---|
+| J`+8` | the vector the jump adds to her step; only its y, J`+0xc`, is written: this frame's rise |
+| J`+0x14` | state: 0 started, 1 rising, 2 on the ground, 3 falling, 4 a long fall, 5 landed |
+| J`+0x18` | the set (`0x44cb90`): J`+0x3c` = `+0x1e8` (400); set 0: J`+0x38` = `+0x1f4` (330), J`+0x40` = `+0x1ec` (260); set 1: `+0x1f8` (800), `+0x1f0` (900). J`+0x44` = `+0x200` (2000; 0 with `+0xbfc` = 2) |
+| J`+0x1c` | span: 0.75 × J`+0x38` rising (`0x44cbf0`), 1.25 × falling (`0x44cc20`) |
+| J`+0x20`, J`+0x24` | the time on the parabola and the height there |
+| J`+0x28` | the speed down, −rise / dt |
+| J`+0x2c`, J`+0x30` | summed by her update after the physics (`0x45245a`): the drop in y, and the net rise |
+| J`+0x34` | a scripted jump |
+| J`+0x48`, J`+0x4f` | the coyote time: walked off a ledge while J`+0x4c`, a jump may start for 0.15 s |
+| J`+0x4c` | ready: the button may start a jump (set again on the ground within 100 of the floor, `+0x268` ≤ `+0x210`) |
+| J`+0x4d` | the fall began at a ledge (`0x44cc20`(1)), not at the top |
+| J`+0x4e` | the fall passed `+0x208` (1000) |
+| J`+0x50` | past the end of the parabola |
+
+**The step** `0x44cf00`(dt). t += dt; h = span / J`+0x3c` / 2; x = t / h (kept as a float); y = J`+0x40` (1 − x²). The
+rise starts at t = −h (`0x44cbf0`), so y goes from 0 to the top J`+0x40` at t = 0. When t ≥ 0 in state 1 she turns to
+falling: state 3, `0x44cc20`(0) (span 1.25 × J`+0x38`, t = 0, y = the top; the rest of the step is lost). For x < 1 the
+rise is y − J`+0x24`; past it (x ≥ 1, below the height she started from) the speed down blends from J`+0x28` to J`+0x44`
+over the next half of x: −dt (J`+0x28` + (J`+0x44` − J`+0x28`) · 2 min(x − 1, 0.5)). Then J`+0x28` = −rise / dt and
+J`+0x24` = y. Set 0 rises 260 in 0.309 s and falls back in 0.516 s.
+
+**The frame** `0x44cc50`(pressed, allowed), from state 0 (`0x45354c`, unless `+0x280` > 0, which counts down instead).
+Without input both are 0 in the port. In state 2 it clears J`+8`, J`+0x2c`, J`+0x4e`, J`+0x30` first.
+
+| State | |
+|---|---|
+| 2 | pressed, on the ground and ready: a jump (`0x44d0d0`(0)). Not on the ground: she walked off a ledge: set 0, the coyote time when ready, state 3, `0x44cc20`(1), a step, J`+0x4c` = 0 |
+| 0 → 1 | not pressed, not scripted and t < −0.1: the rise is cut at t = −0.1. A step; on the ground with t > −0.1 (and `+0xbfc` ≠ 2): state 5 |
+| 3 | J`+0x34` = 0; past 1000 of fall: state 4. Pressed in the coyote time: a late jump (`0x44ce4c`). Then as 4 |
+| 4 | a step; on the ground: state 5, J`+8` = 0, J`+0x2c` = J`+0x4e` = J`+0x30` = 0 |
+| 5 | state 2, set 0 |
+
+On the ground is `+0x26c`, from the last physics. State 0 (`0x453370`) then makes her step: J`+8` + the steering
+velocity (`0x454f00`, none without input) + dt · speed · S`+0x28` along the Way, and y + dt · `+0x284` (0).
+
+### 8.3 The sweep and the ground test
+
+Her physics `0x478f50` asks the sweep `0x4b7490`(feet `+0x240`, start `+0x308`, target = feet + platform motion
+(`0x4b6ac0`, none) + step, radius `+0x188` (50), height 170, 32, 20, —, frame `+0x2a8`). Its centre S is half the
+height (85) above her feet.
+
+1. **The mode.** The target more than 0.1 above the start: rising (3); more than 0.1 below: falling (2); else 0. The
+   floor under S at the start: her feet less 1 below it makes mode 0 level (1), and the step-up 34 (32 + 2, used by the
+   walls).
+2. **The substeps.** S goes to the target in ⌊len / 20⌋ + 1 equal steps. After each, the walls (`0x414e10`, not
+   ported), then the floor under S (`0x4169e0`; type 1, no floor, counts as S's own height): falling, her feet are not
+   let below it; level, she follows it down when it is less than 32 below her feet. Then the head check (two rays
+   `0x416410` up to 11 above her head when the frame's `+0x10` > 0.99; not ported).
+3. Her feet = S − 85.
+
+The ground test `0x4b7210`(−1, feet + 43 n, 43, her object, n) follows, n being her contact's normal (`0x4b6d40`): the
+floor's she stood on, or (0, 1, 0), which `0x4b6aa0` puts there whenever she is not on the ground. It casts a ray
+`0x416410` from 43 along n to 2.2 past her feet (to feet + 43 n − 45.2 n). A world or object polygon there puts her
+feet on the hit, and the contact `+0x314` keeps its plane (`0x4b6ef0`; for an object also the object, and her
+physics then tells the object's behaviour `+0x98` where she stands, `0x4795db`). Without a hit, the floor under the ray's start: if it is within 43.2 below it,
+she is on the ground there, flat (with no floor at all too). Else she is in the air. Then: on the ground (`0x479578`),
+`+0x240` = the contact, `+0x264` = its height, `+0x26c` = 1; else `+0x26c` = 0. `+0x268` = her feet above `+0x264`.
+So she lands as soon as her feet come within 2.2 of a floor: on Level_03 at 5.75 above it with −4.08 to go.
+
+The port stands in for the ray with the floor query: it meets the plane of the floor below the ray's start, then of
+the floor below that meeting point, until the polygon stays the same. A tilted n starts the ray up to 13 units aside,
+over another polygon, and asking only the first one dropped her off MG_02's slopes for a frame at a time.
+
+### 8.4 Check
+
+`tools/movecmp.py` also logs, per frame, the jumper (JUMP: J`+0x14`, `+0x18`, `+0x1c`, `+0x20`, `+0x24`, `+0x28`,
+`+0xc`, `+0x2c`, the flags; `+0x264`, `+0x268`, the step, `+0x26c`), her contact (ON: `+0x314`, the object's id) and,
+once, the physics table and her scale. The viewer's `--anim-log` writes the same JUMP line.
+
+Level_03, 4 s: the viewer starts its three jumps 9, 8 and 8 ticks earlier than the original (18, 84, 151), the lag of
+her whole path (§6): she reaches each mushroom's volume earlier. Aligned by their starts:
+
+- the first jump follows the original within 2.4 in y for 54 ticks, rise, top (260 above the start) and fall;
+- the original lands on the mushroom (instance 1163, an object: contact type 2) 8–11 units higher than the viewer,
+  and it sinks under her as she stands (−116.4 to −119.7, the next 338 comes from there), while the viewer's stays at
+  −127: the mushrooms are **soft presses**. Message 122 [inst, 3] gives such an object a behaviour `+0x98` (vtable
+  `0x4bc354`, `0x4b2160` its init) that copies the press points and moves them by a spring around the point she
+  touches (`0x4b5600`; its parameters by the behaviour's messages, `0x4b5120`); the physics tells it where she stands.
+  Not ported, so the later jumps start 7–25 lower, and the original's run logged by animcmp has a fourth jump started
+  in the air.
+
+The path in xz holds within 0.79 through the three jumps, the bumper at 2.2 s and the walk after it.
+
+## 9. Not ported
+
+- Her input: the jump button, the cut jump, the coyote and late jumps (§8.2 has them, with pressed always 0).
+- The slide on slopes steeper than `+0x204` (n.y < 0.71, `+0x28c`, `0x4798a0`), MG_02 at 3.8 s.
+- The sweep's walls (`0x414e10`) and head check, the platform motion (`0x4b6ac0`); the real ray `0x416410` (§8.3).
+- The soft presses (message 122 [inst, 3], §8.4) and the other behaviours of 122 (kinds 1 and other).
+- A long fall's hurt (`+0x2fc`, `0x4523c4`: request 25, `0x454b80`, sounds).
 - The dynamic floor list.
 - Her input and the steering velocity `0x454f00`.
 - The branches of `0x47a260` that read the input (S`+0x134`, S`+0x138`, S`+0x110`).

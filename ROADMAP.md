@@ -479,7 +479,9 @@ graphics API directly.
       chooses her clip as the original does (`src/player.c`: the scripts' walks, the stand, the fidgets, the hold of
       message 310; FORMAT_ANI.md §9). Since 2026-12-04 she walks where the scripts steer her: along the Ways, on the
       floor of the world and its objects, put down after a teleport ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md)), and the
-      bumpers fly her along the original's curve (message 410, state 3). Not drawn yet: her jumps and falls, the
+      bumpers fly her along the original's curve (message 410, state 3). Since 2026-12-04 she jumps when the scripts
+      say so and falls off ledges (the jumper `+0x5f8`, message 338, the sweep's vertical half and the ground test).
+      Not drawn yet: the soft presses she bounces on, the slide, the walls, the
       friends' clips (types 110 and 200), the objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
@@ -742,4 +744,23 @@ decompile → document the recipe → port → compare live with the tracer.
       Level_04); the bumper's camera and sounds.
 
       Next: the jump and fall states (`+0x5f8`, message 338, Level_03), the sweep `0x4b7490` with its walls; then the
+      friends.
+36. ~~The jump and the fall.~~ Done 2026-12-04 (PLAYER_MOVE.md §8):
+    - The jumper `+0x5f8` in `src/player.c` (`0x44cb40` … `0x44d170`): a parabola in time from the physics table
+      `+0x184` (column 0 of `0x4d11d4`; set 0 rises 260 in 0.31 s, set 1 900), whose step gives each frame's rise,
+      the turn to falling at the top, the blended speed below the start, the landing and the states 0–5. Walking off
+      a ledge starts a fall. Message 338 [player, kind] (`0x4542c0`) starts a scripted jump at once.
+    - Her choice in the air (`0x47cf10`): 20 rising, 21/22 falling, 23 at the landing, 25 after a long fall.
+    - `src/view.c`: the sweep `0x4b7490` without its walls (modes rising, falling, level; substeps of 20; the floor
+      clamp and the 32-unit follow) and the ground test `0x4b7210` (a ray along the contact's normal from 43 above
+      her feet to 2.2 below, approximated by the floor query until the polygon stays the same). The drop probes from
+      `+0x184` = 43, not 85.
+    - `tools/movecmp.py` logs the jumper, the contact object and the physics table. Level_03: the path within 0.79
+      for 4 s through three jumps and a bumper; the first jump within 2.4 in y until the landing. Level_02 and
+      Level_04 unchanged, MG_02 1,564 of 1,984 (1,505). animcmp: Level_03 22 of 35 (13 of 30), MG_02 12 of 18.
+    - Still different: the mushrooms of Level_03 are soft presses (message 122 [inst, 3], a behaviour at `+0x98`
+      whose points give under her), so she lands 8–11 lower; MG_02's slide; her input (the button, the cut and
+      coyote jumps are ported but never pressed).
+
+      Next: the soft presses (`0x4b2160`, `0x4b5600`), the sweep's walls (`0x414e10`) and the slide; then the
       friends.

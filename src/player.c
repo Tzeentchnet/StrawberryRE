@@ -14,6 +14,195 @@ enum {
     REQ_FIDGET = 41, REQ_STAND_D18 = 48, REQ_D18_WALK = 52
 };
 
+/* ---- the jumper +0x5f8 (0x44cb40 .. 0x44d170) ---- */
+
+/* her physics table, column 0 of 0x4d11d4 (0x47be80(0) from her start 0x4513c0): the jumper's entries */
+#define JUMP_TIME    400.0f    /* +0x1e8 (P+0x64) */
+#define JUMP_HEIGHT0 260.0f    /* +0x1ec */
+#define JUMP_HEIGHT1 900.0f    /* +0x1f0 */
+#define JUMP_SPAN0   330.0f    /* +0x1f4 */
+#define JUMP_SPAN1   800.0f    /* +0x1f8 */
+#define JUMP_VMAX    2000.0f   /* +0x200 */
+#define JUMP_LONG    1000.0f   /* +0x208 (0x47bdf0) */
+
+/* 0x44cb90: the parameter set; +0xbfc = 2 (not modelled) would make vmax 0 */
+static void jump_params(Jumper *j, int32_t set)
+{
+    j->set = set;
+    if (set == 0) j->time = JUMP_TIME, j->c38 = JUMP_SPAN0, j->height = JUMP_HEIGHT0;
+    else if (set == 1) j->time = JUMP_TIME, j->c38 = JUMP_SPAN1, j->height = JUMP_HEIGHT1;
+    j->vmax = JUMP_VMAX;
+}
+
+/* 0x44cbf0: the rise from the start of the parabola, at t = -span / time / 2 (span = 0.75 of J+0x38) */
+static void jump_rise_start(Jumper *j)
+{
+    double span = (double)j->c38 * 0.75f;   /* 0x4bc4f0 */
+    j->ledge = 0;
+    j->y = 0, j->vy = 0;
+    j->below = 0;
+    j->span = (float)span;
+    j->t = (float)(span / j->time * -0.5f);   /* 0x4bc4ec */
+}
+
+/* 0x44cc20: the fall from the top, t = 0, over a longer span (1.25 of J+0x38) */
+static void jump_fall_start(Jumper *j, uint8_t ledge)
+{
+    j->span = (float)((double)j->c38 * 1.25f);   /* 0x4bc14c */
+    j->ledge = ledge;
+    j->y = j->height;
+    j->t = 0;
+    j->below = 0;
+}
+
+/* 0x44cf00: one step of dt. On the parabola y = height (1 - x²), x = t / (span / time / 2), the rise is the change
+ * of y; at the top a rising jumper turns to falling (the new parabola's t starts at 0, so the rest of the step is
+ * lost). Past its end (x >= 1) the speed down blends from J+0x28 to vmax over the next half of x */
+static void jump_step(Jumper *j, float dt)
+{
+    float tn = (float)((double)dt + j->t);
+    j->t = tn;
+    double xe = tn / ((double)j->span / j->time * 0.5f);
+    float x = (float)xe;
+    double y = -(xe * x) * j->height + j->height;
+    if (!(tn < 0) && j->state == 1) {
+        j->state = 3;
+        jump_fall_start(j, 0);
+        y = j->height;
+    }
+    if (!(x < 1.0f)) {
+        double v = (double)x - 1.0f;
+        if (v > 0.5f) v = 0.5f;
+        double sp = ((double)j->vmax - j->vy) * (v + v) + j->vy;
+        j->dy = (float)-(sp * dt);
+        j->below = 1;
+    } else {
+        j->dy = (float)(y - j->y);
+        j->below = 0;
+    }
+    j->vy = (float)-((double)j->dy / dt);
+    j->y = (float)y;
+}
+
+void player_jump_reset(Player *p)
+{
+    Jumper *j = &p->jump;
+    j->dy = 0;          /* 0x479a80 */
+    j->state = 2;
+    j->ready = 1;
+    j->vy = 0, j->fall = 0, j->rise = 0;
+    j->long_fall = 0, j->ledge = 0, j->coyote = 0, j->below = 0;
+    jump_params(j, 0);
+    jump_rise_start(j);
+    j->forced = 0;
+}
+
+/* 0x44d0d0: a jump starts now: one step of the frame's dt, the voice (0x48 + rand() % 6, not played) */
+static void jump_start(Jumper *j, int32_t set, float dt)
+{
+    jump_params(j, set);
+    j->state = 0;
+    jump_rise_start(j);
+    jump_step(j, dt);
+    j->ready = 0;
+}
+
+int player_jump_msg(Player *p, AnimCtl *c, uint32_t kind, float dt)
+{
+    c->nreq = 0, c->hold = 0, c->cur = -1;   /* slot 6, 0x4359d0; +0x2fc = 0 */
+    if (kind > 1) return 0;
+    if (kind == 0) p->land = 0;   /* 0x4541d0(0, forced) */
+    p->jump.fall = 0, p->jump.long_fall = 0;   /* 0x44d150 */
+    jump_start(&p->jump, kind == 0 ? 1 : 0, dt);
+    p->jump.forced = 1;
+    /* kind 0 also queues sound 7 */
+    return 1;
+}
+
+/* 0x44cc50 (pressed, allowed): the jumper's frame, from state 0 (0x45354c) unless +0x280 holds it. Without input
+ * pressed is 0, so only the scripts' jumps and the falls run */
+static void jump_update(Player *p, int pressed, int allowed, float dt)
+{
+    Jumper *j = &p->jump;
+    if (j->state == 2) {
+        j->dy = 0;
+        j->fall = 0, j->long_fall = 0, j->rise = 0;
+    }
+    if (!allowed) pressed = 0;
+    if (!(p->above > 100.0f) && !pressed && allowed && j->state != 1 && j->state != 0)   /* +0x210 */
+        j->ready = 1;
+    if (j->coyote) {
+        j->coyote_t = (float)((double)dt + j->coyote_t);
+        if (j->coyote_t > 0.15f) j->coyote = 0;
+    }
+    switch (j->state) {
+    case 2:
+        if (pressed && p->on_ground && j->ready) {
+            jump_start(j, 0, dt);
+            return;
+        }
+        if (p->on_ground) return;
+        /* she left the ground: a fall from a ledge */
+        jump_params(j, 0);
+        if (j->ready) j->coyote = 1, j->coyote_t = 0;
+        else j->coyote = 0;
+        j->state = 3;
+        jump_fall_start(j, 1);
+        jump_step(j, dt);
+        j->ready = 0;
+        return;
+    case 0:
+        j->state = 1;
+        /* fall through */
+    case 1:
+        if (!pressed && !j->forced && j->t < -0.1f) {   /* letting go cuts the rise at t = -0.1 */
+            double x = -0.1f / ((double)j->span / j->time * 0.5f);
+            j->t = -0.1f;
+            j->y = (float)(-(x * x) * j->height + j->height);
+        }
+        jump_step(j, dt);
+        if (p->on_ground && j->t > -0.1f) {
+            j->forced = 0;
+            j->state = 5;
+        }
+        return;
+    case 3:
+        j->forced = 0;
+        if (j->fall > JUMP_LONG) {
+            j->long_fall = 1;
+            j->state = 4;
+        }
+        if (j->coyote && pressed) {   /* 0x44ce4c: the late jump; the controller is reset (vt+0x18) */
+            j->coyote = 0;
+            j->state = 0;
+            jump_rise_start(j);
+            jump_step(j, dt);
+            j->ready = 0;
+        }
+        /* fall through */
+    case 4:
+        jump_step(j, dt);
+        if (p->on_ground) {
+            j->state = 5;
+            j->dy = 0;
+            j->fall = 0, j->long_fall = 0, j->rise = 0;
+        }
+        return;
+    case 5:
+        j->below = 0;
+        j->state = 2;
+        jump_params(j, 0);
+        return;
+    }
+}
+
+void player_moved(Player *p, float y_before)
+{
+    double d = (double)y_before - p->pos[1];
+    if (d > 0) p->jump.fall = (float)(d + p->jump.fall);
+    p->jump.rise = (float)(((double)p->pos[1] - y_before) + p->jump.rise);
+}
+
 void player_init(Player *p, int early_save)
 {
     memset(p, 0, sizeof *p);
@@ -22,6 +211,7 @@ void player_init(Player *p, int early_save)
     p->picked = -1;
     p->way_mode = 1;   /* 0x45094f */
     p->on_ground = 1;
+    player_jump_reset(p);   /* 0x44cb20 from 0x4506d0 */
 }
 
 void player_start(Player *p)
@@ -210,8 +400,10 @@ void player_steer(Player *p, const Ways *w, float dt)
         }
     }
     player_turn_tick(p, dt);   /* 0x47acf0, after 0x47a260 */
-    /* 0x453370: the steering velocity (none without input) plus the jump's vertical, then along the Way */
-    p->step[0] = p->step[1] = p->step[2] = 0;
+    /* 0x453491: the jumper, unless +0x280 holds it (0 here); with no input nothing is pressed or allowed */
+    jump_update(p, 0, 0, dt);
+    /* 0x453585: the jumper's vector (0, rise, 0) plus the steering velocity (none without input), then along the Way */
+    p->step[0] = 0, p->step[1] = p->jump.dy, p->step[2] = 0;
     if (p->on_way)
         for (int i = 0; i < 3; i++) p->step[i] = (float)((double)p->step[i] + (double)dt * p->speed * p->walk_dir[i]);
 }
@@ -257,12 +449,34 @@ static int player_ground(Player *p, AnimCtl *c)
     return 0;
 }
 
+/* 0x47cf10, while the jumper is not on the ground (+0x6e4 = 0 here): rising 20; falling 21, or 22 from a ledge
+ * (J+0x4d), and the frame she lands 23 (+0x658 = 0; the slide +0x28c and the carry +0x2a5 are not modelled); the long
+ * fall's landing 25 (it also sets +0x2fc, whose hurt in the next update is not ported); nothing once landed.
+ * Never standing */
+static int player_air(Player *p, AnimCtl *c)
+{
+    switch (p->jump.state) {
+    case 0: case 1:
+        anim_ctl_post(c, 20);
+        break;
+    case 3:
+        anim_ctl_post(c, p->on_ground ? 23 : p->jump.ledge ? 22 : 21);
+        break;
+    case 4:
+        anim_ctl_post(c, p->on_ground ? 25 : 21);   /* 25 when +0xd28 and +0xd2c are 0 */
+        break;
+    }
+    return 0;
+}
+
 void player_update(Player *p, AnimCtl *c, const InsAnimState *s, const InsModel *m, float dt, int32_t vm_time)
 {
     if (p->land > 0) p->land -= dt;   /* 0x452019, while the game is not paused */
-    /* 0x47c6c0 -> 0x47d320: standing when 0x47c710 says so, she is on the ground (+0x26c), +0x25c = 0 and no tool
-     * is in use (0x454150); otherwise the count starts over (0x47d310) */
-    if (player_ground(p, c) && p->on_ground && p->state == 0) player_idle(p, c, s, m, dt, vm_time);
+    /* 0x47c6c0 -> 0x47d320: 0x47c710 with the jumper on the ground, else 0x47cf10. Standing when the choice says so,
+     * she is on the ground (+0x26c), +0x25c = 0 and no tool is in use (0x454150); otherwise the count starts over
+     * (0x47d310). In the bumper flight (+0x25c = 3) 0x47d320 still runs: the jumper stays on the ground there */
+    int stand = p->jump.state == 2 ? player_ground(p, c) : player_air(p, c);
+    if (stand && p->on_ground && p->state == 0) player_idle(p, c, s, m, dt, vm_time);
     else p->idle = 0;
     p->speed = 0;   /* 0x452ded */
     p->walk = p->hurry = p->f29d = 0;

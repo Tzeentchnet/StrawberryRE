@@ -58,6 +58,21 @@ def run_original(a, path):
             out.write('FACE %d rev=%d f10=%.4f,%.4f,%.4f f1c=%.4f,%.4f,%.4f f34=%.4f,%.4f,%.4f\n' % (
                 t, b[0x29f], f(0x65c), f(0x660), f(0x664), f(0x668), f(0x66c), f(0x670), f(0x680), f(0x684),
                 f(0x688)))
+            # the jumper +0x5f8 (docs/PLAYER_MOVE.md §8): its state J+0x14, the parameter set J+0x18, the parabola's
+            # J+0x1c, time J+0x20, height J+0x24, fall speed J+0x28, this frame's rise J+0xc; her floor +0x264, her
+            # height above it +0x268, the step +0x250 and the ground flags +0x26c/+0x26d
+            out.write('JUMP %d js=%d k=%d c1c=%.4f t=%.5f y=%.4f vy=%.4f dy=%.4f f2c=%.3f f34=%d f4c=%d f4e=%d f4f=%d '
+                      'f50=%d floor=%.3f above=%.3f step=%.4f,%.4f,%.4f g=%d,%d par=%g,%g,%g,%g\n' % (
+                          t, u(0x60c), u(0x610), f(0x614), f(0x618), f(0x61c), f(0x620), f(0x604), f(0x624),
+                          b[0x62c], b[0x644], b[0x646], b[0x647], b[0x648], f(0x264), f(0x268), f(0x250), f(0x254),
+                          f(0x258), b[0x26c], b[0x26d], f(0x630), f(0x634), f(0x638), f(0x63c)))
+            # what she stands on: the contact +0x314 (0 the world, 2 an object) and its object +0x318 (its id +4)
+            cobj = u(0x318)
+            out.write('ON %d type=%d obj=%08x id=%08x\n' % (t, u(0x314), cobj, dbg.u32(cobj + 4) if cobj else 0))
+            if not st.get('par'):
+                st['par'] = True
+                out.write('PAR %s\n' % ' '.join('%g' % f(0x184 + 4 * i) for i in range(0x2f)))
+                out.write('SCALE %g\n' % f(0x60))
             if t > a.seconds * 100:
                 st['done'] = True
                 out.flush()
