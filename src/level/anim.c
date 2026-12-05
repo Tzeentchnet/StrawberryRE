@@ -229,14 +229,39 @@ int anim_valid(const InsAnimState *s, const InsModel *m, int a)
     return s->ani && a >= 1000 && (uint32_t)(a - 1000) < s->ani->nclip;
 }
 
+/* The blender's weight at the clock's last time: the clock 0x4438a0 counts +0x10 down by the frame's dt before it
+ * poses (0x441e90), so the frame that starts a blend already poses at dt / +0xc; the port's frames are the 0.01 s
+ * ticks. The .ins walk 0x43e1c0 also goes through 0x441f70; the objects with a blender play mocap clips only */
+#define BLEND_DT 0.01f
+
 void anim_pose(const InsAnimState *s, const InsModel *m, const Mb2 *names, int anim, float frame, const Mat34 *base,
                Mat34 *out)
 {
-    if (anim >= 1000) ani_pose(s->ani, s->bind, m, names, anim - 1000, frame, base, out);
-    else ins_pose(m, names, anim, frame, base, out);
+    if (anim >= 1000) {
+        float w = 1;
+        if (s->blend && s->blend->dur > 0) w = (s->now - s->blend->start + BLEND_DT) / s->blend->dur;
+        ani_pose_blend(s->ani, s->bind, m, names, anim - 1000, frame, s->blend, w < 1 ? w : 1, base, out);
+    } else
+        ins_pose(m, names, anim, frame, base, out);
 }
 
 static void set_speed(InsAnimState *s, float v) { s->speed = s->base_speed = v; }   /* 0x434930 */
+
+void anim_play(InsAnimState *s, const InsModel *m, float now, float speed, int32_t a, int32_t q1, int32_t q2,
+               int32_t q3)
+{
+    s->start = now;   /* the clock's time +0x20 */
+    s->slot[0] = anim_valid(s, m, a) ? a : 0;
+    s->slot[1] = anim_valid(s, m, q1) ? q1 : 0;
+    s->slot[2] = anim_valid(s, m, q2) ? q2 : 0;
+    s->slot[3] = anim_valid(s, m, q3) ? q3 : 0;
+    set_speed(s, speed);
+}
+
+float anim_pass_len(const InsAnimState *s, const InsModel *m, int32_t a)
+{
+    return anim_valid(s, m, a) ? anim_len(s, m, a) / s->speed : -1.0f;
+}
 
 void anim_state_init(InsAnimState *s)
 {
@@ -328,6 +353,7 @@ int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *ar
 void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float *frame)
 {
     float L = anim_len(s, m, s->slot[0]), phase;
+    s->now = now;
     if (s->speed != 0 && L > 0) {
         s->ended = 0;
         phase = s->speed > 0 ? (now - s->start) / (L / s->speed) : 1 - (now - s->start) / -(L / s->speed);

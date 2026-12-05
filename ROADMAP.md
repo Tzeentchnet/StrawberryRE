@@ -485,8 +485,12 @@ graphics API directly.
       [docs/SOFT_PRESS.md](docs/SOFT_PRESS.md)), and the instances' matrices follow them. Since 2026-12-04 the walls
       push her out (`0x414e10`, PLAYER_MOVE.md §9), and she slides down slopes that are too steep (PLAYER_MOVE.md
       §10). Since 2026-12-04 the player and the friends blink, pull faces and talk through their texture lists, and
-      the clips' events reach their listeners ([docs/FACE.md](docs/FACE.md)). Not drawn yet: the friends' dialogue
-      cards (types 110 and 200), the objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      the clips' events reach their listeners ([docs/FACE.md](docs/FACE.md)). Since 2026-12-04 the friends' dialogue
+      cards show in front of the camera (type 110: intro, talk with the queued clips, outro) and cross-fade their
+      clips through the pose blender `inst+0x90` ([docs/DIALOG.md](docs/DIALOG.md)). On Garden and Level_06 the
+      events match the original's in order and spacing, and on Garden the card lies over the original's picture.
+      Not drawn yet: the subtitles and the voice lines' talking (the voice controller `0x4718b0`, with the audio), the
+      player's blends, the other objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`

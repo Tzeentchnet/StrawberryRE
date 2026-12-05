@@ -152,6 +152,24 @@ static void key_quat(const unsigned char *p, float q[4])   /* 0x4218f0: three si
     q[3] = sqrtf(w > 0 ? w : 0);   /* the original takes no fabs; no key needs one (FORMAT_ANI.md §2.3) */
 }
 
+/* 0x442410 (the blender's) and the samplers' 0x43f1d0: past |dot| 0.999 a lerp with b's sign, else b turned to the
+ * short arc (|a - b|^2 > |a + b|^2) and the slerp of sin((1 - r) th) / s, sin(r th) / s */
+void ani_slerp(const float a[4], const float b[4], float r, float out[4])
+{
+    float s1 = 1, d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    if (d > 0.999f || d < -0.999f) {
+        s1 = d > 0 ? 1.0f : -1.0f;
+        for (int k = 0; k < 4; k++) out[k] = (1 - r) * a[k] + s1 * r * b[k];
+        return;
+    }
+    float dm = 0, dp = 0;
+    for (int k = 0; k < 4; k++) dm += (a[k] - b[k]) * (a[k] - b[k]), dp += (a[k] + b[k]) * (a[k] + b[k]);
+    if (dm > dp) s1 = -1, d = -d;
+    float s = sqrtf(fabsf(1 - d * d)), th = atan2f(s, d);
+    float k0 = s != 0 ? sinf((1 - r) * th) / s : 1 - r, k1 = s != 0 ? sinf(r * th) / s : r;
+    for (int k = 0; k < 4; k++) out[k] = k0 * a[k] + s1 * k1 * b[k];
+}
+
 /* frame f and the fraction r at t (both samplers, FORMAT_ANI.md §3.1); the clamps are the port's: the caller keeps t
  * inside the clip, as the original's clock does */
 static uint32_t frame_at(const Ani *a, const AniClip *c, float t, float *r)
@@ -176,21 +194,10 @@ static uint32_t sample(const Ani *a, int clip, int32_t track, float t, float q[4
     float r;
     uint32_t f = frame_at(a, c, t, &r);
     if (e & 2) {   /* the short-arc slerp of the .ins sampler 0x43f1d0 (FORMAT_ANI.md §3.2) */
-        float q0[4], q1[4], s1 = 1;
+        float q0[4], q1[4];
         key_quat(a->keys + off + 8 * (size_t)f, q0);
         key_quat(a->keys + off + 8 * (size_t)f + 8, q1);
-        float d = q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3];
-        if (d > 0.999f || d < -0.999f) {
-            s1 = d > 0 ? 1.0f : -1.0f;
-            for (int k = 0; k < 4; k++) q[k] = (1 - r) * q0[k] + s1 * r * q1[k];
-        } else {
-            float dm = 0, dp = 0;
-            for (int k = 0; k < 4; k++) dm += (q0[k] - q1[k]) * (q0[k] - q1[k]), dp += (q0[k] + q1[k]) * (q0[k] + q1[k]);
-            if (dm > dp) s1 = -1, d = -d;
-            float s = sqrtf(fabsf(1 - d * d)), th = atan2f(s, d);
-            float k0 = s != 0 ? sinf((1 - r) * th) / s : 1 - r, k1 = s != 0 ? sinf(r * th) / s : r;
-            for (int k = 0; k < 4; k++) q[k] = k0 * q0[k] + s1 * k1 * q1[k];
-        }
+        ani_slerp(q0, q1, r, q);
     }
     if (e & 1) {   /* x 100 (0x4bb258): metres to centimetres */
         const unsigned char *k0 = a->keys + off + (e & 2 ? 8 * (size_t)c->nframes : 0) + 12 * (size_t)f;
@@ -213,7 +220,28 @@ typedef struct {
     int clip;
     float t;
     Mat34 *out;
+    AniBlend *blend;         /* inst+0x90, NULL = none */
+    float w;                 /* the new pose's share, 1 - +0x10 / +0xc; 1 = not blending */
 } AWalk;
+
+/* 0x441f70 without layers, for node k with a track: no rotation found gives the identity and a zero position
+ * (0x4cb428, 0x50d38c; the data has no track with a position and no rotation); while blending, the rotation is the
+ * slerp from the slot the blend started from and the position the lerp; then the result goes to the slot set +0x1c */
+static void blend_node(const AWalk *w, uint32_t k, uint32_t has, float q[4], float p[3])
+{
+    AniBlend *b = w->blend;
+    if (!(has & 2)) q[0] = q[1] = q[2] = 0, q[3] = 1, p[0] = p[1] = p[2] = 0;
+    if (!(has & 1)) p[0] = p[1] = p[2] = 0;   /* the original leaves what the failed sampler wrote; never read */
+    if (w->w < 1) {
+        const float *o = b->slot[!b->cur][k];
+        float r = 1 - w->w;
+        ani_slerp(o, q, w->w, q);
+        for (int c = 0; c < 3; c++) p[c] = r * o[4 + c] + w->w * p[c];
+    }
+    float *d = b->slot[b->cur][k];
+    memcpy(d, q, 4 * sizeof *q);
+    memcpy(d + 4, p, 3 * sizeof *p);
+}
 
 static char aname0(const AWalk *w, const InsNode *n)
 {
@@ -237,7 +265,11 @@ static void awalk(AWalk *w, int32_t i, const Mat34 *parent, int depth)
             if (depth < 256) awalk(w, n->first_child, parent, depth + 1);
         } else if (!(n->flags & 0x80)) {
             float q[4], p[3], off[3];
-            uint32_t has = w->bind[i - 1] >= 0 ? sample(w->a, w->clip, w->bind[i - 1], w->t, q, p) : 0;
+            uint32_t has = 0;
+            if (w->bind[i - 1] >= 0) {
+                has = sample(w->a, w->clip, w->bind[i - 1], w->t, q, p);
+                if (w->blend && (uint32_t)(i - 1) < w->blend->nnode) blend_node(w, (uint32_t)(i - 1), has, q, p);
+            }
             int hoff = 0;
             if (!(has & 1)) {
                 int32_t j = n->parent;
@@ -275,12 +307,18 @@ static void awalk(AWalk *w, int32_t i, const Mat34 *parent, int depth)
 void ani_pose(const Ani *a, const int32_t *bind, const InsModel *m, const Mb2 *names, int clip, float t,
               const Mat34 *base, Mat34 *out)
 {
+    ani_pose_blend(a, bind, m, names, clip, t, NULL, 1, base, out);
+}
+
+void ani_pose_blend(const Ani *a, const int32_t *bind, const InsModel *m, const Mb2 *names, int clip, float t,
+                    AniBlend *b, float wt, const Mat34 *base, Mat34 *out)
+{
     Mat34 id;
     memset(&id, 0, sizeof id);
     id.m[0][0] = id.m[1][1] = id.m[2][2] = 1;
     for (uint32_t i = 0; i <= m->nnode; i++) out[i] = id;
     if (a && bind && clip >= 0 && (uint32_t)clip < a->nclip && a->clip[clip].nframes >= 2) {
-        AWalk w = { a, bind, m, names, clip, t, out };
+        AWalk w = { a, bind, m, names, clip, t, out, b, wt < 0 ? 0 : wt };
         awalk(&w, (int32_t)m->first_top, &id, 0);
     }
     for (uint32_t i = 1; i <= m->nnode; i++) {   /* base . model */
@@ -294,4 +332,37 @@ void ani_pose(const Ani *a, const int32_t *bind, const InsModel *m, const Mb2 *n
         out[i] = r;
     }
     out[0] = *base;
+}
+
+/* ---- the pose blender inst+0x90 (0x441dc0 .. 0x442410) ---- */
+AniBlend *ani_blend_new(uint32_t nnode)
+{
+    AniBlend *b = calloc(1, sizeof *b);
+    if (!b) return NULL;
+    b->nnode = nnode;
+    b->dur = -1;   /* 0x441e50 */
+    for (int k = 0; k < 2; k++) {   /* operator new leaves them as they come; the port starts them at the identity */
+        if (!(b->slot[k] = calloc(nnode ? nnode : 1, sizeof *b->slot[k]))) {
+            ani_blend_free(b);
+            return NULL;
+        }
+        for (uint32_t i = 0; i < nnode; i++) b->slot[k][i][3] = 1;
+    }
+    return b;
+}
+
+void ani_blend_free(AniBlend *b)
+{
+    if (!b) return;
+    free(b->slot[0]);
+    free(b->slot[1]);
+    free(b);
+}
+
+void ani_blend_start(AniBlend *b, float t, float now)
+{
+    if (!b || (b->dur >= 0 && b->start == now)) return;   /* +0xc == +0x10: started this frame, not yet counted */
+    b->dur = t;
+    b->start = now;
+    b->cur = !b->cur;
 }

@@ -100,7 +100,7 @@ MG_05, and on Level_06 450 [player, 7, 400] then 450 [player, 1, 400] at 12.18 s
 
 Type 110 (the dialogues, `+0x288` the friend who speaks) and the code at `0x471xxx` also drive a type-200 face:
 `0x45cdb0` makes it talk and `0x45cd60` resets it, when the speaker's kind (slot 8) is 1 or 2 with sub-kind `0x40`.
-Not ported: the dialogues are not.
+Type 110 is ported ([DIALOG.md](DIALOG.md)); the voice controller `0x4718b0` is not (DIALOG.md §5).
 
 ## 3. The CSTM events (`0x435200`, `0x4aa350`)
 
@@ -160,7 +160,7 @@ Differences:
 The type-200 objects are the friends: 1 on Garden, 2 or 3 on MG_01, MG_04 and MG_06, 5 or 6 elsewhere. In every live
 trace each of them becomes one of type 110's dialogue cards (message 372 [owner, i, obj] detaches it; 373 shows card i
 in front of the camera). So they are not in the world, and until a dialogue shows one, only the init's reset touches
-their faces, in the original as in the viewer. The cards and the dialogues are not ported yet.
+their faces, in the original as in the viewer. The cards are ported since 2026-12-04 ([DIALOG.md](DIALOG.md)).
 
 ## 6. Checks (`python tools/facecmp.py LEVEL`)
 
@@ -190,7 +190,8 @@ Results (2026-12-04; Level_07 and MG_02 20–30 s, the others 10–30 s):
 - MG_02's one different event is a footstep at 17 s, where her clip differs. Level_03's events come 0.57 s early
   because her path there does (PLAYER_MOVE.md).
 - In the original one friend per level talks for seconds (Garden 125 frames, Level_06 76, Level_03 92): a type-110
-  dialogue (§2), not ported. On Level_08 the viewer also blinks the friends of the second set, which the original
+  dialogue (§2), ported since 2026-12-04: 132, 77 and 26 in the viewer, the voice lines that make her talk again not
+  being ported ([DIALOG.md](DIALOG.md) §5, §6). On Level_08 the viewer also blinks the friends of the second set, which the original
   does not tick there (they are not in its frame list).
 - The CRT `rand()` streams cannot meet yet: at Level_07's first fidget the original has drawn 3,223 numbers since
   `srand(1)`, the viewer 7 (the faces and footsteps add a few; most of the original's come from systems not ported).

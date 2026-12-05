@@ -203,6 +203,25 @@ typedef void (*AniEventFn)(void *user, const AniEvent *e);
 /* 0x4aa350: the events of clip with t0 <= time < t1, in order, to fn; returns how many (0 without the clip) */
 int ani_events(const Ani *a, int32_t clip, float t0, float t1, AniEventFn fn, void *user);
 
+/* The pose blender at inst+0x90 (0x1b0 bytes; made by 0x4348d0 -> ctor 0x441dc0; docs/DIALOG.md §3): for a time after
+ * a clip change the mocap walk turns each tracked node from the pose it had when the blend started to the new clip's.
+ * Per node two 32-byte slots (+0x14, +0x18: the track's quaternion, then its position), +0x1c the one each pose
+ * writes, +0x20 the one it blends from; a start swaps them. The original counts +0x10 down by the frame's dt in the
+ * clock 0x4438a0 (0x441e90), once per frame the instance is posed; the port counts from the start time instead */
+typedef struct {
+    float dur;               /* +0x0c: the blend's length (s), -1 = none */
+    float start;             /* when the blend started (the clock's time); +0x10 = dur - (now - start) - dt */
+    int cur;                 /* +0x1c: 0 or 1, the slot set the next pose writes; the other is blended from */
+    uint32_t nnode;
+    float (*slot[2])[8];     /* +0x14, +0x18: per node {qx, qy, qz, qw, px, py, pz, -} */
+} AniBlend;
+
+AniBlend *ani_blend_new(uint32_t nnode);   /* 0x441dc0 + 0x441e50 */
+void ani_blend_free(AniBlend *b);
+/* 0x442390: blend over t s from the pose of the last frame, unless a blend started this very frame (+0xc = +0x10) */
+void ani_blend_start(AniBlend *b, float t, float now);
+/* 0x4423c0's layers and 0x441e70's automatic blends between two animations are not ported (the cards use neither) */
+
 typedef struct {             /* the base instance's clock fields (0x4345b0: +0xc0 .. +0xe0) */
     int32_t slot[4];         /* +0xd4: the animation, then the queue (-1 = empty) */
     float speed, base_speed; /* +0xc4, +0xc8; 0 = held at pos */
@@ -215,6 +234,8 @@ typedef struct {             /* the base instance's clock fields (0x4345b0: +0xc
     int32_t ev_frame;        /* +0xec: the frame the event window last ran (0x435200), -1 = never */
     int32_t ev_anim;         /* +0xf0: the animation it ran for */
     float ev_pos;            /* +0xf4: up to where (s); 1e9 = nothing of the next clip until it wraps */
+    AniBlend *blend;         /* +0x90: the pose blender, NULL = none (0x4348d0: the player, type 110's cards) */
+    float now;               /* the clock's time of the last anim_clock (the blend's weight at the pose) */
 } InsAnimState;
 
 /* ---- the animation request controller (vtable 0x4bc2f4, ctor 0x435980; FORMAT_ANI.md §8) ----
@@ -260,6 +281,11 @@ void anim_events(InsAnimState *s, int32_t frame, AniEventFn fn, void *user);
 float anim_len(const InsAnimState *s, const InsModel *m, int anim);
 /* 0x435e70: anim is a valid id for this instance (-1 .. nanim - 1, or 1000 + a clip of its .ani) */
 int anim_valid(const InsAnimState *s, const InsModel *m, int anim);
+/* 0x435d70: play a from now at speed, then the queue q1..q3; an id the instance cannot play becomes 0 */
+void anim_play(InsAnimState *s, const InsModel *m, float now, float speed, int32_t a, int32_t q1, int32_t q2,
+               int32_t q3);
+/* 0x435e30: one pass of a at the current speed (+0xc4) in seconds, -1 when the instance cannot play it */
+float anim_pass_len(const InsAnimState *s, const InsModel *m, int32_t a);
 
 /* 0x43f800: bind[k] = the track named as node k + 1 (its .mb2 name), -1 = none; bind has room for m->nnode */
 void ani_bind(const Ani *a, const InsModel *m, const Mb2 *names, int32_t *bind);
@@ -267,6 +293,12 @@ void ani_bind(const Ani *a, const InsModel *m, const Mb2 *names, int32_t *bind);
  * out[0] = base; out has room for nnode + 1 */
 void ani_pose(const Ani *a, const int32_t *bind, const InsModel *m, const Mb2 *names, int clip, float t,
               const Mat34 *base, Mat34 *out);
+/* the same through the instance's blender (0x441f70 for every tracked node); b may be NULL. w = 1 - +0x10 / +0xc, the
+ * new clip's share; w >= 1 or no blend: the clip alone (the slots still take the pose) */
+void ani_pose_blend(const Ani *a, const int32_t *bind, const InsModel *m, const Mb2 *names, int clip, float t,
+                    AniBlend *b, float w, const Mat34 *base, Mat34 *out);
+/* 0x442410: the slerp of the samplers (short arc, a lerp past |dot| 0.999), r = b's share */
+void ani_slerp(const float a[4], const float b[4], float r, float out[4]);
 /* the pose of the instance's animation at frame, whichever walk it needs: ids >= 1000 the mocap one (frame in s) */
 void anim_pose(const InsAnimState *s, const InsModel *m, const Mb2 *names, int anim, float frame, const Mat34 *base,
                Mat34 *out);

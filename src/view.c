@@ -34,6 +34,7 @@
 
 #include "view.h"
 #include "crtrand.h"
+#include "dialog.h"
 #include "ekovm.h"
 #include "face.h"
 #include "png.h"
@@ -71,6 +72,18 @@ static void camera_axes(float yaw, float pitch, float r[3], float u[3], float f[
     f[0] = cosf(pitch) * sinf(yaw), f[1] = sinf(pitch), f[2] = cosf(pitch) * cosf(yaw);
     r[0] = -cosf(yaw), r[1] = 0, r[2] = sinf(yaw);                  /* forward x up, normalised */
     u[0] = r[1] * f[2] - r[2] * f[1], u[1] = r[2] * f[0] - r[0] * f[2], u[2] = r[0] * f[1] - r[1] * f[0];   /* r x f */
+}
+
+/* the camera object as 0x45c920 reads it (src/dialog.h): rows (-right, up, forward), the fov across at the game's 4:3
+ * from the vertical one in degrees (55.41 gives the game's 70) */
+static void camera_axes(float yaw, float pitch, float r[3], float u[3], float f[3]);
+static void cam_object(DialogCam *c, const float eye[3], float yaw, float pitch, float fovy)
+{
+    float cr[3], cu[3], cf[3];
+    camera_axes(yaw, pitch, cr, cu, cf);
+    for (int k = 0; k < 3; k++) c->c[0][k] = -cr[k], c->c[1][k] = cu[k], c->c[2][k] = cf[k];
+    memcpy(c->eye, eye, sizeof c->eye);
+    c->fov = 2 * atanf(tanf(fovy * 3.14159265f / 360) * 4.0f / 3.0f) * 180 / 3.14159265f;
 }
 
 static Mat4 view_matrix(const float eye[3], float yaw, float pitch)
@@ -134,6 +147,8 @@ typedef struct {
     uint8_t touched;         /* the player has stood on it (--anim-log writes its SOFT line every tick from then) */
     TexList tex;             /* inst+0x120/0x124: its model's materials with more than one frame (src/face.c) */
     Face *face;              /* the face controller: the player's +0xc58, type 200's +0x16c; NULL = none */
+    int placed;              /* a class wrote its matrix (type 110's card, 0x45c920): rows replace the .ins placement */
+    float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
 } Obj;
 
 /* A mocap file, loaded once by name (LoadMocap 0x406ff0 loads the level's set; 0x468ac0 those the scripts name) */
@@ -193,6 +208,8 @@ typedef struct {
     int32_t logged_req;
     int32_t contact;     /* her contact's object (+0x318) after the last physics, -1 = the world or none */
     int32_t soft_last;   /* +0x3d4: the last object with a behaviour she pressed, -1 = none */
+    Dialog *dial;        /* [0x558638]: the type-110 holder of the dialogue cards (src/dialog.c), NULL = none */
+    DialogCam cam;       /* the camera object as the frame leaves it for 0x45c920 */
 } World;
 
 static void world_free(RhiDevice *dev, World *w)
@@ -234,7 +251,12 @@ static void world_free(RhiDevice *dev, World *w)
     gel_free(&w->gel);
     vis_free(&w->vis);
     if (w->astate)
-        for (uint32_t i = 0; i < w->ins.nmodel; i++) free(w->astate[i]);
+        for (uint32_t i = 0; i < w->ins.nmodel; i++) {
+            for (uint32_t k = 0; w->astate[i] && k < w->ins.model[i].ninst; k++) ani_blend_free(w->astate[i][k].blend);
+            free(w->astate[i]);
+        }
+    free(w->dial);
+    w->dial = NULL;
     if (w->bind)
         for (uint32_t i = 0; i < w->ins.nmodel * MAX_ANI; i++) free(w->bind[i]);
     free(w->bind);
@@ -435,11 +457,10 @@ static void bind_batch(RhiDevice *dev, World *w, uint32_t bi)
 
 /* 0x413a50: when detached, find the sector and floor group at the object's position and put it at the head of the
  * sector's list. Without a .gel every object is in one list */
-static void obj_attach(World *w, uint32_t slot)
+static void obj_attach_at(World *w, uint32_t slot, const float pos[3])
 {
     Obj *o = &w->obj[slot];
     if (o->sector != -1 || o->model < 0) return;
-    const float *pos = w->ins.model[o->model].inst[o->inst].pos;
     if (w->have_vis) {
         o->sector = gel_sector_at(&w->gel, pos);
         o->floor = gel_floor_group(&w->gel, pos, NULL);
@@ -448,6 +469,16 @@ static void obj_attach(World *w, uint32_t slot)
     if (o->sector == -1) return;   /* "An object outside the world" */
     o->next = w->head[o->sector];
     w->head[o->sector] = (int32_t)slot;
+}
+
+/* 0x413a50 at the object's position +0xc: the .ins placement, or where a class put it */
+static void obj_attach(World *w, uint32_t slot)
+{
+    Obj *o = &w->obj[slot];
+    if (o->model < 0) return;
+    float p[3];
+    for (int r = 0; r < 3; r++) p[r] = o->placed ? o->rows[r][3] : w->ins.model[o->model].inst[o->inst].pos[r];
+    obj_attach_at(w, slot, p);
 }
 
 /* 0x413b10: out of its sector's list; +0x1c = +0x18 = -1 */
@@ -1285,6 +1316,10 @@ static void class_start(World *w, Obj *o)
     /* the face (0x47beb0, then 0x47bef0): type 200's init 0x462040 (+0x16c), the player's ctor 0x4505a0 (+0xc58,
      * reset by her start 0x4513c0) */
     if (o->type == 1 || o->type == 200) obj_face(w, o);
+    if (o->type == 110) {   /* the ctor 0x45c4a0 makes it the holder ([0x558638]), the reset (slot 1) clears it */
+        if (!w->dial) w->dial = malloc(sizeof *w->dial);
+        if (w->dial) dialog_reset(w->dial, (int32_t)(o - w->obj));
+    }
     /* +0x128 (copied from the instance by 0x4342e0, so earlier bits stay): the player 0x61 (0x4506d0), types 100 and
      * 101 0x60 (their init 0x462230), type 111 0x60 (0x45e3d0) */
     if (o->type == 1) o->look |= 0x61;
@@ -1558,15 +1593,86 @@ static void mocap_msg(World *w, Script *sc, Obj *o, const EkoMsg *m)
     InsAnimState *st = &w->astate[t->model][t->inst];
     const InsModel *md = &w->ins.model[t->model];
     int32_t a = 1000 + (int32_t)m->args[1], q = m->id == 447 ? a : -1;
-    st->start = sc->vm->time * 0.01f;
-    st->slot[0] = anim_valid(st, md, a) ? a : 0;
-    for (int k = 1; k < 4; k++) st->slot[k] = anim_valid(st, md, q) ? q : 0;
-    st->speed = st->base_speed = 1.0f;
-    if (m->nargs >= 4) {
-        float L = anim_valid(st, md, a) && a >= 1000 ? st->ani->clip[a - 1000].duration : 0;
-        eko_set_var(sc->vm, m->args[3], (int32_t)((double)L * 100.0));
-    }
+    anim_play(st, md, sc->vm->time * 0.01f, 1.0f, a, q, q, q);
+    if (m->nargs >= 4) eko_set_var(sc->vm, m->args[3], (int32_t)((double)anim_pass_len(st, md, a) * 100.0));
     sc->anim_applied++;
+}
+
+/* ---- type 110's host (src/dialog.c): its cards are type-200 objects of the table ---- */
+static int dial_card(void *user, int32_t slot, DialogCard *c)
+{
+    World *w = user;
+    if (slot < 0 || (uint32_t)slot >= w->ins.nslots || !w->astate) return 0;
+    Obj *o = &w->obj[slot];
+    if (o->model < 0) return 0;
+    c->st = &w->astate[o->model][o->inst];
+    c->md = &w->ins.model[o->model];
+    c->face = o->type == 200 ? o->face : NULL;   /* slot 8's word: kind 1 or 2, sub-kind 0x40 (0x45cd76) */
+    return 1;
+}
+
+static void dial_detach(void *user, int32_t slot)
+{
+    World *w = user;
+    if (slot >= 0 && (uint32_t)slot < w->ins.nslots) obj_detach(w, (uint32_t)slot);
+}
+
+static void dial_place(void *user, int32_t slot, const float rows[3][4], const float cell[3], float now)
+{
+    World *w = user;
+    if (slot < 0 || (uint32_t)slot >= w->ins.nslots) return;
+    Obj *o = &w->obj[slot];
+    o->placed = 1;
+    memcpy(o->rows, rows, sizeof o->rows);
+    obj_detach(w, (uint32_t)slot);   /* 0x413ab0: out, then in again where +0xc is then: the camera */
+    obj_attach_at(w, (uint32_t)slot, cell);
+    if (o->model >= 0 && w->astate && w->pose) {   /* +0x64 = 0 and slot 3: posed now, the blender's slots filled */
+        int a;
+        float f;
+        obj_pose(w, o, now, &a, &f);
+    }
+}
+
+static void dial_log(void *user, const char *tag, int32_t card, int32_t a, float f)
+{
+    World *w = user;
+    if (!w->animlog || !w->dial) return;
+    if (!strcmp(tag, "DSTART"))
+        fprintf(w->animlog, "DSTART %d %d %d %d %.4f\n", g_facetime, w->dial->self, card, a, f);
+    else if (!strcmp(tag, "DQUEUE"))
+        fprintf(w->animlog, "DQUEUE %d %d %d %d\n", g_facetime, w->dial->self, card, a);
+    else if (!strcmp(tag, "DBLEND"))
+        fprintf(w->animlog, "DBLEND %d %d %.4f\n", g_facetime, card, f);
+    else
+        fprintf(w->animlog, "%s %d %d %d\n", tag, g_facetime, w->dial->self, card);
+}
+
+static DialogHost dial_host(World *w)
+{
+    DialogHost h = { w, dial_card, dial_detach, dial_place, dial_log };
+    return h;
+}
+
+/* 0x45c920's camera for the log (tools/dialcmp.py), once a second as the original's breakpoint writes it */
+static void dial_log_cam(World *w)
+{
+    static int32_t last = -1000;
+    const Dialog *d = w->dial;
+    if (!w->animlog || !d || d->state == 0 || d->cur < 0 || g_facetime - last < 100) return;
+    last = g_facetime;
+    const DialogCam *c = &w->cam;
+    const Obj *o = &w->obj[d->cur];
+    fprintf(w->animlog, "DCAM %d %.4f %.4f %.4f %.4f", g_facetime, c->fov, c->eye[0], c->eye[1], c->eye[2]);
+    for (int r = 0; r < 3; r++) fprintf(w->animlog, " %.4f %.4f %.4f", c->c[r][0], c->c[r][1], c->c[r][2]);
+    fprintf(w->animlog, "\nDCARD %d %d %.4f %.4f %.4f", g_facetime, d->cur, o->rows[0][3], o->rows[1][3], o->rows[2][3]);
+    for (int k = 0; k < 3; k++) {   /* the rows +0x34, +0x40, +0x4c are the axes, without their scale */
+        float n = sqrtf(o->rows[0][k] * o->rows[0][k] + o->rows[1][k] * o->rows[1][k] + o->rows[2][k] * o->rows[2][k]);
+        for (int r = 0; r < 3; r++) fprintf(w->animlog, " %.4f", n > 0 ? o->rows[r][k] / n : 0);
+    }
+    for (int k = 0; k < 3; k++)
+        fprintf(w->animlog, " %.4f", sqrtf(o->rows[0][k] * o->rows[0][k] + o->rows[1][k] * o->rows[1][k] +
+                                           o->rows[2][k] * o->rows[2][k]));
+    fputc('\n', w->animlog);
 }
 
 /* The messages the viewer acts on, in the order the game drains them:
@@ -1609,7 +1715,8 @@ static void script_drain(World *w, Script *sc)
             o->look |= m->id == 1191 ? 0x61 : 0x60;
             continue;
         }
-        if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452)) continue;
+        if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376))
+            continue;
         switch (m->id) {
         case 30:
             if (m->args[1]) obj_attach(w, slot);
@@ -1679,12 +1786,25 @@ static void script_drain(World *w, Script *sc)
         case 495:   /* [player, kind 0..3, obj] (0x454904): one of her four tools (+0xc98, +0xc7c, +0xcb8), detached */
             if (o->type == 1 && m->nargs >= 3 && msg_obj(w, m->args[2])) obj_detach(w, m->args[2] & 0xffffff);
             break;
-        case 372:   /* [owner, i, obj], type 110's handler 0x45c7c0: obj becomes the owner's i-th card (+0x16c),
-                     * detached (0x45c846); 373 [owner, i, t] later shows card i in front of the camera (0x45c6c0,
-                     * 0x45c920), not modelled */
+        case 372:   /* [owner, i, obj], type 110's handler 0x45c7c0 (0x45c7df): obj gets MocapCha (App+0x50, 0x435900),
+                     * the listener +0x9c = 0x4d62ec, +8 and +0x128 bit 0x20 and a blender (0x4348d0) when it has
+                     * none, becomes the owner's i-th card (+0x16c) and is detached (0x45c846) */
             if (o->type == 110 && m->nargs >= 3 && msg_obj(w, m->args[2])) {
-                msg_obj(w, m->args[2])->look |= 0x20;   /* 0x45c82b */
+                Obj *c = msg_obj(w, m->args[2]);
+                c->look |= 0x20;   /* 0x45c82b */
+                if (c->model >= 0 && w->astate) {
+                    const char *f = app_ani(w->level, 0x50);
+                    if (f) obj_set_ani(w, c, ani_get(w, f));
+                    InsAnimState *cs = &w->astate[c->model][c->inst];
+                    if (!cs->blend) cs->blend = ani_blend_new(w->ins.model[c->model].nnode);
+                }
                 obj_detach(w, m->args[2] & 0xffffff);
+            }
+            /* fall through */
+        case 373: case 374: case 375: case 376:   /* 373 [owner, i, t] shows card i (src/dialog.c) */
+            if (o->type == 110 && w->dial && (int32_t)slot == w->dial->self) {
+                DialogHost h = dial_host(w);
+                dialog_msg(w->dial, &h, m->id, m->args, (uint32_t)m->nargs, vm->time * 0.01f);
             }
             break;
         case 302:   /* [owner, 44, obj, n], the handler 0x4626e0 of types 100 and 101 (vtable 0x4bd7dc; 102 reaches it
@@ -1869,6 +1989,11 @@ static void script_run(World *w, Script *sc, int32_t t)
         eko_tick(sc->vm);
         script_drain(w, sc);
         class_tick(w, sc->vm->time * 0.01f);
+        if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
+            DialogHost h = dial_host(w);
+            dialog_tick(w->dial, &h, &w->cam, 0.01f, sc->vm->time * 0.01f);
+            dial_log_cam(w);
+        }
         soft_tick_all(w, 0.01f);
         player_volumes(w, sc->vm, sc->vm->time * 0.01f);   /* for the next tick, as the original's frame */
     }
@@ -2095,6 +2220,7 @@ static void obj_list(World *w, const VisEntry *e, int32_t floor)
 static void obj_base(const World *w, const Obj *o, Mat34 *base)
 {
     if (o->soft) memcpy(base->m, o->soft->rows, sizeof base->m);
+    else if (o->placed) memcpy(base->m, o->rows, sizeof base->m);
     else instance_rows(&w->ins.model[o->model].inst[o->inst], base->m);
     if (o->type == 1 && (int32_t)(o - w->obj) == w->player_slot)   /* she stands on the floor (player_feet) */
         for (int r = 0; r < 3; r++) base->m[r][3] = w->player.pos[r];
@@ -2475,6 +2601,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 
     World w;
     memset(&w, 0, sizeof w);
+    w.cam.fov = 70;   /* until the window's camera sets it: --anim-log has none */
+    w.cam.c[0][0] = w.cam.c[1][1] = w.cam.c[2][2] = 1;
     w.sky = -1;
     w.player_slot = -1;
     w.early_save = early_save;
@@ -2571,6 +2699,24 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     }
     g_facelog = w.animlog;
     g_obj0 = (uintptr_t)w.obj;
+
+    /* the camera: given, or at a corner of the world above the ground, looking at its middle. Set before the level's
+     * code runs: --time's ticks place the dialogue cards in front of it */
+    float eye[3], yaw, pitch, size = 0;
+    for (int k = 0; k < 3; k++) size += (w.sts.hi[k] - w.sts.lo[k]) * (w.sts.hi[k] - w.sts.lo[k]);
+    size = sqrtf(size);
+    if (!cam || parse_cam(cam, eye, &yaw, &pitch)) {
+        if (cam) say_err(L"--cam %ls: use X,Y,Z,YAW,PITCH (degrees); ignored\n", cam);
+        float mid[3];
+        for (int k = 0; k < 3; k++) mid[k] = (w.sts.lo[k] + w.sts.hi[k]) / 2;
+        eye[0] = w.sts.lo[0];
+        eye[1] = w.sts.hi[1];
+        eye[2] = w.sts.lo[2];
+        float dx = mid[0] - eye[0], dy = mid[1] - eye[1], dz = mid[2] - eye[2];
+        yaw = atan2f(dx, dz);
+        pitch = atan2f(dy, sqrtf(dx * dx + dz * dz));
+    }
+    cam_object(&w.cam, eye, yaw, pitch, fov);
     Script sc;
     memset(&sc, 0, sizeof sc);
     if (have_ins) {
@@ -2655,22 +2801,6 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             (unsigned long long)ninst, (unsigned long long)nmesh, (unsigned long long)npack,
             (unsigned long long)mtri);
     }
-
-    /* the camera: given, or at a corner of the world above the ground, looking at its middle */
-    float eye[3], yaw, pitch, size = 0;
-    for (int k = 0; k < 3; k++) size += (w.sts.hi[k] - w.sts.lo[k]) * (w.sts.hi[k] - w.sts.lo[k]);
-    size = sqrtf(size);
-    if (!cam || parse_cam(cam, eye, &yaw, &pitch)) {
-        if (cam) say_err(L"--cam %ls: use X,Y,Z,YAW,PITCH (degrees); ignored\n", cam);
-        float mid[3];
-        for (int k = 0; k < 3; k++) mid[k] = (w.sts.lo[k] + w.sts.hi[k]) / 2;
-        eye[0] = w.sts.lo[0];
-        eye[1] = w.sts.hi[1];
-        eye[2] = w.sts.lo[2];
-        float dx = mid[0] - eye[0], dy = mid[1] - eye[1], dz = mid[2] - eye[2];
-        yaw = atan2f(dx, dz);
-        pitch = atan2f(dy, sqrtf(dx * dx + dz * dz));
-    }
     float speed = size / 20;   /* world units (cm) a second */
 
     LARGE_INTEGER freq, t0, last;
@@ -2744,6 +2874,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             draw_parallax(dev, &w, px);
         }
         if (show_world) draw_world(dev, &w, t, 1);
+        cam_object(&w.cam, eye, yaw, pitch, fov);
         script_run(&w, &sc, tick0 + (int32_t)(t * 100));
         obj_list(&w, ve, vfloor);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
         FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;

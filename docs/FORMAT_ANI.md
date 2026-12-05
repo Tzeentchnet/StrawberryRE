@@ -229,8 +229,9 @@ sides.
 1. What each `CSTM` event type does: the listener at `inst+0x30` slot 0, per class. *Partly answered (2026-12-04,
    [FACE.md](FACE.md) §3):* the window `0x435200`, the listeners of the player, the characters and type 200; type 7
    sets the faces, type 1 is a footstep whose sound `rand()` picks. The sounds themselves (types 0, 1, 6) are open.
-2. `inst+0x90` set: the pose takes rotation and position from `0x441f70` instead (blending between two clips, or an
-   override), not traced.
+2. *Answered (2026-12-04, [DIALOG.md](DIALOG.md) §3):* `inst+0x90` is the pose blender. `0x441f70` cross-fades each
+   tracked node from the pose at the blend's start to the new clip's, over the time `0x442390` gives. It is ported for
+   type 110's cards; the player's blends are not.
 3. *Answered (2026-12-04):* the `.hsm` palette is `M_pose · translate(−tail)`. The palettes the original uploads
    (captured by the d3d9 shim, `tools/skincmp.py`) equal it for the `.ins`-animated props ([FORMAT_INS.md](FORMAT_INS.md)
    §8). The code that fills the per-instance array `0x426650` copies from is still not traced.
@@ -306,8 +307,9 @@ speed 1 with sync.
     loops `Mocapbut` clip 0, and Level_08 loads `mocapfin` and loops `Mocapdre` clip 0.
   - The Level_01 cutscene waits between clips with SENDNOW 9 [inst, anim, var] (`0x43aab3`: var = GetAnimDuration ×
     100), so the viewer answers it.
-- *Types 110 and 200, the friends*: 372 binds `App+0x50` (MocapCha) to the card object. Type 200 is driven by a
-  behaviour object at `+0x16c`. Neither is ported (§7).
+- *Types 110 and 200, the friends*: 372 binds `App+0x50` (MocapCha) to the card object. Type 110 plays clips 19, 20
+  and 23 on the card and those 375 queues ([DIALOG.md](DIALOG.md), ported 2026-12-04). Type 200's face is
+  [FACE.md](FACE.md).
 
 The scripts send no PlayAnim (1–4) with a mocap id; the handler `0x43a7d0` would accept one for an instance with an
 `.ani` (`0x435e70`).

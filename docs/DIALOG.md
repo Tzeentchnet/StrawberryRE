@@ -1,0 +1,194 @@
+# The dialogue cards: type 110 and the pose blender
+
+Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). When a friend speaks, Strawberry.exe shows her as a "card":
+her type-200 model, taken out of the world and placed in front of the camera at the lower left. It plays an intro,
+talks and leaves with an outro, and each clip change is cross-faded by the pose blender at `inst+0x90`. Ported in
+`src/dialog.c` (the holder), `src/level/ani.c` and `src/level/anim.c` (the blender, `anim_play`), and `src/view.c`
+(`--view`). Checked live against the original with `tools/dialcmp.py` (§6) and `tools/shotcmp.py`. Written for ROADMAP
+Phase 5 (2026-12-04).
+
+## 1. The holder (type 110, vtable `0x4bd5c4`)
+
+SetTypeInstance makes it with ctor `0x45c4a0` (size `0x2a4`). The ctor stores it in `[0x558638]`: one holder per
+level, and the last one made wins. The dtor `0x45c550` clears the global. The reset (slot 1, `0x45c590`) zeroes the
+six cards and `+0x288`/`+0x28c`, and sets `+0x298` = 35.0, which nothing in the class reads.
+
+| Offset | Meaning |
+|---|---|
+| `+0x16c` | the cards: 6 objects (message 372) |
+| `+0x184 + 8k` | the queue: clip id, then seconds into the talk (message 375); `k < +0x284` |
+| `+0x284` | queue length; 373 empties it. Nothing bounds it, so a 33rd entry would overwrite it (the port stops at 32) |
+| `+0x288` | the card on show |
+| `+0x28c` | state: 0 none, 1 intro, 2 talk, 3 outro |
+| `+0x290` | the intro's time left |
+| `+0x294` | the talk's time left (373's hold), then the outro's |
+
+**Messages** (handler `0x45c7c0`, slot 15; the record's `+8` is the holder, then the arguments):
+
+| Id | Arguments | Code | Effect |
+|---|---|---|---|
+| 372 | holder, i, obj | `0x45c7df` | obj gets MocapCha (`App+0x50`, `0x435900`), `+0x9c` = `0x4d62ec`, `+8` and `+0x128` bit `0x20`, and a blender when it has none (`0x4348d0`); it becomes card i and is detached (`0x413b10`) |
+| 373 | holder, i, t | `0x45c853` → `0x45c6c0` | show card i; the talk is held t × 0.01 − 1 s (at least 0) after the intro |
+| 374 | holder | `0x45cc30` | stop: when a card is on show, detach it; state 0 |
+| 375 | holder, clip, t | `0x45c8a2` | queue clip at t × 0.01 s into the talk |
+| 376 | holder | `0x45c8dc` | in state 2, the talk ends now (`+0x294` = 0) |
+
+The scripts send 372 for every friend of the level in their first ticks (Garden 1, Level_03 and Level_06 six). Then
+373 [holder, i, 60000] (Garden, Level_03), [.., 0x3b9ac9ff] (Level_02) or [.., 700] (Level_06), and 376 when the
+voice line is over. Level_06 also queues 375 [holder, 1022, 200].
+
+**Start** `0x45c6c0(i, t)`. A card already on show is detached. State 1; `+0x288` = card i. It plays 1019 (MocapCha
+clip 19) at speed 1, with 1020 queued three times (`0x435d70`). `+0x290` = one pass of 1019 (`0x435e30`: the length
+over the speed, −1 when the card cannot play it), `+0x294` = t, and the queue is emptied.
+
+**Tick** `0x45c5c0`. Game::Frame calls it at `0x40316d`, after the objects' ticks (`0x402990`) and the camera. Here dt
+is the frame's (`0x55a110`):
+
+- *state 1*: `+0x290` −= dt. When it goes from above 0.25 to 0.25 or less (`0x4bbf5c`), the card's face talks
+  (`0x45cdb0`). At 0 or less, state 2. Then the card is placed.
+- *state 2*: the queue (`0x45cb80`): each entry whose time is above 0 counts down. When it reaches 0 or less, the
+  card plays its clip with 1020 queued and blends for 0.3 s. Then `+0x294` −= dt; at 0 or less comes the outro
+  (`0x45c750`). The card is placed in both cases.
+- *state 3*: `+0x294` −= dt. At 0 or less the card is detached and the state goes to 0, with no placing. Otherwise the
+  card is placed.
+
+**Outro** `0x45c750`: play 1023 once (queue −1), blend 0.3 s when there is a blender, `+0x294` = one pass of 1023,
+state 3, reset the face (`0x45cd60`).
+
+Earlier in the same frame `0x403124` calls `0x45cc10`, which detaches the card while a state is set. The objects'
+tick list was built at the last render, so the card still ticks there. The tick then re-cells it. The port leaves
+the early detach out: the card is attached at the same place by render time either way.
+
+**Faces.** `0x45cdb0` makes the speaker talk (`0x47bf20(9, 0)`, [FACE.md](FACE.md) §2) and `0x45cd60` resets it
+(`0x47bef0`). Each checks the card's class word first (slot 8 returns `&obj+0x164`): kind 1 or 2 (`& 0x1f`) and
+sub-kind `0x40` (`& 0x7e0`). Type 200, the friends, passes.
+
+**Other callers.** The voice/subtitle controller `0x4718b0` .. `0x471ec0` (§5) talks and resets through the holder
+(`[0x558638]`). Types 321 (`0x456fa0`), 111 (`0x45e450`, which picks a friend with `0x45cc60`: the five indices
+shuffled once, then one in turn, skipping the player's character `+0xba4`) and the slots `0x4643b0`/`0x4649e0` start
+and stop cards directly. None of these is ported.
+
+## 2. Where the card goes (`0x45c920`)
+
+The camera object is `0x4d6300` when viewport 0 is the render camera's (`0x40c280`), else the viewport's own
+(`0x40c070`, `0x40c190`, `0x40c130`). It holds: `+0x04` the fov in degrees (70: across, at the game's 4:3), `+0x0c` three
+rows c0, c1, c2, and `+0x30` the position. Live on Garden, c1 was up, c2 forward, and c0 = −right, where right is the
+viewer's forward × up (`camera_axes`); the parallax reads the same object.
+
+The card's `+0xc` and rows `+0x34`, `+0x40`, `+0x4c` become the eye and −c0, c2, c1. `0x413ab0` re-cells the card
+there, so the card is filed in the sector of the camera, not its own. Then:
+
+- s = tan(fov / 2) / tan(17.5°) (`0x4bd59c` = π/360; `0x4bd5b8` = 0.3054 rad), so 2.2208 at 70°;
+- scales `+0x58`, `+0x5c`, `+0x60` = s, 1, s;
+- position = eye + 100 s · c0 − 190 s · c1 + 540 · c2 (`0x4ce388`, `0x4ce38c`, `0x4ce390`): 540 in front, below and
+  to the left of the centre;
+- `+0x64` = 0 and `+0x78` = 0, the pose (slot 3), then `+0x78` = 10.
+
+The card is drawn like any listed object. 372 sets `+8` bit `0x20` (drawn without the cull test) and `+0x128` bit
+`0x20` (SkinnedCartoon, FORMAT_VSH.md §4.4).
+
+## 3. The pose blender (`inst+0x90`, `0x441dc0` .. `0x442410`)
+
+`0x4348d0` makes it (`0x1b0` bytes, ctor `0x441dc0`): for the player (`0x4506d0`), the cards (372), and two more callers
+(`0x454230`, `0x46b060`). Its fields:
+
+| Offset | Meaning |
+|---|---|
+| `+0x00` | the instance |
+| `+0x04` | the animation at the last tick |
+| `+0x08` | the clock's pass fraction (`0x443d23`) |
+| `+0x0c`, `+0x10` | the blend's length and its time left; −1 and 0 when idle (`0x441e50`) |
+| `+0x14`, `+0x18` | two slot sets, 32 bytes per node: the track's quaternion, then its position |
+| `+0x1c`, `+0x20` | the set each pose writes, the set it blends from (0 and 1 at the start) |
+| `+0x24`, `+0x28` | a list of automatic blends between two animations (`0x441e70`, the player's); not ported |
+| `+0x2c`..., `+0x1ac` | up to 16 layers of 24 bytes (`0x4423c0`, a node mask per layer); not ported |
+
+- **Start** `0x442390(t)`: unless `+0xc` == `+0x10` (a blend started this frame and not counted yet), `+0xc` = `+0x10`
+  = t and the two sets swap. The set the last frame wrote becomes the one to blend from.
+- **Count** `0x441e90(dt)`: the clock `0x4438a0` calls it once per frame the instance is posed (`+0x64`), with the
+  frame's dt (`0x443d14`). It runs before the pose, so the frame that starts a blend already poses at dt / `+0xc`. When
+  `+0x10` > 0 it goes down by dt; otherwise `+0xc` = −1 and `+0x10` = 0.
+- **Pose** `0x441f70`: both walks call it, the mocap one `0x43e730` and the `.ins` one `0x43e1c0`. The mocap walk
+  calls it for every node with a track and skips the others (`node+0x28` = −1). It samples the rotation (`0x43f1d0`) and the
+  position (`0x43ec80`). With no rotation, the result is the identity and a zero position (`0x4cb428`, `0x50d38c`); no
+  `.ani` track has a position without a rotation. While `+0x10` > 0, with r = `+0x10` / `+0xc`: rotation =
+  slerp(from, new, 1 − r) (`0x442410`, the samplers' short-arc slerp with the lerp past |dot| 0.999), position =
+  r · from + (1 − r) · new. The result goes into the write set. The walk then turns it into the node's matrix
+  (FORMAT_ANI.md §4).
+
+**Who starts one.** Type 110 (0.3 s, §1), type 190's mocap messages (`0x468c30`), and the player
+(`0x451e10`, `0x454fb0`, `0x47d500`, `0x47d8e0`, `0x47f750`, `0x480020`). On Garden the player's blends were 0.25 s
+at the start and 0.15 s at 5.2 s.
+
+**The port.** `AniBlend` (`src/level/level.h`) on `InsAnimState.blend`; `ani_pose_blend` (`src/level/ani.c`) is the
+mocap walk with `blend_node` = `0x441f70` without layers. The port counts from the start time rather than down by
+frame: +0x10 = `dur` − (now − `start`) − 0.01, with the viewer's 0.01 s ticks as its frames. Only the cards get a
+blender so far. The player's blends and type 190's are not ported, and neither are `+0x24` and the layers. The port
+starts the slot sets at the identity; the original leaves them as `operator new` returns them, and poses the card
+before any blend can read them.
+
+## 4. The port (`--view`)
+
+- `src/dialog.c`: the holder (`dialog_msg` = `0x45c7c0`, `dialog_tick` = `0x45c5c0`, `dialog_place` = `0x45c920`'s
+  matrix). It reaches the cards through a host (`DialogHost`) that `src/view.c` fills in.
+- `src/view.c`: type 110 at its class start makes `World.dial`. Messages 372..376 go to it; 372 also gives the card
+  MocapCha, its blender and bit `0x20`. The tick runs after the classes' (`class_tick`). `dial_place` writes the
+  card's matrix into `Obj.rows` (`Obj.placed`, read by `obj_base`), re-cells it at the eye and poses it at once.
+- The camera object is `World.cam` (`cam_object`): rows −right, up, forward of the viewer's camera, and the fov across
+  at 4:3 from `--fov` (55.41 gives the game's 70). It is set before `--time` runs the level's code, then every frame.
+  `--anim-log` has no window and uses `--cam` or the default corner.
+- `anim_play` = `0x435d70` and `anim_pass_len` = `0x435e30` (`src/level/anim.c`); type 190's messages use them too.
+
+Differences:
+
+- The viewer has no game camera, so the card stands in front of the free camera.
+- The original's VM clock starts with two long frames after the load (0 → 0.10 → 0.19 s). The viewer's ticks are
+  0.01 s, so everything the scripts start at a given tick comes about 0.2 s earlier in VM time (§6).
+
+## 5. Not ported: the voice and subtitle controller (`0x4718b0`)
+
+The function writes "m_fTimeSynchroStream". It runs every frame (`0x44cac0`) and has 6 states (`+0`). It plays a
+voice line from the table `0x4cfed8` (32 bytes per line, one length per language at `0x4cfee0`, the language
+`App+0x18c`) on the stream `[0x50ba54]`, and draws its subtitle box (`0x471fc0`, colours `0xffff0000` and
+`0xffff66cc`). When a line starts it makes the speaker talk (`0x471de0` → `0x45cdb0`). When the line ends it resets
+the face (`0x471e60`). While no line is starting or playing (`+0xc` and `+0xd` clear) it resets the speaker's face
+every frame. `0x471c80` starts a line; its callers are `0x44aab0` (the App), types 321 and 111, and `0x4643b0`/`0x4649e0`.
+
+So in the original a friend talks for as long as her voice lines last: twice on Garden (1.29 s from the holder, 1.26 s
+from the voice), on Level_03 through several lines. The port has only the holder's talk at the end of the intro.
+This belongs with the audio (ROADMAP Phase 6).
+
+## 6. Checks
+
+**Events** (`python tools/dialcmp.py LEVEL`). The original runs under `tools/vmtrace.py`, with breakpoints on the
+start, the talk and reset (told apart by return address from the voice controller's, which are logged as VTALK and
+VRESET), the queue, the outro, the end, the blends of the cards and the placing (the camera read and the matrix
+written, once a second). `StrawberryRE.exe --view LEVEL --time S --anim-log FILE` writes the same lines.
+
+Results (2026-12-04):
+
+| level | events orig / viewer / same | viewer vs original | card matrix from camera, orig / viewer |
+|---|---|---|---|
+| Garden (25 s) | 6 / 6 / 6 | −0.18 .. −0.24 s | 0.041 / 0.0001 |
+| Level_06 (22 s) | 8 / 8 / 8 | −0.19 .. −0.25 s | 0.030 / 0.016 |
+
+- In both runs the intro lasts 1.06–1.08 s up to the talk (MocapCha clip 19 less 0.25 s). On Garden the talk is held
+  for the 12 s between 373 and 376; on Level_06 it lasts 6 s and the queued 1022 starts 2 s into it. The outro
+  (clip 23) takes 1.17–1.21 s, measured in frames.
+- The offset is the start of §4. The original's events come at its frame times (0.04–0.05 s apart).
+- The original's matrices fit the formula of §2 within 0.04 (its camera is read at the call, and both are printed with
+  4 decimals at coordinates in the thousands).
+
+**Picture** (`python tools/shotcmp.py --level Garden --wait 6`): the original at 6.1 s of Garden, in the middle of the
+talk, and `--view` with its camera. The card stands at the lower left in both, at the same size and pose, mouth open.
+The class-object cull agrees on all 12 listed objects, the card included. Not drawn in the viewer: the subtitle box
+(§5). The viewer's blend from talk to outro (`--time 11.9, 12.15, 12.5`) turns the card without a jump.
+
+**Faces** (`tools/facecmp.py --view-only`): Garden's friend now changes face 132 times in the viewer and 125 in the
+original (20 before the port). Level_06's speaker: 77 and 76. Level_03's: 26 and 92, because there the voice lines make
+her talk again (§5).
+
+**Unchanged:** `tools/movecmp.py` on Garden, Level_03, Level_07 and MG_02 and `tools/animcmp.py` on Level_03,
+Level_07 and MG_02 give the same results as before. On Garden, animcmp aligns 12 of 15 requests (12 of 13 before)
+with 5 fidget picks in the viewer (4 before). The talking face draws more `rand()` numbers, so the shared stream moves
+(FACE.md §6), and every pick still follows its formula.

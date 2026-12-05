@@ -322,7 +322,8 @@ camera object has moved 26 and 45 units by then. Spheres agree within 0.001, apa
 The differences come from code the viewer does not run:
 
 - objects the classes move: the player and the tools she holds (re-celled at her hand every tick, `0x489f86`,
-  `0x48a4b5`), types 100 and 200, and type 110's card that 373 shows in front of the camera (`0x45c920`);
+  `0x48a4b5`), types 100 and 200, and type 110's card that 373 shows in front of the camera (`0x45c920`; ported since
+  2026-12-04, [DIALOG.md](DIALOG.md): Garden's card is listed and culled as the original's);
 - type-20 pickups the player takes when she starts next to them (`0x465470`: it counts the pickup and runs slot 33),
   type 60's reset (slot 2, `0x46c700`) when it runs again after SetTypeInstance (Level_05), and the detaches of
   `0x45cf70` and `0x45cfc0`;
