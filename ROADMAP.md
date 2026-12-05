@@ -860,3 +860,19 @@ decompile → document the recipe → port → compare live with the tracer.
 
       Next: the type-110 dialogue cards (373 shows a card in front of the camera, `0x45c920`; `0x45cdb0` makes the
       speaker talk), then the friends' clips.
+41. ~~The dialogue cards.~~ Done 2026-12-04 ([docs/DIALOG.md](docs/DIALOG.md)):
+    - Type 110 (vtable `0x4bd5c4`) holds the friends' type-200 objects as cards (message 372: MocapCha, bit `0x20`, a
+      pose blender, detached) and shows one in front of the camera (373): the intro clip 19, the face talks 0.25 s
+      before its end, then clip 20 with the clips 375 queues (`0x45cb80`), held t × 0.01 − 1 s or until 376, the
+      outro clip 23, then detached (`0x45c5c0`).
+    - `0x45c920` places the card at eye + 100 s c0 − 190 s c1 + 540 c2, with axes (−c0, c2, c1) scaled (s, 1, s),
+      s = tan(fov/2) / tan(17.5°), re-celled at the eye and posed.
+    - The pose blender `inst+0x90` (`0x441dc0`..`0x442410`: two slot sets swapped at a start, a per-node slerp/lerp
+      from the start pose over 0.3 s) runs in the mocap walk (`ani_pose_blend`); `anim_play` = `0x435d70`,
+      `anim_pass_len` = `0x435e30`. The viewer's camera object is set before `--time` runs.
+    - `tools/dialcmp.py`: Garden 6 of 6 and Level_06 8 of 8 events in order and spacing (0.2 s early: the original's
+      two long first frames); the card matrix on the formula within 0.04 (original) and 0.0001 (port). shotcmp Garden:
+      the card lies over the original's.
+    - Not ported: the voice/subtitle controller `0x4718b0` (with the audio, Phase 6), the player's blends.
+
+      Next: the player's blends (`0x451e10`, `0x454fb0`, `0x47d500`, `0x47d8e0`, `0x47f750`, `0x480020`).
