@@ -2,8 +2,8 @@
  *
  * Her frame update 0x451e10 ends in 0x47c6c0, which posts one request to her animation controller (+0x7dc, the
  * descriptor table 0x4d1358) and runs it. Ported is what a player nobody steers does: the scripts' walks (message
- * 331), standing, and the idle fidgets of 0x47d080; and her walk along the Ways (docs/PLAYER_MOVE.md). The jumps,
- * falls and bumper flights, the input, the vehicles and the tools' actions are not (FORMAT_ANI.md §9).
+ * 331), standing, and the idle fidgets of 0x47d080; her walk along the Ways and the bumper flight
+ * (docs/PLAYER_MOVE.md). The jumps and falls, the input, the vehicles and the tools' actions are not (FORMAT_ANI.md §9).
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #ifndef PLAYER_H
@@ -32,6 +32,21 @@ typedef struct {
     uint8_t way_mode;   /* +0x29c: she follows the Ways; 1 from the ctor (0x45094f), message 316 */
     uint8_t reverse;    /* +0x29f: she faces backwards along the Way */
     uint8_t on_way;     /* S+0x130 (+0x77c): the Way query found one this frame */
+    int32_t state;      /* +0x25c: 0 on the ground, 3 the bumper flight (0x453c50 keeps the last in +0x260) */
+    uint8_t on_ground;  /* +0x26c: 0 in the bumper flight, else 1 (the sweep that clears it is not ported) */
+    /* the facing turn of 0x47ba50 (S+0x140 the time left, S+0x144 its length), run by 0x47acf0: a slerp from the
+     * facing at the call to the direction asked, kept here as the yaw angles */
+    float turn_left, turn_len;
+    double turn_from, turn_delta;
+    /* the bumper flight, message 410 (0x47d8e0, state 3 0x47d500) */
+    uint8_t flying;     /* +0xc14 */
+    uint8_t first_leg;  /* +0xc54: start -> middle; then middle -> target */
+    float fly_start[3]; /* +0xc18: her drawn position (+0xc) at the message */
+    float fly_mid[3];   /* +0xc24: the middle object's position */
+    float fly_end[3];   /* +0xc30: the target object's position, y on the floor under it */
+    float fly_dir[3];   /* +0xc3c: the target's marker direction, flat and normalized: the way she walks on */
+    float fly_t;        /* +0xc48: seconds into the leg */
+    float fly_len;      /* +0xc4c: the whole flight's seconds (args[3] / 100), half of it per leg */
     /* this frame's, cleared at the end of each update (0x452ded) */
     float speed;        /* +0x2a0: message 331 (or 330) [player, speed] */
     uint8_t walk;       /* +0x2a4: message 331, the scripts make her walk or run at speed */
@@ -58,6 +73,17 @@ int player_way_snap(const struct Ways *w, float pos[3], float dir[3]);
 /* 0x479b70: the facing from dir flattened and normalized, (1, 0, 0) when that is shorter than 0.01; (0, 0, 1)
  * for a NULL dir */
 void player_face(Player *p, const float dir[3]);
+/* 0x47ba50 (S, dir, len): turn her facing to dir (flat, normalized by the caller) over len seconds; 0x479b70
+ * (player_face) cancels it */
+void player_turn(Player *p, const float dir[3], float len);
+/* message 410 [player, target, middle, cs] (0x454816 -> 0x47d8e0): state 3, the flight from her drawn position over
+ * mid to end (y already on the floor under the target, 0x4169e0) in len seconds; dir = the target's marker
+ * direction. She stops following the Ways (+0x29c = 0) and turns to the target in 0.2 s */
+void player_bumper(Player *p, const float end[3], const float mid[3], const float dir[3], float len);
+/* 0x47d500, state 3's frame: the two Catmull-Rom legs (0x4aa2a0), the turn onto the Way 0.15 s before the landing
+ * (+0x29f by the Way's tangent against dir), and the landing: at end, state 0, +0x29c = 1, the controller reset
+ * (slot 6, 0x4359d0) and request 27. Request 47 while she flies */
+void player_fly(Player *p, const struct Ways *w, AnimCtl *c, float dt);
 /* one update of dt seconds (0x451e10 from 0x452019 to 0x452e00): the landing countdown, the request of 0x47c6c0,
  * then the frame's flags cleared. The caller runs the controller after it. vm_time (1/100 s) is only logged */
 void player_update(Player *p, AnimCtl *c, const InsAnimState *s, const InsModel *m, float dt, int32_t vm_time);

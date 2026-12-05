@@ -34,6 +34,9 @@ void way_set_prio(Ways *w, uint32_t slot, int32_t prio);   /* message 315 */
  * point and tangent may be NULL */
 int way_query(const Ways *w, float pos[3], float dir[3], int fwd, float point[3], float tangent[3]);
 
+/* 0x4aa2a0: the point at t (0..1) of the Catmull-Rom span between P[1] and P[2]; the bumper flight's curve */
+void way_curve_point(const float P[4][3], float t, float out[3]);
+
 /* the polyline helpers, exposed for tests: 0x4402d0 (3D, flag = keep the end points the walk passes) and 0x440550
  * (in xz); the point index or -1 / 0 as the original returns them */
 int32_t poly_nearest(const float (*pt)[3], int32_t n, const float q[3], float out[3], int32_t start, int32_t end,

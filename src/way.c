@@ -135,6 +135,20 @@ static void catmull(const float P[4][3], float (*out)[3], int n, float a, float 
     }
 }
 
+/* 0x4aa2a0(ctrl, out, t): one point of the same curve; here t^2 and t^3 are stored as floats first */
+void way_curve_point(const float P[4][3], float t, float out[3])
+{
+    float c[12], t2 = (float)((double)t * t), t3 = (float)((double)t * t * t);
+    for (int k = 0; k < 3; k++) {
+        c[k] = (float)((double)P[1][k] + P[1][k]);
+        c[3 + k] = (float)((double)P[2][k] - P[0][k]);
+        c[6 + k] = (float)((double)P[0][k] + P[0][k] - (double)P[1][k] * 5.0 + (double)P[2][k] * 4.0 - P[3][k]);
+        c[9 + k] = (float)((double)P[1][k] * 3.0 - P[0][k] - (double)P[2][k] * 3.0 + P[3][k]);
+    }
+    for (int k = 0; k < 3; k++)
+        out[k] = (float)((((double)c[9 + k] * t3 + (double)c[6 + k] * t2) + (double)c[3 + k] * t + c[k]) * 0.5);
+}
+
 /* 0x40e8a0 on (x, 0, z) */
 static void flat_normalize(float v[3])
 {

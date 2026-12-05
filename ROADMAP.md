@@ -478,9 +478,9 @@ graphics API directly.
       the original's uploads within 0.01 wherever the clip is known (FORMAT_ANI.md §8). Since 2026-12-04 the player
       chooses her clip as the original does (`src/player.c`: the scripts' walks, the stand, the fidgets, the hold of
       message 310; FORMAT_ANI.md §9). Since 2026-12-04 she walks where the scripts steer her: along the Ways, on the
-      floor of the world and its objects, put down after a teleport ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md)). Not
-      drawn yet: her jumps, falls and bumper flights, the friends' clips (types 110 and 200), the objects the classes
-      move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      floor of the world and its objects, put down after a teleport ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md)), and the
+      bumpers fly her along the original's curve (message 410, state 3). Not drawn yet: her jumps and falls, the
+      friends' clips (types 110 and 200), the objects the classes move themselves, the fade alpha. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
@@ -723,3 +723,23 @@ decompile → document the recipe → port → compare live with the tracer.
 
       Next: the bumper (410 → `0x47d8e0`, state 3 `0x47d500`), the jump and fall states (`+0x5f8`, message 338),
       the sweep `0x4b7490` with its walls; then the friends.
+35. ~~The bumper.~~ Done 2026-12-04 (PLAYER_MOVE.md §7):
+    - Message 410 [player, target, middle, cs] (`0x45481b` → `0x47d8e0`) takes the target's marker direction
+      (`0x4372c0`), puts the target on the floor under it (`0x4169e0`) and starts state 3. She stops following the
+      Ways and turns to the target in 0.2 s.
+    - `src/player.c` flies state 3 (`0x47d500`): two Catmull-Rom legs (`0x4aa2a0`, `way_curve_point` in
+      `src/way.c`), start → middle → target, each half the time. 0.15 s before the landing she turns onto the Way
+      there, and `+0x29f` follows the Way's tangent against the marker's direction. The landing resets her
+      controller and posts request 27; request 47 plays while she flies.
+    - The facing turn `0x47ba50` / `0x47acf0` (a slerp between two yaws) is ported as the angle turned evenly.
+    - `tools/movecmp.py`, with the original logged again:
+      - Level_02: 417 of 418 ticks of 4.5 s on the path. The flight is within 0.3 of the original's curve and lands
+        on its point; her facing agrees within 0.3°.
+      - Level_04: 547 of 549 ticks of 6 s, the flight 0.00 off the path.
+    - animcmp: Level_02 13 of 15 (10 before), Level_04 7 of 7. The other levels are unchanged, and all 15 run 60 s
+      in `--view`.
+    - Still different: after a landing the original's first fidget comes later (2.75 s on Level_02, 6.2 s on
+      Level_04); the bumper's camera and sounds.
+
+      Next: the jump and fall states (`+0x5f8`, message 338, Level_03), the sweep `0x4b7490` with its walls; then the
+      friends.

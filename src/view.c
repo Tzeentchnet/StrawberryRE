@@ -871,11 +871,15 @@ static void class_tick(World *w, float now)
         int32_t picked = me ? w->player.picked : -1;
         if (me) {
             if (w->animlog)   /* her feet and this frame's walk as her update finds them (tools/movecmp.py) */
-                fprintf(w->animlog, "POS %d %.3f %.3f %.3f %g %d way=%d dir=%.4f,%.4f,%.4f\n", t, w->player.pos[0],
-                        w->player.pos[1], w->player.pos[2], w->player.speed, w->player.walk, w->player.on_way,
-                        w->player.walk_dir[0], w->player.walk_dir[1], w->player.walk_dir[2]);
-            player_steer(&w->player, &w->ways, 0.01f);
-            player_move(w, now);
+                fprintf(w->animlog, "POS %d %.3f %.3f %.3f %g %d state=%d way=%d rev=%d dir=%.4f,%.4f,%.4f "
+                        "face=%.4f,%.4f\n", t, w->player.pos[0], w->player.pos[1], w->player.pos[2], w->player.speed,
+                        w->player.walk, w->player.state, w->player.on_way, w->player.reverse, w->player.walk_dir[0],
+                        w->player.walk_dir[1], w->player.walk_dir[2], w->player.face[0], w->player.face[2]);
+            if (w->player.state == 3) player_fly(&w->player, &w->ways, o->ctl, 0.01f);   /* 0x47d500 */
+            else {
+                player_steer(&w->player, &w->ways, 0.01f);
+                player_move(w, now);
+            }
             player_update(&w->player, o->ctl, st, md, 0.01f, t);
         }
         else anim_ctl_post(o->ctl, 0);
@@ -1059,6 +1063,29 @@ static void script_drain(World *w, Script *sc)
                 if (obj_marker_dir(w, b, vm->time * 0.01f, face)) player_face(&w->player, face);   /* 0x4546f9 */
                 player_place(w, w->ins.model[b->model].inst[b->inst].pos, m->args[2] != 2, vm->time * 0.01f);
                 eko_actor_leave_all(vm, w->player_id);
+            }
+            break;
+        case 410:   /* [player, target, middle, cs] (0x45481b): the bumper. The target's first marker (0x4372c0, mask 1)
+                     * gives the direction she walks on, flat and normalized ("pas de vecteur dans l'objet destination
+                     * de DIRECTION BUMPER" without one); 0x47d8e0 puts the target on the floor under it (0x4169e0) */
+            if (o->type == 1 && (int32_t)slot == w->player_slot && m->nargs >= 4 && b && b->model >= 0) {
+                const Obj *mid = msg_obj(w, m->args[2]);
+                float dir[3], end[3];
+                if (!mid || mid->model < 0 || !obj_marker_dir(w, b, vm->time * 0.01f, dir)) break;
+                dir[1] = 0;
+                double l = sqrt((double)dir[2] * dir[2] + (double)dir[0] * dir[0]);
+                if (l > 0) {
+                    double k = 1.0 / l;
+                    dir[0] = (float)(k * dir[0]), dir[2] = (float)(k * dir[2]);
+                }
+                memcpy(end, w->ins.model[b->model].inst[b->inst].pos, sizeof end);
+                if (w->floor_stamp) {
+                    GelFloor f;
+                    floor_query(w, end, vm->time * 0.01f, &f);
+                    end[1] = f.height;
+                }
+                player_bumper(&w->player, end, w->ins.model[mid->model].inst[mid->inst].pos, dir,
+                              (float)((double)(int32_t)m->args[3] * 0.01f));
             }
             break;
         case 315:   /* [way, prio], WAY_2D's handler 0x46f000 */
