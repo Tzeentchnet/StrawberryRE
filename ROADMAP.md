@@ -246,8 +246,9 @@ graphics API directly.
 - [x] WAV music/voices (mmio-style chunk reader), `.rck` sound effects, 3D/stereo parameters as in DSound. *Done
       2026-12-06 ([docs/SOUND.md](docs/SOUND.md), `src/sound.c`): the manager's voices, the events, the play helpers,
       the scripts' 1120..1122 and 1701..1756, the music director, both streams with their ramps, the menus', the
-      animation events', the pickups' and the voice lines' sounds, the pause. Left: the sounds of the classes not
-      ported yet (the player's moves, the NPCs' chatter, the tools, the mini-games), the DirectSound 3D pan (approximated)*
+      animation events', the pickups' and the voice lines' sounds, the pause, the NPCs' loop and chatter. Left: the
+      sounds of the classes not ported yet (the player's moves, the tools, the mini-games), the DirectSound 3D pan
+      (approximated)*
 - [x] Cinepak + MS-ADPCM AVI player (`Videos\%d.avi`), skippable. Same sequence as the original (`0x401f20`, Phase 1
       item 4): logos 0–3 until one is missing, then the story videos 10 and 20 later on, with an option to skip the logos.
       *Done 2026-12-06 ([docs/VIDEO.md](docs/VIDEO.md)): `src/avi.c` decodes all six files exactly as Windows' own
@@ -305,9 +306,10 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–60 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
+Steps 1–61 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
 
 1. The tools in use and type 320's swarm.
 2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
-3. The NPCs' sounds (`0x462470`'s loop, `0x4630b0`'s chatter with its `rand()`s), which keep the level's `rand()`
-   in step with the original's after the first ambient sound (docs/SOUND.md §10).
+3. The level's first frame: which NPCs the original steps before the scripts detach them (Level_01's six,
+   docs/NPC.md §8), and the game camera that decides which NPCs are listed. Both are needed before the level's
+   `rand()` can stay in step with the original's.

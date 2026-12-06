@@ -17,6 +17,7 @@
 void snd_init(const wchar_t *strawdata, const char *lang3, int output);
 void snd_shutdown(void);
 void snd_set_log(FILE *f);              /* the SND lines of tools/soundcmp.py (NULL: none) */
+void snd_set_obj_slot(int32_t (*fn)(const void *obj));   /* the logs' object of an event: its slot (+4 & 0xffffff) */
 void snd_set_time(int32_t t);           /* the clock the log lines carry (the VM's 1/100 s) */
 /* the banks the sample ids point into: 0 the common bank, 1 the level's (0x4282c0: id = bank << 24 | type << 16 | n) */
 void snd_set_banks(const TextBank *common, const TextBank *level);

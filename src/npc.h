@@ -51,6 +51,11 @@ typedef struct {
     float speed;             /* +0x24 */
     uint8_t looped;          /* +0x19: set when i went back to 0 */
     int32_t req;             /* the request 0x462940 posted last */
+    /* the sounds (the step 0x462470's end) */
+    uint8_t loop_on;         /* +0x35c: event 0x34 (the loop) asked for; slot 18 0x4626b0 stops it */
+    int32_t chat_left;       /* +0x34c: the chatter 0x4630b0's sounds left in this burst */
+    float chat_timer;        /* +0x350: until the next one */
+    uint8_t chat_bird;       /* +0x358 = +0x2fb: 1 for type 100 (the ctor 0x462100), 0 for type 101 (0x463050(0)) */
 } Npc;
 
 /* The floor under p as 0x4169e0 finds it: the hit type (0x4ec1f0: 2 the world, 3 an instance, else none; -1 when
@@ -69,6 +74,12 @@ int npc_msg(Npc *n, uint32_t sub, int32_t v);
 /* the step 0x462470 of a shown NPC, dt the frame's (+0x2ac): the follower, the turn, the flight. Returns 1 when the
  * path has gone round with hide_end set (0x4638f0: hide it) */
 int npc_step(Npc *n, float dt, NpcFloor floor, void *user);
+/* The end of the step 0x462470, for an NPC not in the butterfly mode (+0x2fa, not ported) whose class word +0x164
+ * is not sub-kind 0x80 (types 100 and 101 keep the 0 of the characters' ctor 0x44a4f0). Returns 1 when the loop
+ * (event 0x34, 3D at the NPC) starts: once, unless it flies at height 0. Then the chatter 0x4630b0 (+0x34c), dt the
+ * frame's [0x55a110]: the event it queues (3D at the NPC), or -1 */
+int npc_loop_start(Npc *n);
+int32_t npc_chatter(Npc *n, float dt);
 /* 0x463b80: the matrix's axes (+0x34, +0x40, +0x4c) from the heading: (sin b, 0, -cos b), (-cos b, 0, -sin b), up */
 void npc_axes(const Npc *n, float rot[3][3]);
 /* slot 51 0x462940: 0 standing or walking, flying 1 (2 while waiting) when its height is 0, else 0 */

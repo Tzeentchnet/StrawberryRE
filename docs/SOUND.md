@@ -199,9 +199,11 @@ Who queues what (77 calls; those the port makes):
 | a seed taken `0x4654cc` (COLLECT.md §2) | 0x20 + the step, 2D |
 | an energy pickup `0x4660a1` (COLLECT.md §4) | 5, 2D |
 | page 0x21's tally `0x477e07` | event 0x20 + its step's sample, played as a menu sound (§6) |
+| an NPC's step `0x462470` ([NPC.md](NPC.md) §5.1) | 0x34, the loop, once; stopped (`0x456240`) by its slot 18 `0x4626b0` when it leaves the frame's list |
+| its chatter `0x4630b0` | 53..56 (birds) or 57..59 (bats), 3D at the NPC, in bursts |
 
-The others (the player's moves, the NPCs' step and chatter `0x462470` / `0x4630b0`, the tools, the mini-games) wait
-on their classes (§11).
+The others (the player's moves, the tools, the mini-games, types 320 and 321's use of `0x4630b0`) wait on their
+classes (§11).
 
 ## 4. The play helpers and the animation events
 
@@ -408,18 +410,25 @@ Where the port differs:
 
 `python tools/soundcmp.py LEVEL [--seconds N]` runs the original under `tools/vmtrace.py`. It breaks on the music
 stream's play, stop, pause, resume and multiplier, the voice stream's queue, play and stop, the submit `0x42dd00`
-(with the sample id from the lookup `0x4282c0` before it, and who asked through `0x45f000`) and the queue `0x456200`.
-It compares those lines with the viewer's.
+(with the sample id from the lookup `0x4282c0` before it, and who asked through `0x45f000`), the queue `0x456200`
+and the stop `0x456240`. Each queue and stop line carries its object's slot (`+4 & 0xffffff`, −1 for none). The tool
+compares those lines with the viewer's, slots included. It leaves the stops out of the comparison, because classes
+not ported call `0x456240` every frame. `--objects` lists each object's events with the gaps between them, stops
+included.
 
-**Checked on Level_01 (30 s)**, 57 of 90 lines the same:
+**Checked on Level_01 (30 s)**: 57 of 90 lines the same when first checked; 66 of 89 since the NPCs' sounds (the
+slots compared; NPC.md §7):
 
 - The level start's director fade, the script voices (1701 + 1750: eight 3D `0x01000006` at 0) and the cut-scene's
   voice line (1195 / 1196: VSTOP, VQUEUE 21, VSTOP, VPLAY 21, MDUCK 0.5) appear in the same order. The viewer is 0.10
   s ahead (the original's first frame takes 10 ticks). The level's music (`MPLAY 14 1`) comes at 0.51 s, against the
   original's 0.59 s.
 - The ambience's ten sounds (1120 × 5 and the loop 1121) are the original's samples and volumes. Their times differ
-  because `rand()` is drawn by parts not ported yet (the NPCs' chatter, the player's opening animation).
-- Missing: the NPCs' sounds (events 52..58), the player's type-0 sounds (`0x6c`, her animation differs).
+  because the two sides draw `rand()` differently: the NPCs each steps (NPC.md §7), and the player's opening
+  animation.
+- The NPCs' sounds (events 52..59) are in since step 61. The original's first frame steps six NPCs that the viewer
+  never steps (NPC.md §8), and the viewer steps others, so the ids differ. Missing: the player's type-0 sounds
+  (`0x6c`, her animation differs).
 
 **Other checks:**
 
@@ -433,8 +442,8 @@ It compares those lines with the viewer's.
 ## 11. Not ported
 
 - The callers of `0x456200` in the classes not ported yet: the player's moves (`0x451e10`, `0x453890`, `0x454d40`,
-  `0x454fb0`, `0x455de0`, `0x478f50`, `0x47d080` ..), the NPCs' loop and chatter (`0x462470` and `0x4630b0`, with
-  their `rand()`s), the tools, the mini-games, the bonuses.
+  `0x454fb0`, `0x455de0`, `0x478f50`, `0x47d080` ..), the tools, the mini-games, the bonuses, the chatter of types
+  320 (`0x45d610`) and 321 (`0x456fa0`).
 - The player's type-310 lock on footsteps (always off here).
 - The director's other modes: the player's 1 / 2, `0x4646e1`, `0x464aab`.
 - The stream's thread, the device lost, the DirectSound 3D doppler and cones.

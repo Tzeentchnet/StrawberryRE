@@ -196,6 +196,9 @@ static struct {
 } S;
 
 void snd_set_log(FILE *f) { S.log = f; }
+
+static int32_t (*obj_slot)(const void *obj);
+void snd_set_obj_slot(int32_t (*fn)(const void *obj)) { obj_slot = fn; }
 void snd_set_time(int32_t t) { S.time = t; }
 void snd_set_banks(const TextBank *common, const TextBank *level) { S.bank[0] = common, S.bank[1] = level; }
 
@@ -413,7 +416,7 @@ int snd_play(uint32_t sample_id, const float *pos, float mind, float vol, float 
 
 void snd_event(int32_t id, const void *obj, const float *pos)
 {
-    say("SQUEUE %d", id);
+    say("SQUEUE %d %d", id, obj && obj_slot ? obj_slot(obj) : -1);
     if (S.npend >= 0x20) return;
     Event *e = &S.pend[S.npend++];
     memset(e, 0, sizeof *e);
@@ -423,6 +426,7 @@ void snd_event(int32_t id, const void *obj, const float *pos)
 
 void snd_event_stop(int32_t id, const void *obj)   /* 0x456240 */
 {
+    say("SSTOP %d %d", id, obj && obj_slot ? obj_slot(obj) : -1);
     for (int i = 0; i < S.nact; i++)
         if (S.act[i].id == id && S.act[i].obj == obj) {
             voice_stop(S.act[i].voice);

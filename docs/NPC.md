@@ -104,12 +104,46 @@ For a listed (shown) NPC the tick `0x463a90` runs the step:
 5. Flying: slot 49 `0x462ba0`, the height. From 12.5 above the NPC the floor query (`0x4169e0`) runs until it finds the
    world's floor (type 2): after an instance's floor it goes on from 1 below it. y = that floor + `+0x1d8`; re-celled
    12.5 above.
-6. Not ported: the frustum test and the push of the player (`0x4629f0`), the volumes, the sound timers (`0x4630b0`,
-   which draw `rand()`s), the shadow (`0x463c40`).
+6. The sounds (§5.1), also after a hide.
+7. Not ported: the frustum test and the push of the player (`0x4629f0`), the volumes, the shadow (`0x463c40`).
 
 The matrix's second axis is minus the direction of b: a model faces −Y. An NPC with no path and no `+0x2fd` should
 end up turned half round from its `.ins` placement after its first step, as the reset turned b to face0's heading
 (§8).
+
+### 5.1 The sounds
+
+The end of the step (`0x4625fb`) runs for an NPC that is not in the butterfly mode (`+0x2fa`; in that mode it stops
+the loop instead). Both parts also check the class word `+0x164` (slot 8): nothing plays when its sub-kind
+(`& 0x7e0`) is 0x80. Types 100 and 101 keep the 0 that the characters' ctor `0x44a4f0` gives them, so they always
+pass.
+
+- **The loop.** `+0x35c` says the loop has been asked for. When it is clear and the NPC is not flying at height 0
+  (`+0x2f8` with `+0x1d8` = 0), the step sets it and queues event 0x34 (`0x456200(0x34, self)`: sample 0x1c, a
+  loop, 3D at the NPC, range 6). It is asked for only once. Slot 18 (`0x4626b0`) clears the flag and stops the event
+  (`0x456240(0x34, self)`). `0x4149d0` calls slot 18 from the frame's list build (`0x4026a0`) for each object that
+  was in the last list and is not in this one; it calls slot 17 for each one that comes in. The init (`0x462319`)
+  clears the flag too.
+- **The chatter** `0x4630b0` on `+0x34c`: a count `+0`, a timer `+4`, the object `+8` and the kind `+0xc`. The ctor
+  sets it to (0, 0, 0, 1) (`0x463070`). The init calls `0x463090(self, +0x2fb)`, which sets the object and kind and
+  zeroes the count and timer. `+0x2fb` is 1 from the ctor (`0x4621f9`). SetTypeInstance gives type 101 `0x463050(0)`,
+  so 0 (`0x405546`). Each step:
+  - The timer drops by the frame's dt `[0x55a110]`. While it is above 0, nothing happens.
+  - At or below 0 with no count left: timer = (rand() / 32767 + 1) × 2, so 2 to 4 s (`0x41fff0`). Count =
+    rand() % 3 (`0x41ffc0`).
+  - At or below 0 with count left: timer = 0.5 s, and the count goes down by one.
+  - Either way it then queues one event at the NPC: 0x35 + rand() % 4 for kind 1, the birds (events 53..56:
+    samples 0x17..0x1a), or 0x39 + rand() % 3 for kind 0, the bats (57..59: 0x24..0x26).
+
+  An NPC therefore speaks at its first step. After that come bursts of one to three sounds 0.5 s apart, with 2 to 4 s
+  between bursts. The first burst draws three `rand()`s and each sound after it draws one.
+- The init's second `rand()`, `+0x364` (`0x462340`), is never read.
+
+In the port, `npc_loop_start` and `npc_chatter` (src/npc.c) run at the end of `npc_tick` (src/view.c), and
+`npc_unlisted` plays the part of slot 18 after each `obj_list`. The original steps only listed NPCs, so the viewer
+makes their sounds only for NPCs in its last list. Before the first list it makes them for every attached NPC (the
+`--time` run ahead has no list). Slot 18 stops the loop of every NPC that is out of the list with its loop on, which
+covers the ones started before the first list.
 
 ## 6. Init and reset
 
@@ -148,13 +182,33 @@ six and five walk from 0.14 s. The viewer has no game camera and steps every att
   (`tools/blendcmp.py --view-only`: Level_02–04, 07, MG_02) are the same as before; the two init `rand()`s per NPC
   change neither.
 
+**The sounds** (`tools/soundcmp.py LEVEL --objects`: each object's events and the gaps between them, 30 s):
+
+- **Level_07.** The original lists six birds at its first frame (605, 611, 613, 1108, 1110, 1113). Each queues 52
+  and one chatter there. After that its bursts are 0.50 or 0.51 s apart, 2.0 to 3.9 s between bursts, from 53..56.
+  The viewer's NPCs have the same shape: 52 once, then 0.51 s (its 1/100 s ticks) and 2.0 to 4.0 s. Windowed, the
+  same six chatter. The ten others queue their first pair in the ticks before the first list and are stopped at that
+  list (SSTOP 52, 0.03 s).
+- **Level_01.** The original's first frame lists six NPCs (1822, 1824, 1827, 1937, 1949, 1958). Five queue 52 and a
+  chatter, and 1958 only a chatter: it flies at height 0. The original stops all five loops at 0.10 to 0.11 s
+  (`0x456240(0x34)` from slot 18), when the NPCs leave its list. The viewer inits all six but they are detached
+  before its first tick, so it never steps them (§8).
+- The `rand()` stream is shared, so which ids come out depends on how many NPCs each side steps, and on the
+  original's frame lengths. Two runs of the original on Level_07 drew different ids. The viewer still steps every
+  attached NPC whenever its camera lists it (it has no game camera), and in the run ahead it steps all of them.
+- Unchanged: `tools/npccmp.py --view-only` Level_07 (all 6 within 0.04 of the track), `tools/blendcmp.py` Level_02
+  (6 of 8), `tools/movecmp.py` Level_02 (954 of 973), facecmp and voicecmp Level_02.
+
 ## 8. Open
 
 1. Type 102 (`0x4631a0`, `0x4634c0`, `0x463600`: message 302 sub-id 100 and message 436).
 2. The butterfly mode (`+0x2fa`, `0x462c80`, `0x462e10`), which the player's code starts.
 3. The list (sub-id 50) and the path kinds 7 and 8; kind 2's object; the second table (kinds 5 and 6).
-4. The volumes (`+0x2fc`), the player's push, the sounds and their `rand()`s.
+4. The volumes (`+0x2fc`) and the player's push.
 5. Level_08's slot 1838 (flying at height 0 from the messages right after its init) is already on the floor at its
    first step in the original, 70 below the viewer's init; the viewer lifts it at its first step.
-6. A standing NPC without a path is turned half round from its `.ins` placement after its first step (§5): derived
+6. Level_01's first-frame NPCs (1822 .. 1958): the original steps them once at t = 0, before they leave its list at
+   0.10 s. The viewer has them detached before its first tick. Which message detaches them, and when the original
+   handles it, is not traced; it is 18 `rand()`s at the level's start.
+7. A standing NPC without a path is turned half round from its `.ins` placement after its first step (§5): derived
    from the code, not seen, as the original stepped no such NPC in the captures.

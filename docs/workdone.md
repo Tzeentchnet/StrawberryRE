@@ -1042,3 +1042,20 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       0x27 → 0x26 by itself in both (117 / 117), 0x23 → RequestLevel(0.5, 16, 0, 1) after 5 s. Unchanged: 0x24 10,
       0x02 134, 0x1d 161, in a game 0x1a 28.
     - MENU.md §9's trailer line removed (step 59 ported it).
+61. ~~The NPCs' sounds (Phase 6).~~ Done 2026-12-06 ([docs/NPC.md](NPC.md) §5.1, §7; [docs/SOUND.md](SOUND.md) §3,
+    §10):
+    - The end of the step `0x462470`: the loop (event 0x34, asked for once through `+0x35c`, unless the NPC flies at
+      height 0) and the chatter `0x4630b0` (`+0x34c`). The chatter speaks at the NPC's first step, then in bursts
+      of 1 to 3 sounds 0.5 s apart, 2 to 4 s between bursts, from 53..56 for the birds (`+0x2fb` = 1 from the ctor)
+      or 57..59 for the bats (SetTypeInstance's `0x463050(0)` for type 101). Slot 18 `0x4626b0` stops the loop.
+      `0x4149d0`, from the list build `0x4026a0`, calls it for each object that leaves the frame's list. The class
+      word's sub-kind 0x80 would silence both parts; types 100 and 101 keep the ctor's 0.
+    - `src/npc.c`: `npc_loop_start`, `npc_chatter`. `src/view.c`: both run in `npc_tick` for the NPCs in the last
+      list, or for every attached one before the first list; `npc_unlisted` runs after each `obj_list`.
+    - `tools/soundcmp.py`: the queue and stop lines carry the object's slot. The stop (`0x456240`) is logged but not
+      compared. `--objects` lists each object's events and the gaps between them.
+    - Level_07: the original's six listed birds and the viewer's NPCs have the same shape (52 once, bursts 0.50–0.51
+      s apart, 2.0–4.0 s between). Windowed, the viewer's list gives the same six; the ten others are stopped at
+      its first list. Level_01: 66 of 89 lines the same (57 of 90 before). Its original steps six NPCs in its first
+      frame and stops their loops as they leave the list at 0.10 s; the viewer has them detached before its first
+      tick (NPC.md §8, item 6). Unchanged: npccmp Level_07, blendcmp, movecmp, facecmp and voicecmp Level_02.

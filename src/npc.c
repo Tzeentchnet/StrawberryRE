@@ -142,13 +142,42 @@ void npc_init(Npc *n, const float pos[3], const float rot[3][3], NpcFloor floor,
     memcpy(n->home, n->pos, sizeof n->home);
     memcpy(n->face0, rot[1], sizeof n->face0);
     crt_rand();   /* 0x420010: +0x2b4 = 1 + 0.15 x (0.5 - rand() / 32767) x 2 */
-    crt_rand();   /* 0x462325 (0x41fff0): +0x364, the first sound's delay */
+    crt_rand();   /* 0x462325 (0x41fff0): +0x364 = (rand() / 32767 + 1) x 2, which nothing reads */
+    /* 0x462346: the chatter 0x463090(self, +0x2fb) -> 0x463140: none left, timer 0 (so it speaks at its first step) */
+    n->chat_left = 0;
+    n->chat_timer = 0;
     /* the reset 0x462360 -> 0x463730: back home, facing face0 (0x480a50: snapped, turning at +0x1d0), and lifted
      * again; then shown (0x463910) */
     memcpy(n->pos, n->home, sizeof n->pos);
     n->turn.rate = n->turn_rate;
     turn_to(&n->turn, (float)npc_heading_of(n->face0), 1);
     npc_lift(n, floor, user);
+}
+
+int npc_loop_start(Npc *n)
+{
+    /* 0x46260b: already on, or flying at height 0 (fcomp 0x4bb23c), asks nothing; else +0x35c = 1 and, when the
+     * class word's sub-kind is not 0x80, 0x456200(0x34, self) */
+    if (n->loop_on || (n->flying && n->height == 0.0f)) return 0;
+    n->loop_on = 1;
+    return 1;
+}
+
+int32_t npc_chatter(Npc *n, float dt)
+{
+    /* 0x4630b0: the timer runs down; at or below 0 a burst of 1 to 3 sounds 0.5 s apart starts, then 2 to 4 s */
+    n->chat_timer = (float)((double)n->chat_timer - dt);
+    if (n->chat_timer > 0.0f) return -1;
+    if (n->chat_left <= 0) {
+        double r = (double)(int32_t)crt_rand() / 32767.0;   /* 0x41fff0 */
+        n->chat_timer = (float)((r + 1.0) + (r + 1.0));     /* fadd 1.0, fadd st0 */
+        n->chat_left = (int32_t)(crt_rand() % 3);           /* 0x41ffc0(3) */
+    } else {
+        n->chat_timer = 0.5f;
+        n->chat_left--;
+    }
+    if (n->chat_bird) return 0x35 + (int32_t)(crt_rand() % 4);   /* 53..56 */
+    return 0x39 + (int32_t)(crt_rand() % 3);                     /* 57..59 */
 }
 
 int npc_msg(Npc *n, uint32_t sub, int32_t v)

@@ -3,7 +3,7 @@
 # --view, side by side. The original runs under tools/vmtrace.py (its level warp) with breakpoints on the music
 # stream's play 0x42d300, stop 0x42d420, pause 0x42d4d0, resume 0x42d570 and multiplier 0x42da00, the voice stream's
 # queue 0x42d8d0, play 0x42d910 and stop 0x42da50, the voices' submit 0x42dd00 (the sample's id from the bank lookup
-# 0x4282c0 just before it) and the sound events' queue 0x456200. StrawberryRE.exe --view LEVEL --time S --anim-log
+# 0x4282c0 just before it) and the sound events' queue 0x456200 and stop 0x456240. StrawberryRE.exe --view LEVEL --time S --anim-log
 # FILE writes the same lines (src/sound.c). Written for ROADMAP Phase 6.
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/soundcmp.py LEVEL [GAME_DIR] [--seconds N] [--out DIR] [--exe PATH] [--view-only]
@@ -13,7 +13,9 @@
 Lines (time in 1/100 s of VM time; floats to two decimals):
   t SPLAY id vol pitch loop 3d group [voice]   0x42dd00: a voice played (the pitch after a length to fit, the loop
                                                time when it loops, 3D or 2D, the group)
-  t SQUEUE id          0x456200: a sound event queued
+  t SQUEUE id slot     0x456200: a sound event queued (slot: its object's, +4 & 0xffffff, -1 none)
+  t SSTOP id slot      0x456240: the events id of that object stopped (not compared: classes not ported call it
+                       every frame; --objects lists the ones with an object)
   t MPLAY i loop / MSTOP t / MPAUSE t / MRESUME t / MDUCK mult t    the music stream
   t VQUEUE i / VPLAY i / VSTOP t                                    the voice stream
 The comparison matches each original line with the viewer's first unmatched line of the same content."""
@@ -30,7 +32,7 @@ import vmtrace  # noqa: E402
 MGR = 0x50ba54
 BP_MPLAY, BP_MSTOP, BP_MPAUSE, BP_MRESUME, BP_MDUCK = 0x42d300, 0x42d420, 0x42d4d0, 0x42d570, 0x42da00
 BP_VQUEUE, BP_VPLAY, BP_VSTOP = 0x42d8d0, 0x42d910, 0x42da50
-BP_SUBMIT, BP_LOOKUP, BP_QUEUE, BP_HELPER = 0x42dd00, 0x4282c0, 0x456200, 0x45f000
+BP_SUBMIT, BP_LOOKUP, BP_QUEUE, BP_HELPER, BP_EVSTOP = 0x42dd00, 0x4282c0, 0x456200, 0x45f000, 0x456240
 TAGS = ('SPLAY', 'SQUEUE', 'MPLAY', 'MSTOP', 'MPAUSE', 'MRESUME', 'MDUCK', 'VQUEUE', 'VPLAY', 'VSTOP')
 
 
@@ -97,7 +99,10 @@ def run_original(a, path):
         dbg.pre_bps[BP_LOOKUP] = on_lookup
         dbg.pre_bps[BP_SUBMIT] = on_submit
         dbg.pre_bps[BP_HELPER] = on_helper
-        dbg.pre_bps[BP_QUEUE] = lambda ctx: put('SQUEUE %d', i32(arg(ctx, 0)))
+        dbg.pre_bps[BP_QUEUE] = lambda ctx: put('SQUEUE %d %d', i32(arg(ctx, 0)),
+                                                (dbg.u32(arg(ctx, 1) + 4) & 0xffffff) if arg(ctx, 1) else -1)
+        dbg.pre_bps[BP_EVSTOP] = lambda ctx: put('SSTOP %d %d', i32(arg(ctx, 0)),
+                                                 (dbg.u32(arg(ctx, 1) + 4) & 0xffffff) if arg(ctx, 1) else -1)
         dbg.pre_bps[BP_MPLAY] = lambda ctx: put('MPLAY %d %d', i32(arg(ctx, 0)), arg(ctx, 1) & 0xff)
         dbg.pre_bps[BP_MSTOP] = lambda ctx: put('MSTOP %.2f', farg(ctx, 0))
         dbg.pre_bps[BP_MPAUSE] = lambda ctx: put('MPAUSE %.2f', farg(ctx, 0))
@@ -115,16 +120,33 @@ def run_original(a, path):
         sys.exit('the original did not reach %g s of %s (see %s)' % (a.seconds, a.level, path))
 
 
-def load(path):
+def load(path, tags=TAGS):
     ev = []
     for line in open(path):
         w = line.split()
-        if len(w) < 2 or w[1] not in TAGS or not w[0].lstrip('-').isdigit():
+        if len(w) < 2 or w[1] not in tags or not w[0].lstrip('-').isdigit():
             continue
         rest = w[2:8] if w[1] == 'SPLAY' else w[2:]   # not the voice's index
         ev.append((w[1], int(w[0]), rest))
     ev.sort(key=lambda e: e[1])
     return ev
+
+
+def by_object(o, v):
+    """The events each object queued (SQUEUE with a slot): their ids, and the gaps between them in seconds. The
+    shared rand() stream makes the ids and gaps differ once the two runs draw in another order; the shape (the NPCs'
+    loop once, then bursts 0.5 s apart, 2..4 s between) should not. xN: event N stopped"""
+    for name, ev in (('original', o), ('viewer', v)):
+        per = {}
+        for tag, t, rest in ev:
+            if tag in ('SQUEUE', 'SSTOP') and len(rest) > 1 and rest[1] != '-1':
+                per.setdefault(int(rest[1]), []).append((t, rest[0] if tag == 'SQUEUE' else 'x' + rest[0]))
+        print('%s: %d objects' % (name, len(per)))
+        for slot in sorted(per):
+            e = per[slot]
+            gaps = ' '.join('%.2f' % ((b[0] - a_[0]) / 100) for a_, b in zip(e, e[1:]))
+            print('  %5d  first %6.2f s  %s' % (slot, e[0][0] / 100, ' '.join(x[1] for x in e)))
+            print('         gaps %s' % gaps)
 
 
 def main():
@@ -136,6 +158,7 @@ def main():
     ap.add_argument('--out', default=os.path.join(root, 'out', 'shots'))
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
+    ap.add_argument('--objects', action='store_true', help='per object: its events and the gaps between them')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     orig = os.path.join(a.out, 'sound_orig_%s.txt' % a.level)
@@ -169,6 +192,8 @@ def main():
     for k, ts in keyed.items():
         for tv in ts:
             print('  %-7s %-36s orig -         view %6.2f s' % (k[0], ' '.join(k[1]), tv / 100))
+    if a.objects:
+        by_object(load(orig, TAGS + ('SSTOP',)), load(view, TAGS + ('SSTOP',)))
     if diffs:
         print('%d of %d the same, viewer - original %+.2f .. %+.2f s' % (same, len(o), min(diffs) / 100,
                                                                        max(diffs) / 100))

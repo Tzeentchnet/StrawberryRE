@@ -1548,6 +1548,7 @@ static void class_start(World *w, Obj *o)
     /* the face (0x47beb0, then 0x47bef0): type 200's init 0x462040 (+0x16c), the player's ctor 0x4505a0 (+0xc58,
      * reset by her start 0x4513c0) */
     if (o->type == 1 || o->type == 200) obj_face(w, o);
+    if (o->npc && o->npc->loop_on) snd_event_stop(0x34, o);
     free(o->npc);
     o->npc = NULL;
     free(o->npts);
@@ -1565,6 +1566,7 @@ static void class_start(World *w, Obj *o)
             for (int r = 0; r < 3; r++) rot[k][r] = in->scale[k] != 0 ? rows[r][k] / in->scale[k] : rows[r][k];
         NpcHost h = { w, g_facetime * 0.01f };
         npc_init(o->npc, in->pos, rot, npc_floor, &h);
+        o->npc->chat_bird = o->type == 100;   /* +0x2fb: the ctor's 1, SetTypeInstance's 0x463050(0) for type 101 */
         o->placed = 0;
         npc_rows(w, o, 0);
         if (w->animlog)   /* tools/npccmp.py: against the original's first step before a path */
@@ -1717,10 +1719,33 @@ static void npc_tick(World *w, Obj *o, float now, int32_t t)
         obj_detach(w, slot);
         o->clear = o->clear_to = 1;
         o->gone = 1;
-        return;
+    } else {
+        npc_recell(w, o, n->flying ? 12.5f : 20.0f);
+        npc_rows(w, o, 1);
     }
-    npc_recell(w, o, n->flying ? 12.5f : 20.0f);
-    npc_rows(w, o, 1);
+    /* 0x4625fb, after the hide too: the loop and the chatter. The original steps only the listed NPCs (0x402990
+     * ticks the objects of the frame's list), so the viewer makes their sounds only for the ones its last list
+     * held, and slot 18 (npc_unlisted) stops the loop of one that leaves it; before its first list (--time's run
+     * ahead) every attached one, as the viewer ticks them */
+    if (!w->stamp || o->stamp == w->stamp) {
+        if (npc_loop_start(n)) snd_event(0x34, o, n->pos);
+        int32_t ev = npc_chatter(n, 0.01f);
+        if (ev >= 0) snd_event(ev, o, n->pos);
+    }
+}
+
+/* 0x4149d0 (from 0x4026a0): each object that was in the last list and is not in this one gets slot 18; an NPC's
+ * (0x4626b0) stops its loop. Slot 17, for one that comes in, does nothing for them. A loop is on only for an NPC
+ * stepped while listed, or before the first list (the ticks ahead of it), so every NPC out of this list with its
+ * loop on gets it */
+static void npc_unlisted(World *w)
+{
+    for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++) {
+        Obj *o = &w->obj[i];
+        if (!o->npc || o->stamp == w->stamp || !o->npc->loop_on) continue;
+        o->npc->loop_on = 0;
+        snd_event_stop(0x34, o);
+    }
 }
 
 /* The classes' share of a tick (dt = 1/100 s). Types 100 and 101 step along their NpcPath (npc_tick) and post the
@@ -2237,6 +2262,14 @@ static void level_end(World *w)
             w->menu.game.level, w->menu.game.seeds, w->menu.game.difficulty);
     } else
         say(L"nothing (a level change is pending)\n");
+}
+
+static const World *g_sndw;   /* for the log's object slots */
+static int32_t snd_obj_slot(const void *obj)
+{
+    const Obj *o = obj;
+    if (!g_sndw || !g_sndw->obj || o < g_sndw->obj || o >= g_sndw->obj + g_sndw->ins.nslots) return -1;
+    return (int32_t)(o - g_sndw->obj);
 }
 
 static const float *snd_inst_pos(void *user, uint32_t arg)   /* 1717: the instance's +0xc */
@@ -3998,6 +4031,8 @@ next_level:
             if (sound_log && !w.animlog && !(slog = _wfopen(sound_log, L"w"))) say_err(L"%ls: cannot write\n", sound_log);
         }
         snd_set_log(w.animlog ? w.animlog : slog);
+        g_sndw = &w;
+        snd_set_obj_slot(snd_obj_slot);
         snd_set_banks(w.have_text ? &w.bank : NULL, w.lbank.data ? &w.lbank : NULL);
         if (w.have_text) snd_volumes(w.menu.vol[0], w.menu.vol[1]);
         snd_mode(w.in_game && !w.paused);
@@ -4372,7 +4407,8 @@ next_level:
             snd_listener(eye, lr, lu, lf);
             snd_frame(dt);
         }
-        obj_list(&w, ve, vfloor);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
+        obj_list(&w, ve, vfloor);
+        npc_unlisted(&w);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
         FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
         light_place(&w, eye, yaw, pitch);
         if (show_models)
