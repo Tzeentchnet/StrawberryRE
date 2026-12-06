@@ -1069,14 +1069,6 @@ void menu_set_raw(Menu *m, const MenuRaw *r)
     m->sync = 0;
 }
 
-void menu_enter_level16(Menu *m, int page)
-{
-    m->level = 16;
-    memset(m->fade, 0, sizeof m->fade);   /* LoadLevel: the four cleared, none started for level 16 */
-    menu_clear(m);                        /* 0x406760 -> 0x44dc50 */
-    menu_goto(m, page);                   /* App::Frame 0x402449 (0x407fc0 for page 1) */
-}
-
 void menu_level_fade(Menu *m, uint32_t colour)
 {
     memset(m->fade, 0, sizeof m->fade);   /* 0x44d170 x 4 */

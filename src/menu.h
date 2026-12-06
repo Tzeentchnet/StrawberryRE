@@ -146,9 +146,6 @@ int32_t menu_frame(Menu *m, TextList *l, TextFont *f, const TextBank *common, co
 /* App::StateMachine's switch 0x409184 on the current page and its action: a new page (done here), or a request for
  * the App */
 MenuReq menu_action(Menu *m, int32_t action);
-/* RequestLevel's level 16 with mode 0 done at once: LoadLevel (no current page, no fade on 16), then the page
- * (App::Frame 0x402449: 0x407fc0 for page 1) */
-void menu_enter_level16(Menu *m, int page);
 int menu_ported(int id);
 
 /* The original's menu state before a frame's update, as tools/menucmp.py reads it at 0x44dc80 (MENU.md §8): the

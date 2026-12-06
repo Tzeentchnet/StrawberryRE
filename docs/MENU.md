@@ -8,8 +8,8 @@ App's four screen fades and the backdrop. Written for ROADMAP Phase 5, "the menu
 
 **Ported** in `src/menu.c` (`--view LvlMenu --menu-page N`, and on a story level the pause key): the manager, the
 base page (its update, input and item list), the panel, the fades and backdrop, the second base with its frame (§7.5),
-App::StateMachine's reaction to the actions of the pages ported (§1.2), the pause in a game (§1.3) with the scripts'
-screen fades (§1.1), and pages 0x00, 0x01, 0x02, 0x1a, 0x1d, 0x1e and 0x24. Pages 0x24 (the language page), 0x01
+App::StateMachine's reaction to the actions of the pages ported (§1.2), the level requests and App::Frame's level
+change (§1.2.1), the pause in a game (§1.3) with the scripts' screen fades (§1.1), and pages 0x00, 0x01, 0x02, 0x1a, 0x1d, 0x1e and 0x24. Pages 0x24 (the language page), 0x01
 ("press a key" and its intro), 0x02 (the main menu), 0x1d and 0x1e (from the main menu and from the pause page) and
 the pause page 0x1a in a game, at each of its states, are checked equal to the original with `tools/menucmp.py`
 (§8). The other 37 pages are listed in §3 with their own functions, not ported.
@@ -103,11 +103,41 @@ pages ported:
 | 0x1e | 14 (Yes) | on level 16 `0x407dd0(0.5)` (the game ends: `App+0x151`); on Garden (14) page 6; else RequestLevel(0.5, 16, 0, 1) and `[0x4c5854]` = 0 (`0x408d74`) |
 | 0x1e | 15 (No) or 0x1c | on level 16 page 2; else, when a page came before, `0x407fa0` (the pause page); else `0x401d60(1)` (`0x408d30`) |
 
-RequestLevel (`0x407910`, VM.md §9.1) starts a fade-out and marks the request pending; App::Frame then loads the
-level, which clears the manager's current page (`0x406760` → `0x44dc50`), so the page it opens next has no page
-before it (`+0xb8` = −1). For page 1 it calls `0x407fc0` (page 1 and `0x401d60(0)`). The pause page comes from the
-game: App::Frame's `0x403ff8` calls `0x407fa0` when the pause key (`Input::Pressed(0xb)`) goes down while the state
-is 1 and `0x44bad0` allows it.
+The pause page comes from the game: App::Frame's `0x403ff8` calls `0x407fa0` when the pause key
+(`Input::Pressed(0xb)`) goes down while the state is 1 and `0x44bad0` allows it (§1.3).
+
+### 1.2.1 A level request and the level change
+
+**RequestLevel** (`0x407910`, VM.md §9.1) `(fade, level, mode, page)`: `App+0x150` and `+0x158` = 1 (pending),
+`+0x154` = fade, `0x401e70(fade, 0)` (the first free fade fades out to black over the request's time), the stream's
+fade-out (`0x42d420(fade × 0.9)`, `0x42da50`, `0x42da00`: the sound), `+0x15c` = level, `+0x160` = mode, `+0x164` =
+page, `[0x4c5854]` = 1, and `+0xec` = 1 only for a playable level asked from page 0x26 in the front end. While
+`+0x150` is set App::StateMachine still runs the page's update (it draws), but skips the switch on its action
+(`0x408151`), so a page that keeps returning its action (the second base, §7.5) asks only once.
+
+**App::Frame** (`0x4022f7`), after the state's frame and the four fades: while `+0x150` is set, `+0x154` −= the
+timer's dt (`[App+0x68]+0x28`: it moves while paused too), and when it is at most 0.08 (`[0x4bb24c]`) the black
+screen `0x401ec0` (→ `0x401ee0(0)`, a 640 × 480 quad over everything). Then the present (`0x41a440`), and when
+`+0x154` is at most 0 (`[0x4bb23c]`): the stream stops, `0x407650`, on level 15 the language's common bank again
+(`0x403ca0`, when `App+0x179` is set) and the save object's checks (`App+0x17a`: page 0x17 when its slot `+4`
+returns 2, 0x19 when `+0xc` returns 3; on the PC never, as `+4` is `0x472f20`, 0, and `+0xc` is `0x45ebf0`, 0 when
+`game.sav` opens and 7 when not), then App::ChangeLevel(level) (`0x4066e0`; LoadLevel `0x406760` clears the manager's
+current page, so the page it opens next has none before it, `+0xb8` = −1, and App's fades, then starts the fade from
+black but on level 16), `+0x158` = 0, `0x401d60(mode)` (1 a game, App+0 = 1; 0 the front end) and, in the front end,
+the page (`0x402449`; for page 1 `0x407fc0`: page 1 and `0x401d60(0)`).
+
+So in the menus, where App::StateMachine draws the fades with dt 0, the request's fade-out stands at its start and
+draws an alpha-0 quad: the page stays on screen as it was for the request's time, black over its last 0.08 s. In a
+game (message 1075, RequestLevel(1.5, level, 1, 1), and App::NextLevel's requests) App::Frame draws it with the
+frame's dt and the screen fades out. App::NextLevel (`0x407c70`) asks for the story's next level with mode 0 and page
+0x20 ("confirm to start", not ported), Level_01 with (1, 1).
+
+Traced (2026-12-05, `vmtrace.py --level Level_02`, breakpoints on `0x407910`, `0x402190`, `0x401ee0`, `0x44d256` and
+`0x4066e0`): the language page's request (0.1 s) has 13 frames, the black screen on the last 12, ChangeLevel(16) on
+the frame whose countdown goes below 0; New Adventure's (0.5 s) 71 frames, black on the last 11; the pause page's
+Quit → Yes, 74 frames after the confirm (the frame closing, §7.5), RequestLevel(0.5, 16, 0, 1), then 71 frames with
+the new fade-out at alpha 0 and the script's fade from black standing at alpha 0x89, black on the last 12, and
+ChangeLevel(16) with page 1.
 
 ### 1.3 The pause in a game
 
@@ -142,12 +172,18 @@ LvlMenu (RequestLevel(0.5, 16, 0, 1)), or page 6 on the Garden.
 **In `--view`** (any level but LvlMenu): P is the pause key, refused under the same two conditions. While paused the
 viewer's game clock stands (the scripts, the classes, the animations and the materials), the HUD is not drawn, the
 text box and the subtitle box stay, and the arrows, Enter and Backspace drive the pages. Continue goes back to the
-game; Quit's Yes (a level request) and the Garden's page 6 are printed and the game goes on. `--menu-page 0x1a`
+game; Quit's Yes requests LvlMenu (§1.2.1); the Garden's page 6 is printed and the game goes on. `--menu-page 0x1a`
 (or 0x1d, 0x1e with `--menu-from`) starts paused. The scripts' 1080..1085 and LoadLevel's fade are drawn, moved by
-the frame's dt (by 0.01 s a tick during `--time`'s run before the first frame).
+the frame's dt (by 0.01 s a tick during `--time`'s run before the first frame; not on LvlMenu, whose fades stand).
 
-`--view` follows these at once: level 16's reload (the language's common bank loaded again for a new language) and
-the pages; the other requests (a new game, the save object, back to the game, the end) are printed, not followed.
+`--view` follows the level requests as §1.2.1 does: the language page's (level 16, with the language's common bank),
+New Adventure's (Level_01, a game), Quit's Yes in a game (level 16, page 1) and the scripts' 1075. The page stays up
+for the request's time, the black screen covers its last 0.08 s, then the level is freed and the next one loaded in
+the same window (its common bank, its own bank, the volumes kept), with LoadLevel's fade and the request's page. A
+page that is not ported becomes page 2 (on LvlMenu), or the game starts (a story level asked with mode 0). The save
+object (Continue), back to the game on LvlMenu and the end of the game are printed, not followed. `--press
+S:KEY,..` presses the menu keys at seconds of the run, for tests (e.g. `--view Level_02 --press
+12:p,15:down,15.5:down,16:enter,18:up,18.5:enter`: pause, Quit, Yes).
 
 ## 2. The page classes
 
@@ -496,10 +532,10 @@ page 0x1e from the pause page 40 / 40.
 ## 9. Not ported
 
 - The other 37 pages (§3): the save and load pages, the bonus area and level select, the second base's padlocks.
-- App::StateMachine's other actions: page 0's, the save object's (Continue), the requests' fade-out and App::Frame's
-  black screen while a level change is pending; `--view` follows level 16's reload at once and prints the rest.
+- App::StateMachine's other actions: page 0's, the save object's (Continue: pages 0xc, 8, 0x10..0x12 by its slot
+  `+0xc`), the end of the game (`0x407dd0`); App::NextLevel's page 0x20 over the next level.
 - The pause's sound: the stream's pause, the volume ramp of `0x401d60`, message 1195's music.
-- Quit's Yes in a game (LvlMenu again) and the Garden's page 6; the other fade starters (`0x45f36f`, `0x45f547`,
+- The Garden's page 6 after Quit's Yes; the other fade starters (`0x45f36f`, `0x45f547`,
   `0x47ef1e`).
 - The sounds (`0x45eec0`: 0x3f confirm, 0x40 back, 0x41 move, 0x42 change, 0x43 refused) and the volumes' effect.
 - The panel's states 1..4, which never run.

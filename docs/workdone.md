@@ -877,3 +877,25 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       12 / 12 (22 s), menucmp page 0x02 136 / 136.
     - Not ported: the pause's sound and message 1195's music, Quit's Yes in a game (back to LvlMenu) and the
       Garden's page 6, the other fade starters (`0x45f36f`, `0x45f547`, `0x47ef1e`).
+53. ~~The level requests and the level change.~~ Done 2026-12-05 ([docs/MENU.md](MENU.md) §1.2.1):
+    - RequestLevel (`0x407910`): `App+0x150`/`+0x158` pending, `+0x154` the time, a fade-out to black on the first free
+      fade (`0x401e70`); App::StateMachine skips the action switch while it is pending (`0x408151`). App::Frame
+      (`0x4022f7`) takes the timer's dt off `+0x154` every frame (paused or not), draws the black screen `0x401ec0`
+      from 0.08 s and changes level after the present once it is at most 0: ChangeLevel, `0x401d60(mode)`, the page.
+      In the menus the fade-out stands at its start (dt 0) and draws alpha 0, so the page stays until the black.
+    - The save object (`0x45eba0`, vtable `0x4bd78c`): slot `+4` is `0x472f20` (0) and `+0xc` `0x45ebf0` (0 when
+      `game.sav` opens, else 7), so level 15's checks before level 16 (`0x4023a7`) never open pages 0x17/0x19 on the
+      PC; Continue's switch (`0x408318`) then opens page 0xc or the one for 7.
+    - `--view` follows the requests in the same window: the language page (level 16 with the language's common bank),
+      New Adventure (Level_01, a game), Quit → Yes in a game (LvlMenu page 1), the scripts' 1075; the world is freed
+      and the next level loaded (the volumes kept), with LoadLevel's fade and the request's page. `--press S:KEY,..`
+      presses menu keys at seconds of the run. Fixed on the way: `--time`'s ticks no longer move LvlMenu's fades
+      (step 52 made page 0x24 draw its fade at 0xf6; 10 / 10 again).
+    - Traced with breakpoints on RequestLevel, App::Frame, `0x401ee0`, the fades' draw and ChangeLevel: the language
+      page's request 13 frames, black on the last 12; New Adventure's 71 frames, black on the last 11; Quit → Yes on
+      Level_02 74 frames after the confirm (the frame closing), then 71 frames with the fade-out at alpha 0 and the
+      script's fade standing at 0x89, black on the last 12, ChangeLevel(16) and page 1. Unchanged: menucmp 0x24
+      10 / 10, 0x01 339 / 339, 0x02 136 / 136, 0x1d 158 / 158, 0x1e 42 / 42; in a game page 0x1a at its five states,
+      0x1d and 0x1e; textcmp Garden 173 / 173, Level_07 21 / 21, Level_02 12 / 12.
+    - Not ported: App::NextLevel's page 0x20 over the next level, the Garden's page 6, Continue's save pages, the end
+      of the game, the stream's fade-out.
