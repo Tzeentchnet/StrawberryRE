@@ -48,6 +48,7 @@
 #include "voice.h"
 #include "sound.h"
 #include "audio.h"
+#include "video.h"
 #include "player.h"
 #include "soft.h"
 #include "way.h"
@@ -176,6 +177,22 @@ typedef struct {
     int ok;
 } AniFile;
 
+/* ---- App's state 2 (App+0 = 2, 0x401d60(2)): App::BootStep 0x401f20, the videos (docs/VIDEO.md) ----
+ * App::Frame runs it alone: no game, no menu, no sound frame, nothing drawn but the video (its DirectShow window
+ * covers the game's). */
+typedef struct Boot {
+    int on;           /* App+0 == 2 */
+    int sub;          /* App+0xf0: 0 the next video is opened, 1 it plays */
+    int idx;          /* App+0xf4: its number; the logos 0, 1, 2, ... until one is missing, the trailer 10 or 20 */
+    int wait;         /* App+0xfc: frames left before a key may skip (60 from the open) */
+    int skip_logos;   /* the shim's SkipIntro (StrawberryRE.ini, STRAWBERRYRE_SKIPINTRO, --skip-intro / --intro):
+                       * 0.avi .. 3.avi answer VFW_E_NOT_FOUND, as src/shim/d3d9_shim.c makes them */
+    float vol;        /* [0x4cb018] x 0.01 (0x4020aa): general.cfg's music volume, read at the boot */
+    Video *v;         /* App+0xf8 */
+    RhiTexture *tex;
+    int tw, th, serial;
+} Boot;
+
 typedef struct {
     Sts sts;
     Mat mat;
@@ -263,6 +280,7 @@ typedef struct {
     int outfit;          /* the player's +0xba4: -1 (her own), or the friend page 0x20 chose (0x451ba0) */
     int char_wait;       /* App+0x17c: the frames until the character is put on (page 0x20's confirm: 5) */
     float mg_time;       /* the player's +0xb84 (message 349): a mini-game's time; at most 0 its end plays it again */
+    Boot *boot;          /* App's state 2: the trailer's request starts it */
     int cheat[2];        /* the key sequences' progress (0x4c57a0) */
 } World;
 
@@ -3196,6 +3214,7 @@ static RhiTexture *text_texture(RhiDevice *dev, World *w, int tex)
 
 static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
 {
+    Boot *boot = w->boot;
     if (!w->have_text) {   /* no bank, nothing drawn: a pending request still counts down (App::Frame 0x4022ff) */
         if (w->req.pending) w->req.t -= w->frame_dt;
         return;
@@ -3250,8 +3269,13 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
                 say(L" -> back to the game (0x401d60(1)): not followed on LvlMenu");
             else if (r.kind == MENU_REQ_QUIT)
                 say(L" -> the game quits (0x407dd0(%g))", r.fade);
-            else if (r.kind == MENU_REQ_VIDEO)
-                say(L" -> the trailer, Videos\\%d.avi (0x401d60(2)): not played (Phase 6), page 0x2a again", r.level);
+            else if (r.kind == MENU_REQ_VIDEO && boot) {   /* 0x408641: App+0xf0 = 0, +0xf4, +0xf8 = 0, 0x401d60(2),
+                                                            * the music stopped (0x42d420(0)), one sound frame */
+                boot->on = 1, boot->sub = 0, boot->idx = r.level;
+                snd_music_stop(0);
+                snd_frame(w->frame_dt);
+                say(L" -> the trailer, Videos\\%d.avi (0x401d60(2))", r.level);
+            }
             say(L"\n");
         }
     }
@@ -3328,6 +3352,7 @@ typedef struct {
     POINT last;
     float dyaw, dpitch;
     int quit, borderless, shot_key;
+    int released;       /* keys let go since the last frame (the input object's +0x204, 0x484310), not Esc/F11/F12 */
     WINDOWPLACEMENT place;
 } Ui;
 
@@ -3372,6 +3397,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_KEYUP:
     case WM_SYSKEYUP:
         if (wp < 256) ui.keys[wp] = 0;
+        if (wp != VK_ESCAPE && wp != VK_F11 && wp != VK_F12) ui.released++;
         break;
     case WM_KILLFOCUS: memset(ui.keys, 0, sizeof ui.keys); ui.look = 0; ReleaseCapture(); break;
     case WM_RBUTTONDOWN:
@@ -3553,12 +3579,96 @@ static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
     return 0;
 }
 
+
+/* App::BootStep and the video (Boot, above World) */
+static int boot_trailer(const Boot *b) { return b->idx == 10 || b->idx == 20; }
+
+/* the end of state 2: after the trailer (0x402044, 0x402150) page 0x2a's enter again (the page's vtable +0x50),
+ * 0x401d60(0) and the title music 0x42d300(0, 1); after the logos (0x40210a) LvlMenu (15) and page 0x24, which
+ * --view loaded before the videos and keeps as they were */
+static void boot_end(Boot *b, World *w)
+{
+    b->on = 0;
+    if (boot_trailer(b)) {
+        if (w->have_menu) menu_reenter(&w->menu);
+        snd_music_play(0, 1);
+        say(L"video %d over: page 0x%02x's enter again, the title music\n", b->idx, w->menu.cur);
+    } else
+        say(L"the logos are over: LvlMenu, page 0x24\n");
+}
+
+/* one frame of App::BootStep; released: a key was let go this frame ([0x559fbc]'s slot 7 with 0, 0x484380) */
+static void boot_step(Boot *b, World *w, const wchar_t *gamedir, int released)
+{
+    if (b->sub == 0) {   /* 0x40207a */
+        wchar_t path[MAX_PATH * 2];
+        _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\Videos\\%d.avi", gamedir, b->idx);
+        path[MAX_PATH * 2 - 1] = 0;
+        int r = b->skip_logos && b->idx >= 0 && b->idx <= 3 ? -2 : video_open(&b->v, path, b->vol);
+        if (r < 0) {   /* 0x40210a: 0x432e00, App+0xf8 = 0 */
+            say(L"video %d: %ls\n", b->idx, r == -2 ? L"missing" : L"cannot be played");
+            video_close(b->v), b->v = NULL;
+            boot_end(b, w);
+        } else if (r == 1) {   /* 0x4020f2 */
+            say(L"video %d: StrawData\\Videos\\%d.avi\n", b->idx, b->idx);
+            b->wait = 60, b->sub = 1;
+        }
+        return;
+    }
+    int skip = 0;   /* 0x401f9d */
+    b->wait--;
+    if (!video_done(b->v)) {
+        if (!released || b->wait > 0) {
+            video_run(b->v);   /* slot 2: Run, the first time */
+            return;
+        }
+        skip = 1;   /* slots 4 and 5: Stop, the graph released; a logo skips the ones after it */
+        if (!boot_trailer(b)) b->idx = -10;
+    }
+    say(L"video %d: %ls at %.2f s\n", skip && !boot_trailer(b) ? -10 : b->idx, skip ? L"skipped" : L"over",
+        video_time(b->v));
+    video_close(b->v), b->v = NULL;   /* 0x402003: 0x432e00 */
+    if (boot_trailer(b)) boot_end(b, w);
+    else b->idx++, b->sub = 0;   /* the next, -9 after a skip: missing, so the language page */
+}
+
+/* the video's window over the game's: the picture stretched to the client area (0x4332a0), here kept 4:3 */
+static void boot_draw(Boot *b, RhiDevice *dev, int rw, int rh)
+{
+    rhi_begin_frame(dev);
+    rhi_clear(dev, RHI_CLEAR_COLOR | RHI_CLEAR_DEPTH | RHI_CLEAR_STENCIL, 0xFF000000u, 1, 0);
+    int w, h, serial;
+    const uint32_t *pic = video_picture(b->v, &w, &h, &serial);
+    if (!pic) return;
+    if (!b->tex || b->tw != w || b->th != h) {
+        rhi_texture_destroy(dev, b->tex);
+        b->tex = rhi_texture_create_dynamic(dev, w, h), b->tw = w, b->th = h, b->serial = -1;
+        if (!b->tex) return;
+    }
+    if (serial != b->serial) rhi_texture_update(dev, b->tex, pic), b->serial = serial;
+    float qw = (float)rw, qh = (float)rh;
+    if (qw * h > qh * w) qw = qh * w / h;
+    else qh = qw * h / w;
+    float x0 = (rw - qw) / 2, y0 = (rh - qh) / 2, x1 = x0 + qw, y1 = y0 + qh;
+    /* white for stage 0's MODULATE2X (rgb = 2 x tex x diffuse): 0x80 */
+    TextVtx q[6] = { { x0, y0, 0, 1, 0xFF808080u, 0, 0 }, { x0, y1, 0, 1, 0xFF808080u, 0, 1 },
+                     { x1, y1, 0, 1, 0xFF808080u, 1, 1 }, { x0, y0, 0, 1, 0xFF808080u, 0, 0 },
+                     { x1, y1, 0, 1, 0xFF808080u, 1, 1 }, { x1, y0, 0, 1, 0xFF808080u, 1, 0 } };
+    float ident[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    rhi_set_constants(dev, 1, ident, sizeof ident);
+    rhi_set_pipeline(dev, RHI_PIPE_SPRITE);
+    rhi_set_texture(dev, 0, b->tex);
+    rhi_draw_immediate(dev, RHI_TRIANGLES, q, 6, sizeof q[0]);
+}
+
 int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 {
     const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *q2ddump = NULL, *visdump = NULL, *skindump = NULL,
                   *objdump = NULL, *animlog = NULL, *wallrep = NULL;
     float vispos[3];
-    int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG, mute = 0;
+    int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG, mute = 0, skip_intro = -1;
+    Boot boot;
+    memset(&boot, 0, sizeof boot);
     const wchar_t *sound_wav = NULL, *sound_log = NULL;
     FILE *slog = NULL;
     float npc_speed = 0, hud_clock[2] = { -1, -1 };
@@ -3622,6 +3732,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         }
         else if (!wcscmp(a, L"--debug")) debug = 1;
         else if (!wcscmp(a, L"--mute")) mute = 1;   /* the sound runs (and logs) without an output */
+        else if (!wcscmp(a, L"--skip-intro")) skip_intro = 1;   /* the logos, as the shim's SkipIntro */
+        else if (!wcscmp(a, L"--intro")) skip_intro = 0;
         else if (!wcscmp(a, L"--sound-wav") && i + 1 < argc) sound_wav = argv[++i];   /* the mix recorded */
         else if (!wcscmp(a, L"--sound-log") && i + 1 < argc) sound_log = argv[++i];   /* tools/soundcmp.py's lines */
         else if (!wcscmp(a, L"--shot") && i + 1 < argc) shot = argv[++i];
@@ -3710,6 +3822,16 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             else keep_vol[0] = keep_vol[1] = 0;
         }
         if (cf) fclose(cf);
+        boot.vol = (float)keep_vol[1] * 0.01f;   /* [0x4cb018] = [0x4d546c] (0x403b15), once */
+    }
+    {   /* the logos: the shim's SkipIntro in StrawberryRE.ini [Original], or STRAWBERRYRE_SKIPINTRO, or the options */
+        wchar_t ini[MAX_PATH * 2], env[8];
+        _snwprintf(ini, MAX_PATH * 2 - 1, L"%ls\\StrawberryRE.ini", gamedir);
+        ini[MAX_PATH * 2 - 1] = 0;
+        boot.skip_logos = (int)GetPrivateProfileIntW(L"Original", L"SkipIntro", 0, ini) != 0;
+        DWORD n = GetEnvironmentVariableW(L"STRAWBERRYRE_SKIPINTRO", env, 8);
+        if (n && n < 8) boot.skip_logos = _wtoi(env) != 0;
+        if (skip_intro >= 0) boot.skip_logos = skip_intro;
     }
     /* App+0xc0 and App+0xc4: the progress and the save object outlive the level too */
     SaveProgress keep_game;
@@ -3860,8 +3982,8 @@ next_level:
         w.lbank.tex_base = TEXT_TEX_LEVEL;
     }
     {   /* the sound manager (App+0x54, docs/SOUND.md): once; the banks are the level's. LoadLevel resets the music
-         * director and asks for the level's music (0x40697f, 0x456ce0(1)); the boot's language page has the title's,
-         * played at the videos' end (0x40206d) */
+         * director and asks for the level's music (0x40697f, 0x456ce0(1)); the language page after the logos has none
+         * (docs/VIDEO.md §3) */
         static int snd_started;
         static const char *const vdir[4] = { "Fra", "Eng", "Dan", "Nor" };
         if (!snd_started) {
@@ -3881,7 +4003,6 @@ next_level:
         snd_amb_reset();   /* the level's objects: 0x45b970 */
         snd_director_reset();
         snd_director(1);
-        if (req_level < 0 && snd_level(&w) == 15) snd_music_play(0, 1);
     }
     if (wallrep && !(w.wallrep = _wfopen(wallrep, L"r"))) {
         say_err(L"%ls: cannot read\n", wallrep);
@@ -4088,6 +4209,13 @@ next_level:
     last = t0;
     int frame = 0, fps_frames = 0;
     double fps_t = 0, t_prev = 0, pause_acc = 0;   /* the wall time paused: the game clock is t - pause_acc */
+    w.boot = &boot;
+    /* the boot (App's ctor: App+0 = 2, App+0xf4 = 0): the logos before LvlMenu's language page, when --view starts
+     * there as the game does; not for the checks that go to a page or shoot at once */
+    if (req_level < 0 && w.level_index == 15 && !menu_page_set && !menu_raw && !menu_sync && !w.animlog &&
+        !(shot && shot_at <= 0))
+        boot.on = 1, boot.sub = 0, boot.idx = 0;
+    ui.released = 0;
     while (!ui.quit) {
         MSG msg;
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
@@ -4102,6 +4230,25 @@ next_level:
         last = now;
         if (dt > 0.1f) dt = 0.1f;
         run_t += dt;
+        int released = ui.released;
+        ui.released = 0;
+        if (boot.on) {   /* App+0 = 2: App::Frame 0x402224 runs App::BootStep alone; the level's clock stands */
+            for (; next_press < npress && press[next_press].at <= run_t; next_press++) {   /* --press: a key let go */
+                released++;
+                say(L"--press: key %d at %.2f s (a video's frame)\n", press[next_press].code, run_t);
+            }
+            boot_step(&boot, &w, gamedir, released);
+            pause_acc += t - t_prev;
+            t_prev = t;
+            boot_draw(&boot, dev, rw, rh);
+            if (shot && shot_at > 0 && run_t >= shot_at) {   /* --shot-at in a video */
+                if (!pixels || rhi_read_pixels(dev, pixels) || write_png(shot, pixels, rw, rh)) rc = 1;
+                else say(L"%ls written\n", shot);
+                ui.quit = 1;
+            }
+            rhi_present(dev);
+            continue;
+        }
 
         /* the menus take the arrows, Enter (confirm) and Backspace (back): Input::Pressed's 0..3, 6, 7 */
         w.frame_dt = dt;
@@ -4319,6 +4466,8 @@ next_level:
         }
         goto next_level;
     }
+    video_close(boot.v);
+    rhi_texture_destroy(dev, boot.tex);
     free(pixels);
     snd_shutdown();
     if (slog) fclose(slog);

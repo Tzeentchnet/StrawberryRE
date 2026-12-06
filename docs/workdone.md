@@ -1004,3 +1004,25 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - Not ported: the classes' sounds (the player's moves, the NPCs' loop and chatter, the tools, the mini-games),
       the director's other modes, `0x44b760`, the type-310 lock on footsteps; the DirectSound 3D pan is approximated
       (the distance law is DirectSound's); the videos.
+59. ~~The videos (Phase 6).~~ Done 2026-12-06 ([docs/VIDEO.md](VIDEO.md)):
+    - `src/avi.c`: the AVI reader (one walk of the RIFF chunks, each video chunk's offset kept, the sound decoded at
+      open), the Cinepak decoder (strips, V4/V1 codebooks with their partial updates and the carry between strips,
+      intra/inter/V1-only vector chunks) and the MS-ADPCM decoder. `src/video.c`: the player object `[0x50c590]`
+      (vtable `0x4bc070`: open 1 / −1 / −2, run once, finished at the longer stream's end, the volume of slot 9
+      `0x432f70` from general.cfg's music volume `[0x4cb018]`), its sound on mixer channel 26. `rhi_texture_create_dynamic`
+      and `rhi_texture_update` for the picture.
+    - App's state 2, App::BootStep `0x401f20`, in `--view`: it runs alone (no game, menu or sound frame, the level's
+      clock stands), the picture over black kept 4:3; the logos 0..3 until `4.avi` is missing, then LvlMenu's page
+      0x24; a key released after 60 frames skips (a logo skips them all: −10, then −9 is missing). The trailer (page
+      0x2a's action 7): the music stopped (`0x42d420(0)`), `10.avi` (20 in French), then page 0x2a's enter again
+      (`menu_reenter`) and the title music. `--skip-intro` / `--intro`, `STRAWBERRYRE_SKIPINTRO` and the shim's
+      `SkipIntro`; `--press` keys count as releases in a video; `--shot-at` shoots a video's frame.
+    - Found live (the original's boot under `tools/dbglib.py`): no music on the language page. The title plays only
+      after the trailer (`0x40206d`, `0x402175`); SOUND.md §5 said otherwise and `--view` played it at LvlMenu's
+      first load. Both corrected.
+    - `tools/aviref.c` (`build.bat aviref`, 32-bit: iccvid.dll through AVIFile, msadp32.acm through ACM),
+      `StrawberryRE.exe --avi-dump`, `tools/videocmp.py`: all six videos, 2078 frames and 3,859,768 samples, 0
+      differ. `--view LvlMenu --intro`: the four logos at their lengths, then page 0x24; shots at frames 49 of `0.avi`
+      and 37 of `10.avi`; an early Enter ignored, a later one skips the trailer. Unchanged: menucmp 0x24 10 / 10,
+      0x01, 0x2a 52 / 52.
+    - Not ported: the original's 0.2–0.4 s start-up past each video's end, step 2 (nothing sets it).

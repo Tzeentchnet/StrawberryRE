@@ -2021,6 +2021,11 @@ void menu_goto(Menu *m, int id)
     page_enter(m, id);
 }
 
+void menu_reenter(Menu *m)
+{
+    if (m->cur >= 0 && m->cur < MENU_PAGES) page_enter(m, m->cur);
+}
+
 /* a page's enter, vtable +0x50 */
 static void page_enter(Menu *m, int id)
 {
@@ -2546,10 +2551,10 @@ MenuReq menu_action(Menu *m, int32_t act)
     case 0x2a:   /* 0x408602, the byte table 0x409348 */
         switch (act) {
         case 6: menu_goto(m, 0x28); break;   /* 0x408755: the recipes */
-        case 7:   /* 0x40861d: the trailer, Videos\10.avi (20 in French) in App's state 2 (0x401f20), then page 0x2a's
-                   * enter again (0x402150, the page itself not changed) and the menu's music */
+        case 7:   /* 0x40861d: the trailer, Videos\10.avi (20 in French) in App's state 2 (0x401f20); the music
+                   * stopped (0x42d420(0)); at the video's end page 0x2a's enter again (0x402150, the page itself not
+                   * changed: menu_reenter) and the title music */
             r.kind = MENU_REQ_VIDEO, r.level = m->lang == 0 ? 20 : 10;
-            page_enter(m, 0x2a);
             return r;
         case 8: menu_goto(m, 0x25); break;   /* 0x408675: the music */
         case 9: menu_goto(m, 0x26); break;   /* 0x409129: the level select */

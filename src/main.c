@@ -21,9 +21,12 @@
  *   StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png]
  *                                                 draw a level's static world through the renderer (Phase 5,
  *                                                 src/view.c); GAME defaults as for --play, then .\game
+ *   StrawberryRE.exe --avi-dump FILE.avi OUT     decode a video (src/avi.c) into OUT.rgb and OUT.pcm, the files
+ *                                                 tools/aviref.c writes with the system's codecs (tools/videocmp.py)
  *   StrawberryRE.exe --version
  * Paths are wide everywhere (the install may sit under a user name the ANSI code page cannot spell). The GUI build
  * attaches to the console it was started from, so the command-line modes print there too. */
+#include "avi.h"
 #include "install.h"
 #include "setupui.h"
 #include "disc/disc.h"
@@ -91,7 +94,8 @@ static void usage(void)
             L"       StrawberryRE.exe --verify [DIR]\n"
             L"       StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
             L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]\n"
-            L"                [--debug]\n"
+            L"                [--debug] [--skip-intro | --intro]\n"
+            L"       StrawberryRE.exe --avi-dump FILE.avi OUT\n"
             L"       StrawberryRE.exe --list <image|drive|folder>\n"
             L"       StrawberryRE.exe --version\n"
             L"--install reads the disc directly (.mds/.mdf, .iso, .cue/.bin, .ccd/.img, a drive or a folder copy) and\n"
@@ -112,6 +116,9 @@ static void usage(void)
             L"%%LOCALAPPDATA%%\\StrawberryRE) with DIR as its working directory, which it needs: it finds its files\n"
             L"relative to it. --skip-intro / --intro skip or play the logo videos for this run, whatever\n"
             L"StrawberryRE.ini says (needs the windowed-mode shim); --wait waits for the game and returns its exit code.\n"
+            L"--view LvlMenu starts as the game does, with the logo videos (StrawData\\Videos\\0.avi to 3.avi) unless\n"
+            L"--skip-intro, STRAWBERRYRE_SKIPINTRO=1 or SkipIntro=1 in GAME\\StrawberryRE.ini; a key skips them.\n"
+            L"--avi-dump decodes a video into OUT.rgb (every frame, BGRA) and OUT.pcm (16-bit PCM), for checks.\n"
             L"--setup opens the install window, which does what --install does, with a progress bar.\n"
             L"Started with no arguments, StrawberryRE.exe does the same as --play when it finds an install, and\n"
             L"opens the install window when it does not.\n");
@@ -245,6 +252,40 @@ static int cfg_arg(gencfg_opts *c, int argc, wchar_t **argv, int *i)
     return 1;
 }
 
+
+/* --avi-dump: every frame (BGRA top-down) and the sound (16-bit PCM) of a video, as tools/aviref.c writes them */
+static int avi_dump(const wchar_t *path, const wchar_t *out)
+{
+    char err[256];
+    Avi *a = avi_open(path, NULL, err, sizeof err);
+    if (!a) {
+        say_err(L"%ls: %hs\n", path, err);
+        return 1;
+    }
+    wchar_t name[MAX_PATH];
+    _snwprintf(name, MAX_PATH - 1, L"%ls.rgb", out), name[MAX_PATH - 1] = 0;
+    FILE *f = _wfopen(name, L"wb");
+    int rc = !f;
+    for (int i = 0; f && i < avi_frames(a); i++) {
+        const uint32_t *p = avi_frame(a, i);
+        if (!p) {
+            say_err(L"%ls: frame %d cannot be decoded\n", path, i);
+            rc = 1;
+            break;
+        }
+        fwrite(p, 4, (size_t)avi_width(a) * avi_height(a), f);
+    }
+    if (f) fclose(f);
+    uint32_t n;
+    int ch, rate;
+    const int16_t *pcm = avi_pcm(a, &n, &ch, &rate);
+    _snwprintf(name, MAX_PATH - 1, L"%ls.pcm", out), name[MAX_PATH - 1] = 0;
+    if (pcm && (f = _wfopen(name, L"wb"))) fwrite(pcm, 2 * (size_t)ch, n, f), fclose(f);
+    say(L"%ls: %dx%d, %d frames at %g fps; sound %d Hz, %d channels, %u frames; %.2f s\n", path, avi_width(a),
+        avi_height(a), avi_frames(a), avi_fps(a), rate, ch, n, avi_duration(a));
+    avi_close(a);
+    return rc;
+}
 int main(void)
 {
     if (!GetConsoleWindow()) AttachConsole(ATTACH_PARENT_PROCESS);
@@ -381,6 +422,8 @@ int main(void)
         }
         rc = rest && dir[0] ? view_run(dir, n, rest) : 1;
         free(rest);
+    } else if (mode && !wcscmp(mode, L"--avi-dump") && argc >= 4) {
+        rc = avi_dump(argv[2], argv[3]);
     } else if (mode && !wcscmp(mode, L"--list") && argc >= 3) {
         rc = install_list(argv[2]);
     } else if (mode) {

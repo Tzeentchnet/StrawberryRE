@@ -9,6 +9,7 @@ rem The C compiler is Zig (ziglang.org): a zig on PATH or "pip install ziglang" 
 rem Windows build is downloaded once into tools\zig and checked against its SHA-256 (same approach as WoodyRE). The hash
 rem is computed with .NET, not Get-FileHash: started from PowerShell 7, Windows PowerShell 5.1 inherits a PSModulePath
 rem that hides its own Microsoft.PowerShell.Utility module.
+rem   build.bat aviref build\aviref.exe, 32-bit: decodes a video with Windows' own codecs (tools\videocmp.py)
 rem   build.bat shaders only build\shaders\shaders_dxbc.h: the HLSL of src\shaders (list: src\shaders\shaders.lst)
 rem                    compiled offline by tools\hlslc.c through the d3dcompiler_47.dll that ships with Windows 10/11
 rem                    (SM 4.0 for D3D11, SM 2.0 for the D3D9 fallback). The exe builds run it first. SPIR-V for the
@@ -19,7 +20,7 @@ cd /d "%~dp0"
 set "ZIG_VER=0.16.0"
 set "ZIG_SHA=68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e"
 set "ZIG_NAME=zig-x86_64-windows-%ZIG_VER%"
-set "SRC=src\main.c src\setupui.c src\install.c src\gencfg.c src\disc\image.c src\disc\iso9660.c src\disc\cab.c src\disc\lzma.c src\disc\nsis.c src\disc\sha1.c src\view.c src\ekovm.c src\parallax.c src\player.c src\soft.c src\face.c src\dialog.c src\npc.c src\tool.c src\collect.c src\voice.c src\text.c src\hud.c src\menu.c src\save.c src\sound.c src\audio.c src\way.c src\png.c src\level\sts.c src\level\mat.c src\level\ins.c src\level\hsm.c src\level\gel.c src\level\anim.c src\level\ani.c src\render\rhi.c src\render\render_d3d11.c"
+set "SRC=src\main.c src\avi.c src\video.c src\setupui.c src\install.c src\gencfg.c src\disc\image.c src\disc\iso9660.c src\disc\cab.c src\disc\lzma.c src\disc\nsis.c src\disc\sha1.c src\view.c src\ekovm.c src\parallax.c src\player.c src\soft.c src\face.c src\dialog.c src\npc.c src\tool.c src\collect.c src\voice.c src\text.c src\hud.c src\menu.c src\save.c src\sound.c src\audio.c src\way.c src\png.c src\level\sts.c src\level\mat.c src\level\ins.c src\level\hsm.c src\level\gel.c src\level\anim.c src\level\ani.c src\render\rhi.c src\render\render_d3d11.c"
 set "LIBS=-luser32 -lgdi32 -lshell32 -lkernel32 -lcabinet -lcomctl32 -lole32 -luuid"
 rem zig cc targets the build machine's CPU unless told otherwise; plain x86-64 runs everywhere.
 set "CPU=-target x86_64-windows-gnu -mcpu=baseline"
@@ -32,6 +33,14 @@ if /i "%~1"=="ekorun" (
     echo Building out\ekorun.exe ^(script VM test harness^)...
     %ZIG% cc -std=c99 -O2 -Wall -Wextra %CPU% -o out\ekorun.exe src\ekorun.c src\ekovm.c || goto :fail
     echo Done: out\ekorun.exe
+    exit /b 0
+)
+
+if /i "%~1"=="aviref" (
+    if not exist build mkdir build
+    echo Building build\aviref.exe ^(32-bit: Windows' own Cinepak and MS-ADPCM codecs, for tools\videocmp.py^)...
+    %ZIG% cc -std=c99 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -municode -target x86-windows-gnu -mcpu=baseline -o build\aviref.exe tools\aviref.c -lavifil32 -lmsacm32 -lkernel32 || goto :fail
+    echo Done: build\aviref.exe
     exit /b 0
 )
 

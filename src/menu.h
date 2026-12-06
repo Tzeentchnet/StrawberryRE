@@ -137,7 +137,7 @@ enum {
                         * the character is put on (App::Frame 0x403228) */
     MENU_REQ_MENU,     /* the level's end opened a page: 0x401d60(0), App+0 = 0 (App::StateMachine runs it) */
     MENU_REQ_VIDEO,    /* page 0x2a's Trailer (0x40861d): App+0xf4 = .level (Videos\10.avi, 20 in French), 0x401d60(2),
-                        * then page 0x2a's enter again (0x402150); the video is Phase 6's, not played */
+                        * then page 0x2a's enter again (0x402150) at the video's end: menu_reenter */
 };
 typedef struct {
     int kind;
@@ -197,6 +197,8 @@ void menu_keep(Menu *m, const int32_t vol[2], const SaveProgress *game, const Sa
                int difficulty, const wchar_t *save_path);
 void menu_goto(Menu *m, int id);   /* 0x44dca0 Menu::GoToPage: the page's enter (vtable +0x50) */
 void menu_clear(Menu *m);          /* 0x44dc50 (LoadLevel 0x406760): no current page */
+void menu_reenter(Menu *m);        /* the current page's enter again (vtable +0x50), the page unchanged: the trailer's
+                                    * end (0x402150) */
 /* App::StateMachine before the menu: does this page draw the 640 x 480 backdrop (common image 118)? */
 int menu_backdrop(const Menu *m);
 /* LoadLevel 0x4068d6: the fades cleared, then 0x401e20(1, colour): the first free one fades in from colour over 1 s */

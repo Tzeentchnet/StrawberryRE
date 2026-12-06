@@ -129,6 +129,8 @@ void rhi_buffer_destroy(RhiDevice *dev, RhiBuffer *b);
 
 /* levels[i] = BGRA8 rows of mip i, top-down */
 RhiTexture *rhi_texture_create(RhiDevice *dev, int w, int h, int nlevels, const void *const *levels);
+RhiTexture *rhi_texture_create_dynamic(RhiDevice *dev, int w, int h);   /* one level, rewritten by rhi_texture_update */
+void rhi_texture_update(RhiDevice *dev, RhiTexture *t, const void *bgra);  /* the whole level 0, BGRA8 rows, top-down */
 RhiTexture *rhi_target_create(RhiDevice *dev, int w, int h);  /* a render target that can also be sampled */
 void rhi_texture_destroy(RhiDevice *dev, RhiTexture *t);
 

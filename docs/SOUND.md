@@ -266,8 +266,10 @@ tick `0x456c30` runs t down with the game's dt `[0x55a110]` (0 while paused). Wh
 | 15 | LvlMenu (the language page) | none |
 | 16 | LvlMenu | 0 |
 
-LoadLevel resets the director (`0x40697f`) and calls `0x456ce0(1)`. At the boot the title (`0x42d300(0, 1)`) plays
-at the videos' end (`0x40206d`, `0x402175`), over the language page. The other callers of `0x456ce0`: the player
+LoadLevel resets the director (`0x40697f`) and calls `0x456ce0(1)`. The title (`0x42d300(0, 1)`) plays at the
+trailer's end (`0x40206d`, `0x402175`: App::BootStep's paths for videos 10 and 20 only, VIDEO.md §3). After the logos
+App::BootStep goes to the language page by `0x40210a`, which plays nothing: the language page is silent (live, 55 s
+from the start with no `0x42d300`). The other callers of `0x456ce0`: the player
 (modes 1 and 2), `0x4646e1` (1), `0x464aab` (3).
 
 ## 6. The menus
@@ -436,5 +438,4 @@ It compares those lines with the viewer's.
 - The player's type-310 lock on footsteps (always off here).
 - The director's other modes: the player's 1 / 2, `0x4646e1`, `0x464aab`.
 - The stream's thread, the device lost, the DirectSound 3D doppler and cones.
-- The trailer's video and its sound (Phase 6, the AVI player).
 - The listener's other three slots (split screen; never used).

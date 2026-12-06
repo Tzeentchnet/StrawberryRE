@@ -109,7 +109,7 @@ pages ported:
 | 0x03 | 0x10..0x13 | slot i: the progress `App+0xc0` = slot i (`0x4717d0`), the difficulty `[0x534cf0]+0x3f4` = its `+8`, the music `[0x4d546c]` = `+0x88[i]` (0 becomes 1), the sound effects `[0x4d5468]` = `+0x98[i]`, the stream's volumes, the pad's `+4` = `+0xa8[i]`, page 5 (`0x408486`); 0x1c: page 2 |
 | 0x04 | 0x10..0x13 | `App+0xd8` = i; a slot that holds a game opens page 0x18, a free one is written: the volumes, the pad's value and the progress into slot i (`0x471810`, `0x471860`, `0x4717b0`), page 0xd, `App+0xd4` = 0 (`0x408971`); 0x1c: page 6 |
 | 0x05 | 44 / 45 / 46 / 4 / 0x1c | the progress's level with mode 0 and page 0x20, or (1, 1) for MG_01 and MG_06, the difficulty from the progress (`0x408594`) / the Garden, RequestLevel(0.5, 14, 1, 1) (`0x40905d`) / page 0x2a (`0x408743`) / `App+0xe0` = 5, page 0x1d / page 2 |
-| 0x2a | 6 / 7 / 8 / 9 / 0x1c | (`0x408602`, the byte table `0x409348`) page 0x28 / the trailer: `App+0xf0` = 0, `+0xf4` = 10 (20 in French, `App+0x18c` 0), `+0xf8` = 0, `0x401d60(2)`: App's state 2 plays `Videos\N.avi`; its end (`0x401f20`) calls page 0x2a's enter again (`0x402150`, the page unchanged) and the menu's music 0 / page 0x25 / page 0x26 / page 5 |
+| 0x2a | 6 / 7 / 8 / 9 / 0x1c | (`0x408602`, the byte table `0x409348`) page 0x28 / the trailer: `App+0xf0` = 0, `+0xf4` = 10 (20 in French, `App+0x18c` 0), `+0xf8` = 0, `0x401d60(2)`, the music stopped (`0x42d420(0)`, `0x408641`): App's state 2 plays `Videos\N.avi` ([VIDEO.md](VIDEO.md) §3); its end (`0x401f20`) calls page 0x2a's enter again (`0x402150`, the page unchanged) and the menu's music 0 / page 0x25 / page 0x26 / page 5 |
 | 0x28 | 0xa..0xd / 0x1c | page 0x29, then its vtable `+0x54` (`0x44fbe0`) with the recipe 0..3 (`0x408687`) / page 0x2a |
 | 0x29 | 0x1c / 0x28 | page 0x28 / page 0x2a (`0x408735`) |
 | 0x25 | 0x1c | the page before (`+0xb8`, `0x408f76`) |
@@ -723,7 +723,8 @@ The second base (§7.5) with the items of `0x4d0ff8`: Recipes (0x28, flags 0x401
 of the progress's bonus bytes 6..9, Trailer unless byte 5, Music unless byte 10 or 11; then the second base's enter. The
 update is page 5's `0x476dd0` (the clocks, the second base); the draw `0x4782c0` the panel (0, 1, 1, keep 1) and the
 list. Its confirm `0x4782e0` starts the panel's flash (§6) for Music and Play a level. Flags 3. The trailer (action 7)
-is App's video state (§1.2); the recomp says so and stays on the page (`--view`: Phase 6).
+is App's video state (§1.2, [VIDEO.md](VIDEO.md) §3): the music stopped, `Videos\10.avi` (20 in French) played, then
+the page's enter again and the title music.
 
 ### 7.17 Pages 0x28 and 0x29, the recipes
 

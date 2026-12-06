@@ -542,6 +542,36 @@ RhiTexture *rhi_texture_create(RhiDevice *d, int w, int h, int nlevels, const vo
     return t;
 }
 
+RhiTexture *rhi_texture_create_dynamic(RhiDevice *d, int w, int h)
+{
+    RhiTexture *t = calloc(1, sizeof *t);
+    if (!t) return NULL;
+    D3D11_TEXTURE2D_DESC td;
+    memset(&td, 0, sizeof td);
+    td.Width = (UINT)w;
+    td.Height = (UINT)h;
+    td.MipLevels = td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;   /* UpdateSubresource: a picture a few times a second */
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    HRESULT hr = ID3D11Device_CreateTexture2D(d->dev, &td, NULL, &t->tex);
+    if (SUCCEEDED(hr)) hr = ID3D11Device_CreateShaderResourceView(d->dev, (ID3D11Resource *)t->tex, NULL, &t->srv);
+    if (FAILED(hr)) {
+        set_err("CreateTexture2D", hr);
+        rhi_texture_destroy(d, t);
+        return NULL;
+    }
+    t->w = w;
+    t->h = h;
+    return t;
+}
+
+void rhi_texture_update(RhiDevice *d, RhiTexture *t, const void *bgra)
+{
+    if (t && bgra) ID3D11DeviceContext_UpdateSubresource(d->ctx, (ID3D11Resource *)t->tex, 0, NULL, bgra, (UINT)t->w * 4, 0);
+}
+
 RhiTexture *rhi_target_create(RhiDevice *d, int w, int h)
 {
     RhiTexture *t = calloc(1, sizeof *t);
