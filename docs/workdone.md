@@ -947,3 +947,17 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - Not ported: page 0x1f (the end of the game), the tally's burst and sounds, the friend's model swap, the
       mini-game's countdown, the level select's `App+0xec`, `App+0x190` bit 0x20's reader; page 4 and page 0x21
       while counting are not checked against the original.
+56. ~~The end of the game, page 0x1f.~~ Done 2026-12-05 ([docs/MENU.md](MENU.md) §7.15):
+    - Page 0x1f (enter `0x4785b0`, update `0x478610`), opened on LvlMenu by App::NextLevel after Level_08: the
+      slideshow of LvlMenu.rck's images 0x0b..0x20 (each held 5 s, the next fading in over 0.7 s), image 0's flying
+      picture (150 a second from x 1200, bobbing by the cosine table), and the credits `0x471260` (the table
+      `0x4cf770`: 79 right-aligned lines, strings 0x32f..0x37e but 0x366, each line's size by its leading codes, a
+      shadow; 25 units a second; once they have all gone by they start again and the picture holds). Confirm goes
+      back to page 1 (App::StateMachine's action, `0x401d60(0)`).
+    - `tools/menucmp.py`'s snapshot gives the credits' scroll and done flag, `--view --menu-raw` applies them.
+      Checked after Level_08's end (`--level Level_08 --end-after 12 --keys "0x21:6;6:6;7:2,6;0x2b:3,6" --view-level
+      LvlMenu`): 116 / 116 quads at 8.1 s on the page, 87 / 87 mid cross-fade, 347 / 347 at 45 s. In `--view`:
+      Level_08 → the key sequence → 0x21 → 6 → 7 → 0x2b → No → LvlMenu 0x1f → confirm → page 1. Unchanged: 0x24
+      10, 0x01 339, 0x02 136, 0x1d 160, 0x1e 42, page 3 189, page 5 63; in a game 0x1a, 0x1e, 0x21, 0x2b, 0x20.
+    - Not ported: the page's ten particles (`0x49b710`), the credits' picture entries and other alignments (no
+      entry uses them), the end of the game `0x407dd0`.

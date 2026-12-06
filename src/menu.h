@@ -6,7 +6,7 @@
  * intro 0x4753f0), 0x02 (the main menu), 0x1a (pause), 0x1d (the options), 0x1e ("are you sure?"), 0x24 (the
  * language page 0x476ba0), the save pages 3..0x19, the level's end 0x4079f0 with App::NextLevel 0x407c70 and its
  * pages 0x21 (the seeds), 0x2b (the Garden?) and 0x20 (the character), App's four screen fades App+0x100 (LoadLevel's,
- * the scripts' 1080..1085). The pause in a game (App::Frame 0x403fd1) and the key sequences are src/view.c's. The quads go into the frame's 2D list (src/text.c) in the original's order, from the common
+ * the scripts' 1080..1085), page 0x1f (the end of the game: the slideshow 0x478610 and the credits 0x471260). The pause in a game (App::Frame 0x403fd1) and the key sequences are src/view.c's. The quads go into the frame's 2D list (src/text.c) in the original's order, from the common
  * bank ([0x50ba1c]) and the level's bank ([0x50ba24], StrawData\LvlMenu\LvlMenu.rck).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef MENU_H
@@ -99,6 +99,12 @@ typedef struct {
     int32_t slide, chr, off;
     /* page 0x2b: +0x18 the answer, returned once the panel has slid out */
     int32_t ans;
+    /* page 0x1f, the end of the game (enter 0x4785b0): +0x1c 1 holding a picture, 0 cross-fading to the next, +0x20
+     * the flying picture's clock, +0x24 the slideshow's, +0x28 the seconds (a debug line's), +0x30 the next picture's
+     * alpha, +0x34 the next picture, +0x38 the one shown (the level bank's 0x0b..0x20, as 0x0101000b..) */
+    int32_t hold;
+    float fly, show, secs;
+    int32_t alpha, pic_next, pic;
     MenuItem item[MENU_MAX_ITEMS];
     int nitem;
 } MenuPage;
@@ -147,6 +153,8 @@ typedef struct {
     int garden_from;   /* App+0xe8: the level the Garden was entered from (the save pages after the Garden) */
     int32_t taken;     /* [0x5593e0]: the seeds taken in the level, page 0x21's count (the view sets it) */
     uint32_t held;     /* the codes down this frame (0x4841d0), as MENU_KEY bits: page 0x21's fast count */
+    float scroll;      /* [0x559e4c]: the credits' scroll (0x471260), 25 units a second */
+    uint8_t scroll_done;   /* [0x559e50]: the credits have all gone past the top */
     /* --menu-sync: the original's values as drawn at its shot, applied at the next frame (bit 0 the clock and the
      * sparkles, applied by the panel; bit 1 the pulse, by the update; bit 2 page 1's state, by its draw) */
     int sync;
@@ -208,7 +216,7 @@ int menu_character(const Menu *m);
 
 /* The original's menu state before a frame's update, as tools/menucmp.py reads it at 0x44dc80 (MENU.md §8): the
  * current page's object (MENU_RAW_PAGE bytes: +4 the cursor .. the second base's +0x18..+0x28, page 0x1a's
- * +0x2c..+0x4c, page 0x1d's +0x2c..+0x3c, page 0x20's +0x18..+0x74, page 0x21's +0x18..+0x3c, page 0x2b's +0x18),
+ * +0x2c..+0x4c, page 0x1d's +0x2c..+0x3c, page 0x20's +0x18..+0x74, page 0x21's +0x18..+0x3c, page 0x2b's +0x18, page 0x1f's +0x1c..+0x38),
  * the frame 0x559e98 (MENU_RAW_FRAME bytes) and the globals: the pulse
  * [0x5349d8], the panel's clocks and state [0x5349dc..0x5349e4], the last update's dt [0x4cb994], the sparkles
  * [0x4cba40], the volumes [0x4d5468] and App's four fades App+0x100. Applied to the current page; the next menu_frame then runs as the original's */
@@ -221,6 +229,9 @@ typedef struct {
     int have_fades;
     float pulse, clock_a, clock_b, dt;
     int32_t state, spark[20], vol[2];
+    int have_scroll;   /* the credits' [0x559e4c] and [0x559e50] (page 0x1f) */
+    float scroll;
+    uint8_t scroll_done;
 } MenuRaw;
 void menu_set_raw(Menu *m, const MenuRaw *r);
 

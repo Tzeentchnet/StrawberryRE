@@ -55,7 +55,8 @@ static void page_items(MenuPage *p, const MenuItem *it, int n)
 
 int menu_ported(int id)
 {
-    return (id >= 0x00 && id <= 0x1a) || id == 0x1d || id == 0x1e || id == 0x20 || id == 0x21 || id == 0x24 || id == 0x2b;
+    return (id >= 0x00 && id <= 0x1a) || id == 0x1d || id == 0x1e || id == 0x1f || id == 0x20 || id == 0x21 || id == 0x24 ||
+           id == 0x2b;
 }
 
 /* pages 6 .. 0x19: the save and load messages (vtables 0x4bce5c .. 0x4bc8c8, update 0x472f50, draw 0x473050) */
@@ -157,6 +158,7 @@ void menu_init(Menu *m, int lang, int level)
     static const MenuItem p20[] = { { 0x20001, 2, 0, 0 } };
     page_items(&m->page[0x20], p20, 1);
     page_items(&m->page[0x21], p20, 1);
+    page_items(&m->page[0x1f], p20, 1);   /* 0x4bebac: 0x4d10b8, the same label; its update never draws the list */
     /* page 0x2b (0x4bc4f4): "Do you want to go to the Fantasy Garden?", Yes / No */
     static const MenuItem p2b[] = { { 0x20073, 2, 0, 0 }, { 0x20001, 2, 0, 0 }, { 0x2001d, 1, 14, 0 }, { 0x2001e, 1, 15, 0 } };
     page_items(&m->page[0x2b], p2b, 4);
@@ -1112,6 +1114,105 @@ static void tally_draw(Ctx *c, MenuPage *p)
     level_title(c, p->name, 140);
 }
 
+/* 0x471260, the credits of page 0x1f: the table 0x4cf770 (the object 0x559e44, vtable 0x4beac8: the table 0x471710,
+ * the count 0x471210 = 79) of 0x18 bytes {string or picture, scale, colour, w, h, flags}. All 79 are text lines
+ * (flags 9: text, right-aligned) in 0xfeffffff, the strings 0x32f..0x365 and 0x367..0x37e. Flags 2 (a picture of the
+ * level bank, w x h by the scale, through 0x421a20) and the other alignments (4 x 32, 0x10 centred, 0x20 / 0x40 about a
+ * quarter / three quarters of the width) are in the code but in no entry, so they are not ported.
+ * The scroll ([0x559e4c]) goes up by the frame's dt ([0x50d174]+0x28) x 25; the first line's top is 480 - scroll. For
+ * each line: it is shown unless its top is above -(a line's height at size 39); past 512 the loop stops. A line that
+ * starts with string 0xb's code takes its size from the next code (string 2's: 1.5, 3's: 1.1, 4's, 5's and 8's: 1.3,
+ * 9's: 0.7, else 0.8; the two codes are not drawn), else 0.8; the size is that x 26. Its shadow 0xff000000 at
+ * (x + 1, y + 1), the text at x = 640 - w - 32; the next line a line's height and the gap lower. When no line was
+ * shown the scroll starts again and [0x559e50] tells the page they have all gone by */
+static void credits(Ctx *c, float dt)
+{
+    Menu *m = c->m;
+    TextFont *f = c->f;
+    if (!f) return;
+    m->scroll += dt * 25;
+    float y = 480 - m->scroll;
+    f->colour = 0xfeffffffu;
+    int any = 0;
+    static const struct { uint32_t code; float k; } sizes[] = {
+        { 0x20002, 1.5f }, { 0x20003, 1.1f }, { 0x20004, 1.3f }, { 0x20005, 1.3f }, { 0x20008, 1.3f }, { 0x20009, 0.7f } };
+    const uint16_t *esc = cstr(c, 0x2000b);
+    for (int i = 0; i < 79; i++) {
+        uint32_t id = 0x2032fu + (uint32_t)i + (i >= 55);   /* string 0x366 is skipped */
+        int shown = 1;
+        text_font_size(f, 39);
+        if (-cell(f) > y) shown = 0;
+        else any = 1;
+        if (y > 512) break;
+        const uint16_t *s = cstr(c, id);
+        float k = 0.8f;
+        if (s[0] && esc[0] && s[0] == esc[1]) {
+            for (int j = 0; j < 6; j++) {
+                const uint16_t *e = cstr(c, sizes[j].code);
+                if (e[0] && s[1] == e[1]) { k = sizes[j].k; break; }
+            }
+            s += s[1] ? 2 : 1;
+        }
+        text_font_size(f, k * 26);
+        float w, h;
+        text_font_measure(f, s, &w, &h);
+        float x = 640.0f - w - 32.0f;
+        if (shown) {
+            f->colour = 0xff000000u;
+            text_at(c, x + 1, y + 1, s);
+            f->colour = 0xfeffffffu;
+            text_at(c, x, y, s);
+        }
+        y = gap(f) + cell(f) + y;
+    }
+    if (!any) m->scroll = 0, m->scroll_done = 1;
+    else m->scroll_done = 0;
+}
+
+/* 0x478610, page 0x1f's update (its draw: the list is never drawn). The slideshow: a picture of the level bank
+ * (LvlMenu's 0x0b..0x20) held 5 s, then the next fading in over it in 0.7 s (alpha fistp(t / 0.7 x 254)), from 0x20
+ * back to 0x0b; both 640 x 480, texels (0, 0) + (512, 383). Image 0's (0, 147) + (378, 199) at 302 x 159 flies from
+ * x 1200 to the left at 150 a second, bobbing by 30 (1 - cos) at y 120, round again after 20 s. Then the credits;
+ * confirm returns 3 (and clears the particles, 0x472e10(-1)). Once the credits have gone by the picture holds again
+ * from 0 */
+static int32_t end_update(Ctx *c, MenuPage *p, float dt)
+{
+    Menu *m = c->m;
+    uint32_t col[4];
+    p->fly += dt;
+    p->show += dt;
+    if (p->hold == 0) {
+        if (p->show >= 0.7f) {
+            p->hold = 1;
+            p->pic = p->pic_next;
+            p->alpha = 0;
+            p->show = 0;
+            if (++p->pic_next > 0x20) p->pic_next = 0x0b;
+        } else
+            p->alpha = ftol((float)((double)p->show * (double)1.4285715f * 254.0));
+    } else if (p->show > 5) {
+        p->hold = 0;
+        p->show = 0;
+    }
+    quad4(col, 0xfe808080u);
+    text_quad_int(c->l, c->lb, p->pic, 0, 0, 640, 480, 0, 0, 512, 383, col, 0x107);
+    if (p->alpha > 0) {
+        quad4(col, (uint32_t)p->alpha << 24 | 0x808080u);
+        text_quad_int(c->l, c->lb, p->pic_next, 0, 0, 640, 480, 0, 0, 512, 383, col, 0x107);
+    }
+    int idx = ftol((p->fly + 0.5f) * 256) & 0x1ff;
+    float cs = hud_cos_table()[idx], s = p->fly * 0.1f;
+    if (p->fly > 20) p->fly = 0;
+    int dy = ftol((1 - cs) * 30), dx = ftol(s * 1500);
+    quad4(col, 0xfe808080u);
+    text_quad_int(c->l, c->lb, 0, 1200 - dx, 120 + dy, 302, 159, 0, 147, 378, 199, col, 0x107);
+    credits(c, dt);
+    if (c->keys & MENU_KEY(6)) return 3;
+    p->secs += dt;   /* the debug line "Sec %f, Sprite #%d" (0x42de10) is not written */
+    if (m->scroll_done) p->secs = 0, p->hold = 1, p->show = 0;
+    return 0;
+}
+
 /* page 0x20's characters at (x, 250) through the HUD's 0x457c10: entry i of the six, 27 when it is not open */
 static void chr_sprite(Ctx *c, const MenuPage *p, int i, float x, float s, uint32_t colour)
 {
@@ -1486,6 +1587,7 @@ static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
         clocks(m);
         return act;
     case 0x1e: return base2_update(c, p, dt);
+    case 0x1f: return end_update(c, p, dt);
     case 0x03: case 0x04: return slots_update(c, p, dt);   /* 0x478990 */
     case 0x05:   /* 0x476dd0 */
         clocks(m);
@@ -1647,6 +1749,15 @@ void menu_goto(Menu *m, int id)
         p->ticks = 0, p->scale = 1, p->fast = 0;
         p->name = level_name(m->level);
         break;
+    case 0x1f:   /* 0x4785b0: the first picture held, the credits from the bottom (0x471230(0)), the particles cleared
+                  * (0x472e10(-1)) and ten started at (135, 315) (0x49b710, not ported) */
+        p->hold = 1;
+        m->scroll = 0, m->scroll_done = 0;
+        p->fly = p->show = 0, p->alpha = 0;
+        p->pic = 0x0b, p->pic_next = 0x0c;
+        base_enter(m, p);
+        p->secs = 0;
+        break;
     case 0x2b: {   /* 0x4783c0: with all twelve of the progress's bytes the answer is No at once */
         int i = 0;
         p->ans = 0;
@@ -1712,6 +1823,11 @@ void menu_set_raw(Menu *m, const MenuRaw *r)
         p->name = (uint32_t)ri(b, 0x28), p->ticks = ri(b, 0x2c), p->scale = rf(b, 0x30), p->fast = rf(b, 0x3c);
     } else if (p->id == 0x2b)
         p->ans = ri(b, 0x18);
+    else if (p->id == 0x1f) {   /* 0x4785b0's */
+        p->hold = ri(b, 0x1c), p->fly = rf(b, 0x20), p->show = rf(b, 0x24), p->secs = rf(b, 0x28);
+        p->alpha = ri(b, 0x30), p->pic_next = ri(b, 0x34) & 0xffff, p->pic = ri(b, 0x38) & 0xffff;
+    }
+    if (r->have_scroll) m->scroll = r->scroll, m->scroll_done = r->scroll_done;
     MenuFrame *f = &m->frame;
     f->x = ri(F, 0), f->y = ri(F, 4), f->tx = ri(F, 8), f->ty = ri(F, 0xc), f->sx = ri(F, 0x10), f->sy = ri(F, 0x14);
     f->wkind = ri(F, 0x18), f->style = ri(F, 0x1c), f->colour = (uint32_t)ri(F, 0x20);
@@ -1989,6 +2105,9 @@ MenuReq menu_action(Menu *m, int32_t act)
         break;
     case 0x20:   /* 0x408172: the game starts; App::Frame puts the character on 5 frames later (App+0x17c) */
         if (act == 3) r.kind = MENU_REQ_GAME;
+        break;
+    case 0x1f:   /* the end of the game: page 1 again, 0x401d60(0) */
+        if (act == 3) menu_goto(m, 0x01);
         break;
     case 0x21:   /* 0x40819b: "Do you want to save?", App+0 = 0 */
         if (act == 3) menu_goto(m, 0x06);

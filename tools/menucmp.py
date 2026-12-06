@@ -66,9 +66,12 @@ def snapshot(dbg, ctx):
     spark = struct.unpack('<20i', dbg.read(0x4cba40, 80))
     vol = struct.unpack('<2i', dbg.read(0x4d5468, 8))
     app = dbg.u32(APP)
+    scroll, = struct.unpack('<f', dbg.read(0x559e4c, 4))   # the credits of page 0x1f (0x471260)
     line = ('menuraw page %d dt %.9g mdt %.9g pulse %.9g a %.9g b %.9g state %d vol %d %d spark %s obj %s frame %s fades %s'
+            ' scroll %.9g %d'
             % (page, dt, mdt, pulse, ca, cb, state, vol[0], vol[1], ' '.join(map(str, spark)),
-               dbg.read(cur, RAW_PAGE).hex(), dbg.read(FRAME, RAW_FRAME).hex(), dbg.read(app + 0x100, 0x50).hex()))
+               dbg.read(cur, RAW_PAGE).hex(), dbg.read(FRAME, RAW_FRAME).hex(), dbg.read(app + 0x100, 0x50).hex(),
+               scroll, dbg.read(0x559e50, 1)[0]))
     return dbg.u32(app + 0xc8), line
 
 

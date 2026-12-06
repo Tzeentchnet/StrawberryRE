@@ -222,14 +222,14 @@ graphics API directly.
       screen; SPIR-V with the Vulkan backend
 - [ ] **The game drawn in `--view`** (static world, visibility, models, animation, the player, NPCs, faces, dialogue,
       fades, tools, voice timing, subtitles, HUD, the pickups, the menus' front end, the pause in a game and the
-      level requests with App::Frame's level change, Continue and the save pages, the end of a level are done; see
-      workdone.md Phase 5 and steps 23–55).
+      level requests with App::Frame's level change, Continue and the save pages, the end of a level, the end of the
+      game are done; see workdone.md Phase 5 and steps 23–56).
       Left:
       - the seeds she drops when hurt, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
-      - the menus' other 10 pages (the end of the game 0x1f, the bonus area 0x2a, the level select 0x26), page 0's
+      - the menus' other 9 pages (the bonus area 0x2a, the level select 0x26), page 0's
         actions ([docs/MENU.md](docs/MENU.md); the manager, both bases, the frame, the panel, the pause in a game,
         the scripts' screen fades, the level requests, `game.sav`, the end of a level, App::NextLevel and pages
-        0x00..0x1a, 0x1d, 0x1e, 0x20, 0x21, 0x24, 0x2b are done)
+        0x00..0x1a, 0x1d..0x21, 0x24, 0x2b are done)
       - the tools in use and type 320's swarm
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the HUD's particles, the KeyFinder, the mini-games' HUD; the subtitles' button icons and portrait
@@ -301,8 +301,9 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–55 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
+Steps 1–56 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
 
-1. The end of the game: page 0x1f (`0x478610`, the scroller `0x471260`, the slideshow), after Level_08's end.
+1. The bonus area: page 0x2a (`0x4782c0`) and what it opens (the recipes 0x28, the trailer, the music), and the
+   level select 0x26 (`0x474970`, `App+0xec`).
 2. The tools in use and type 320's swarm.
 3. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.

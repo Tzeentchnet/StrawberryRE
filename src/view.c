@@ -3385,6 +3385,10 @@ static int menu_read_raw(MenuRaw *r, int *page, float *dt, const wchar_t *path)
             rc = 0;
         const char *fa = strstr(q, " fades ");
         r->have_fades = fa && !hex_bytes(fa + 7, r->fades, sizeof r->fades);
+        const char *sc = strstr(q, " scroll ");
+        int done = 0;
+        r->have_scroll = sc && sscanf(sc, " scroll %f %d", &r->scroll, &done) == 2;
+        r->scroll_done = (uint8_t)done;
     }
     fclose(f);
     return rc;

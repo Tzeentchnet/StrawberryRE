@@ -13,10 +13,11 @@ change (§1.2.1), the pause in a game (§1.3) with the scripts' screen fades (§
 0x1d, 0x1e and 0x24, and the save pages: Continue and its load (§1.2), the message pages 6..0x19 (§7.8), the slot grid
 of pages 3 and 4 (§7.9), page 5 (§7.10) and `game.sav` (§10, `src/save.c`), and the end of a level: its function
 `0x4079f0` (message 1076 and the key sequence, §7.11), App::NextLevel, the seed tally 0x21 (§7.12), the Garden's
-question 0x2b (§7.13) and the character page 0x20 (§7.14). Pages 0x24 (the language page), 0x01
+question 0x2b (§7.13) and the character page 0x20 (§7.14), and the end of the game, page 0x1f (§7.15). Pages 0x24 (the language page), 0x01
 ("press a key" and its intro), 0x02 (the main menu), 0x1d and 0x1e (from the main menu and from the pause page), the
 pause page 0x1a in a game, at each of its states, Continue's pages 0x03, 0x05, 0x08 and 0x0b, and after a level's
-end pages 0x21, 0x2b and 0x20 are checked equal to the original with `tools/menucmp.py` (§8). The other 10 pages are
+end pages 0x21, 0x2b and 0x20, and page 0x1f after Level_08's, are checked equal to the original with
+`tools/menucmp.py` (§8). The other 9 pages are
 listed in §3 with their own functions, not ported.
 
 ## 1. The manager
@@ -115,7 +116,7 @@ pages ported:
 | 0x0d | every frame | the same count, then `+0x10` (`0x45eca0`, `game.sav` written): page 9, or 0xa; the stream's `0x42d570(0.5)` (`0x408bc1`) |
 | 0x0f | every frame | the same count, then `+0x14`: page 4, or page 6 when it fails (`0x40893e`) |
 | 0x18 | 14 / 15, 0x1c | write slot `App+0xd8` as page 4 does (`0x408b29`) / page 6 |
-| 0x1f | 3 | page 1, `0x401d60(0)` (the end of the game, not ported) |
+| 0x1f | 3 | page 1, `0x401d60(0)` (the end of the game, §7.15) |
 | 0x20 | 3 | `0x401d60(1)`, `App+4` = 0 (`0x401e10`), `App+0x17c` = 5: five game frames later App::Frame (`0x403228`) calls `0x451ba0` on the player with the page's character (§7.14) |
 | 0x21 | 3 | page 6, `0x401d60(0)` (§7.12) |
 | 0x2b | 14 / 15 | the Garden, RequestLevel(0.5, 14, 1, 1) / App::NextLevel (§7.13) |
@@ -265,7 +266,7 @@ Found by the vtables whose slot `+0x1c` is `0x44ea90`. English strings from `com
 | 0x1b, 0x1c | `0x4bd018`, `0x4bcfc4` | `0x4d0f68`, `0x4d0f98` × 3 | base / base | "controller not detected" (PS2 strings 65..67) |
 | 0x1d | `0x4bed10` | `0x4d1180` × 3 | `0x478ba0` / `0x478e80` | **the options**: Sound effects volume, Music volume (sliders), Continue (3); **ported** (§7.6) |
 | 0x1e | `0x4bd180` | `0x4d0d10` × 3 or 4 | `0x4733f0` / `0x473270` | "Are you sure?" Yes (14) / No (15); **ported** (§7.7) |
-| 0x1f | `0x4bebac` | `0x4d10b8` × 1 | `0x478610` / base | three `0x421a20` quads |
+| 0x1f | `0x4bebac` | `0x4d10b8` × 1 | `0x478610` / base | the end of the game: the slideshow and the credits; **ported** (§7.15) |
 | 0x20 | `0x4bc5f0` | `0x4d0ea8` × 1 | `0x476160` / `0x476200` | the character, ported (§7.14) |
 | 0x21 | `0x4bc59c` | `0x4d0fe0` × 1 | `0x477c40` / `0x477d30` | the level's seeds, ported (§7.12) |
 | 0x22 | `0x4bd0d8` | `0x4d0fd0` × 1 | `0x477850` / `0x477880` | the panel (0, 0, 1), then quads of `[0x50c570]` |
@@ -666,6 +667,40 @@ Its action 3 sets `App+0x17c` = 5. `0x44fc30` (vtable `+0x54`) maps `+0x64` 0..5
 puts that in the player's `+0xba4` (the friend she plays) and swaps among the friends at `+0xb8c`. The recomp draws
 the HUD's icon by it (`src/view.c`, `w->outfit`); the model swap is not ported.
 
+### 7.15 Page 0x1f, the end of the game
+
+App::NextLevel after Level_08: RequestLevel(0.5, 16, 0, 0x1f), so it shows on LvlMenu, with App::StateMachine's
+fades only (no backdrop) and the world running (§1.1). Its one item (`0x4d10b8`: string 1, a label) is never drawn:
+the update `0x478610` does not call the base update, so there is no input but its own confirm.
+
+Enter `0x4785b0`: `+0x1c` (hold) = 1; `0x471230(0)`: the credits' object `[0x559e48]` = `0x559e44`, done
+`[0x559e50]` = 0, the scroll `[0x559e4c]` = 0; `+0x20`, `+0x24`, `+0x30` = 0, `+0x2c` = 1, `+0x38` (the picture
+shown) = `0x0101000b`, `+0x34` (the next) = `0x0101000c`; the base enter; `+0x28` = 0; the HUD particles cleared
+(`0x472e10(-1)`) and ten started at (135, 315) (`0x49b710`, not ported).
+
+Update `0x478610(dt)`: `+0x20` and `+0x24` += dt. Holding (`+0x1c` 1), past 5 s: hold 0 and `+0x24` = 0.
+Cross-fading (0): from 0.7 s, hold 1, the shown picture = the next, `+0x30` = 0, `+0x24` = 0 and the next goes up by
+one (after `0x01010020`, `0x0101000b`); before, the alpha `+0x30` = fistp(t × 1.4285714 × 254). The pictures are the
+level bank's (LvlMenu.rck) images by the low 16 bits, 0x0b..0x20: the shown one 640 × 480 at (0, 0), texels (0, 0) +
+(512, 383), `0xfe808080`, flag `0x107` (`0x421a20`); while the alpha is above 0 the next over it in alpha << 24 |
+`0x808080`. Then the flying picture: image 0's (0, 147) + (378, 199) at 302 × 159, x = 1200 − fistp(`+0x20` × 0.1 ×
+1500), y = 120 + fistp((1 − cos[fistp((`+0x20` + 0.5) × 256) & 511]) × 30) (the table `0x5cc814`); `+0x20` is set
+back to 0 past 20 s, after these are taken. Then the credits `0x471260`; confirm (`0x484210(6)`) clears the
+particles and returns 3. Else `+0x28` += dt, and once the credits are done `+0x28` = 0, hold 1, `+0x24` = 0; the debug
+line "Sec %f, Sprite #%d" (`0x42de10`).
+
+**The credits** `0x471260`: the object `0x559e44` (vtable `0x4beac8`: `0x471710` the table `0x4cf770`, `0x471210`
+the count 79) holds entries of 0x18 bytes {string or picture, scale, colour, w, h, flags}. All 79 are text (flags 9:
+text, right-aligned), scale 0.8, `0xfeffffff`: strings 0x32f..0x365 and 0x367..0x37e. The code also draws pictures
+(flags 2: the level bank's image, w × h by the scale) and aligns at x 32 (4), centred (0x10), or about a quarter or
+three quarters of the width (0x20, 0x40), but no entry uses them; not ported. The scroll += the frame's dt
+(`[0x50d174]+0x28`) × 25; the font's colour `0xfeffffff`; y = 480 − scroll. For each line: shown unless −(a line's
+height at size 39) > y (any line shown is noted); past y 512 the loop stops. A string that starts with string 0xb's
+code takes its size from the next code: string 2's 1.5, 3's 1.1, 4's, 5's and 8's 1.3, 9's 0.7, others 0.8 (the two
+codes skipped); else 0.8; the size is that × 26. The shadow `0xff000000` at (x + 1, y + 1), the text in the entry's
+colour at x = 640 − w − 32, y; then y += a line's height + the gap. When no line was shown, the scroll = 0 and done =
+1 (the page then holds its picture from 0 s), else done = 0. The recomp uses the update's dt for the scroll.
+
 ## 8. How it is checked
 
 `tools/menucmp.py --page N` runs the original under `tools/vmtrace.py`. It logs each page `GoToPage` (`0x44dcb0`)
@@ -723,13 +758,21 @@ Level_02, 1024 × 768): page 0x21 61 / 61 (`--end-after 12`, the panel sliding i
 slide to a locked character 126 / 126, mid-slide (offsets 29 and 44) 126 / 126. The other pages' results above are
 unchanged.
 
+**The end of the game**: the snapshot also gives the credits' scroll `[0x559e4c]` and done `[0x559e50]` ("scroll"),
+which `--menu-raw` applies. `--level Level_08 --end-after 12 --keys "0x21:6;6:6;7:2,6;0x2b:3,6" --view-level LvlMenu`
+reaches page 0x1f (0x21, "Do you want to save?" No, "Cancel save?" Yes, 0x2b No, App::NextLevel). Results
+(2026-12-05, 1024 × 768): 8.1 s on the page (holding picture 0x0c, scroll 203, the first heading and two lines)
+116 / 116 (0.000 px); 5.4 s (cross-fading to 0x0c at alpha 139) 87 / 87; 45 s (four headings in their larger size, six
+names, a cross-fade) 347 / 347. Unchanged: 0x24 10, 0x01 339, 0x02 136, 0x1d 160, 0x1e 42, page 3 with a save 189, page 5
+63; in a game 0x1a, 0x1e, 0x21, 0x2b (both), 0x20 (both).
+
 ## 9. Not ported
 
-- The other 10 pages (§3): the end of the game 0x1f (`0x478610`, its scroller `0x471260`, `0x49b710`, the slideshow
-  of the level bank's images 0x0b..0x20), the bonus area 0x2a, the level select 0x26 (and `App+0xec`), the second
+- The other 9 pages (§3): the bonus area 0x2a, the level select 0x26 (and `App+0xec`), the second
   base's padlocks.
 - Page 4 after a level and page 0x21 while it counts are not checked against the original; page 0's actions; the end
-  of the game (`0x407dd0`).
+  of the game (`0x407dd0`). Page 0x1f's ten particles (`0x49b710`) and the credits' picture entries and other
+  alignments (in no entry).
 - The tally's burst and the HUD particles (`0x4941c0`, `0x472d80`, `0x472e10`), its sounds; `0x451ba0`'s model swap;
   the mini-game's countdown of `+0xb84` (`0x47e813`); `App+0x190` bit 0x20's reader.
 - The pad's value in the slots (`[0x559fd8]+4`): the recomp keeps what the file had.
