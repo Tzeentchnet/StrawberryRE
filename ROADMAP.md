@@ -5,20 +5,10 @@ Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, 
 [jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
 files go into this repository or its releases.
 
-*Working name: StrawberryRE. Status: Phase 0 done, Phase 1 mostly done (the C installer works from the disc image,
-from the command line or its install window, and writes `general.cfg`; `StrawberryRE.exe --play` starts the original
-from that folder in a window, logo videos optional), Phase 2 baseline done (analysis tools, [docs/ANALYSE.md](docs/ANALYSE.md)), Phase 3 done (the C script VM gives the same
-message stream as the original on all 15 playable levels, [docs/VM.md](docs/VM.md)), Phase 4 done (every level file, the `common.<lang>` banks and the `Mocap*.ani` read byte-exact,
-[docs/FORMAT_INS.md](docs/FORMAT_INS.md), [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md),
-[docs/FORMAT_HSM.md](docs/FORMAT_HSM.md), [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md), [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md),
-[docs/FORMAT_STS.md](docs/FORMAT_STS.md), [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md),
-[docs/FORMAT_RCK.md](docs/FORMAT_RCK.md), [docs/FORMAT_VSH.md](docs/FORMAT_VSH.md)), Phase 5 started (the render interface with
-its closed list of 32 pipelines measured on every level, [docs/RENDER_STATES.md](docs/RENDER_STATES.md); the HLSL
-shader toolchain; the D3D11 backend, and `StrawberryRE.exe --view LEVEL` drawing the static world, culled as the
-original culls it, and the `.hsm` models on all 16 levels with the level's scripts running: node and mocap animation,
-the player's clips, walk, jump, fall, slide and bumpers, the soft presses, faces, dialogue cards, clip blends, the
-fade, the NPCs' paths and the tools she holds, each checked against the original through the shim's captures and screenshots).
-Assessment date: 2026-12-02; status updated 2026-12-05.*
+*Working name: StrawberryRE. Status (2026-12-05): Phases 0, 2, 3 and 4 done; Phase 1 done apart from the small
+items below; Phase 5 in progress (`StrawberryRE.exe --view LEVEL` draws the levels with their scripts running);
+Phases 6–8 not started. Everything finished, with its findings and the step-by-step log, is in
+[docs/workdone.md](docs/workdone.md). Assessment date: 2026-12-02.*
 
 ---
 
@@ -180,333 +170,66 @@ StrawberryRE itself later) must set that.
 Each phase ends with something usable. Phase 1 already gives a playable game: the original running cleanly on Win11 from a
 local copy.
 
-### Phase 0: Repository bootstrap (small)
+Finished items are in [docs/workdone.md](docs/workdone.md); each phase below lists only what is left.
 
-- [x] `git init`, GPL-3.0 `LICENSE`, README with the "your own disc, no game files" policy, `.gitignore` (`extract/`,
-      `game/`, `out/`, `*.mdf`, `*.cab`, …)
-- [x] Build: `build.bat` with Zig `cc` (same approach as WoodyRE: nothing to install, SHA-256-pinned download).
-      C99, x86-64 baseline. Add `build.sh` later. (Hash checked with .NET, not `Get-FileHash`, which fails when
-      Windows PowerShell is started from PowerShell 7.) `src/main.c` is a CLI stub with the Phase 1 options
-- [x] Shader toolchain: shaders are written once in HLSL and compiled **offline at build time**. D3D11/D3D9 bytecode
-      comes from `d3dcompiler_47.dll`, which ships with Windows 10/11. SPIR-V for Vulkan comes from DXC (SHA-256-pinned
-      download, like Zig). The compiled bytecode is embedded in the exe, so players need no shader compiler.
-      *Done 2026-12-03 for DXBC: `tools/hlslc.c` compiles `src/shaders/shaders.lst` (SM 4.0 and SM 2.0) into
-      `build/shaders/shaders_dxbc.h` (`build.bat shaders`; the exe builds run it first), with reproducible output.
-      The DXC/SPIR-V half comes with the Vulkan backend*
-- [x] Bring in WoodyRE as reference: a read-only clone in `ref/WoodyRE` (git-ignored), pinned to `84797a2`; see `ref/README.md`
-- [x] `.recomp.json` (same schema as WoodyRE) with this disc's hashes (validates against recomp.fyi's v1 schema)
-- [x] Developer layout as in WoodyRE: `extract/` = disc contents (`tools/discscan.py --extract`), `game/` = installed
-      original (`tools/devinstall.py`), both git-ignored
+### Phase 0: Repository bootstrap
+
+Done.
 
 ### Phase 1: Disc reader, installer/extractor, original running on Win11
 
-The extractor is a module of `StrawberryRE.exe` (first-start flow, as in WoodyRE's `datasetup.c`) and also a command-line
-mode (`StrawberryRE.exe --install <image|drive|folder> [--dest DIR] [--lang fra]`) for scripting and testing.
+Done apart from:
 
-**Python reference implementation done** (`tools/disclib/`: `image.py`, `iso9660.py`, `cab.py`, `nsis.py`; CLI
-`tools/discscan.py`; install logic `tools/devinstall.py`). It reads `Shortcake.mds` directly and reproduces every SHA-1
-above. The C items below port it.
-
-**C port done (2026-12-02)**: `src/disc/` (`image.c`, `iso9660.c`, `cab.c`, `lzma.c`, `nsis.c`, `sha1.c`) + `src/install.c`.
-`StrawberryRE.exe --install Shortcake.mds --lang eng` wrote the same 316 files (before Q7 (b); now `--lang fra` gives 323) with the same SHA-1s as
-`devinstall.py --lang eng` (707 MB in about 7 s), with all 316 checked against `src/datafiles.h`. `--list <src>` prints the
-disc and Setup.exe payload with SHA-1s (all 34 + 26 match), and `--verify [DIR]` re-hashes an install. Tested sources:
-`.mds`, `.mdf`, a folder copy, and `.iso`/`.cue+.bin`/headerless `.bin` made from the `.mdf`.
-
-1. **Image readers** (`src/disc/`)
-   - [x] `.mds` parser (sector size, subchannel, track start) → `.mdf` sector reader (2448/2352/2048)
-   - [x] `.iso` (2048), `.bin/.cue` (2352, Mode 1 and Mode 2 Form 1), `.img/.ccd`, headerless images sniffed
-   - [ ] `.nrg` (Nero): not yet; the error message says to mount it or convert it
-   - [x] Mounted drive / plain folder (Windows mounts `.iso` itself; `.mdf` needs our reader)
-   - [x] ISO9660 reader (+Joliet names, multi-extent files); case-insensitive lookup, strip `;1`
-2. **Container readers**
-   - [x] **MS-CAB with LZX**: Windows' built-in `cabinet.dll` FDI API (`src/disc/cab.c`), streamed from the image
-         with no temporary copy of the 559 MB CAB; output hashed while written. Also unpacks the MSZIP d3dx CAB
-   - [ ] Portable LZX decoder (libmspack, LGPL-2.1, GPL-compatible) for non-Windows builds (Phase 8)
-   - [x] **NSIS 2.x** solid-LZMA payload: parse the firstheader, decompress (`src/disc/lzma.c`, our own decoder written
-         from the public-domain LZMA spec, so no SDK to vendor), walk the header's entries to recover file names. Only
-         solid LZMA in C (this disc's format); the Python reader also handles the other layouts. Recover the **install script** too (the `EW_*` opcodes) to learn
-         exactly what the original setup writes: target folders, the `common.<lang>` rename, language handling, registry
-         values, the `general.cfg` default. *Script recovered (Python): [docs/INSTALL.md](docs/INSTALL.md). It writes
-         no `general.cfg` and unpacks every language; the only per-language choice is `Detect_<L>`/`Print_<L>` →
-         `Detect.exe`/`Print.exe`*
-3. **Install logic**
-   - [x] Language choice (FRA/ENG/NOR/DAN on this disc; `--lang`, default from the Windows UI language). **Decided
-         (Q7 (b)):** the game asks for the language on a screen at every start, so every install gets all four
-         `common.*` and `Music\Title*.wav`, and only the `--lang` language's `Voices\<Lang>\` (`--all-voices`: all four).
-         `--lang` also picks `Detect_<L>`/`Print_<L>`. A `--lang fra` install is 323 files, 801 MB, the same in C and in
-         `devinstall.py`. English has 70 voice files, not 71: no `Voices\Eng\02\43.wav`
-   - [x] App-local `d3dx9_29.dll` from `DirectX\Feb2006_d3dx9_29_x86.cab` (8.3: `FEB20064.CAB`). It is MSZIP, not LZX,
-         so plain inflate unpacks it. Never run DXSETUP
-   - [x] **`general.cfg` writer** (`src/gencfg.c`, reference `tools/gencfg.py` with a `dump` decoder; same bytes for the
-         same options). Every field is in [docs/SETUP.md](docs/SETUP.md), from static analysis of `Setup.dll` and of the
-         reads in `Strawberry.exe`. It matches the file `Detect.exe` wrote on every field the game reads. `--install` writes
-         it only when the folder has none (the game rewrites it), and `--config [DIR]` rewrites it. Options: `--mode WxH`
-         (default 1024x768 if the display lists it, else 640x480; Setup.dll's own default is broken, see SETUP.md §2),
-         `--quality 0-2`, `--pad keyboard|analog|digital` (the original defaults to keyboard only). `devinstall.py` writes it
-         too. **Live-checked 2026-12-02:** `Strawberry.exe` starts with the generated cfg and `Detect.exe` never runs.
-         Still to do: Detect.exe's slider ids, to label the two volumes
-   - [x] Manifest + SHA-1 of every file (`src/datafiles.h`, generated by `tools/mkmanifest.py` from
-         `extract/manifest.json`; 581 entries) for this disc; `--verify`. A known file with another hash stops the
-         install; files of unknown discs (German/Spanish/English-only editions) install as "unverified" and are listed
-   - [x] Atomic finish: each file is written to `.partial` and renamed; `install.json` is deleted first and written last,
-         so its presence means a complete install
-   - [x] Progress UI (`src/setupui.c`, 2026-12-02): a plain Win32 window, laid out in code at per-monitor DPI, opened
-         by a double-click when no install is found, or by `--setup`. It finds the disc in a CD/DVD drive (else image
-         and folder pickers), and offers the folder, the voice language, graphics quality, resolution, controls, the
-         window/borderless/skip-intro options, all voices and Print.exe. It shows the size needed (from
-         `src/datafiles.h`) and the free space, then runs `install_run()` on a worker thread with a progress bar, the
-         log (`say_hook`) and **Cancel**, which stops after the current file, leaves no `.partial` files and writes no
-         `install.json`. It copies `StrawberryRE.exe` into the install folder; **Play** then starts the original
-         from there. *Live (2026-12-02): install from `Shortcake.mds` in 7 s, `--verify` 323 files / 0 problems;
-         Cancel; Play starts `Strawberry.exe` in the folder.* Not done: a Start-menu shortcut (it would be the
-         only thing written outside the folder, so it would need its own option)
-   - [x] Embed the windowed-mode shim (`d3d9.dll`) in `StrawberryRE.exe` (RCDATA `IDR_D3D9_SHIM`, `src/resource.h`;
-         `build.bat` builds the 32-bit DLL before the exe). `--install` writes it **by default**, because the original's
-         full screen is black on Win11, plus `StrawberryRE.ini` when the folder has none (`--borderless`, `--scale N`).
-         `--fullscreen` leaves it out and removes our earlier `d3d9.dll` (recognised by the `StrawberryRE.ini` string
-         in it; any other `d3d9.dll` is left alone). Listed in `install.json` as our own file, not a disc file.
-         Live-checked: the language screen appears in a window from such an install. (`devinstall.py` keeps
-         `--windowed` opt-in)
-4. **Running the original on Win11**
-   - [x] Confirm `Strawberry.exe` starts from the local folder. *Live (2026-12-02), `StrawberryRE.exe --install
-         --lang fra` into a fresh folder + the windowed shim: no registry entries, generated `general.cfg` accepted, logo
-         videos with sound, language screen, title screen, main menu, a new adventure with its first in-engine cutscene,
-         all in a window at 1024x768. **The working directory must be the install folder**: started with another CWD,
-         the game exits within seconds without a window (it opens `general.cfg`, `StrawData\...` relative to the CWD).
-         Any shortcut or launcher we make must set "Start in". Still open: DInput8 pads*
-   - [x] **Launcher** `StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]` (`src/main.c`): starts
-         `Strawberry.exe` with DIR as its working directory (default: the exe's own folder if it holds the game, else
-         `%LOCALAPPDATA%\StrawberryRE`). Started with no arguments, `StrawberryRE.exe` does the same while the recomp
-         has no engine. *Live (2026-12-02): started from another CWD (also by double-click), the game runs; a folder
-         without the game gives a clear error.*
-   - [x] **Skip the logo videos**: shim `SkipIntro=1`. `--install --skip-intro` writes it into a new ini, and
-         `--play --skip-intro` / `--intro` sets `STRAWBERRYRE_SKIPINTRO` for one run. The boot state machine
-         (`0x401f20`, video index at `this+0xf4`) plays `StrawData\Videos\<n>.avi` for n = 0, 1, 2, … through
-         DirectShow (`CoCreateInstance(CLSID_FilterGraph)`, `IGraphBuilder::RenderFile`, `0x432fb0`). When the next
-         file fails to open it leaves the intro for the language screen (`VFW_E_NOT_FOUND` → −2 at `0x432ea7` →
-         `0x40210a`). That is how it ends after `3.avi`, since there is no `4.avi`. The shim hooks the import of
-         `CoCreateInstance` and answers `VFW_E_NOT_FOUND` for `0.avi`–`3.avi`. `10.avi` and `20.avi` are videos
-         started later through the same state machine, and still play. The game's own skip key on a logo skips the
-         rest too (it sets the index to −10). *Live (2026-12-02): straight to the language screen; the shim log shows
-         one `RenderFile(...0.avi): skipped`.*
-   - [x] Confirm the original can keep the name `Strawberry.exe` next to `StrawberryRE.exe` (**decided default**): it
-         ran with `StrawberryRE.exe` in the same folder, under its own name, so no rename is needed
-   - [x] Windowed play of the original: on Win11 its exclusive full screen stays **black after the logo videos** (the
-         game runs behind it). The engine has a complete windowed path (`0x41a366`) but no way to turn it on, so
-         `src/shim/d3d9_shim.c` (`build.bat shim`, 32-bit) is an optional app-local `d3d9.dll` that forces
-         `Windowed = TRUE` in `CreateDevice`/`Reset` and gives the game's popup window a title bar. Settings in
-         `StrawberryRE.ini [Original]` (`Windowed`, `Borderless`, `Scale`, `FreeMouse`, `Cursor`, `Log`). The game takes
-         its DInput mouse **exclusive + foreground** (`0x485085`) and hides the cursor (`ShowCursor(FALSE)` `0x40994b`,
-         `SetCursor(NULL)` on `WM_SETCURSOR` `0x409e82`), so in a window the mouse was dead: the shim patches those
-         three imports in memory (mouse → non-exclusive, cursor kept visible). `devinstall.py --windowed` installs
-         it, and `StrawberryRE.exe --install` installs it by default (item 3). The exe stays byte-identical. The game
-         **pauses while its window is not in the foreground** (videos included): traces and automated runs must give it
-         focus. The same DLL is where the Phase 2
-         D3D9 call logger goes. Note for Phase 5: the recomp's D3D9 fallback must load `d3d9.dll` from the system folder
-         by full path, or it would pick up this shim
+- [ ] `.nrg` (Nero) images: not yet; the error message says to mount it or convert it
+- [ ] Portable LZX decoder (libmspack, LGPL-2.1, GPL-compatible) for non-Windows builds (Phase 8)
+- [ ] `general.cfg`: Detect.exe's slider ids, to label the two volumes
+- [ ] A Start-menu shortcut (it would be the only thing written outside the folder, so it needs its own option)
+- [ ] DInput8 pads with the original
 
 **Done when:** from `Shortcake.mdf`, one command produces a folder in which both the original `Strawberry.exe` and (later)
 `StrawberryRE.exe` run, with nothing installed system-wide and every file hash-verified.
 
 ### Phase 2: Static analysis baseline
 
-*Done 2026-12-03: [docs/ANALYSE.md](docs/ANALYSE.md). Coverage 8.1 % of the game code named (from 2.0 %).*
-
-- [x] Port WoodyRE's analysis tools to Strawberry: `disasm.py`, `funcinfo.py`, `string_refs.py`, `exe_strings.py`,
-      `exe_tables.py`, `classmap.py`, `coverage.py` (+ the HTML coverage map). They share `tools/exelib.py`, which finds
-      functions from call targets, code pointers, immediates and padding, keeps switch tables and dinput8.lib's data
-      formats out of the code, and gives each C++ EH funclet to its function (3,842 functions: 2,856 game, 341 CRT,
-      645 funclets). New: `tools/comcalls.py` names the COM calls and lists the constant D3D9 states
-- [x] Use the assert/source-file strings (`CCactus*` class names, `C:\EkoProject\...cpp`) and the vtables to name
-      functions (`GAME_NAMES` in `exelib.py`; `classmap.py`: 158 vtables, 133 with a base, few named because few
-      strings name a class). The MSVC6 runtime is **`0x49dc20..0x4a9a90`, in the middle of the game code**; the 54
-      runtime functions the game calls are named (ANALYSE.md §2–3). No STL
-- [x] Import table → subsystem map: D3D9 device/vertex declarations, DSound, DInput8, mmio, COM/DirectShow
-      (`exe_tables.py imports`, `comcalls.py`: 524 device calls in 48 functions, the DirectShow video player, D3DX used
-      only for the font and shader assembly)
-- [x] `docs/ANALYSE.md`: memory map, globals, main loop, frame timing (WoodyRE: "several formulas are per frame, not per
-      second"). **Variable time step**: one update per frame, `dt` from QPC clamped to `(0, 0.1]` s, scaled by a game
-      speed; the game freezes when not in the foreground because the loop calls `WaitMessage` (by design)
-- Found on the way: the PC build loads only 4 `.vsh` files (`straight`, `lightsource`, `2bones_skin`, `SkinnedCartoon`)
-  plus 2 inline vs.1.1 programs, and no pixel shader (ANALYSE.md §6.3); `SetTypeInstance` is `0x404ea0` (messages
-  1200–1202); the VM dispatch is `0x4480b0` with 62 handler slots (§8, the Phase 3 starting points)
-- [x] A D3D9 call logger in the shim for the dynamic side: done 2026-12-03 in Phase 5, `src/shim/renderlog.c` +
-      `tools/rstates.py` ([docs/RENDER_STATES.md](docs/RENDER_STATES.md)): the full device state at every draw, per level
+Done ([docs/ANALYSE.md](docs/ANALYSE.md)).
 
 ### Phase 3: Script VM and message catalogue
 
-Done 2026-12-03; details in [docs/VM.md](docs/VM.md).
+Done ([docs/VM.md](docs/VM.md)), apart from:
 
-- [x] `code` file header: compiler version 6 in all 16 files, the same as the emulator's 6 in `VM::LoadCode`
-      (`0x447b20`); the layout is Woody's, with `0xFADEFADE` before the collision table
-- [x] Opcode dispatch `VM::Step` `0x4480b0`, table filled by `0x4480f0`: **65 slots**, Woody's 63 plus op 64
-      `SENDNOW` (a message handed to the router at once). `tools/ekodisasm.py`: 0 errors on all 16 `code` files
-- [x] Message routing (`Game::DrainMessages` `0x402640` → `SetTypeInstance` for 1200..1300, else the router
-      `0x401c40` by id range), and the type → class map (`tools/typemap.py`: 53 script types, 48 classes; only type 1
-      builds the player)
-- [x] **Live tracer**: `tools/vmtrace.py` (+ `dbglib.py`), with `--goto` driving the menus through `Input::Pressed`
-      and the inactive-window freeze turned off. `--level NAME` reaches any level by rewriting the game's own level
-      request (`App::RequestLevel` `0x407910`, VM.md §9.1). Reference streams for all 15 playable levels (kept under
-      `out/`)
-- [x] C VM `src/ekovm.c` + harness `src/ekorun.c` (`build.bat ekorun`): `tools/tracecmp.py` finds every init and
-      tick identical to the original on all 15 playable levels (120 s each, 2026-12-03), with the engine events and
-      the shared `rand()` seeds replayed
-- [x] Level forcing (2026-12-03): the level-select menu page 38 and a disabled developer level picker (dialog 102,
-      `level.nam`) found in the exe; the tracer uses the request path instead (VM.md §9.1)
 - [ ] Left open: the references only cover a standing player for ~2 minutes; the 21 opcodes no level uses are
       untested against the original
 
 ### Phase 4: Data formats
 
-All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyRE.
+Done: every format reads byte-exact on all 16 levels. Left open:
 
-- [x] `.ins` (models, skeletons, instances, cameras, volumes): done 2026-12-03, [docs/FORMAT_INS.md](docs/FORMAT_INS.md),
-      `tools/insparse.py` reads all 16 files byte-exact. Woody's format with 3 new node fields, UV triangle groups in
-      place of the 16-byte triangle list (36 B/triangle, a subset kept when the `.hsm` option is on) and a 4-bit split
-      in the instance id. Cross-check: `nslots == nobj` on all 16 levels; volume/collision ids match the code header on
-      11 (5 levels have 1–24 more volumes in the code, as in Woody)
-- [x] `.gel` (geometry + kd-tree): done 2026-12-03, [docs/FORMAT_GEL.md](docs/FORMAT_GEL.md), `tools/gelparse.py`
-      reads all 16 files byte-exact and every WoodyRE invariant holds (kd-tree, sectors, neighbour links). No portals,
-      `0x00RRGGBB` vertex colours, stored kd count. All polygons of a level share one material value: the `.gel` is the
-      collision + visibility mesh, and the world is drawn from the `.sts`
-- [x] `.hsm` (hardware-skinned meshes): done 2026-12-03, [docs/FORMAT_HSM.md](docs/FORMAT_HSM.md),
-      `tools/hsmparse.py` reads all 16 files byte-exact. Chunked (`BML1`/`MSH1`/`SKIP`/`STR1`/`PCK1`/`EML1`), one
-      object per `.ins` model: D3D9 vertex streams (position, normal, colour, UV, 2-bone weights, D3DCOLOR bone slots)
-      and a u16 triangle list, cut into packs of at most 16 bones. Joined packs = the `.ins` UV groups in order, 89 of
-      them doubled with back faces. Used only when the device has vs_1_1 (`Renderer+0x29`), else the `.ins` CPU path
-- [x] `.mat` (materials + textures, Woody's `.tex`): done 2026-12-03, [docs/FORMAT_MAT.md](docs/FORMAT_MAT.md),
-      `tools/matparse.py` reads all 16 files byte-exact (`--png` exports a frame). Chunked (`MATF`/`MAT `/`TEX `),
-      8-bit palettized power-of-two textures with a BGRA palette, layers × frames per material. Material = blend mode
-      (opaque, alpha test, additive, alpha blend sorted into 100 layers, no-z-write), the two-sided flag (0x08: exactly
-      the 89 doubled `.hsm` groups; the exe never reads it), clock-driven frame animation (6 modes), the sky backdrop
-      and the face tags (3000 mouth, 3001/3002 eyes). Material id `0xFFFFFFFF` = none (the 20 one-group `.hsm` SKIPs)
-- [x] `.col`, `.vis`, `.lit`: done 2026-12-03, [docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md),
-      `tools/colvislit.py` reads all 16 levels byte-exact. `.col` is Woody's (phase masks included); `.vis` has the same
-      records but one per **sector**, keyed by the floor group under the viewer (no fallback entry); `.lit` is down to
-      one white light per level, whose file position is never used: the engine moves it next to the camera every
-      frame. `.ins` instances + cameras + lights fill the object table exactly on all 16 levels
-- [x] `.sts`/`.std` (static world render meshes): done 2026-12-03, [docs/FORMAT_STS.md](docs/FORMAT_STS.md),
-      `tools/stsparse.py` reads all 32 files byte-exact. One batch per `.gel` group of textured, vertex-lit triangle
-      strips (FVF XYZ|DIFFUSE|TEX1, one sub per `.mat` material), drawn for the groups the `.vis` marks. The `.std` is
-      the `.gel` mesh in the same format, for a debug view the game never loads
-- [x] `.mb2` (node names): done 2026-12-03, [docs/FORMAT_MB2.md](docs/FORMAT_MB2.md), `tools/mb2parse.py`. `BNAM`
-      string table indexed by the `.ins` node id (exactly `1 … n−1` on all 16 levels). Prefixes `~1:` (offset nodes),
-      `@` (= the hull nodes), `¤OptiObjet` (= the bbox nodes). `0x43f800` binds the nodes by name to an animation
-      set's track names (`node+0x28`), the way in for `Mocap*.ani`
-- [x] `.rck` + `common.<lang>`: done 2026-12-03, [docs/FORMAT_RCK.md](docs/FORMAT_RCK.md), `tools/rckparse.py`
-      reads all 20 banks byte-exact (16 levels + 4 languages). Woody's RKET container (the header's per-type byte
-      totals now known) with 16-bit PCM sounds, bottom-up BGRA images, glyph-code strings and Woody's font. Each
-      language has its own font and glyph order: `FONT_CHARS` decodes all 901 strings of each (English by eye, the
-      others by matching glyph shapes). The level-bank strings are unreferenced leftovers. Open: the `@1`/`@2` markup
-- [x] `Mocap*.ani`: done 2026-12-03, [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md), `tools/aniparse.py` reads all 11
-      byte-exact. Chunked (`BNAM`/`ANIH`/`ANIM`/`KEYS`/`CSTM`): named tracks, clips at 50 fps (MocapCha 30), 8-byte
-      packed quaternions (3 × 21 bits) + metre positions, per-clip timed events. Animation id 1000 + clip; tracks bind
-      to nodes by `.mb2` name (`0x43f800`) and hold model-space transforms relative to a T-pose bind pose whose joints
-      are the `.ins` node `tail` positions (that field answered). `LoadMocap` `0x406ff0` picks the files per level;
-      `Mocapfin`/`Mocapint` are never loaded. Open: what the `CSTM` event types do
-- [x] Visual checks in **Blender** (no web viewer: decided 2026-12-03): done 2026-12-03. `tools/export_gltf.py`
-      writes glTF 2.0 (the `.sts` world per `.gel` group, the `.hsm` models at their `.ins` instances, `.mat` textures
-      as PNG, `.mb2` names) to `e:/tests/strawberry/<LEVEL>/` by default, never into the repo. `tools/blender_check.py`
-      imports it headless, shows texture × vertex colour × 2 as emission, renders `top`/`persp`/`models`/`focus`
-      PNGs and saves a `.blend`. All 16 levels import and look right. It confirmed centimetre units, the instance quaternions, and `.hsm` vertices in bind-pose model space (Z-up models). `--anim` adds
-      skeletons, skinning and the `Mocap*.ani` clips (checked: girls, Bat, Bird, DreamTank, Dreamboat). Still to
-      add: the `.ins` inline animations, animated materials. *Corrected 2026-12-03: the exports negated z, but a
-      screenshot of the original showed the data is right-handed, y up, as glTF (RENDER_STATES.md §7). They now keep
-      the axes, and `blender_check.py --game-cam` renders from the original's camera to lay over its screenshot*
-- [x] Shaders: done 2026-12-03, [docs/FORMAT_VSH.md](docs/FORMAT_VSH.md), `tools/vsconst.py` (a live probe of every
-      `SetVertexShaderConstantF` site). The exe loads 4 files + 2 inline programs; the register layouts of all of
-      them are written down and checked live in 7 scenes. **Only the skinned path draws with shaders there**:
-      `2bones_skin` (lit, mode 7) and `SkinnedCartoon` (mode 5: a half-Lambert coordinate into a code-made 2-band ramp
-      texture, which gives the cel look). The `straight`/`lightsource` and inline toon/outline paths run their setup but
-      no render node of their type was drawn, so no outline was seen; everything else is fixed function
+- [ ] `Mocap*.ani`: what the `CSTM` event types do
+- [ ] Blender export: the `.ins` inline animations and the animated materials
 
 ### Phase 5: Renderer
 
 Backend priority: **D3D11 first**, then **Vulkan**, with **D3D9 only as a fallback**. The game code never calls a
 graphics API directly.
 
-- [x] **Render interface** (`src/render/rhi.h`): a thin layer shaped around what this game draws, not a general
-      engine. It covers buffers, textures, a fixed set of pipeline states (blend, depth, cull, alpha test as a shader
-      variant), constant blocks, draw calls and present. The original's D3D9 render-state combinations are captured in
-      Phase 2/4 and turned into a closed list of pipelines. Vulkan needs exactly that, and D3D11 state objects map onto it
-      1:1. *Done 2026-12-03 (the interface; no backend yet): [docs/RENDER_STATES.md](docs/RENDER_STATES.md). The
-      shim's render-state logger on the menus + all 15 levels (24.6 M draws) reduces to **32 pipelines**
-      (`src/render/rhi_pipelines.h`), 4 vertex + 4 pixel programs, 4 layouts and **one** sampler state.
-      `tools/rstates.py report --check` maps every logged draw to its entry. Found on the way: the original draws
-      every frame into an off-screen 1024×768 A8R8G8B8 target and StretchRects it to the backbuffer (`0x41a440`), and
-      it has stencil shadow volumes (`0x429b90`)*
+- [x] **Render interface** (`src/render/rhi.h`, 32 pipelines; [docs/RENDER_STATES.md](docs/RENDER_STATES.md))
 - [ ] **D3D11 backend** (`render_d3d11.c`, the default on Windows): feature level 11_0, with 10_0 as the lowest it
-      accepts. Plain C through `COBJMACROS`; the headers come with Zig/mingw. Flip-model swap chain, any resolution or
-      aspect ratio, borderless/exclusive full screen, vsync on/off, MSAA. *Mostly done 2026-12-03:
-      `src/render/render_d3d11.c` implements all of `rhi.h`. `d3d11.dll` is loaded at run time and all 32 pipelines are
-      built at start-up. There is a FLIP_DISCARD swap chain (FLIP_SEQUENTIAL as fallback) with tearing when vsync is
-      off, a D24S8 main target (MSAA resolved at present), aspect-kept scaling to the window, a per-frame ring for the
-      immediate draws (fans become lists) and `rhi_read_pixels` for screenshots. Borderless full screen exists in the
-      viewer (F11 / Alt+Enter). Still to do: exclusive full screen; the `--debug` layer is untested*
-- [ ] **Shaders in HLSL, one source for every backend**: rewrite the 6 programs the exe uses (docs/FORMAT_VSH.md:
-      `2bones_skin` and `SkinnedCartoon` first, as only they drew in the scenes probed; then `straight`, `lightsource` and
-      the inline toon/outline pair; `Skinned`, `billboard`, `deform`, `modifuv` are never loaded) and add pixel shaders
-      for the D3D9 fixed-function texture stages the original sets (the `MODULATE2X` chain and the toon ramp). Compiled to DXBC (D3D11, SM 4.0/5.0), SPIR-V (Vulkan) and
-      SM 2.0/3.0 (D3D9 fallback). *Started 2026-12-03: `src/shaders/game.hlsl` has both skinned programs (FORMAT_VSH
-      §4.2/4.3, with the original c0..c64 register layout as the constant buffer), the two fixed-function vertex paths
-      (FVF `0x142`, `0x144`) and the pixel side of the stages (`MODULATE2X` chain, alpha test, ramp). They compile
-      for SM 4.0 and SM 2.0 but are not yet checked on screen*
-- [ ] Static world (`.gel` + `.mat` + `.lit`), visibility (`.vis` + kd-tree), skinned characters, cartoon outlines,
-      particles, 2D/HUD, fonts (a glyph atlas from the `.rck`/system font in place of `D3DXCreateFont`). *Started
-      2026-12-03: `src/level/` loads the `.sts` and `.mat` in C, and `StrawberryRE.exe --view LEVEL` draws the
-      static world as `0x4208b0`/`0x420c20` do: opaque and alpha-tested subs, then the blended subs in 100 layers, with
-      animated material frames. All 16 levels load, with the triangle counts of FORMAT_STS.md. It has a free camera,
-      `--cam`, and `--shot FILE.png`. It found that **the original's camera is mirrored** (RENDER_STATES.md §7), which is
-      why it culls CW. The sky box (`0x40a5c0`) is drawn as the original does, checked against its own sky pass
-      (RENDER_STATES.md §9). The `.hsm` models are drawn at their `.ins` instances (`src/level/ins.c`, `hsm.c`; counts
-      equal to the Python parsers' on all 16 levels) through the skinned pipelines, in the bind pose: every palette
-      bone is the instance's world matrix. On Garden they lay over the original's screenshot (`tools/shotcmp.py`),
-      apart from objects the scripts hide or move. The parallax backdrop of the 10 tag-0x400 levels (`0x433390`) is
-      drawn since 2026-12-04 (`src/parallax.c`, after the opaque world as `0x40b403` does); its packets equal the
-      original's vertex for vertex on Garden, Level_02, Level_07 and MG_03 (RENDER_STATES.md §9). The world batches are culled as the
-      original culls them since 2026-12-04 (`src/level/gel.c`): the `.vis` entry of the camera's sector and floor group,
-      filtered by the group table the level's own code opens in its first ticks (run in the C VM inside the viewer). The
-      batch lists equal the original's, in order, on all 15 playable levels (FORMAT_COL_VIS_LIT.md §2.1). The instances
-      are posed by their `.ins` node animation since 2026-12-04 (`src/level/anim.c`: the pose walk `0x43e1c0`, the
-      PlayAnim messages and the clock). The level's code keeps running in the viewer and starts the animations, and
-      each pack's palette is `pose · translate(−tail)`. That equals the original's uploads (captured by the shim,
-      `tools/skincmp.py`) within 0.001 on Garden, Level_02 and Level_07 (FORMAT_INS.md §8). Since 2026-12-04 the
-      objects are drawn as the original picks them: attached to sectors, shown and hidden by the scripts' messages,
-      listed by the second half of `0x4147b0` and culled by sphere (`0x435590`, `0x466430`). The base-class cull
-      agrees with the original's on every listed object of the levels compared (FORMAT_INS.md §9). The mocap (`.ani`)
-      clips play since 2026-12-04 (`src/level/ani.c`, the request controller in `anim.c`). Birds, bats and the player
-      stand on request 0 of their controller, and type 190 plays the cutscene clips the scripts name. The pose equals
-      the original's uploads within 0.01 wherever the clip is known (FORMAT_ANI.md §8). Since 2026-12-04 the player
-      chooses her clip as the original does (`src/player.c`: the scripts' walks, the stand, the fidgets, the hold of
-      message 310; FORMAT_ANI.md §9). Since 2026-12-04 she walks where the scripts steer her: along the Ways, on the
-      floor of the world and its objects, put down after a teleport ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md)), and the
-      bumpers fly her along the original's curve (message 410, state 3). Since 2026-12-04 she jumps when the scripts
-      say so and falls off ledges (the jumper `+0x5f8`, message 338, the sweep's vertical half and the ground test).
-      Since 2026-12-04 the soft presses sink and spring back under her (`src/soft.c`, message 122 [inst, 3],
-      [docs/SOFT_PRESS.md](docs/SOFT_PRESS.md)), and the instances' matrices follow them. Since 2026-12-04 the walls
-      push her out (`0x414e10`, PLAYER_MOVE.md §9), and she slides down slopes that are too steep (PLAYER_MOVE.md
-      §10). Since 2026-12-04 the player and the friends blink, pull faces and talk through their texture lists, and
-      the clips' events reach their listeners ([docs/FACE.md](docs/FACE.md)). Since 2026-12-04 the friends' dialogue
-      cards show in front of the camera (type 110: intro, talk with the queued clips, outro) and cross-fade their
-      clips through the pose blender `inst+0x90` ([docs/DIALOG.md](docs/DIALOG.md)). On Garden and Level_06 the
-      events match the original's in order and spacing, and on Garden the card lies over the original's picture.
-      Since 2026-12-05 the player's clip changes blend as the original's do (the count's table `0x441e70`, the
-      bumper's own starts; DIALOG.md §3.1). Since 2026-12-05 objects fade in and out as the scripts' messages 320/321
-      say, are drawn see-through below 253/255 (depth and alpha first, then blended, far to near) and stop being floors
-      and walls past 0.9 ([docs/FADE.md](docs/FADE.md)); Level_03's stars have the original's alpha. Since 2026-12-05 the birds and bats walk and fly
-      along their NpcPaths, turning as they go ([docs/NPC.md](docs/NPC.md)); on Level_07 and Level_08 they keep to the
-      original's tracks within 0.85. Since 2026-12-05 she turns with her facing, holds her picked tool at her hand and
-      the others fade out there at the start ([docs/TOOLS.md](docs/TOOLS.md)). Since 2026-12-05 the
-      friends talk for as long as their voice lines last, timed as the original's controller `0x4718b0`
-      ([docs/VOICE.md](docs/VOICE.md)). Since 2026-12-05 the subtitles are drawn: the cloud box and the text box
-      `App+0x8c` in the common bank's font, with the shadow, the fades and the `@1`/`@2` highlights; on Garden, Level_03
-      and Level_05 every 2D quad equals the original's ([docs/TEXT.md](docs/TEXT.md)). Since 2026-12-05 the HUD is
-      drawn once the scripts' message 1151 lets it show: the outfit icon, the collection panel with its turning sprites
-      and count, and on the story levels the tools' gauge and the tool wheel. On Level_02, Garden and Level_07 every
-      HUD quad equals the original's, apart from the count of collectibles taken ([docs/HUD.md](docs/HUD.md)). Not
-      drawn yet: the sound, the other objects the classes move themselves, the HUD's particles, the menus' 2D. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
-      original's constants on every object compared (FORMAT_VSH.md §4.4)*
+      accepts. *Mostly done: all of `rhi.h`, flip-model swap chain, vsync/tearing, MSAA, borderless full screen.*
+      Left: exclusive full screen; test the `--debug` layer
+- [ ] **Shaders in HLSL, one source for every backend** (DXBC, SPIR-V, SM 2.0/3.0). *Started: both skinned programs,
+      the fixed-function vertex paths and the pixel side of the stages in `src/shaders/game.hlsl`; the skinned ones
+      are used by `--view`.* Left: `straight`, `lightsource` and the inline toon/outline pair; check the rest on
+      screen; SPIR-V with the Vulkan backend
+- [ ] **The game drawn in `--view`** (static world, visibility, models, animation, the player, NPCs, faces, dialogue,
+      fades, tools, voice timing, subtitles and HUD are done; see workdone.md Phase 5 and steps 23–48). Left:
+      - the collectibles (type 20) and their pickup, which also gives the HUD's count
+      - the menus' 2D (the widgets `0x44d2e0`)
+      - the tools in use and type 320's swarm
+      - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
+      - the HUD's particles, the KeyFinder, the mini-games' HUD; the subtitles' button icons and portrait
+      - cartoon outlines, the stencil shadow volumes (`0x429b90`), the shader-less paths of the non-skinned meshes
+        (`0x444870`, `0x445a40`), particles
+      - the sound (Phase 6)
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
       loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
@@ -557,7 +280,6 @@ decompile → document the recipe → port → compare live with the tracer.
 |---|---|---|
 | The 2007 engine diverges more from Woody than the strings suggest (C++ class hierarchy, new message ids) | Less reuse, slower Phases 3–7 | Diff early (Phase 3), trust the tracer over the docs |
 | D3D9 shader-path details (vertex declarations, texture stage states) | Visual mismatches | Log the D3D9 calls of the original with the tracer or an API proxy `d3d9.dll` in the local folder |
-| ~~NSIS script decoding~~ | — | Done (Python, `tools/disclib/nsis.py`); see docs/INSTALL.md |
 | Only one disc revision available (FR/Nordic) | Manifest covers one release | "Unverified" install mode; ask the community for the EN/DE/ES discs and Garfield/The Gift binaries |
 | Three render backends triple the renderer work | Slower Phase 5 | D3D11 first and complete; Vulkan only after the game is playable on D3D11; D3D9 kept minimal; a shared render interface with a closed pipeline list |
 | Matching D3D9-era look (fixed-function stages, alpha test, fog, gamma) on D3D11/Vulkan | Visual differences | Log the original's render states; screenshot comparisons against the original exe running in the same folder |
@@ -566,451 +288,15 @@ decompile → document the recipe → port → compare live with the tracer.
 
 ## 6. Open questions
 
-- **Q1. Answered (2026-12-02): in the game itself.** Not through the installer, the cfg or the registry: the four
-  `Detect_<LANG>.exe` have identical code, and nothing reads cfg `+0x14c`, a leftover *The Gift* registry value. The game
-  object starts with language 1 = ENG and always loads `StrawData\common.eng` first (`0x40344d`, `0x403c38`, `0x403da0`).
-  A language screen at every start (`0x408e5c`) then switches the bank extension and the voice table to FRA/DAN/NOR. It is not stored
-  anywhere we have found yet (`game.sav` still to check). Details: [docs/SETUP.md](docs/SETUP.md) §3. This affects Q4, see Q7.
-- **Q2. Decided (2026-12-02):** the original keeps the name `Strawberry.exe` and the recomp is `StrawberryRE.exe`, if
-  Phase 1 confirms that works. A rename is the fallback only. *Confirmed live (2026-12-02): it runs under that name
-  with `StrawberryRE.exe` in the same folder.*
-- **Q3.** Does the original find its data through the HKLM key it reads (`0x409744`), or relative to its folder/CWD?
-  **Answered (2026-12-02): neither matters for the data.** The value read at `0x409744` (`ProgramDir`) is only the
-  **window class name** (`0x40974d`; without the key it is `"Strawberry"`). The game runs from a local folder with no
-  registry entries at all (step-4 test). It does find its files relative to the **working directory**, not the exe's
-  folder: started with another CWD it exits at once (live, 2026-12-02).
-- **Q4. Decided (2026-12-02):** install only the chosen language. *Replaced by Q7 (b).*
-- **Q6. Decided (2026-12-02):** renderer: D3D11 first, Vulkan as a goal, D3D9 only as a fallback (Goal 4, Phase 5).
-- **Q7. Decided (2026-12-02): (b).** The original always boots with `common.eng` and shows a language screen at every
-  start, so a one-language install other than English could not start. Every install now gets all four `common.*`
-  (~62 MB) and all four `Music\Title*.wav` (~21 MB, the first entry of each language's voice table), plus the voices
-  of `--lang` only (`--all-voices`: all). A missing voice WAV is silent: `CStream::Play` (`0x431010`) fails cleanly
-  (static), and a Danish new game on a `--lang fra` install played its first cutscene without voices or errors (live).
-  The other options were (a) only add `common.eng` and leave the other menu choices broken, and (c) install
-  everything (~+290 MB, as the original setup does). Details: [docs/SETUP.md](docs/SETUP.md) §3
+Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone.md) §6.
+
 - **Q5.** Coordinate with WoodyRE's owner and the issue #6 reporter (format deltas, string dumps). The owner asked for
   build-to-build differences
 
-## 7. First concrete steps
+## 7. Next steps
 
-1. ~~Phase 0 bootstrap (repo, licence, build script, WoodyRE reference clone).~~ Done 2026-12-02.
-2. ~~`tools/discscan.py`: MDS/MDF + ISO9660 + CAB + NSIS listing with SHA-1s.~~ Done 2026-12-02, plus `--extract`
-   and `--json`.
-3. ~~NSIS script decode → write `docs/INSTALL.md`.~~ Done 2026-12-02 (`discscan.py --script`).
-4. Manual Phase 1 test: copy the extracted files + app-local `d3dx9_29.dll` + a `general.cfg` from `Detect.exe` into a
-   folder and start `Strawberry.exe` on Win11. Record what breaks. *Result (2026-12-02): `Detect.exe` starts when
-   `general.cfg` is missing and writes it (340 bytes); the game then plays the videos with sound and stays black in full
-   screen after the logo → windowed shim (Phase 1 item 4). Prepared: `tools/devinstall.py --lang eng` builds
-   `game/` (316 files, 741 MB, nothing outside the folder). Still to do: run `Strawberry.exe` there, which starts
-   `Detect.exe` first because there is no `general.cfg` yet, and write down what happens.*
-5. ~~Start the C extractor (`src/disc/`).~~ Done 2026-12-02: `StrawberryRE.exe --install` reproduces `devinstall.py`
-   byte for byte from `Shortcake.mds`.
-6. ~~The `general.cfg` writer.~~ Done 2026-12-02 (`src/gencfg.c`, docs/SETUP.md). It also answered Q1 and reopened the
-   one-language install (Q7).
-7. ~~Settle Q7 and live-test `Strawberry.exe` with the generated cfg.~~ Done 2026-12-02: Q7 = (b), and a
-   `StrawberryRE.exe --install --lang fra` folder + the windowed shim plays without `Detect.exe` (docs/SETUP.md §3).
-8. ~~Embed the shim in `StrawberryRE.exe`.~~ Done 2026-12-02: installed by default, `--fullscreen` to leave it out.
-9. ~~A way to start the original with the right working directory.~~ Done 2026-12-02: `StrawberryRE.exe --play`
-   (also the no-argument start when an install is found), plus `SkipIntro` to skip the logo videos.
-10. ~~The first-start window (progress UI, language and window options).~~ Done 2026-12-02 (`src/setupui.c`,
-    `--setup`).
-11. ~~Phase 2 (static analysis baseline).~~ Done 2026-12-03: the analysis tools and `docs/ANALYSE.md`.
-12. ~~Phase 3 (script VM and message catalogue).~~ Done 2026-12-03: `docs/VM.md`, `ekodisasm.py`, `vmtrace.py`,
-    `tracecmp.py`, `typemap.py`, `src/ekovm.c`; the C VM matches the original's message stream on all 15 playable levels (`--level` warp, 2026-12-03).
-13. ~~Phase 4 starts with `.ins`.~~ Done 2026-12-03: `docs/FORMAT_INS.md`, `tools/insparse.py` (16/16 byte-exact,
-    object counts match the code headers).
-14. ~~`.gel` (`0x413d50`).~~ Done 2026-12-03: `docs/FORMAT_GEL.md`, `tools/gelparse.py` (16/16 byte-exact).
-15. ~~`.hsm` (`0x41eae0`/`0x41eea0`).~~ Done 2026-12-03: `docs/FORMAT_HSM.md`, `tools/hsmparse.py` (16/16 byte-exact,
-    packs match the `.ins` UV groups).
-16. ~~`.mat` (`0x431e00`, the material table at `0x50c584`).~~ Done 2026-12-03: `docs/FORMAT_MAT.md`,
-    `tools/matparse.py` (16/16 byte-exact; it also answered the `.hsm` doubled groups and SKIP models).
-17. ~~`.col` (`0x41c560`), `.vis` (`0x414420`), `.lit` (`0x41f880`).~~ Done 2026-12-03: `docs/FORMAT_COL_VIS_LIT.md`,
-    `tools/colvislit.py` (16/16 byte-exact).
-18. ~~`.sts`/`.std` (`0x4200c0`) and `.mb2` (`0x41e594`).~~ Done 2026-12-03: `docs/FORMAT_STS.md`,
-    `docs/FORMAT_MB2.md`, `tools/stsparse.py`, `tools/mb2parse.py` (all byte-exact).
-19. ~~`tools/export_gltf.py` + headless Blender check.~~ Done 2026-12-03: `tools/export_gltf.py`,
-    `tools/blender_check.py`; all 16 levels import and render.
-20. ~~`Mocap*.ani` (through the `0x43f800` name binding), with skeletons and clips in the glTF export.~~ Done
-    2026-12-03: `docs/FORMAT_ANI.md`, `tools/aniparse.py` (11/11 byte-exact), `export_gltf.py --anim`,
-    `blender_check.py --clips`.
-21. ~~`.rck`/`common.<lang>` (`0x427e50`).~~ Done 2026-12-03: `docs/FORMAT_RCK.md`, `tools/rckparse.py` (20/20
-    byte-exact, all strings of the four languages decoded).
-22. ~~The 9 PC `.vsh` shaders and their constant registers, the last Phase 4 item.~~ Done 2026-12-03:
-    `docs/FORMAT_VSH.md`, `tools/vsconst.py`. Phase 4 is complete.
-23. ~~Phase 5 starts with the render interface (`src/render/rhi.h`) and the shader toolchain in `build.bat`, with
-    the two skinned programs of FORMAT_VSH.md §4 as the first HLSL.~~ Done 2026-12-03: the shim's render-state logger
-    (`src/shim/renderlog.c`, `tools/rstates.py`, docs/RENDER_STATES.md) gave the closed list of 32 pipelines;
-    `rhi.h`/`rhi_pipelines.h`; `tools/hlslc.c` + `src/shaders/game.hlsl` (SM 4.0 + 2.0) in `build.bat`.
-24. ~~`render_d3d11.c` behind `rhi.h`, and a first viewer mode of `StrawberryRE.exe` (`--view LEVEL`).~~ Done
-    2026-12-03 for the static world: `src/render/render_d3d11.c`, `src/level/sts.c` + `mat.c`, `src/view.c`. The
-    camera and projection come from the live `c0..c3` (mirrored, 70° across at 4:3, near plane about 6 cm;
-    RENDER_STATES.md §7).
-25. ~~A screenshot hook in the d3d9 shim, so the original and `--view --shot` can be compared at the same camera.~~
-    Done 2026-12-03: `src/shim/shot.c` (F12 / `Shot=1` / `STRAWBERRYRE_SHOT`) writes the picture and its camera;
-    `tools/shotcmp.py --level L` takes both pictures side by side. On Garden the static world lines up. The data is
-    right-handed, so `export_gltf.py` no longer mirrors z (RENDER_STATES.md §7).
-26. Started 2026-12-03: the sky box `0x40a5c0` (`src/view.c`, `--only sky|world`), checked against the original's sky
-    pass with new shim captures (sky draws + `.aftersky.png`, the `STRAWBERRYRE_PROBE` pixel probe) and
-    `tools/skyprobe.py`. These showed that on the 10 tag-0x400 levels the visible sky is a parallax layer built on the
-    CPU (`0x433390` → `0x433cb0`) and drawn in the instance pass (RENDER_STATES.md §9). Next: port that layer, then the
-    `.hsm` instances in bind pose (`.ins` +
-    `.hsm` loaders in C), and `.vis` culling, each checked with `shotcmp.py`. The shadow pass and the unbound textures
-    (RENDER_STATES.md §4.1/4.2) come after that.
-27. ~~The parallax layer (`0x4334f0`/`0x433cb0`).~~ Done 2026-12-04: `src/parallax.c`; the shim records the
-    original's packets and `shotcmp.py` compares them with `--view --px-dump` (same packets, textures and UVs on 4
-    levels; RENDER_STATES.md §9). Next: `.vis` culling, then the instances' poses and animation (`.ins` tracks, `.ani`)
-    and which instances draw with `SkinnedCartoon`.
-28. ~~`.vis` culling.~~ Done 2026-12-04: `src/level/gel.c`; same batch lists as the original on all 15 playable
-    levels (FORMAT_COL_VIS_LIT.md §2.1).
-29. ~~The instances' `.ins` node animation.~~ Done 2026-12-04: `src/level/anim.c` (pose walk `0x43e1c0`, samplers,
-    PlayAnim messages 1–5/7/8 and the clock). The viewer keeps the level's code running (`--time S`). The shim lists
-    the skinned draws of a shot with their constants, and `tools/skincmp.py` matches them: the palette is
-    `pose · translate(−tail)` (FORMAT_INS.md §8). Next: the mocap clips of the class-driven instances (which clip each
-    class plays), instance hide/show, then `SkinnedCartoon` and the lights.
-30. ~~Instance hide/show and the object cull.~~ Done 2026-12-04: `src/view.c` keeps the original's per-sector object
-    lists (attach `0x413a50`, detach `0x413b10`), applies the messages that move objects in and out of them (30, 1180
-    with `--difficulty`, 1111, 1200, the player's 332–334/495, and 302/372/426/473 of their owner classes), builds the
-    frame's list as `0x4147b0` does and culls it with the base sphere (`0x435590`, the `.ins` bbox node) or the class
-    sphere (`0x466430`). `tools/shotcmp.py` reads the original's object table and list (`.insts`) and compares them with
-    `--view --obj-dump`. On 10 levels the base cull agrees on 1,063 of 1,067 listed objects (the other 4 are on two
-    mini-games whose camera moves between the shot and the read). MG_03 attaches the same objects as the original, the
-    others differ by 1 to 13 (FORMAT_INS.md §9). Still different: objects the classes move (the player, her tools, types
-    100, 110 and 200), the player's pickups, objects posed through `0x43fe40` (drawn without the cull test), and one VM
-    divergence on Level_02. Next: the mocap clips of the class-driven instances, then `SkinnedCartoon` and the lights.
-31. ~~The mocap clips of the class-driven instances.~~ Done 2026-12-04:
-    - The `.ani` file, its binding (`0x43f800`) and the pose walk (`0x43e730`, model space with the world matrix on
-      top) in `src/level/ani.c`. Mocap ids in the clock and PlayAnim. The request controller (`0x435980`, priorities
-      over a descriptor table; the player's at `0x4d1358`, the flyers' at `0x4d1c60`) in `src/level/anim.c`.
-    - The classes in `src/view.c`. Types 100/101 and the player post request 0. Type 190's 445/446/447 load and play
-      the scripts' clips: this is how `Mocapint`/`Mocapfin` are used, the Level_01 and Level_08 cutscenes. SENDNOW 9
-      answers an animation's length.
-    - `tools/skincmp.py --mocap` fits the original's draws. Six instances on five levels match to 0.0001–0.036, among
-      them the player (Level_07, MG_03, MG_05), the Level_01 cutscene and Lemon (FORMAT_ANI.md §8). `--view` checks the
-      port: the mocap palettes within 0.0071 on all 15 levels.
-    - A fix: the code files' strings are word-padded, and `ekodisasm.py` and `src/ekovm.c` mis-numbered them after the
-      first padded one (VM.md §1).
-    - Still different: the player's fidgets and movement, the friends (types 110, 200), and the Level_01 cutscene's
-      start (an engine event; 0.126 s). Next: `SkinnedCartoon` and the lights, then the player class.
-32. ~~`SkinnedCartoon` and the lights.~~ Done 2026-12-04:
-    - Mode 5 is bit `0x20` of the instance's `+0x128`. Messages 1191/1192 (the cutscene characters), the player class,
-      type 110's cards and the classes that carry objects set it (FORMAT_VSH.md §4.4). A live break on every writer
-      found the friends' bit. `c5` is the instance colour `+0x134` (message 65); `c6` is 0.5 for mode 5.
-    - The key light (light 0, FORMAT_COL_VIS_LIT.md §3.2) sits at eye + 1500 right + 1250 up + 2000 forward, with a
-      range of the distance to the player + 800. MG_02 (level index 3) leaves it fixed. Objects with `0x41` query it
-      in their tick (`0x434950` → `0x41fc20`).
-    - `--view` draws mode 5 through `SkinnedCartoon` with the ramp (`0x432ce0`) and places the light each frame.
-      `tools/shotcmp.py` records each object's `+0x128`, `+0x134` and light record; `tools/skincmp.py --view` checks
-      `c5`, `c6`, `c8`, `c12` and `c13`. All 42 objects that both draw at the same place agree, on all 15 levels.
-    - Fixed: `world_free` used the object table after freeing it (step 31), so `--view` crashed on exit.
-    - Still open: the fade alpha (`c6.w`), the shader-less paths of the non-skinned meshes (`0x444870`, `0x445a40`),
-      the shadow volumes. Next: the player class (her movement, her choice of clip), then the friends.
-33. ~~The player's choice of clip.~~ Done 2026-12-04:
-    - `src/player.c` ports her frame's choice (`0x47c6c0` → `0x47c710` / `0x47d080`). Message 331 walks or runs her
-      for one frame (4 under 0.4 of `+0x198` = 400, 10 above), 330/325/339 set her speed and flags, and 368 her tool.
-      Standing 3 s gives a fidget picked by her tool from `rand()`, played until 3 s + twice its length.
-    - What holds her: the hold `+0x278`, 0.5 s at her start and n / 100 s by message 310, which the scripts send
-      while they steer her (FORMAT_ANI.md §9). Message 311 teleports her and makes her leave every volume.
-    - `--view` runs it with the level's code. SENDNOW 482 (the collector bonus) and 1175 (a key) are answered, and the
-      player's volume test (base slot 20, `0x437fd0`, the `.ins` volume nodes' face planes) sends the scripts their
-      enter and leave events (FORMAT_INS.md §10). `--anim-log FILE` logs her requests and picks.
-    - `tools/animcmp.py LEVEL` breaks on the original's choice and pick and compares the two timelines, aligned.
-      Level_07: 15 of 15, Garden 12 of 15, Level_06 11 of 14, in order and within 0.36 s until the `rand()` streams
-      give other picks. Each side's picks follow the formula from its own seed.
-    - Still different: her movement and what depends on it (Level_02's "Way" start, the volumes that end MG_02's
-      runs, Level_03's fall and release), her landing at the start, the first frame's request 1. Next: her movement
-      (the Way paths `0x451690`/`0x46ec10`, the steering, the jump and fall states `+0x5f8`), then the friends.
-34. ~~Her movement along the Ways.~~ Done 2026-12-04 ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md)):
-    - `src/way.c`: the `WAY_2D` table (type 5, 32 entries, message 1200 adds, 315 sets the priority) and the query
-      `0x46ec10`. It picks a Way by distance and priority (300 units), samples 46 Catmull-Rom points around the
-      nearest segment, and gives the point, the Way's height and the flat tangent. The polyline searches
-      `0x4402d0`/`0x440550` are ported.
-    - `src/player.c`: the steering `0x47a260` (S`+0x28` = the tangent, negated when `+0x29f`; a walk turns her
-      facing along it), state 0's step `+0x250` = dt · speed · S`+0x28`, her facing `0x479b70`, message 316.
-    - `src/view.c`:
-      - Her start and the level's reset (`0x4513c0`, `0x450c40`): the Way snap `0x451690`, then the drop
-        `0x479910` (85 up, then down by the floor query). It runs after the init script, before the first tick.
-      - The teleport 311 `0x450b40`, which faces her by the target's first marker node (`0x4372c0`) and reverses
-        her on a Way that runs against her.
-      - The floor query `0x4169e0`: the `.gel` walk `0x416ad0`, then each walked cell's `.col` objects through
-        `0x438bd0` (the press nodes' polygons, kept by `src/level/ins.c`; `col_load` in `gel.c`). The step is
-        projected on the floor and her feet are put on it.
-    - `tools/movecmp.py LEVEL` logs her feet in the original (breakpoint `0x451e10`) and in `--view` and measures one
-      against the other's path (off the path, height there, lag):
-      - Level_02: 127 of 127 ticks within 0.37 until a bumper flies her.
-      - MG_02: 1,505 of 1,984 ticks within 1 unit, with the teleport's reverse walk at speed −400.
-      - Level_03: the same until message 338 makes her jump.
-    - animcmp: Level_02 10 of 15 (9 before), MG_02 11 of 17 (10), Level_03 13 of 30 (1). The other levels are
-      unchanged.
-    - Still different:
-      - MG_02's steep slope, where the original gains speed (gravity);
-      - an object only the original moves (MG_02 at 13 s);
-      - the dynamic floor list.
+Steps 1–48 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
 
-      Next: the bumper (410 → `0x47d8e0`, state 3 `0x47d500`), the jump and fall states (`+0x5f8`, message 338),
-      the sweep `0x4b7490` with its walls; then the friends.
-35. ~~The bumper.~~ Done 2026-12-04 (PLAYER_MOVE.md §7):
-    - Message 410 [player, target, middle, cs] (`0x45481b` → `0x47d8e0`) takes the target's marker direction
-      (`0x4372c0`), puts the target on the floor under it (`0x4169e0`) and starts state 3. She stops following the
-      Ways and turns to the target in 0.2 s.
-    - `src/player.c` flies state 3 (`0x47d500`): two Catmull-Rom legs (`0x4aa2a0`, `way_curve_point` in
-      `src/way.c`), start → middle → target, each half the time. 0.15 s before the landing she turns onto the Way
-      there, and `+0x29f` follows the Way's tangent against the marker's direction. The landing resets her
-      controller and posts request 27; request 47 plays while she flies.
-    - The facing turn `0x47ba50` / `0x47acf0` (a slerp between two yaws) is ported as the angle turned evenly.
-    - `tools/movecmp.py`, with the original logged again:
-      - Level_02: 417 of 418 ticks of 4.5 s on the path. The flight is within 0.3 of the original's curve and lands
-        on its point; her facing agrees within 0.3°.
-      - Level_04: 547 of 549 ticks of 6 s, the flight 0.00 off the path.
-    - animcmp: Level_02 13 of 15 (10 before), Level_04 7 of 7. The other levels are unchanged, and all 15 run 60 s
-      in `--view`.
-    - Still different: after a landing the original's first fidget comes later (2.75 s on Level_02, 6.2 s on
-      Level_04); the bumper's camera and sounds.
-
-      Next: the jump and fall states (`+0x5f8`, message 338, Level_03), the sweep `0x4b7490` with its walls; then the
-      friends.
-36. ~~The jump and the fall.~~ Done 2026-12-04 (PLAYER_MOVE.md §8):
-    - The jumper `+0x5f8` in `src/player.c` (`0x44cb40` … `0x44d170`): a parabola in time from the physics table
-      `+0x184` (column 0 of `0x4d11d4`; set 0 rises 260 in 0.31 s, set 1 900), whose step gives each frame's rise,
-      the turn to falling at the top, the blended speed below the start, the landing and the states 0–5. Walking off
-      a ledge starts a fall. Message 338 [player, kind] (`0x4542c0`) starts a scripted jump at once.
-    - Her choice in the air (`0x47cf10`): 20 rising, 21/22 falling, 23 at the landing, 25 after a long fall.
-    - `src/view.c`: the sweep `0x4b7490` without its walls (modes rising, falling, level; substeps of 20; the floor
-      clamp and the 32-unit follow) and the ground test `0x4b7210` (a ray along the contact's normal from 43 above
-      her feet to 2.2 below, approximated by the floor query until the polygon stays the same). The drop probes from
-      `+0x184` = 43, not 85.
-    - `tools/movecmp.py` logs the jumper, the contact object and the physics table. Level_03: the path within 0.79
-      for 4 s through three jumps and a bumper; the first jump within 2.4 in y until the landing. Level_02 and
-      Level_04 unchanged, MG_02 1,564 of 1,984 (1,505). animcmp: Level_03 22 of 35 (13 of 30), MG_02 12 of 18.
-    - Still different: the mushrooms of Level_03 are soft presses (message 122 [inst, 3], a behaviour at `+0x98`
-      whose points give under her), so she lands 8–11 lower; MG_02's slide; her input (the button, the cut and
-      coyote jumps are ported but never pressed).
-
-      Next: the soft presses (`0x4b2160`, `0x4b5600`), the sweep's walls (`0x414e10`) and the slide; then the
-      friends.
-37. ~~The soft presses.~~ Done 2026-12-04 ([docs/SOFT_PRESS.md](docs/SOFT_PRESS.md)):
-    - Message 122 [inst, 3] gives an object the behaviour of vtable `0x4bc354` (`src/soft.c`): its press nodes' points
-      in world space with springs along the polygons' edges and diagonals (init `0x4b2160`, reset `0x4b25b0`). A
-      0.02 s step (`0x4b3570`) applies gravity 1.32, her weight, a spring at the object's base, a push back home and
-      8 passes over the springs each way. The tick (`0x4b3210`) then rebuilds the instance's matrix from node 0's
-      first three points, so the model, its floor and its volumes sink and tilt under her. It runs only within 800
-      of the player (slot 9 `0x44f750`, `0x402990`). Message 123's parameter sets and fields are ported too, though
-      no script sends it. 122 [inst, 3] goes to 642 objects on the 8 story levels.
-    - Her physics (`0x4795b9`) lifts the weight off the last object she pressed and presses the one she stands on
-      (`0x4b5600`: up to 3 a substep under her feet, nothing 300 away). The ground test makes an instance's floor her
-      contact (`0x4b731e`).
-    - `tools/movecmp.py` logs the objects she stands on (SOFT: position, matrix, the body's first point) and
-      compares them at the lag that best fits. Level_03: mushroom 1162 within 0.03 for its first second, the three
-      she jumps to within 3–6. Her jumps start and land where the original's do: she lands on 1163 at −116.70 (the
-      original −115.53, 8–11 lower before), and the third jump lands on 185.27 on both sides. The path stays within
-      0.73. Level_02 418 of 419, Level_04 548 of 550, MG_02 1,564 of 1,984: unchanged. animcmp Level_03: the first
-      three jumps within 0.1 s, 19 of 32 against a new run of the original, which jumps a fourth time (its scripts
-      send 338 four times in that run, three in movecmp's).
-    - Still different: the soft press's world collision (message 123 [inst, 4, 7, n], never sent) and sounds; the
-      viewer ticks every soft press in range, seen or not (no game camera); behaviour kind 1 (`0x4bc324`: Garden,
-      Level_04, Level_06).
-
-      Next: the sweep's walls (`0x414e10`) and the slide; then the friends.
-38. ~~The sweep's walls.~~ Done 2026-12-04 (PLAYER_MOVE.md §9):
-    - `src/level/gel.c`: the flood over the cells the body's band touches (`0x417700`, `0x417600`, the bbox test
-      `0x417470`: Woody's) and the body against one polygon (`0x4179c0`, and `0x43d010` for an object's). It differs
-      from Woody's in three ways. The polygon is clipped into the part above the centre and the part below. The body
-      below the centre is a frustum down to a radius of 13.75, not a cone. The push points away from the contact,
-      not along the polygon's normal.
-    - `src/view.c`: an object's share (slot `0x30` = `0x439950`: the radius cull, the press polygons in world space,
-      a node with S inside it touches without pushing, head bit 8 never pushes) and the query (`wall_test`: the
-      largest push each way per axis). The sweep pushes S by 0.9 of it, again while it is longer than 5, at most 5
-      times a substep; the band starts at her feet + 34 when she started on the ground, + 2 in the air. Her frame
-      `+0x2a8` (a turn about her vertical) is left out, as it changes only the rounding.
-    - `tools/movecmp.py` logs the original's wall contacts (WALL: the query and its push in world space) and the
-      matrix of the object she pushes against. `--view --wall-replay ORIGLOG` asks the port the same questions, with
-      the original's soft-press matrices. Level_03, in the runs where a long frame makes the first jump low and she
-      flies into mushroom 1163: 46 of the 47 contacts agree within 0.0015. On Garden, Level_01/02/04–08, MG_02,
-      MG_03 and MG_05 no wall touches her in 10–15 s, and the paths are unchanged. So no live contact with a `.gel`
-      polygon yet: that half waits for her input.
-    - Still different: the slide on MG_02's 45° slope (`+0x28c` only picks her clip in the air, and the walls do not
-      push her there, so its speed comes from elsewhere); the head check (the ray `0x416410`); the walls' dynamic
-      list.
-
-      Next: the slide (where MG_02's speed comes from), then the friends.
-39. ~~The slide.~~ Done 2026-12-04 (PLAYER_MOVE.md §10):
-    - MG_02's speed on its 45° slope comes from the steering's velocity (`0x454f00`), which state 0 adds to her step.
-      It sums three speed ramps (`0x482fa0` … `0x483060`: a speed that eases to a target as (t / T)²). With no input
-      only the slide's (S`+0x8c`) moves.
-    - After the ground test, `0x4798a0` keeps the floor's normal (S`+0xf4`, with the last frame's ground flag) and sets
-      `+0x28c` below n.y 0.71. The steering (`0x47b140`) then starts the slide on the ground. Its ramp rises to 800 in
-      0.25 s along n × (n × up) flattened, a direction kept for the whole slide. A gentler floor ends it: on the ground
-      the ramp falls back in 0.25 s; in the air the velocity is held at 0 for 10 frames (S`+0x124`), then the ramp is
-      reset. `0x479b70` resets it all.
-    - Her clip: a sliding speed sends the choice to the air's (`0x47d320`), which counts it as falling (21/22) and
-      holds back the landing's 23 while `+0x28c` is set.
-    - The port's ray had to change too. Her 45° contact normal starts it 30 units down the slope, past its foot, so the
-      floor under that point missed and she was in the air for 4 frames. Now the polygon under her feet is tried when
-      the first answer lies past the ray's end.
-    - `tools/movecmp.py` logs the slide (SLIDE) on both sides:
-      - MG_02: the same start, direction and curve (251.26 at the slope's foot in the original, 250.88 in the viewer).
-      - MG_02's path: 1,946 of 1,949 ticks within 1 unit (1,534 against the same run before; the 3 are the teleport's
-        first frames).
-      - animcmp MG_02: 13 of 17 (12 of 18).
-      - Garden, Level_01–08, MG_03 and MG_05 are unchanged, paths and clips.
-
-      Next: the friends (types 110 and 200: their clips and the scripts' moves).
-40. ~~The faces.~~ Done 2026-12-04 ([docs/FACE.md](docs/FACE.md)):
-    - Type 200's "behaviour object" (`+0x16c`, `0x47beb0`..`0x47c640`) is a face controller, which the player also has
-      (`+0xc58`). It picks the frames of the eyes and the mouth (materials tagged 3001, 3002, 3000) through the
-      instance's texture list (`inst+0x120/0x124`): blinks in runs of 1–3 from `rand()`, expressions (message 450),
-      talking (452, a fixed mouth pattern every 0.1 s), resets (451).
-    - The texture list: the `.ins` loader keeps each model's multi-frame UV-group materials (`src/level/ins.c`). The
-      instance pass asks `0x4a9bc0` for their frame: 0, a clock mode, or a fixed one (mode 7). Messages 21/23/24/25
-      play, loop, stop or fix them (`src/face.c`). So an instance shows frame 0 of a clock-animated material until
-      a script starts it.
-    - The `CSTM` events: the window `0x435200` (`src/level/anim.c`, with the controller's restart) and
-      `0x4aa350` (`src/level/ani.c`). The listeners of the player, the characters and type 200 are in `src/view.c`:
-      type 7 holds a face frame or talks, type 1 (a footstep) draws a `rand()`.
-    - `tools/facecmp.py` breaks on the original's `0x47c090`, its blink `rand()`s and its events. Every viewer blink
-      step follows the formula on 8 levels (13–27 steps each; the one miss is message 450 shutting her eyes). The CSTM
-      events are the same in order on 7 levels, 28 of 29 on MG_02, mostly within 0.1 s. Shots show her eyes shut and
-      open.
-    - Every friend (type 200) is a type-110 dialogue card (message 372), so in the world nothing but the init touches
-      their faces. In the original one friend per level talks during a dialogue: not ported.
-
-      Next: the type-110 dialogue cards (373 shows a card in front of the camera, `0x45c920`; `0x45cdb0` makes the
-      speaker talk), then the friends' clips.
-41. ~~The dialogue cards.~~ Done 2026-12-04 ([docs/DIALOG.md](docs/DIALOG.md)):
-    - Type 110 (vtable `0x4bd5c4`) holds the friends' type-200 objects as cards (message 372: MocapCha, bit `0x20`, a
-      pose blender, detached) and shows one in front of the camera (373): the intro clip 19, the face talks 0.25 s
-      before its end, then clip 20 with the clips 375 queues (`0x45cb80`), held t × 0.01 − 1 s or until 376, the
-      outro clip 23, then detached (`0x45c5c0`).
-    - `0x45c920` places the card at eye + 100 s c0 − 190 s c1 + 540 c2, with axes (−c0, c2, c1) scaled (s, 1, s),
-      s = tan(fov/2) / tan(17.5°), re-celled at the eye and posed.
-    - The pose blender `inst+0x90` (`0x441dc0`..`0x442410`: two slot sets swapped at a start, a per-node slerp/lerp
-      from the start pose over 0.3 s) runs in the mocap walk (`ani_pose_blend`); `anim_play` = `0x435d70`,
-      `anim_pass_len` = `0x435e30`. The viewer's camera object is set before `--time` runs.
-    - `tools/dialcmp.py`: Garden 6 of 6 and Level_06 8 of 8 events in order and spacing (0.2 s early: the original's
-      two long first frames); the card matrix on the formula within 0.04 (original) and 0.0001 (port). shotcmp Garden:
-      the card lies over the original's.
-    - Not ported: the voice/subtitle controller `0x4718b0` (with the audio, Phase 6), the player's blends.
-
-      Next: the player's blends (`0x451e10`, `0x454fb0`, `0x47d500`, `0x47d8e0`, `0x47f750`, `0x480020`).
-42. ~~The player's blends.~~ Done 2026-12-05 (DIALOG.md §3.1):
-    - The count `0x441e90` starts a blend of its own when the animation changed since the last frame: the first entry
-      of the blender's table (`+0x24`, `+0x28`; {from, to, t, keep}, −1 = any) that matches. With keep = 0,
-      `0x435ce0` starts the new clip at the old one's phase. The player's ctor `0x4506d0` picks one of four tables
-      by the level index: MG_03, MG_01/MG_06, MG_05, and the 106 entries of the rest.
-    - Her own calls: the bumper's 0.3 s at the flight (`0x47d8e0`) and the landing (`0x47d500`) are ported; the end of
-      state 1, the dream's start and two others are documented, not ported (states the port does not have).
-    - The port (`blend_count` in `anim_clock`) keeps `0x435ce0`'s new start for the next frame's first clock, as the
-      original's clock has already used the phase.
-    - `tools/blendcmp.py`: on Garden, Level_02–04, Level_07 and MG_02 every blend both sides share comes in the same
-      order, 0.07–0.11 s early (the original's long first frames). This covers walk/stand, jump/fall/landing, fidgets
-      and the bumper. The rest are request differences that were there before (animcmp unchanged).
-
-      Next: the other objects the classes move themselves, or the fade alpha.
-43. ~~The fade alpha.~~ Done 2026-12-05 ([docs/FADE.md](docs/FADE.md)):
-    - `+0x78` is how far an object is faded out. The base handler `0x456a40` takes message 320 [obj, n] (target
-      `+0x158` = n / 100, slot 29 `0x4568c0`) and 321 [obj, n] (rate `+0x15c` = n / 100 per second, slot 28). The base
-      tick `0x456920` moves `+0x78` toward the target. Crossing 0.9 sets or clears `+8` bit `0x40`, which the six
-      queries of the base class (the floor `0x438bd0`, the walls `0x439950` and four more) skip. Level_02, Level_03,
-      Level_07 and MG_02 fade dozens of objects in and out this way.
-    - The draw (`0x443320`, `0x442790`): alpha a = (1 − `+0x78`)(1 − `+0x7c`). Below 253/255 the opaque packs get render
-      mode 1 (distance cut) or 3. `c6.w` = a for every pack, and additive packs also get `c6.rgb` × a (FORMAT_VSH.md §4.4
-      corrected: that is the pack's render mode 5, not SkinnedCartoon).
-    - Mode 3 is drawn twice, far to near: depth and alpha only (`SKIN_BLEND_ALPHAONLY`), then the colour blended
-      (`SKIN_BLEND_ZWRITE_A`). This answers part of RENDER_STATES.md §8 item 4. Mode 1 is drawn once with
-      `SKIN_BLEND_ZWRITE` (MG_05/MG_06 only, not compared draw by draw). Cartoon objects keep the blend off.
-    - Checked: of the 15 levels' shots only Level_03 has faded draws, six of the Star at `c6` = (1, 1, 1, 0.5): three
-      stars, two draws each. `tools/skincmp.py --view` gives the three the same alpha (difference 0.00), and they are
-      now see-through in the picture. No other level's viewer has a faded object at its shot, apart from Level_05's
-      object 667 (faded out, `+8` = `0xc1` in the original, which has no skinned draws in that shot). `tools/movecmp.py`
-      paths on Garden, Level_01–08, MG_02, MG_03 and MG_05 are the same as before.
-    - Not ported: the hold `0x4568f0` (the camera fading the object in front of it), the classes that set `+0x78`
-      themselves (types 60, 110, 310, 24–26, the player's `+0xc10`).
-
-      Next: the other objects the classes move themselves (types 100/101 flying, type 320's list, the tools she holds).
-44. ~~The NPCs along their paths.~~ Done 2026-12-05 ([docs/NPC.md](docs/NPC.md)):
-    - Types 100 and 101 (the birds and bats, vtable `0x4bd7dc`) walk an NpcPath (type 50) as message 302 sets them up
-      (sub-ids 40 path, 41 height, 42 speed, 43 flying, 45/46 restart, 47 hidden at the end, 49 the placed facing).
-      The follower `0x4805a0` takes the path's trajectory as a closed Catmull-Rom curve, ten samples a span, speeds up
-      at 700/s, slows within 30 of a stop and waits there (NpcPath's message 304 records). The turn controller
-      `+0x280` turns it at 6.28/s, and the matrix `0x463b80` is made from the heading every step.
-    - The init `0x463690` puts every NPC 70 above the world's floor and draws two `rand()`s; a flying one keeps its
-      height above the floor every step (slot 49 `0x462ba0`). The request `0x462940` is posted (1/2 only when flying
-      at height 0).
-    - `tools/npccmp.py`: on Level_07 and Level_08 (the levels whose NPCs walk on screen from the start) all 11
-      walking NPCs stay within 0.85 of the viewer's track (6 within 0.04), the viewer 0.13–0.22 s ahead (the
-      original's first frames); Level_04's bats with `--speed 200` within 0.18; 14 of 15 initial positions exact; the
-      matrix axis within 0.0001. Player paths and blends unchanged.
-    - Not ported: type 102 (its own step `0x4634c0`), the butterfly mode the player's code starts, the list (sub-id
-      50) and the path's kinds 7/8, the volumes, the player's push, the sound timers and their `rand()`s. The viewer
-      steps every attached NPC; the original only those on screen.
-
-      Next: type 320's list and the tools she holds (re-celled at her hand every tick, `0x489f86`, `0x48a4b5`).
-45. ~~The tools she holds.~~ Done 2026-12-05 ([docs/TOOLS.md](docs/TOOLS.md)):
-    - Message 495 [player, kind, obj] gives her four tools at every level's start; her slot 4 `0x451a60` (after the
-      listed objects' slot 3 in `0x402990`) runs the controllers `+0xc98` (`0x48a2f0`, tool 1), `+0xc7c` (`0x48aa70`,
-      tool 3) and `+0xcb8` (`0x489880`, tool 2, with kind 3). The picked tool is shown while her animation is not
-      1029/1035..1039 (`0x454eb0`): `+0x78` = 0.95, then down at 3/s; the others climb at 5/s and are detached past
-      0.95. A tool is put at the world matrix of her first mesh node whose N`+0xc` holds `0x10000000` (`0x435360`,
-      `0x435510`) and re-celled; kind 2 every frame. The loader keeps the mesh list S`+0x30` and N`+0xc`.
-    - The tool index starts at 0 when the level index is at most 2 at difficulty 0 (`0x4509c9`), not a save's progress:
-      the viewer derives it. Plain `.ins` instances get no fade tick (slot 6 `0x4358f0`).
-    - Her matrix: `+0x34` = (fz, 0, −fx), `+0x40` = −facing, `+0x4c` = up (read from the original; the viewer drew her
-      with her `.ins` rotation before).
-    - `tools/toolcmp.py`: on Garden, Level_02/03/05/07/08 every shown flag, detach and end state as the original's;
-      at her hand within a median 0.008–4.7 of her feet (Level_03 12, her pose in the bounces); paths unchanged.
-    - Type 320 (415/416 list birds and bats; 417 from a volume sends them flying round her until she catches n, through
-      her input) documented, not ported.
-
-      Next: the tools in use and type 320's swarm need the player's input; or the voice/subtitle controller `0x4718b0`.
-46. ~~The voice lines' timing and talking.~~ Done 2026-12-05 ([docs/VOICE.md](docs/VOICE.md)):
-    - The controller `App+0x132c` (`0x4718b0` .. `0x471ec0`, `src/voice.c`): message 1061 [line, text 2, text 3, var]
-      starts a line (`0x471c80`), and 1064 [line, var] asks its length + 1.5 s into var × 100 (`0x471bc0`, answered at
-      once). The table `0x4cfed8` holds 60 lines with a length per language (`App+0x18c`, `--lang eng|fra|dan|nor`);
-      `0x200d4` is skipped on Level_01.
-    - Six states: the box comes up over 1 s (0.5 s when no line is on the stream), the text shows and the line starts
-      playing (`0x471de0`, the holder's speaker talks), the talk stops 0.5 s before the line's length, the script's
-      variable ends it (`0x471e60`), 0.5 s, then down over 0.5 s; a new line while one is shown waits 0.5 s for its
-      text. While no line is queued or playing, the speaker's face is reset every frame.
-    - `tools/voicecmp.py`: on Garden, Level_01, Level_02 and Level_03 every event is the original's (34 of 34), in
-      order, the viewer 0.1 s ahead (Level_03 0.5 s: its script reaches 1064 sooner; the gaps within are the same).
-    - Not ported: the sound (the stream `[0x50ba54]`, Phase 6), the box's draw (`0x49b430`, `0x471fc0`; its height is
-      kept), the other callers (types 321 and 111, `0x4643b0` / `0x4649e0`).
-
-      Next: the subtitle box's draw (the text banks, `0x471fc0`), or the tools in use and type 320's swarm.
-47. ~~The subtitles.~~ Done 2026-12-05 ([docs/TEXT.md](docs/TEXT.md)):
-    - `src/text.c` loads `StrawData\common.<lang>` (the images, strings and font) and ports the font (`0x428a70`,
-      `0x446bb0`: Woody's, with the colour at `+0x70` and y set, not added, per glyph). It also ports the 2D quads with
-      the original's clipping (`0x421ed0` in 640 × 480 units, `0x422630` in pixels) and the text box `App+0x8c`. The
-      layout `0x471fc0` starts at size 26 and goes down until every line fits, then draws at one size less, lines 28
-      apart. The frame `0x4724f0` fades in and out over 0.5 s and draws a `#330033` drop shadow 1.8 units off, with the
-      markup table of strings 2..14. The voice lines' cloud box `0x49b430` is three 170 × 170 quads of image 83. The
-      voice controller fills, hides and places the box (VOICE.md corrected: x is 190, not 176).
-    - The shim writes the shot frame's 2D (`q2d` lines: every `DrawPrimitiveUP` of FVF `0x144`), and `--view
-      --q2d-dump` writes the viewer's in the same form. `tools/textcmp.py` compares them: Garden 173, Level_05 165 (the
-      green `@2keys@2`) and Level_03 223 quads (long lines, size 23) are equal to the original's in position, uv and
-      colour. The original's other two draws are the shadow fill and the alpha mask.
-    - Not ported: the button icons (no subtitle uses them), the portrait (message 1063), message 1062's reset,
-      `0x44bc40`'s box. Message 1060 (the script's text box) is never sent.
-
-      Next: the HUD and menus' 2D (the same quads and font), or the tools in use and type 320's swarm.
-48. ~~The HUD.~~ Done 2026-12-05 ([docs/HUD.md](docs/HUD.md)):
-    - `0x402d10` calls the HUD object's `0x458da0` before the voice lines and the text box, unless the VM's `+0x10`
-      (message 1150 sets it, 1151 clears it; every level but Level_07 hides the HUD for its intro) or `+8` (1172 /
-      1173) is set. By the level index it draws the outfit icon `0x457f70`, the collection panel `0x458000` (two frames,
-      three sprites that turn once in 2 s about (60, 145), and "x N" in the common font at size 25 with a shadow,
-      N = `[0x5593e0]`, the type-20 collectibles taken), and on the story levels the tool's change `0x4590f0`
-      (message 368 through `0x459070`: the gauge and the wheel slide to the middle, the new tool bounces, then back),
-      the gauge `0x458540` (its fill `[0x5451a8]` follows the player's `+0xbac` at 1 a second) and the wheel `0x458290`
-      / `0x458e90` (up to four tools, the held one large in the middle, a 0.2 s turn at a change).
-    - The sprites come from the table `0x4cdc98` through three helpers: `0x457b50` (integer, `0x421a20`), `0x457c10`
-      (centred, `0x421ed0`) and `0x457d20` (turned, by the 512-step tables `0x5cc814`/`0x5cb804`, through `0x422330`).
-      Flag `0x207` is additive (`SPRITE_ADD`): the 2D list now carries each quad's blend.
-    - The player's ctor gives her tools by the level index at difficulty 0 (`0x450987`: tool 1 past index 2, 3 past
-      4, 4 past 6, 2 past 7; all of them at a higher difficulty), so Level_01/Level_02 show no gauge or wheel.
-    - The shim writes the HUD's clocks, fill, dt and count with a shot; `tools/textcmp.py` passes the clocks to
-      `--view --hud-clock` and compares the blends too. Level_02 12/12 and Garden 12/12 quads equal the original's;
-      Level_07 21/21, the count's digit aside (the original had taken 2). The subtitle checks are unchanged.
-    - Not ported: the dashboard's particles (`0x472d80`, `0x490ce0`), the KeyFinder `0x459250`, the mini-games' HUD
-      (`0x4908b0`, `0x458b30`), and the collectibles' pickup that would change the count.
-
-      Next: the collectibles (type 20) and their count, or the menus' 2D (the widgets `0x44d2e0`), or the tools in
-      use and type 320's swarm.
+1. The collectibles (type 20) and their count.
+2. The menus' 2D (the widgets `0x44d2e0`).
+3. The tools in use and type 320's swarm.
