@@ -858,3 +858,22 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       (136 / 136) and textcmp Garden (173 / 173) unchanged.
     - Not ported: the other 37 pages (the save and load pages, the bonus area, the level select), page 0's and the
       save object's actions, the request's fade-out, the pause page in a game, the sounds.
+52. ~~The pause in a game.~~ Done 2026-12-05 ([docs/MENU.md](MENU.md) §1.3):
+    - App::Frame's pause key (`0x403fd1`: `Input::Pressed(0xb)` in a game, allowed by `0x44bad0` unless the VM's
+      `+0x11`, set by message 1195, or a voice line starting) opens page 0x1a (`0x407fa0`, App+0 = 0). With App+0x190
+      bit 8 the game clock stands, the VM's frame is skipped, the frame's dt `[0x55a110]` is 0, the voice lines and
+      the text box are drawn with dt 0 and the HUD not at all. `--view` on a story level: P pauses, its game clock
+      stands, the arrows, Enter and Backspace drive pages 0x1a, 0x1d and 0x1e; Continue goes back to the game;
+      `--menu-page 0x1a|0x1d|0x1e` starts paused.
+    - App's four screen fades in a game: LoadLevel's fade from black and the scripts' 1080..1085 (`0x44ae33` ..
+      `0x44ae9b`: fade in or out from black or white over n / 100 s on the first free fade, or one black or white
+      screen), drawn by App::Frame after Game::Frame with the frame's dt and frozen while paused.
+    - `tools/menucmp.py --level NAME` warps the original into a level, presses its pause key in App::Frame's own test
+      and reads the page, the frame `0x559e98`, the menu's globals and App's fades before every update; the shim's
+      "menu" line gives App+0xc8 for the shot frame and `--view --menu-raw` puts that state in place, so a page is
+      compared at any point of its animation. Level_02: page 0x1a 2 / 2 (flash), 10 / 10 (frame opening), 29 / 29
+      (settled, with the script's fade frozen at alpha 0x8f), 11 / 11 and 1 / 1 (Continue's flash and close); 0x1d
+      66 / 66 and 0x1e 40 / 40 from the pause page. Unchanged: textcmp Garden 173 / 173, Level_07 21 / 21, Level_02
+      12 / 12 (22 s), menucmp page 0x02 136 / 136.
+    - Not ported: the pause's sound and message 1195's music, Quit's Yes in a game (back to LvlMenu) and the
+      Garden's page 6, the other fade starters (`0x45f36f`, `0x45f547`, `0x47ef1e`).

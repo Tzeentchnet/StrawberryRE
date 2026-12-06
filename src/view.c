@@ -248,6 +248,12 @@ typedef struct {
     Menu menu;           /* App+0xb4 */
     float frame_dt;      /* this frame's dt, for the menu's update in the 2D */
     uint32_t menu_keys;  /* the Input::Pressed codes of this frame (menu.h MENU_KEY) */
+    int in_game;         /* a story level with text: the pause key opens page 0x1a (App::Frame 0x403fd1) */
+    int paused;          /* App+0 is 0 there: App::StateMachine runs the page, App+0x190 bit 8 stops the world */
+    uint8_t vm11;        /* the VM's +0x11: message 1195 sets it (its music), 1196 and 1197 clear it (0x44aab0) */
+    uint32_t screen[8];  /* the scripts' 1082 / 1085 of this frame: 0x401ee0's full-screen quads, drawn first */
+    int nscreen;
+    int preroll;         /* --time's ticks before the first frame: App's fades move by the ticks, nothing is drawn */
 } World;
 
 static void world_free(RhiDevice *dev, World *w)
@@ -2136,12 +2142,25 @@ static void script_drain(World *w, Script *sc)
         if (script_anim(w, sc, &sc->defer[i]) && sc->ndefer < MAX_DEFER) sc->defer[sc->ndefer++] = sc->defer[i];
     for (int i = 0; i < eko_msg_count(vm); i++) {
         const EkoMsg *m = eko_msg_get(vm, i);
+        if (m->id >= 1080 && m->id <= 1085 && w->in_game) {   /* App's screen fades (0x44ae33 .. 0x44ae9b) */
+            uint32_t colour = m->id >= 1083 ? 0xffffffu : 0;
+            int k = (m->id - 1080) % 3;
+            float len = m->nargs >= 1 ? (float)(int32_t)m->args[0] * 0.01f : 0;
+            if (k == 0 && m->nargs >= 1) menu_fade_in(&w->menu, len, colour);          /* 0x401e20 */
+            else if (k == 1 && m->nargs >= 1) menu_fade_out(&w->menu, len, colour);    /* 0x401e70 */
+            else if (k == 2 && w->nscreen < 8) w->screen[w->nscreen++] = colour;     /* 0x401ec0, 0x401ed0 */
+            continue;
+        }
         if (m->nargs < 1) continue;
         if ((m->id >= 1 && m->id <= 5) || m->id == 7 || m->id == 8) {
             if (script_anim(w, sc, m) && sc->ndefer < MAX_DEFER) sc->defer[sc->ndefer++] = *m;
             continue;
         }
         if (hud_msg(&w->hud, m->id)) continue;   /* 1150, 1151, 1172, 1173: the VM's +0x10 and +8 (src/hud.c) */
+        if (m->id >= 1195 && m->id <= 1197) {   /* 0x44ab0a, 0x44ab42, 0x44ab80: a music of its own (not played) */
+            w->vm11 = m->id == 1195;
+            continue;
+        }
         if (m->id == 1061 && m->nargs >= 4) {   /* [line, text 2, text 3, var] (0x44b275): a voice line, 0x471c80 */
             VoiceHost vh = voice_host(w);
             voice_start(&w->voice, &vh, m->args[0], m->args[1], m->args[2], (int32_t)(m->args[3] & 0xffffff));
@@ -2507,6 +2526,10 @@ static void script_run(World *w, Script *sc, int32_t t)
         }
         soft_tick_all(w, 0.01f);
         player_volumes(w, sc->vm, sc->vm->time * 0.01f);   /* for the next tick, as the original's frame */
+        if (w->preroll) {   /* no frame drawn: App::Frame's 0x44d1c0 would have moved them by the frames' dt */
+            menu_fades_advance(&w->menu, 0.01f);
+            w->nscreen = 0;
+        }
     }
 }
 
@@ -3057,14 +3080,18 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
 {
     if (!w->have_text) return;
     w->q2d.n = 0;
-    if (!w->have_menu || w->menu.cur == 0x00) {   /* 0x402d10: the HUD 0x458da0 first, then 0x44cac0; in the menus
-                                                    * only App::StateMachine's 0x458da0(.., 2), on page 0 (0x408069) */
+    /* 0x402d10: the HUD 0x458da0 first, then 0x44cac0; not while App+0 is 0 (a paused game); in the menus only
+     * App::StateMachine's 0x458da0(.., 2), on page 0 (0x408069) */
+    for (int i = 0; i < w->nscreen; i++) menu_draw_screen(&w->q2d, w->screen[i]);   /* queued by the VM's frame */
+    w->nscreen = 0;
+    if (!w->paused && (!w->have_menu || w->menu.cur == 0x00)) {
         HudIn hi = hud_in(w);
         hud_draw(&w->hud, &w->q2d, &w->font, &w->bank, &hi);
     }
     if (w->voice.placed) text_cloud_box(&w->q2d, &w->bank, w->voice.box_y);
     textbox_draw(&w->box, &w->font, &w->q2d);
-    if (w->have_menu) {   /* App::StateMachine 0x408000: the backdrop 0x4080d8, then the page's update 0x44dc80 */
+    if (w->in_game && !w->paused) menu_draw_fades(&w->menu, &w->q2d, w->frame_dt);   /* App::Frame 0x402256 */
+    if (w->have_menu || w->paused) {   /* App::StateMachine 0x408000: the backdrop 0x4080d8, the page's update 0x44dc80 */
         menu_draw_fades(&w->menu, &w->q2d, 0);
         if (menu_backdrop(&w->menu)) menu_draw_backdrop(&w->q2d, &w->bank);
         int page = w->menu.cur;
@@ -3074,7 +3101,18 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
             MenuReq r = menu_action(&w->menu, act);
             say(L"menu page 0x%02x: action %d (cursor %d)", page, act, w->menu.page[page].cursor);
             if (w->menu.cur != page) say(L" -> page 0x%02x", w->menu.cur);
-            if (r.kind == MENU_REQ_LEVEL && r.level == 16 && r.mode == 0) {
+            if (w->in_game) {   /* from the pause page (0x408dc4) and the pages it opens */
+                if (r.kind == MENU_REQ_RESUME) say(L" -> back to the game (0x401d60(1))");
+                else if (r.kind == MENU_REQ_LEVEL)
+                    say(L" -> RequestLevel(%g, %d, %d, %d): not followed by --view, back to the game", r.fade, r.level,
+                        r.mode, r.page);
+                else if (w->menu.cur >= 0 && !menu_ported(w->menu.cur))
+                    say(L": page 0x%02x is not ported, back to the game", w->menu.cur);
+                if (r.kind != MENU_REQ_NONE || (w->menu.cur >= 0 && !menu_ported(w->menu.cur))) {
+                    menu_clear(&w->menu);   /* 0x401d60(1): App+0 = 1, the manager's +0xb0 = 0 */
+                    w->paused = 0;
+                }
+            } else if (r.kind == MENU_REQ_LEVEL && r.level == 16 && r.mode == 0) {
                 /* RequestLevel(fade, 16, 0, page): LvlMenu again as level 16, done at once (the request's fade-out and
                  * App::Frame's black screen are not drawn); a new language loads its common bank */
                 if (w->menu.lang != lang) menu_reload_lang(dev, w);
@@ -3271,6 +3309,47 @@ static int menu_read_sync(Menu *m, const wchar_t *path)
     return rc;
 }
 
+static int hex_bytes(const char *q, uint8_t *out, int n)
+{
+    for (int i = 0; i < n; i++) {
+        unsigned v;
+        if (sscanf(q + 2 * i, "%2x", &v) != 1) return -1;
+        out[i] = (uint8_t)v;
+    }
+    return 0;
+}
+
+/* --menu-raw: tools/menucmp.py's "menuraw" line, the original's menu state before its shot frame's update (0x44dc80),
+ * with that update's dt: menu_set_raw applies it at the shot frame */
+static int menu_read_raw(MenuRaw *r, int *page, float *dt, const wchar_t *path)
+{
+    FILE *f = _wfopen(path, L"r");
+    if (!f) return -1;
+    static char line[4096];
+    int rc = -1;
+    while (rc && fgets(line, sizeof line, f)) {
+        int n = 0;
+        if (sscanf(line, "menuraw page %d dt %f mdt %f pulse %f a %f b %f state %d vol %d %d spark%n", page, dt, &r->dt,
+                   &r->pulse, &r->clock_a, &r->clock_b, &r->state, &r->vol[0], &r->vol[1], &n) != 9 || !n)
+            continue;
+        const char *q = line + n;
+        int k = 0;
+        for (; k < 20; k++) {
+            char *e;
+            r->spark[k] = (int32_t)strtol(q, &e, 10);
+            if (e == q) break;
+            q = e;
+        }
+        const char *o = strstr(q, " obj "), *fr = strstr(q, " frame ");
+        if (k == 20 && o && fr && !hex_bytes(o + 5, r->page, MENU_RAW_PAGE) && !hex_bytes(fr + 7, r->frame, MENU_RAW_FRAME))
+            rc = 0;
+        const char *fa = strstr(q, " fades ");
+        r->have_fades = fa && !hex_bytes(fa + 7, r->fades, sizeof r->fades);
+    }
+    fclose(f);
+    return rc;
+}
+
 static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
 {
     float y, p;
@@ -3288,7 +3367,10 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG;
     float npc_speed = 0, hud_clock[2] = { -1, -1 };
     int menu_page = 0x24, menu_synced = 0, menu_from = -1;   /* the first page after the logo videos (0x402129) */
-    const wchar_t *menu_sync = NULL;
+    int menu_page_set = 0, raw_page = -1;
+    const wchar_t *menu_sync = NULL, *menu_raw = NULL;
+    MenuRaw raw;
+    float raw_dt = 0;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
@@ -3309,7 +3391,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--obj-dump") && i + 1 < argc) objdump = argv[++i];     /* the object list of frame 3 */
         else if (!wcscmp(a, L"--anim-log") && i + 1 < argc) animlog = argv[++i];   /* the player's requests; no window */
         else if (!wcscmp(a, L"--early-save")) early_save = 1;
-        else if (!wcscmp(a, L"--menu-page") && i + 1 < argc) menu_page = (int)wcstol(argv[++i], NULL, 0);   /* LvlMenu */
+        else if (!wcscmp(a, L"--menu-page") && i + 1 < argc)   /* LvlMenu's first page; on a story level, paused */
+            menu_page = (int)wcstol(argv[++i], NULL, 0), menu_page_set = 1;
+        else if (!wcscmp(a, L"--menu-raw") && i + 1 < argc) menu_raw = argv[++i];   /* tools/menucmp.py's "menuraw" */
         else if (!wcscmp(a, L"--menu-sync") && i + 1 < argc) menu_sync = argv[++i];   /* the shim's "menu" line */
         else if (!wcscmp(a, L"--menu-from") && i + 1 < argc) menu_from = (int)wcstol(argv[++i], NULL, 0);
         else if (!wcscmp(a, L"--lang") && i + 1 < argc) {   /* App+0x18c: the voice lines' lengths */
@@ -3383,8 +3467,10 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
                 L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug]\n"
                 L"                [--menu-page 0x24|0x01|0x02|0x1d|0x1e|0x1a|0x00] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
+                L"                [--menu-raw ORIG.raw]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
-                L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key).\n");
+                L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key).\n"
+                L"On the other levels P pauses (page 0x1a; --menu-page 0x1a, 0x1d or 0x1e starts paused there).\n");
         return 1;
     }
 
@@ -3457,7 +3543,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         w.have_menu = 1;
         if (menu_sync && !(menu_synced = !menu_read_sync(&w.menu, menu_sync)))
             say_err(L"%ls: no \"menu\" line\n", menu_sync);
-        if (menu_synced) {   /* the original's shot is taken once its page has settled: run its intro and frame first */
+        if (menu_synced && !menu_raw) {   /* the original's shot is taken once its page has settled: run its intro first */
             TextList scratch = { 0 };
             scratch.sw = w.q2d.sw, scratch.sh = w.q2d.sh;
             for (int k = 0; k < 300; k++) {
@@ -3466,6 +3552,31 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             }
             free(scratch.q);
         }
+    }
+    if (w.have_text && w.level_index != 15) {   /* a story level: the pause page and the pages it opens */
+        menu_init(&w.menu, lang, w.level_index);
+        menu_clear(&w.menu);
+        menu_level_fade(&w.menu, 0);   /* LoadLevel 0x4068fa: 0x401e20(1, black) */
+        w.in_game = 1;
+        if (menu_page_set) {
+            if (menu_page != 0x1a && menu_page != 0x1d && menu_page != 0x1e) {
+                say_err(L"--menu-page 0x%x: in a game only 0x1a, 0x1d and 0x1e\n", menu_page);
+                return 1;
+            }
+            /* 0x407fa0 from App::Frame's pause key (no page before), or --menu-from's page */
+            if (menu_from >= 0 && menu_from < MENU_PAGES) w.menu.cur = menu_from;
+            if (menu_page == 0x1d) w.menu.back = 0x1a;   /* App+0xe0 (0x408dc4) */
+            menu_goto(&w.menu, menu_page);
+            w.paused = 1;
+        }
+    }
+    if (menu_raw && menu_read_raw(&raw, &raw_page, &raw_dt, menu_raw)) {
+        say_err(L"%ls: no \"menuraw\" line\n", menu_raw);
+        return 1;
+    }
+    if (menu_raw && raw_page != w.menu.cur) {
+        say_err(L"%ls: page 0x%x, not --menu-page's 0x%x\n", menu_raw, raw_page, w.menu.cur);
+        return 1;
     }
     if (animlog && !(w.animlog = _wfopen(animlog, L"w"))) {
         say_err(L"%ls: cannot write\n", animlog);
@@ -3585,11 +3696,13 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             say_err(L"%ls: the level's code could not be run: no animation%ls\n", level,
                     w.have_vis ? L", each group is seen from itself only" : L"");
         else {
+            w.preroll = 1;
             script_run(&w, &sc, 3);   /* the first three ticks open the visibility pairs */
             if (w.have_vis)
                 say(L"%ls: %u .gel groups, %u sectors; the level's code opens %d group pairs\n", level, w.gel.ngroup,
                     w.gel.nsect, sc.vis_applied);
             while (sc.vm->time < (int32_t)(pre_time * 100)) script_run(&w, &sc, (int32_t)(pre_time * 100));
+            w.preroll = 0;
         }
     }
     if (w.animlog) {   /* --anim-log: the level's code and the classes only, no window */
@@ -3669,7 +3782,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     QueryPerformanceCounter(&t0);
     last = t0;
     int frame = 0, rc = 0, nshot = 0, fps_frames = 0;
-    double fps_t = 0;
+    double fps_t = 0, t_prev = 0, pause_acc = 0;   /* the wall time paused: the game clock is t - pause_acc */
     uint32_t *pixels = malloc((size_t)rw * rh * 4);
     while (!ui.quit) {
         MSG msg;
@@ -3688,7 +3801,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         /* the menus take the arrows, Enter (confirm) and Backspace (back): Input::Pressed's 0..3, 6, 7 */
         w.frame_dt = dt;
         w.menu_keys = 0;
-        if (w.have_menu) {
+        if (w.have_menu || w.in_game) {
             /* and P the pause key (0xb: page 1's confirm, the pause page's Continue) */
             static const int vk[12] = { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, 0, 0, VK_RETURN, VK_BACK, 0, 0, 0, 'P' };
             static int held[12];
@@ -3701,10 +3814,25 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 w.menu.sync = 3 | (w.menu.sync_st >= 0 ? 4 : 0);
                 if (w.menu.sync_dt > 0) w.frame_dt = w.menu.sync_dt;
             }
+            if (frame == 2 && menu_raw) {   /* the original's state before its shot frame's update, and its dt */
+                menu_set_raw(&w.menu, &raw);
+                w.frame_dt = raw_dt;
+            }
         }
+        /* App::Frame 0x403fd1, before the state's frame: the pause key (0xb) in a game (App+0 = 1) opens page 0x1a
+         * (0x407fa0, App+0 = 0) unless the VM's +0x11 (message 1195) is set or a voice line is starting (0x44bad0) */
+        if (w.in_game && !w.paused && (w.menu_keys & MENU_KEY(0xb)) && !w.vm11 && !w.voice.starting) {
+            menu_goto(&w.menu, 0x1a);
+            w.paused = 1;
+            say(L"pause (page 0x1a) at %.2f s of the level's code\n", sc.vm ? sc.vm->time * 0.01f : 0);
+        }
+        /* App+0x190 bit 8 while paused: the game's clock (+0x10) stands, the VM does not tick, the frame's dt is 0 */
+        if (w.paused) pause_acc += t - t_prev;
+        t_prev = t;
+        double gt = t - pause_acc;
         /* free camera: right drag or arrows to look (not in the menus), WASD to move, Q/E down/up, Shift faster, C
          * prints it */
-        if (!w.have_menu) {
+        if (!w.have_menu && !w.paused) {
             yaw += (ui.keys[VK_RIGHT] - ui.keys[VK_LEFT]) * 1.5f * dt;
             pitch += (ui.keys[VK_UP] - ui.keys[VK_DOWN]) * 1.5f * dt;
         }
@@ -3739,7 +3867,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         rhi_clear(dev, RHI_CLEAR_COLOR | RHI_CLEAR_DEPTH | RHI_CLEAR_STENCIL, 0xFF8098B0u, 1, 0);
         rhi_set_constants(dev, 1, &vp, sizeof vp);
         if (show_sky) draw_sky(dev, &w, eye);
-        if (show_world) draw_world(dev, &w, t, 0);
+        if (show_world) draw_world(dev, &w, gt, 0);
         if (show_sky && px) {
             PxCamera pc;
             camera_axes(yaw, pitch, pc.right, pc.up, pc.fwd);
@@ -3756,14 +3884,14 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             if (pxdump && frame == 2) dump_parallax(pxdump, px);
             draw_parallax(dev, &w, px);
         }
-        if (show_world) draw_world(dev, &w, t, 1);
+        if (show_world) draw_world(dev, &w, gt, 1);
         cam_object(&w.cam, eye, yaw, pitch, fov);
-        script_run(&w, &sc, tick0 + (int32_t)(t * 100));
+        script_run(&w, &sc, tick0 + (int32_t)(gt * 100));
         obj_list(&w, ve, vfloor);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
         FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
         light_place(&w, eye, yaw, pitch);
         if (show_models)
-            draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, t, sc.vm ? sc.vm->time * 0.01f : 0, sd);
+            draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd);
         if (sd) fclose(sd);
         if (objdump && frame == 2) dump_objs(objdump, &w, sc.vm ? sc.vm->time : 0);
         if (frame == 2) {   /* the original's clocks at its shot */

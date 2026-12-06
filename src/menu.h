@@ -4,7 +4,8 @@
  * 0x4733f0 and list 0x473610) with its frame 0x559e98 (0x481720 .. 0x482010), App::StateMachine's reaction to the
  * pages' actions (0x409184), and the pages ported so far: 0x00 ("press a key", list only), 0x01 ("press a key" and its
  * intro 0x4753f0), 0x02 (the main menu), 0x1a (pause), 0x1d (the options), 0x1e ("are you sure?") and 0x24 (the
- * language page 0x476ba0). The quads go into the frame's 2D list (src/text.c) in the original's order, from the common
+ * language page 0x476ba0), App's four screen fades App+0x100 (LoadLevel's, the scripts' 1080..1085). The pause in a
+ * game (App::Frame 0x403fd1) is src/view.c's. The quads go into the frame's 2D list (src/text.c) in the original's order, from the common
  * bank ([0x50ba1c]) and the level's bank ([0x50ba24], StrawData\LvlMenu\LvlMenu.rck).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef MENU_H
@@ -129,6 +130,16 @@ void menu_level_fade(Menu *m, uint32_t colour);
 /* 0x40806e: the four fades' 0x44d1c0 with dt 0, as App::StateMachine draws them while a menu runs */
 void menu_draw_fades(Menu *m, TextList *l, float dt);
 void menu_draw_backdrop(TextList *l, const TextBank *b);
+/* 0x401e20 / 0x401e70: the first of the four fades not running (0x44d290: time > 0) fades in from colour (dir 0) or
+ * out to it (dir 1) over len seconds; nothing when all four run. The scripts' 1080 / 1081 (black) and 1083 / 1084
+ * (white), n / 100 s (0x44ae33 .. 0x44ae94) */
+void menu_fade_in(Menu *m, float len, uint32_t colour);
+void menu_fade_out(Menu *m, float len, uint32_t colour);
+/* the four fades' clocks as 0x44d1c0 moves them, without the draw (--view's --time, before the first frame) */
+void menu_fades_advance(Menu *m, float dt);
+/* 0x401ee0(colour): a 640 x 480 quad of the white texture in colour | 0xfe000000, flag 0x107; the scripts' 1082
+ * (black, 0x401ec0) and 1085 (white, 0x401ed0), and App::Frame's screen while a level change is pending */
+void menu_draw_screen(TextList *l, uint32_t colour);
 /* 0x44dc80: the current page's update (its clocks, the input, its draw) for one frame of dt; returns its action */
 int32_t menu_frame(Menu *m, TextList *l, TextFont *f, const TextBank *common, const TextBank *level, float dt,
                    uint32_t keys);
@@ -139,5 +150,22 @@ MenuReq menu_action(Menu *m, int32_t action);
  * (App::Frame 0x402449: 0x407fc0 for page 1) */
 void menu_enter_level16(Menu *m, int page);
 int menu_ported(int id);
+
+/* The original's menu state before a frame's update, as tools/menucmp.py reads it at 0x44dc80 (MENU.md §8): the
+ * current page's object (MENU_RAW_PAGE bytes: +4 the cursor .. the second base's +0x18..+0x28, page 0x1a's
+ * +0x2c..+0x4c, page 0x1d's +0x2c..+0x3c), the frame 0x559e98 (MENU_RAW_FRAME bytes) and the globals: the pulse
+ * [0x5349d8], the panel's clocks and state [0x5349dc..0x5349e4], the last update's dt [0x4cb994], the sparkles
+ * [0x4cba40], the volumes [0x4d5468] and App's four fades App+0x100. Applied to the current page; the next menu_frame then runs as the original's */
+#define MENU_RAW_PAGE 0x50
+#define MENU_RAW_FRAME 0x6c
+typedef struct {
+    uint8_t page[MENU_RAW_PAGE];
+    uint8_t frame[MENU_RAW_FRAME];
+    uint8_t fades[0x50];   /* App+0x100: the four screen fades */
+    int have_fades;
+    float pulse, clock_a, clock_b, dt;
+    int32_t state, spark[20], vol[2];
+} MenuRaw;
+void menu_set_raw(Menu *m, const MenuRaw *r);
 
 #endif

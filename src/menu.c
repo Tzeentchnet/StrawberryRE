@@ -1028,6 +1028,47 @@ static void enter_font(Ctx *c, MenuPage *p)
     }
 }
 
+static float rf(const uint8_t *b, int o) { float v; memcpy(&v, b + o, 4); return v; }
+static int32_t ri(const uint8_t *b, int o) { int32_t v; memcpy(&v, b + o, 4); return v; }
+
+void menu_set_raw(Menu *m, const MenuRaw *r)
+{
+    if (m->cur < 0) return;
+    MenuPage *p = &m->page[m->cur];
+    const uint8_t *b = r->page, *F = r->frame;
+    p->cursor = ri(b, 4), p->input = b[8], p->action = ri(b, 0xc);
+    p->arrow_t = rf(b, 0x10), p->arrow_dir = b[0x14];
+    int second = p->id == 0x1a || p->id == 0x1e || (p->id == 0x1d && ri(b, 0x3c) != 2);
+    if (second) {   /* 0x473300's fields */
+        p->t = rf(b, 0x18), p->act2 = ri(b, 0x1c), p->st = ri(b, 0x20);
+        p->close = b[0x24], p->fadeout = b[0x25], p->lh = rf(b, 0x28);
+    }
+    if (p->id == 0x1a) {   /* 0x477580's */
+        p->pst = ri(b, 0x2c), p->pt = rf(b, 0x30), p->pflash = b[0x34];
+        p->pfade.t = rf(b, 0x38), p->pfade.dur = rf(b, 0x3c);
+        p->pfade.rgb = (uint32_t)ri(b, 0x40), p->pfade.alpha = (uint32_t)ri(b, 0x44), p->pfade.dir = b[0x48];
+        p->p4c = b[0x4c];
+    } else if (p->id == 0x1d) {   /* 0x478b60's */
+        p->keep = b[0x2c], p->vol_in[0] = ri(b, 0x30), p->vol_in[1] = ri(b, 0x34), p->from = ri(b, 0x3c);
+    }
+    MenuFrame *f = &m->frame;
+    f->x = ri(F, 0), f->y = ri(F, 4), f->tx = ri(F, 8), f->ty = ri(F, 0xc), f->sx = ri(F, 0x10), f->sy = ri(F, 0x14);
+    f->wkind = ri(F, 0x18), f->style = ri(F, 0x1c), f->colour = (uint32_t)ri(F, 0x20);
+    f->hstate = ri(F, 0x38), f->anchor = ri(F, 0x3c), f->htarget = ri(F, 0x40), f->h = ri(F, 0x44);
+    f->ht = rf(F, 0x48), f->hdur = rf(F, 0x4c), f->mstate = ri(F, 0x50), f->mt = rf(F, 0x54), f->mdur = rf(F, 0x58);
+    f->fstate = ri(F, 0x5c), f->farg = ri(F, 0x60), f->ft = rf(F, 0x64), f->fdur = rf(F, 0x68);
+    m->pulse = r->pulse, m->clock_a = r->clock_a, m->clock_b = r->clock_b, m->state = r->state, m->dt = r->dt;
+    memcpy(m->spark, r->spark, sizeof m->spark);
+    m->vol[0] = r->vol[0], m->vol[1] = r->vol[1];
+    if (p->id == 0x1d) options_values(m);   /* the sliders' values (the item table 0x4d1180) follow the volumes */
+    for (int i = 0; i < 4 && r->have_fades; i++) {
+        const uint8_t *q = r->fades + 0x14 * i;
+        m->fade[i].t = rf(q, 0), m->fade[i].dur = rf(q, 4);
+        m->fade[i].rgb = (uint32_t)ri(q, 8), m->fade[i].alpha = (uint32_t)ri(q, 0xc), m->fade[i].dir = q[0x10];
+    }
+    m->sync = 0;
+}
+
 void menu_enter_level16(Menu *m, int page)
 {
     m->level = 16;
@@ -1040,6 +1081,33 @@ void menu_level_fade(Menu *m, uint32_t colour)
 {
     memset(m->fade, 0, sizeof m->fade);   /* 0x44d170 x 4 */
     fade_start(&m->fade[0], 1, 0, colour);   /* 0x401e20 -> 0x44d180(1, 0, colour) on the first free one (0x44d290) */
+}
+
+static void fade_first(Menu *m, float len, int dir, uint32_t colour)   /* 0x401e20, 0x401e70 */
+{
+    for (int i = 0; i < 4; i++)
+        if (!(m->fade[i].t > 0)) {   /* 0x44d290 */
+            fade_start(&m->fade[i], len, dir, colour);
+            return;
+        }
+}
+
+void menu_fade_in(Menu *m, float len, uint32_t colour) { fade_first(m, len, 0, colour); }
+void menu_fade_out(Menu *m, float len, uint32_t colour) { fade_first(m, len, 1, colour); }
+
+void menu_fades_advance(Menu *m, float dt)
+{
+    for (int i = 0; i < 4; i++) {
+        MenuFade *f = &m->fade[i];
+        if ((f->t > 0 || f->dir) && f->t > -0.2f) f->t -= dt;   /* as 0x44d1c0, which moves it only when it draws */
+    }
+}
+
+void menu_draw_screen(TextList *l, uint32_t colour)
+{
+    uint32_t c[4];
+    quad4(c, colour | 0xfe000000u);
+    text_quad_int(l, text_white_bank(), 0, 0, 0, 640, 480, 0, 0, 0, 0, c, 0x107);
 }
 
 void menu_draw_fades(Menu *m, TextList *l, float dt)

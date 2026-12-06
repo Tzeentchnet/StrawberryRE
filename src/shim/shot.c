@@ -127,7 +127,7 @@ static int g_hud_count;
  * sparkles' counters [0x4cba40]. The 2D is flushed after the menu's update, so these are the values it drew with */
 static int g_menu_ok, g_menu_page, g_menu_cursor, g_menu_i18;
 static float g_menu_clock, g_menu_pulse, g_menu_dt, g_menu_f1c;
-static int g_menu_vol[2], g_menu_st;
+static int g_menu_vol[2], g_menu_st, g_menu_frame;
 static int g_menu_spark[20];
 
 static void read_menu(void)
@@ -150,6 +150,9 @@ static void read_menu(void)
     memcpy(g_menu_vol, (const void *)0x4d5468, 8);   /* the sound effects' and the music's volume */
     memcpy(&g_menu_st, cur + 0x20, 4);               /* the second base's state */
     memcpy(&g_menu_f1c, cur + 0x1c, 4);              /* page 1's intro clock (its state is +0x18) */
+    g_menu_frame = -1;                               /* App+0xc8, App::Frame's counter: tools/menucmp.py's snapshot */
+    const unsigned char *app = IsBadReadPtr((const void *)0x4d62d0, 4) ? NULL : *(unsigned char *const *)0x4d62d0;
+    if (app && !IsBadReadPtr(app + 0xc8, 4)) memcpy(&g_menu_frame, app + 0xc8, 4);
     g_menu_ok = 1;
 }
 
@@ -444,8 +447,8 @@ static void write_q2d(FILE *f, const char *png)
         fprintf(f, "menu page %d cursor %d clock %.9g pulse %.9g spark", g_menu_page,
                 g_menu_page == 0x24 ? g_menu_i18 : g_menu_cursor, g_menu_clock, g_menu_pulse);
         for (int i = 0; i < 20; i++) fprintf(f, " %d", g_menu_spark[i]);
-        fprintf(f, " dt %.9g vol %d %d st %d p18 %d p1c %.9g\n", g_menu_dt, g_menu_vol[0], g_menu_vol[1], g_menu_st,
-                g_menu_i18, g_menu_f1c);
+        fprintf(f, " dt %.9g vol %d %d st %d p18 %d p1c %.9g frame %d\n", g_menu_dt, g_menu_vol[0], g_menu_vol[1],
+                g_menu_st, g_menu_i18, g_menu_f1c, g_menu_frame);
     }
     for (int i = 0; i < g_nq2d; i++) {
         int same = -1;
