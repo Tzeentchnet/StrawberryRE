@@ -13,6 +13,7 @@
 #define IMG_LEVEL 112      /* +0x8880: a slot's five difficulty marks */
 #define IMG_PANEL 117      /* +0x8e98: the panel, the banner, the slider arrows, the frame's ends */
 #define IMG_BACKDROP 118   /* +0x8fd0: App::StateMachine's backdrop */
+#define IMG_GARDEN 128     /* +0x9c00: page 0x2b's picture */
 
 static const float k_size = 28;          /* [0x4cb99c]: the base's vtable +0x00 and 0x44ddc0's font size */
 static const float k_period = 0.5f;      /* [0x4cb998]: the pulse's period */
@@ -54,7 +55,7 @@ static void page_items(MenuPage *p, const MenuItem *it, int n)
 
 int menu_ported(int id)
 {
-    return (id >= 0x00 && id <= 0x1a) || id == 0x1d || id == 0x1e || id == 0x24;
+    return (id >= 0x00 && id <= 0x1a) || id == 0x1d || id == 0x1e || id == 0x20 || id == 0x21 || id == 0x24 || id == 0x2b;
 }
 
 /* pages 6 .. 0x19: the save and load messages (vtables 0x4bce5c .. 0x4bc8c8, update 0x472f50, draw 0x473050) */
@@ -152,6 +153,13 @@ void menu_init(Menu *m, int lang, int level)
     /* page 0x1e (0x4bd180): the table 0x4d0d10, which its enter turns about: the question, Yes, No, a blank */
     static const MenuItem p1e[] = { { 0x2001b, 2, 0, 0 }, { 0x2001d, 1, 14, 0 }, { 0x2001e, 1, 15, 0 }, { 0x20001, 2, 0, 0 } };
     page_items(&m->page[0x1e], p1e, 4);
+    /* pages 0x20 (0x4bc5f0) and 0x21 (0x4bc59c): one label, not drawn */
+    static const MenuItem p20[] = { { 0x20001, 2, 0, 0 } };
+    page_items(&m->page[0x20], p20, 1);
+    page_items(&m->page[0x21], p20, 1);
+    /* page 0x2b (0x4bc4f4): "Do you want to go to the Fantasy Garden?", Yes / No */
+    static const MenuItem p2b[] = { { 0x20073, 2, 0, 0 }, { 0x20001, 2, 0, 0 }, { 0x2001d, 1, 14, 0 }, { 0x2001e, 1, 15, 0 } };
+    page_items(&m->page[0x2b], p2b, 4);
     /* page 0x24 (0x4bc820): the language page; its one item is not drawn */
     static const MenuItem p24[] = { { 0x20001, 1, 15, 0 } };
     page_items(&m->page[0x24], p24, 1);
@@ -186,7 +194,7 @@ static float page_top(int id)
     case 0x01: case 0x02: case 0x1d: case 0x24: return 0.6f;        /* 0x44fc20 */
     case 0x04: case 0x06: case 0x07: case 0x08: case 0x09: case 0x0a: case 0x0b: case 0x0c: case 0x0d: case 0x0f:
     case 0x10: case 0x11: case 0x15: case 0x18:
-    case 0x1e: return 0.4f;                                         /* 0x44fca0 */
+    case 0x1e: case 0x2b: return 0.4f;                              /* 0x44fca0 */
     case 0x0e: case 0x12: case 0x13: case 0x14: return 0.3f;        /* 0x44f9e0 */
     case 0x16: case 0x17:
     case 0x1a: return 0.05f;                                        /* 0x44fa50 */
@@ -208,7 +216,7 @@ static uint32_t page_flags(const Menu *m, int id)
     case 0x1e: return m->prev != -1 ? ~0u : 0;         /* 0x44f710 */
     case 0x06: case 0x07: case 0x08: case 0x09: case 0x0a: case 0x0b: case 0x10: case 0x11: case 0x12: case 0x13:
     case 0x14: case 0x15: case 0x16: case 0x17:
-    case 0x1a: return 1;                               /* 0x44f750 */
+    case 0x1a: case 0x20: case 0x21: case 0x2b: return 1;   /* 0x44f750 */
     default: return 0;                                 /* 0x406460 */
     }
 }
@@ -459,8 +467,9 @@ static void sync_clock(Menu *m)
 }
 
 /* 0x44eba0(logo, pictures, panel, keep): the twenty sparkles always; the panel at the bottom, the top banner, the two
- * pictures of the level bank that bob, the logo of the language and the title (string 0x2005e). In state 0 only:
- * states 1..4 (the slide and the flash) never run */
+ * pictures of the level bank that bob, the logo of the language and the title (string 0x2005e). States 3 (page 0x21's
+ * enter) and 4 (page 0x2b's answer) slide the panel in and out over the clock B's first second; states 1 and 2 (the
+ * flash) never run */
 static void panel(Ctx *c, int logo, int pics, int with_panel)
 {
     Menu *m = c->m;
@@ -469,8 +478,17 @@ static void panel(Ctx *c, int logo, int pics, int with_panel)
     sync_clock(m);
     const float *cs = hud_cos_table();
     uint32_t col[4];
-    float c0 = 0, c1 = 0;
-    if (pics) {   /* 512 steps a turn, 716.8 a second: the pictures bob once in 0.714 s, half a turn apart */
+    float c0 = 0, c1 = 0, k = 1;
+    if (m->state == 3) {   /* 0x44ebcd: in, k = B; at 1 the state is 0 */
+        if (m->clock_b < 1) k = m->clock_b;
+        else m->state = 0;
+    } else if (m->state == 4) {   /* 0x44ebf9: out, k = 1 - B; at 1 the panel is not drawn */
+        if (m->clock_b < 1) k = 1 - m->clock_b;
+        else with_panel = 0;
+    }
+    float kq = 1 - k;   /* k' */
+    if (pics && m->state != 3 && m->state != 4) {   /* 512 steps a turn, 716.8 a second: the pictures bob once in
+                                                     * 0.714 s, half a turn apart (states 3 and 4 skip it) */
         c0 = cs[ftol(m->clock_a * 716.8f) & 0x1ff];
         c1 = cs[ftol((m->clock_a + 0.5f) * 716.8f) & 0x1ff];
     }
@@ -486,15 +504,16 @@ static void panel(Ctx *c, int logo, int pics, int with_panel)
         text_quad_int(l, cb, IMG_SPARK, k_spark_x[i] - 30, k_spark_y[i] - 30, 60, 60, 0, 0, 64, 64, col, 0x207);
     }
     if (with_panel) {
-        /* k' = 1 - k = 0 in state 0: the corners at x 640 / 212.3 (+ 329 k', + 427.7 k') */
-        const float xy[4][2] = { { 640, 301.9f }, { 212.3f, 301.9f }, { 212.3f, 480 }, { 640, 480 } };
+        /* the corners at x 640 + 329 k' and 212.3 + 427.7 k' */
+        float xa = 640 + 329 * kq, xb = 212.3f + 427.7f * kq;
+        const float xy[4][2] = { { xa, 301.9f }, { xb, 301.9f }, { xb, 480 }, { xa, 480 } };
         const float st[4][2] = { { 375, 184 }, { 375, 511 }, { 511, 511 }, { 511, 184 } };
         quad4(col, 0xaa808080u);
         text_quad_free(l, cb, IMG_PANEL, xy, st, col, 0x107);
         quad4(col, 0xfe808080u);   /* the bottom left, x - 379.6 k' */
-        text_quad_int(l, cb, IMG_PANEL, 0, 480 - 150, 380, 150, 220, 67, 292, 115, col, 0x107);
+        text_quad_int(l, cb, IMG_PANEL, -ftol(379.6f * kq), 480 - 150, 380, 150, 220, 67, 292, 115, col, 0x107);
         quad4(col, 0x80808080u);   /* the top banner, mirrored, y - 124 k' */
-        text_quad_int(l, cb, IMG_PANEL, 0, 0, 640, 124, 0, 182, -512, -116, col, 0x107);
+        text_quad_int(l, cb, IMG_PANEL, 0, -ftol(124 * kq), 640, 124, 0, 182, -512, -116, col, 0x107);
     }
     quad4(col, 0xfe808080u);
     if (pics) text_quad_int(l, lb, 0, -20, ftol(c0 * 20) + 130, 256, 157, 298, 0, 213, 131, col, 0x107);
@@ -1013,6 +1032,155 @@ static void pause_draw(Ctx *c, MenuPage *p)
     fade_draw(&p->pfade, c->l, dt);
 }
 
+/* a string of the common bank, or an empty one */
+static const uint16_t *cstr(Ctx *c, uint32_t id)
+{
+    static const uint16_t none[1] = { 0 };
+    const uint16_t *s = text_string(c->cb, id);
+    return s ? s : none;
+}
+
+/* text centred across the screen (W / 2 - w / 2): its shadow at (x + 2, y + 2), then the text at (x, y); y is top, or
+ * top - the text's height when up */
+static void title(Ctx *c, const uint16_t *s, float size, float top, int up, uint32_t shadow, uint32_t colour)
+{
+    TextFont *f = c->f;
+    float w, h;
+    text_font_size(f, size);
+    text_font_measure(f, s, &w, &h);
+    float x = f->vw * 0.5f - w * 0.5f, y = up ? top - h : top;
+    f->colour = shadow;
+    text_at(c, x + 2, y + 2, s);
+    f->colour = colour;
+    text_at(c, x, y, s);
+}
+
+/* string 0x15 (a quote), the level's name, string 0x15, at the size 0x44f5e0 fits in 500 (50 at most, 10 at least),
+ * centred above y (pages 0x20 and 0x21) */
+static void level_title(Ctx *c, uint32_t name, float bottom)
+{
+    uint16_t buf[160];
+    int n = wcat(buf, 0, cstr(c, 0x20015), 160);
+    n = wcat(buf, n, cstr(c, name), 160);
+    wcat(buf, n, cstr(c, 0x20015), 160);
+    float size = fit(c->f, buf, 500, 50, 10);
+    title(c, buf, size, bottom, 1, 0xff4b1828u, 0xff7f676fu);
+}
+
+/* 0x477d30, page 0x21's draw: a count step every 0.01 s while seeds are left (with confirm held 11 at a time: the last
+ * can go below 0, and the total past the progress's); every seventh (fourth when fast) the big seed's pulse starts
+ * (+0x1c = 0) with a burst of the HUD's particles (0x4941c0(280, 190, 2000, 230, 350, 0)) and a pickup sound of a
+ * rising step (0x20 + +0x38, from the time [0x50d174]+0x20: sounds, not played; the particles, not ported). Then the
+ * HUD's particles (0x472d80, not ported), the small glow and seed with "x" and the count at size 30, the big glow and
+ * seed at the scale, the total at size 60 and the level's name */
+static void tally_draw(Ctx *c, MenuPage *p)
+{
+    TextList *l = c->l;
+    TextFont *f = c->f;
+    uint32_t col[4];
+    if (p->tk > 0.01f && p->left > 0) {
+        if (p->ticks >= (p->fast != 0 ? 4 : 7)) p->ticks = 0;
+        if (p->ticks == 1) p->tp = 0;
+        p->tk = 0;
+        if (p->fast != 0) p->left -= 10, p->total += 10;
+        p->ticks++, p->left--, p->total++;
+    }
+    quad4(col, 0xfe808080u);
+    text_quad_virtual(l, c->cb, IMG_GLOW, 212, 142, 128, 128, 0, 0, 128, 128, col, 0x207);
+    text_quad_virtual(l, c->cb, IMG_SEED, 260, 190, 32, 32, 0, 63, 64, -64, col, 0x107);
+    float g = p->scale * 256, sd = p->scale * 64;
+    text_quad_virtual(l, c->cb, IMG_GLOW, 232 - p->scale * 128, 342 - p->scale * 128, g, g, 0, 0, 128, 128, col, 0x207);
+    text_quad_virtual(l, c->cb, IMG_SEED, 232 - p->scale * 32, 342 - p->scale * 32, sd, sd, 0, 63, 64, -64, col, 0x107);
+    if (!f) return;
+    uint16_t buf[64], num[16];
+    const uint16_t *sp = cstr(c, 0x20018);
+    int n = wcat(buf, 0, cstr(c, 0x20319), 64);   /* "x", a space (string 0x18's second code), the count */
+    n = wcat1(buf, n, sp[0] ? sp[1] : 0x20, 64);
+    num_str(c, p->left, num, 16);
+    wcat(buf, n, num, 64);
+    text_font_size(f, 30);
+    f->colour = 0xff241135u;
+    text_at(c, 302, 187, buf);
+    f->colour = 0xff7f747eu;
+    text_at(c, 300, 185, buf);
+    num_str(c, p->total, num, 16);   /* the debug line "L %d/%d" (0x42de10) is not written */
+    text_font_size(f, 60);
+    f->colour = 0xff8b1828u;
+    text_at(c, 282, 302, num);
+    f->colour = 0xff7f676fu;
+    text_at(c, 280, 300, num);
+    level_title(c, p->name, 140);
+}
+
+/* page 0x20's characters at (x, 250) through the HUD's 0x457c10: entry i of the six, 27 when it is not open */
+static void chr_sprite(Ctx *c, const MenuPage *p, int i, float x, float s, uint32_t colour)
+{
+    i = ((i % 6) + 6) % 6;
+    hud_sprite(c->l, c->cb, x, 250, p->ch[i].open ? p->ch[i].sprite : 27, s, s, colour, 0x107);
+}
+
+/* 0x476200, page 0x20's draw: the panel (0, 0, 1, 0); "Character selection" at size 50 (y 110); the characters, still
+ * (the one shown at 320 and 1.4 times, the others at 220 and 420 half seen) or sliding by the offset k = |+0x6c| / 100
+ * (alpha a = 128 k: one fades in, one out, two move); the arrow pressed, 66 x 88 at 4 px up and left, then both
+ * arrows (common image 117, 60 x 80); the name at size 30 (y 330), red when not open, with the padlock (or the tick) both sides of
+ * it; the level's name */
+static void chr_draw(Ctx *c, MenuPage *p)
+{
+    TextList *l = c->l;
+    TextFont *f = c->f;
+    uint32_t col[4];
+    panel(c, 0, 0, 1);
+    if (!f) return;
+    title(c, cstr(c, 0x2005f), 50, 110, 0, 0xff241135u, 0xff7f747eu);
+    int cur = p->chr, a0 = p->off < 0 ? -p->off : p->off;
+    float k = (float)((double)a0 * (double)0.01f);
+    uint32_t a = (uint32_t)ftol((float)((double)k * 128)) << 24;
+    float x = (float)p->off;
+    switch (p->slide) {
+    case 0:
+        chr_sprite(c, p, cur - 1, 220, 1, 0x80808080u);
+        chr_sprite(c, p, cur + 1, 420, 1, 0x80808080u);
+        chr_sprite(c, p, cur, 320, 1.4f, 0xfe808080u);
+        break;
+    case 2:   /* to the right one: the one after it fades in at 420, the left one out, they move left */
+        chr_sprite(c, p, cur + 2, 420, k, a + 0x808080u);
+        chr_sprite(c, p, cur - 1, 220, 1 - k, 0x80808080u - a);
+        chr_sprite(c, p, cur + 1, x + 420, k * 0.4f + 1, a + 0x80808080u);
+        chr_sprite(c, p, cur, x + 320, 1.4f - k * 0.4f, 0xfe808080u - a);
+        quad4(col, 0xfe404040u);
+        text_quad_int(l, c->cb, IMG_PANEL, 466, 216, 66, 88, 60, 430, -60, 80, col, 0x207);
+        break;
+    case 1:   /* to the left one */
+        chr_sprite(c, p, cur - 2, 220, k, a + 0x808080u);
+        chr_sprite(c, p, cur - 1, x + 320 - 100, k * 0.4f + 1, a + 0x80808080u);
+        chr_sprite(c, p, cur + 1, 420, 1 - k, 0x80808080u - a);
+        chr_sprite(c, p, cur, x + 320, 1.4f - k * 0.4f, 0xfe808080u - a);
+        quad4(col, 0xfe404040u);
+        text_quad_int(l, c->cb, IMG_PANEL, 106, 216, 66, 88, 0, 430, 60, 80, col, 0x207);
+        break;
+    }
+    quad4(col, 0xfe404040u);
+    text_quad_int(l, c->cb, IMG_PANEL, 110, 220, 60, 80, 0, 430, 60, 80, col, 0x207);
+    text_quad_int(l, c->cb, IMG_PANEL, 470, 220, 60, 80, 60, 430, -60, 80, col, 0x207);
+    /* the name: the pen moves over it, so the second mark is at its end */
+    const uint16_t *s = cstr(c, p->ch[cur].str);
+    float w, h;
+    text_font_size(f, 30);
+    text_font_measure(f, s, &w, &h);
+    float tx = f->vw * 0.5f - w * 0.5f, ty = 330;
+    f->colour = 0xff4b1828u;
+    text_at(c, tx + 2, ty + 2, s);
+    int open = p->ch[cur].open;
+    f->colour = open ? 0xff7f676fu : 0xffff3030u;
+    float px = tx, py = ty;
+    text_font_draw(f, l, &px, &py, s);
+    float u = open ? 56 : 1;
+    quad4(col, 0xfe7f7f7fu);
+    text_quad_virtual(l, c->cb, IMG_PANEL, px - w - 26, ty + 6, 30, 30, u, 184, 53, 53, col, 0x107);
+    text_quad_virtual(l, c->cb, IMG_PANEL, px, ty + 6, 30, 30, u, 184, 53, 53, col, 0x107);
+    level_title(c, p->name, 110);
+}
+
 static void page_draw(Ctx *c, MenuPage *p)   /* vtable +0x0c */
 {
     Menu *m = c->m;
@@ -1032,6 +1200,8 @@ static void page_draw(Ctx *c, MenuPage *p)   /* vtable +0x0c */
         list2_draw(c, p);
         break;
     case 0x1a: pause_draw(c, p); break;
+    case 0x20: chr_draw(c, p); break;
+    case 0x21: tally_draw(c, p); break;
     case 0x1d:   /* 0x478e80: in a game the panel and the frame; on the front end's LvlMenu the main menu's look when
                   * it came from page 2, else the pictures and the frame */
         if (m->level != 16) {
@@ -1115,6 +1285,16 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
         if (keys & MENU_KEY(7)) p->action = 0x1c;
         return p->action;
     }
+    if (id == 0x20) {   /* 0x476af0 / 0x476b20: the slide, unless it goes the other way (sound 0x41); up and down
+                         * nothing (0x47c2d0) */
+        if ((keys & MENU_KEY(1)) && p->slide != 1) p->slide = 2;
+        if ((keys & MENU_KEY(0)) && p->slide != 2) p->slide = 1;
+        if ((keys & MENU_KEY(6)) && !p->action)   /* 0x476b50: 3 when the one shown is open, else sound 0x43 */
+            p->action = p->ch[p->chr].open ? 3 : 0;
+        if (keys & MENU_KEY(7)) p->action = 0x1c;
+        return p->action;
+    }
+    if (id == 0x2b && p->ans) keys &= ~(MENU_KEY(2) | MENU_KEY(3));   /* 0x478540 / 0x478550: not once answered */
     if (keys & MENU_KEY(2)) {   /* +0x40 */
         if (lang) { if (!p->b1c && --p->i18 < 0) p->i18 = 3; if (!p->b1c) m->pulse = 0; }   /* 0x476d40 */
         else base_up(m, p);
@@ -1143,6 +1323,12 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
         } else if (id == 0x1d) {   /* 0x478e60 */
             p->action = base_confirm(p);
             p->keep = p->action != 0x1b;
+        } else if (id == 0x2b) {   /* 0x4784f0: the answer kept, the panel slides out (state 4), 0 returned */
+            if (!p->ans) {
+                m->clock_b = m->state ? 1 - m->clock_b : 0;
+                m->state = 4;
+                p->ans = base_confirm(p);
+            }
         } else
             p->action = base_confirm(p);
     }
@@ -1304,6 +1490,54 @@ static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
     case 0x05:   /* 0x476dd0 */
         clocks(m);
         return base2_update(c, p, dt);
+    case 0x20: {   /* 0x476160: the base update (its draw, the input), then the slide at 500 a second (fistp) */
+        act = base_update(c, p, dt);
+        int32_t step = ftol(dt * 500);
+        if (p->slide == 1) {   /* to the left one: at 100 the one before it is shown */
+            p->off += step;
+            if (p->off >= 100) {
+                p->off = 0, p->slide = 0;
+                if (--p->chr == -1) p->chr = 5;
+            }
+        } else if (p->slide == 2) {
+            p->off -= step;
+            if (p->off <= -100) {
+                p->off = 0, p->slide = 0;
+                if (++p->chr == 6) p->chr = 0;
+            }
+        }
+        return act;
+    }
+    case 0x21:   /* 0x477c40: its clocks, the panel's (with the last dt a base update stored), the panel, the draw */
+        p->tk += dt, p->tp += dt;
+        clocks(m);
+        panel(c, 0, 0, 1);
+        page_draw(c, p);
+        if (p->tp > 0.2f && p->tp < 0.3f) p->scale = (p->tp - 0.2f) * 10 * 0.5f + 1;   /* up to 1.5 */
+        else if (p->scale > 1) p->scale -= dt * 10;
+        else p->scale = 1;
+        p->fast = 0;
+        if (p->left > 0 && (m->held & MENU_KEY(6))) {   /* confirm held (0x4841d0) while it counts: 11 a step */
+            p->fast = 1;
+            return 0;
+        }
+        return (c->keys & MENU_KEY(6)) ? 3 : 0;   /* 0x484210; the particles cleared (0x472e10(-1)) */
+    case 0x2b:   /* 0x478440: the picture and the base update until answered, then the panel out; the answer once the
+                  * clock B passes 1.5 s (the state back to 0) */
+        clocks(m);
+        act = 0;
+        if (!p->ans) {
+            uint32_t col[4];
+            quad4(col, 0xfe808080u);
+            text_quad_int(c->l, c->cb, IMG_GARDEN, 100, 100, 220, 220, 0, 0, 127, 127, col, 0x107);
+            act = base_update(c, p, dt);
+        }
+        if (p->ans && m->clock_b > 1.5f) {
+            m->state = 0;
+            return p->ans;
+        }
+        panel(c, 0, 0, 1);
+        return act;
     default:
         if (page_msg(p->id)) {   /* 0x472f50: the clocks, the panel, then the base update (its draw 0x473050) */
             clocks(m);
@@ -1312,6 +1546,9 @@ static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
         return base_update(c, p, dt);
     }
 }
+
+/* the level's name, strings 0x2f2.. by App+0xe4 (0..13; Level_01's otherwise): the switches 0x476110 / 0x477c08 */
+static uint32_t level_name(int level) { return level >= 1 && level <= 13 ? 0x202f2u + (uint32_t)level : 0x202f2u; }
 
 void menu_clear(Menu *m) { m->cur = -1; }
 
@@ -1387,6 +1624,41 @@ void menu_goto(Menu *m, int id)
             if (!p->slot_free[i]) { p->cursor = i; break; }
         break;
     case 0x05: base2_enter(&c, p); break;   /* 0x473390 */
+    case 0x20: {   /* 0x475f90: the level's name, the six characters (the friends open by the progress's bytes) */
+        static const struct { uint32_t str; int32_t sprite; int owned; } k[6] = {
+            { 0x20060, 0x15, -1 }, { 0x20064, 0x16, 0 }, { 0x20065, 0x17, 1 },
+            { 0x20063, 0x18, 4 }, { 0x20062, 0x19, 2 }, { 0x20061, 0x1a, 3 } };
+        base_enter(m, p);
+        p->name = level_name(m->level);
+        for (int i = 0; i < 6; i++) {
+            p->ch[i].str = k[i].str, p->ch[i].sprite = k[i].sprite;
+            p->ch[i].open = k[i].owned < 0 ? 1 : m->game.owned[k[i].owned] != 0;
+        }
+        p->slide = p->chr = p->off = 0;
+        break;
+    }
+    case 0x21:   /* 0x477ae0: the panel slides in (state 3); the level's seeds go into the progress at once */
+        m->clock_b = 0, m->state = 3;
+        base_enter(m, p);
+        p->tp = 1000, p->tk = 0;
+        p->left = m->taken;
+        p->total = m->game.seeds;
+        m->game.seeds += p->left;
+        p->ticks = 0, p->scale = 1, p->fast = 0;
+        p->name = level_name(m->level);
+        break;
+    case 0x2b: {   /* 0x4783c0: with all twelve of the progress's bytes the answer is No at once */
+        int i = 0;
+        p->ans = 0;
+        while (i < 12 && m->game.owned[i]) i++;
+        if (i == 12) {
+            p->ans = 15;
+            m->clock_b = m->state ? 1 - m->clock_b : 0;
+            m->state = 4;
+        }
+        base_enter(m, p);
+        break;
+    }
     case 0x06: case 0x07: case 0x18:   /* 0x473030: the cursor on No */
         base_enter(m, p);
         p->cursor = 3;
@@ -1429,7 +1701,17 @@ void menu_set_raw(Menu *m, const MenuRaw *r)
         p->p4c = b[0x4c];
     } else if (p->id == 0x1d) {   /* 0x478b60's */
         p->keep = b[0x2c], p->vol_in[0] = ri(b, 0x30), p->vol_in[1] = ri(b, 0x34), p->from = ri(b, 0x3c);
-    }
+    } else if (p->id == 0x20) {   /* 0x475f90's */
+        for (int i = 0; i < 6; i++) {
+            const uint8_t *e = b + 0x18 + 12 * i;
+            p->ch[i].str = (uint32_t)ri(e, 0), p->ch[i].sprite = ri(e, 4), p->ch[i].open = e[8];
+        }
+        p->slide = ri(b, 0x60), p->chr = ri(b, 0x64), p->off = ri(b, 0x6c), p->name = (uint32_t)ri(b, 0x70);
+    } else if (p->id == 0x21) {   /* 0x477ae0's */
+        p->tk = rf(b, 0x18), p->tp = rf(b, 0x1c), p->left = ri(b, 0x20), p->total = ri(b, 0x24);
+        p->name = (uint32_t)ri(b, 0x28), p->ticks = ri(b, 0x2c), p->scale = rf(b, 0x30), p->fast = rf(b, 0x3c);
+    } else if (p->id == 0x2b)
+        p->ans = ri(b, 0x18);
     MenuFrame *f = &m->frame;
     f->x = ri(F, 0), f->y = ri(F, 4), f->tx = ri(F, 8), f->ty = ri(F, 0xc), f->sx = ri(F, 0x10), f->sy = ri(F, 0x14);
     f->wkind = ri(F, 0x18), f->style = ri(F, 0x1c), f->colour = (uint32_t)ri(F, 0x20);
@@ -1528,6 +1810,21 @@ static void save_store(Menu *m, int i)
     menu_goto(m, 0x0d);
 }
 
+MenuReq menu_next_level(const Menu *m)   /* 0x407c70 */
+{
+    MenuReq r = { MENU_REQ_NONE, 0, 0, 0, 0 };
+    switch (m->level) {
+    case 0: return req_level(0.5f, 1, 1, 1);      /* Level_01: MG_01 at once */
+    case 11: return req_level(0.5f, 12, 1, 1);    /* Level_07: MG_06 at once */
+    case 13: return req_level(0.5f, 16, 0, 0x1f); /* Level_08: the end of the game */
+    case 16: return req_level(0.5f, 0, 0, 0x20);  /* LvlMenu: Level_01 */
+    case 14: case 15: return r;
+    default:
+        if (m->level >= 1 && m->level <= 12) return req_level(0.5f, m->level + 1, 0, 0x20);
+        return r;
+    }
+}
+
 /* after "Game saved" or "Cancel save?" Yes (0x4087fd, 0x408c54): from the Garden back where it was entered from (the
  * menu's page 5, or App::NextLevel), else page 0x2b "Do you want to go to the Fantasy Garden?" */
 static MenuReq save_done(Menu *m)
@@ -1536,11 +1833,59 @@ static MenuReq save_done(Menu *m)
     if (m->level == 14) {
         m->level = m->garden_from;
         if (m->level == 16) return req_level(0.5f, 16, 0, 5);
-        r.kind = MENU_REQ_NEXT;
-        return r;
+        return menu_next_level(m);
     }
-    r.kind = MENU_REQ_PAGE, r.page = 0x2b;
+    menu_goto(m, 0x2b);
     return r;
+}
+
+MenuReq menu_level_end(Menu *m, int pending, float mg_time)   /* 0x4079f0 */
+{
+    MenuReq r = { MENU_REQ_NONE, 0, 0, 0, 0 };
+    int lv = m->level, go = 1;
+    if (pending) return r;
+    /* App+0xec (a level asked from the level select, page 0x26, not ported) would go back there:
+     * RequestLevel(0.5, 16, 0, 0x26) */
+    if ((lv == 1 || lv == 10 || lv == 5 || lv == 12) && chop(mg_time) <= 0)   /* the mini-game again (_ftol) */
+        return req_level(0.5f, lv, 1, 1);
+    if (lv >= 0 && lv <= 12) m->game.level = lv + 1;   /* 0x479cd0: the next one */
+    else if (lv == 13) {   /* Level_08: the difficulty up; at 4 the progress's +0x1c; Level_01 again */
+        if (++m->difficulty >= 4) m->difficulty = 4, m->game.done = 1;
+        m->game.level = 0;
+    } else if (lv == 16)
+        go = 0;
+    m->game.difficulty = m->difficulty;
+    if (!go) return menu_next_level(m);
+    menu_goto(m, lv == 3 || lv == 8 ? 0x06 : 0x21);   /* MG_02 and MG_04: "Do you want to save?" at once */
+    r.kind = MENU_REQ_MENU;
+    return r;
+}
+
+int menu_character(const Menu *m)
+{
+    static const int k[6] = { -1, 0, 1, 3, 2, 4 };
+    int i = m->page[0x20].chr;
+    return i >= 0 && i < 6 ? k[i] : -1;
+}
+
+int menu_stops_world(const Menu *m)
+{
+    /* App::StateMachine's byte table 0x409158: bit 8 cleared for pages 0x00, 0x01, 0x02, 0x05, 0x1f, 0x21, 0x23 and
+     * 0x25..0x27 */
+    switch (m->cur) {
+    case 0x00: case 0x01: case 0x02: case 0x05: case 0x1f: case 0x21: case 0x23: case 0x25: case 0x26: case 0x27:
+        return 0;
+    default: return m->cur >= 0 && m->cur <= 0x2b;
+    }
+}
+
+void menu_keep_globals(Menu *m, const Menu *from)
+{
+    m->dt = from->dt;
+    m->pulse = from->pulse;
+    m->clock_a = from->clock_a, m->clock_b = from->clock_b;
+    m->state = from->state;
+    memcpy(m->spark, from->spark, sizeof m->spark);
 }
 
 MenuReq menu_action(Menu *m, int32_t act)
@@ -1641,6 +1986,16 @@ MenuReq menu_action(Menu *m, int32_t act)
     case 0x18:   /* 0x408a9b: write over the slot page 4 chose */
         if (act == 14) save_store(m, m->save_slot);
         else if (act == 15 || act == 0x1c) menu_goto(m, 0x06);
+        break;
+    case 0x20:   /* 0x408172: the game starts; App::Frame puts the character on 5 frames later (App+0x17c) */
+        if (act == 3) r.kind = MENU_REQ_GAME;
+        break;
+    case 0x21:   /* 0x40819b: "Do you want to save?", App+0 = 0 */
+        if (act == 3) menu_goto(m, 0x06);
+        break;
+    case 0x2b:   /* 0x40910c: Yes the Garden, No the next level */
+        if (act == 14) return req_level(0.5f, 14, 1, 1);
+        if (act == 15) return menu_next_level(m);
         break;
     case 0x1a:   /* 0x408dc4 */
         if (act == 3) r.kind = MENU_REQ_RESUME;

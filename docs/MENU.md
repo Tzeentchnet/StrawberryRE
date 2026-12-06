@@ -11,10 +11,13 @@ base page (its update, input and item list), the panel, the fades and backdrop, 
 App::StateMachine's reaction to the actions of the pages ported (§1.2), the level requests and App::Frame's level
 change (§1.2.1), the pause in a game (§1.3) with the scripts' screen fades (§1.1), pages 0x00, 0x01, 0x02, 0x1a,
 0x1d, 0x1e and 0x24, and the save pages: Continue and its load (§1.2), the message pages 6..0x19 (§7.8), the slot grid
-of pages 3 and 4 (§7.9), page 5 (§7.10) and `game.sav` (§10, `src/save.c`). Pages 0x24 (the language page), 0x01
+of pages 3 and 4 (§7.9), page 5 (§7.10) and `game.sav` (§10, `src/save.c`), and the end of a level: its function
+`0x4079f0` (message 1076 and the key sequence, §7.11), App::NextLevel, the seed tally 0x21 (§7.12), the Garden's
+question 0x2b (§7.13) and the character page 0x20 (§7.14). Pages 0x24 (the language page), 0x01
 ("press a key" and its intro), 0x02 (the main menu), 0x1d and 0x1e (from the main menu and from the pause page), the
-pause page 0x1a in a game, at each of its states, and Continue's pages 0x03, 0x05, 0x08 and 0x0b are checked equal to
-the original with `tools/menucmp.py` (§8). The other 13 pages are listed in §3 with their own functions, not ported.
+pause page 0x1a in a game, at each of its states, Continue's pages 0x03, 0x05, 0x08 and 0x0b, and after a level's
+end pages 0x21, 0x2b and 0x20 are checked equal to the original with `tools/menucmp.py` (§8). The other 10 pages are
+listed in §3 with their own functions, not ported.
 
 ## 1. The manager
 
@@ -112,6 +115,10 @@ pages ported:
 | 0x0d | every frame | the same count, then `+0x10` (`0x45eca0`, `game.sav` written): page 9, or 0xa; the stream's `0x42d570(0.5)` (`0x408bc1`) |
 | 0x0f | every frame | the same count, then `+0x14`: page 4, or page 6 when it fails (`0x40893e`) |
 | 0x18 | 14 / 15, 0x1c | write slot `App+0xd8` as page 4 does (`0x408b29`) / page 6 |
+| 0x1f | 3 | page 1, `0x401d60(0)` (the end of the game, not ported) |
+| 0x20 | 3 | `0x401d60(1)`, `App+4` = 0 (`0x401e10`), `App+0x17c` = 5: five game frames later App::Frame (`0x403228`) calls `0x451ba0` on the player with the page's character (§7.14) |
+| 0x21 | 3 | page 6, `0x401d60(0)` (§7.12) |
+| 0x2b | 14 / 15 | the Garden, RequestLevel(0.5, 14, 1, 1) / App::NextLevel (§7.13) |
 | 0x1a | 3 / 4 / 5 | `0x401d60(1)`, back to the game / `App+0xe0` = 0x1a, page 0x1d / page 0x1e (`0x408dc4`) |
 | 0x1d | 3 or 0x1c | page `App+0xe0` (`0x408c9a`); 0x1b: page 0x22 |
 | 0x1e | 14 (Yes) | on level 16 `0x407dd0(0.5)` (the game ends: `App+0x151`); on Garden (14) page 6; else RequestLevel(0.5, 16, 0, 1) and `[0x4c5854]` = 0 (`0x408d74`) |
@@ -143,8 +150,10 @@ the page (`0x402449`; for page 1 `0x407fc0`: page 1 and `0x401d60(0)`).
 So in the menus, where App::StateMachine draws the fades with dt 0, the request's fade-out stands at its start and
 draws an alpha-0 quad: the page stays on screen as it was for the request's time, black over its last 0.08 s. In a
 game (message 1075, RequestLevel(1.5, level, 1, 1), and App::NextLevel's requests) App::Frame draws it with the
-frame's dt and the screen fades out. App::NextLevel (`0x407c70`) asks for the story's next level with mode 0 and page
-0x20 ("confirm to start", not ported), Level_01 with (1, 1).
+frame's dt and the screen fades out. **App::NextLevel** (`0x407c70`), by `App+0xe4`: Level_01 (0) RequestLevel(0.5, 1,
+1, 1), MG_01 at once; Level_07 (11) (0.5, 12, 1, 1), MG_06 at once; Level_08 (13) (0.5, 16, 0, 0x1f), the end of the
+game; LvlMenu 16 (0.5, 0, 0, 0x20); the Garden and 15 nothing; any other (0.5, lv + 1, 0, 0x20): the next level with
+page 0x20 over it (§7.14). The recomp's level change opens a ported page given with mode 0 the same way.
 
 Traced (2026-12-05, `vmtrace.py --level Level_02`, breakpoints on `0x407910`, `0x402190`, `0x401ee0`, `0x44d256` and
 `0x4066e0`): the language page's request (0.1 s) has 13 frames, the black screen on the last 12, ChangeLevel(16) on
@@ -257,8 +266,8 @@ Found by the vtables whose slot `+0x1c` is `0x44ea90`. English strings from `com
 | 0x1d | `0x4bed10` | `0x4d1180` × 3 | `0x478ba0` / `0x478e80` | **the options**: Sound effects volume, Music volume (sliders), Continue (3); **ported** (§7.6) |
 | 0x1e | `0x4bd180` | `0x4d0d10` × 3 or 4 | `0x4733f0` / `0x473270` | "Are you sure?" Yes (14) / No (15); **ported** (§7.7) |
 | 0x1f | `0x4bebac` | `0x4d10b8` × 1 | `0x478610` / base | three `0x421a20` quads |
-| 0x20 | `0x4bc5f0` | `0x4d0ea8` × 1 | `0x476160` / `0x476200` | the panel (0, 0, 1), string 0x5f at size 50 |
-| 0x21 | `0x4bc59c` | `0x4d0fe0` × 1 | `0x477c40` / `0x477d30` | |
+| 0x20 | `0x4bc5f0` | `0x4d0ea8` × 1 | `0x476160` / `0x476200` | the character, ported (§7.14) |
+| 0x21 | `0x4bc59c` | `0x4d0fe0` × 1 | `0x477c40` / `0x477d30` | the level's seeds, ported (§7.12) |
 | 0x22 | `0x4bd0d8` | `0x4d0fd0` × 1 | `0x477850` / `0x477880` | the panel (0, 0, 1), then quads of `[0x50c570]` |
 | 0x23 | `0x4bd12c` | `0x4d0f28` × 1 | base / `0x477510` | |
 | 0x24 | `0x4bc820` | `0x4d0ec8` × 1 | base / `0x476ba0` | **the language page**; **ported** (§7.1) |
@@ -268,7 +277,7 @@ Found by the vtables whose slot `+0x1c` is `0x44ea90`. English strings from `com
 | 0x28 | `0x4bc70c` | `0x4d0ed8` × 5 | `0x476dd0` / `0x476ed0` | "Choose a recipe" + four recipes (flags 0x401) |
 | 0x29 | `0x4bc6b4` | none | `0x4773c0` / `0x476f60` | |
 | 0x2a | `0x4bc648` | `0x4d0ff8` × 4 | `0x476dd0` / `0x4782c0` | the bonus area: Recipes, Trailer, Music (0x401), Play a level |
-| 0x2b | `0x4bc4f4` | `0x4d1078` × 4 | `0x478440` / base | "Do you want to go to the Fantasy Garden?" Yes / No |
+| 0x2b | `0x4bc4f4` | `0x4d1078` × 4 | `0x478440` / base | "Do you want to go to the Fantasy Garden?" Yes / No, ported (§7.13) |
 
 The panel's arguments by caller (logo, pictures, panel, keep; §6): (1, 1, 1, 0) the main menu `0x478b00` and `0x478e80` (level 16, `+0x3c` = 2);
 (0, 1, 1, 1) `0x4782c0`; (0, 1, 1, 0) `0x476ed0` and `0x478e80` (level 16); (0, 0, 1, 0) `0x472f50`, `0x473270`, `0x474150`,
@@ -336,9 +345,11 @@ Nothing is drawn when `[0x5349e8]` (the font) is 0. With `W`, `H` the font's vir
 
 **The clocks** `0x44eb20(n)`: `[0x5349dc]` (A) and `[0x5349e0]` (B) += `[0x4cb994]`, the dt the last update stored
 (so the previous frame's). Then, for n = 5, nothing more. n = 3 or 4 starts the panel sliding in or out (B = 0, or
-1 − B when it turns back), other n set the state `[0x5349e4]` = n with B = 0. **Every caller passes 5**, and the
-only other write (`0x4740b6`) sets the state to 0: states 1 (a flash, then 2), 2, 3 (sliding in) and 4 (out) never
-run. In state 0 the panel is all the way in (k = 1, k' = 1 − k = 0 below).
+1 − B when it turns back), other n set the state `[0x5349e4]` = n with B = 0. Every caller passes 5; the state is
+written directly instead: 0 (`0x4740b6`), 3 by page 0x21's enter (B = 0) and 4 by page 0x2b's confirm (B = 0, or 1 − B
+when it was moving). In state 0 the panel is all the way in (k = 1, k' = 1 − k = 0 below). **State 3** slides it in:
+k = B while B < 1, then state 0. **State 4** slides it out: k = 1 − B while B < 1, then the panel is not drawn. Both
+skip the pictures' cosines (step 3). States 1 (a flash, then 2) and 2 never run.
 
 **The draw**, in this order:
 
@@ -583,6 +594,78 @@ Second base (§7.5), enter `0x473390`; update `0x476dd0`: the clocks, then the s
 the panel (0, 1, 1) and the second base's list; flags 3, so back closes the frame and returns 0x1c. None of its
 actions (44, 45, 46, 4) fades the frame out (§7.5's table `0x4735f0`).
 
+### 7.11 The end of a level
+
+`0x4079f0(fade)` on the App, called by the VM's message 1076 (`0x44aab0`) and by the key sequence below. Nothing while
+a request is pending (`App+0x158`). A level started from the level select (`App+0xec`): RequestLevel(0.5, 16, 0, 0x26).
+Else, by the level `App+0xe4`:
+
+- MG_01, MG_03, MG_05 and MG_06 (1, 5, 10, 12): when `_ftol` of the player's `+0xb84` (`[App+0x9c]+0xb84`, the
+  mini-game's time, set by message 349 and read by 348) is at most 0 the mini-game is played again,
+  RequestLevel(0.5, lv, 1, 1), and nothing more.
+- Level_08 (13): the difficulty `[0x534cf0]+0x3f4` goes up by one; at 4 it stays 4 and the progress's `+0x1c` = 1; the
+  progress's level is 0.
+- The Garden and 15: the progress's level unchanged. LvlMenu 16: App::NextLevel instead, nothing more.
+- Any other: the progress's level is lv + 1 (`0x479cd0`).
+
+Then the progress's `+8` = the difficulty, page 6 after MG_02 and MG_04 (3, 8) or page 0x21 after the others,
+`0x401d60(0)` (the front end over the level: the world stands) and `App+0x190` |= 0x20 (read only by `0x407e50`, the
+player's hurt handler `0x453890`: not ported). After page 0x21 come page 6 (save?), 7 or the save, 9 and page 0x2b
+(§1.2), then App::NextLevel.
+
+**The key sequence** `0x404120` (App::Frame, the table `0x4c57a0`, codes 0 left, 1 right, 2 up, 3 down): any other
+code pressed or held starts a sequence again. Left, left, up, up, right, right, down, down: the level ends,
+`0x4079f0(0.5)`, but not on levels 15 or 16. Down, down, right, right, up, up, left, left on page 5 of level 16: all
+16 bytes of the progress's `+0xc` set at no cost, sound 0x6e. The recomp has both (`src/view.c`, `cheats`).
+
+### 7.12 Page 0x21, the level's seeds
+
+Enter `0x477ae0`: the panel's B = 0 and state 3 (it slides in), `+0x18` (the clock) = 0, `+0x1c` = 1000, `+0x20` =
+`[0x5593e0]` (the seeds taken in the level), `+0x24` = the progress's seeds, which go up by `+0x20` at once, `+0x30`
+(the scale) = 1, `+0x34` = −10, `+0x28` the level's name (string 0x2f2 + level for 1..13, else 0x2f2). Update
+`0x477c40`: its clocks += dt; the panel's clocks (`0x44eb20(5)`, with the dt `[0x4cb994]` the last page stored), the
+panel (0, 0, 1, 0), the draw; the scale: from 0.2 s to 0.3 s after a pulse began it grows to 1.5, then falls back at 10
+a second. While seeds are left, confirm held (`0x4841d0`) sets `+0x3c` (fast) and the update returns 0; otherwise
+confirm pressed (`0x484210`) returns 3.
+
+Draw `0x477d30`: every 0.01 s while seeds are left one moves from `+0x20` to the count `+0x24`'s display; a tick
+counter resets every 7 (4 when fast) and a pulse starts on tick 1. The quads: common image 9 (the glow, additive) at
+(212, 142), 128 × 128; image 47 (the seed) at (260, 190), 32 × 32, texels (0, 63) + (64, −64); the same glow and seed
+scaled by `+0x30` about (232, 342). The text: "x" (0x319), string 0x18's second code and the seeds left at size 30
+(shadow at (302, 187), the text at (300, 185)); the total at size 60 (shadow `0xff8b1828` at (282, 302), text
+`0xff7f676f` at (280, 300)); the level's name between two 0x15 codes, fit to 500 × 50 at size 10 and up, at
+y = 140 − h. Not ported: the burst `0x4941c0` and the tick's sound.
+
+### 7.13 Page 0x2b, the Garden's question
+
+Items: 0x73 (the question), 0x01 (blank), Yes (14), No (15); the top 0.4. Enter `0x4783c0`: when the progress's
+`+0xc` bytes 0..11 are all set the answer `+0x18` = 15 at once and the panel goes to state 4. Confirm `0x4784f0`, only
+while there is no answer: B = 0 (or 1 − B when the panel was moving), state 4, the answer = the base's confirm; up and
+down are refused once answered. Update `0x478440`: the clocks; while there is no answer,
+common image 128 (the Garden) at (100, 100), 220 × 220, texels (0, 0) + (127, 127), then the base update; once
+answered and B past 1.5, state 0 and the answer is returned; else the panel (0, 0, 1, 0).
+
+### 7.14 Page 0x20, the character
+
+Enter `0x475f90`: `+0x70` the level's name (as page 0x21's); six entries of 12 bytes from `+0x18`, {string, HUD sprite,
+open}: Strawberry (0x60, sprite 0x15, always), Lemon Meringue (0x64, 0x16, the progress's `+0xc` byte 0), Ginger Snap
+(0x65, 0x17, byte 1), Orange Blossom (0x63, 0x18, byte 4), Raspberry Torte (0x62, 0x19, byte 2), Angel Cake (0x61,
+0x1a, byte 3); `+0x60` (the slide), `+0x64` (the character), `+0x68`, `+0x6c` (the offset) = 0. Update `0x476160`: the
+base update, then step = fistp(dt × 500); slide 1: offset += step, at 100 the character goes down by one (5 after 0);
+slide 2: offset −= step, at −100 up by one (0 after 5); then offset and slide 0. Right (`0x476af0`) sets slide 2 unless
+it is 1, left (`0x476b20`) slide 1 unless it is 2; confirm (`0x476b50`) returns 3 when the character shown is open, else
+sound 0x43 and 0; up and down nothing.
+
+Draw `0x476200`: the panel (0, 0, 1, 0); string 0x5f at size 50, y 110 (shadow `0xff241135`, text `0xff7f747e`); the
+carousel through the HUD's `0x457c10` at y 250 (a locked character's sprite 27), with the pressed arrow (66 × 88) while
+sliding; the two arrows (60 × 80, common image 117, `0xfe404040`); the name at size 30, y 330 (shadow `0xff4b1828`,
+text `0xff7f676f`, or `0xffff3030` locked); two padlocks 30 × 30 at (pen − w − 26) and at the pen, y + 6, texels (56 open
+or 1, 184) + (53, 53), `0xfe7f7f7f`; the level's name as page 0x21's at y = 110 − h.
+
+Its action 3 sets `App+0x17c` = 5. `0x44fc30` (vtable `+0x54`) maps `+0x64` 0..5 to −1, 0, 1, 3, 2, 4, and `0x451ba0`
+puts that in the player's `+0xba4` (the friend she plays) and swaps among the friends at `+0xb8c`. The recomp draws
+the HUD's icon by it (`src/view.c`, `w->outfit`); the model swap is not ported.
+
 ## 8. How it is checked
 
 `tools/menucmp.py --page N` runs the original under `tools/vmtrace.py`. It logs each page `GoToPage` (`0x44dcb0`)
@@ -630,19 +713,31 @@ black of 9.19 s standing at alpha 0x8f, the backdrop, the sparkles, the panel, t
 (state 2, its flash) and 1 / 1 as it closes (state 3); page 0x1d from the pause page 66 / 66 (the volumes 30 and 80);
 page 0x1e from the pause page 40 / 40.
 
+**After a level's end** (`--end-after S` with `--level`): in place of the pause key the script calls the level's end
+in App::Frame's test (the call at `0x403fd9`: return address `0x403ffd`, the argument 0.5, `ecx` the App, `eip`
+`0x4079f0`) S seconds after the level's code is loaded, as message 1076 or the key sequence does; `--keys` steers on
+from page 0x21. `--view-level NAME` gives `--view` another level than `--level` (page 0x20 shows over the next level).
+`tools/textcmp.py` now also requires the positions within 0.5 px and the texels within 0.001. Results (2026-12-05,
+Level_02, 1024 × 768): page 0x21 61 / 61 (`--end-after 12`, the panel sliding in, the count done); page 0x2b settled
+103 / 103 and sliding out after No (state 4, B 0.58) 8 / 8; page 0x20 over MG_02 settled 139 / 139 (0.000 px), after a
+slide to a locked character 126 / 126, mid-slide (offsets 29 and 44) 126 / 126. The other pages' results above are
+unchanged.
+
 ## 9. Not ported
 
-- The other 13 pages (§3): the bonus area and level select, page 0x20 over the next level, page 0x21 and 0x2b after a
-  level, the second base's padlocks.
-- The end of a level (message 1076, `0x4079f0`) that opens page 0x21 or 6, so the save pages after a level and
-  page 4 are not checked against the original yet; App::NextLevel; page 0's actions; the end of the game
-  (`0x407dd0`).
+- The other 10 pages (§3): the end of the game 0x1f (`0x478610`, its scroller `0x471260`, `0x49b710`, the slideshow
+  of the level bank's images 0x0b..0x20), the bonus area 0x2a, the level select 0x26 (and `App+0xec`), the second
+  base's padlocks.
+- Page 4 after a level and page 0x21 while it counts are not checked against the original; page 0's actions; the end
+  of the game (`0x407dd0`).
+- The tally's burst and the HUD particles (`0x4941c0`, `0x472d80`, `0x472e10`), its sounds; `0x451ba0`'s model swap;
+  the mini-game's countdown of `+0xb84` (`0x47e813`); `App+0x190` bit 0x20's reader.
 - The pad's value in the slots (`[0x559fd8]+4`): the recomp keeps what the file had.
 - The pause's sound: the stream's pause, the volume ramp of `0x401d60`, message 1195's music.
 - The Garden's page 6 after Quit's Yes; the other fade starters (`0x45f36f`, `0x45f547`,
   `0x47ef1e`).
 - The sounds (`0x45eec0`: 0x3f confirm, 0x40 back, 0x41 move, 0x42 change, 0x43 refused) and the volumes' effect.
-- The panel's states 1..4, which never run.
+- The panel's states 1 and 2, which never run.
 
 ## 10. The progress and `game.sav`
 

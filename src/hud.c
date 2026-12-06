@@ -220,6 +220,13 @@ static void sprite_centred(TextList *l, const TextBank *b, float x, float y, con
     text_quad_virtual(l, b, s->img, x - w * 0.5f, y - hh * 0.5f, w, hh, (float)s->x0, (float)s->y0, du, dv, cc, flag);
 }
 
+void hud_sprite(TextList *l, const TextBank *b, float x, float y, int sprite, float sx, float sy, uint32_t colour,
+                int flag)
+{
+    if (sprite < 0 || sprite >= (int)(sizeof k_sprite / sizeof k_sprite[0]) || !k_sprite[sprite].img) return;
+    sprite_centred(l, b, x, y, &k_sprite[sprite], sx, sy, colour, flag);
+}
+
 /* 0x457d20(x, y, sprite, angle, sx, sy, colour, flag, tex): the sprite centred on (x, y), turned by angle (512 a
  * turn), through 0x422330 */
 static void sprite_turned(TextList *l, const TextBank *b, float x, float y, const HudSprite *s, int angle, float sx,

@@ -72,7 +72,8 @@ def compare(orig_txt, view_q2d):
           'uv difference %.5f, %d vertex colours differ' % (n, size_diff, nblend, dpos, worst, duv, dcol))
     if len(o) != len(v):
         print('  the counts differ by %d' % (len(v) - len(o)))
-    return size_diff == 0 and nblend == 0 and dcol == 0 and len(o) == len(v)
+    # positions within half a pixel and uvs within a thousandth: the same quad
+    return size_diff == 0 and nblend == 0 and dcol == 0 and len(o) == len(v) and dpos <= 0.5 and duv <= 0.001
 
 
 def read_hud(path):

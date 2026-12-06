@@ -925,3 +925,25 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       0x1e; Quit → Yes → LvlMenu.
     - Not ported: the end of a level (message 1076) and its pages 0x21 / 0x2b, App::NextLevel and page 0x20, page
       0x2a; page 4 is not checked against the original (only a level's end opens it); the pad value is kept as read.
+55. ~~The end of a level, App::NextLevel and pages 0x20, 0x21, 0x2b.~~ Done 2026-12-05 ([docs/MENU.md](MENU.md)
+    §1.2, §1.2.1, §6, §7.11–7.14):
+    - The level's end `0x4079f0` (message 1076 and the key sequence `0x404120`): the mini-games MG_01/03/05/06 played
+      again when the player's `+0xb84` (message 349's time) is at most 0; else the progress's next level (Level_08:
+      the difficulty up, at most 4, and Level_01 again), the difficulty into the progress, page 6 after MG_02 / MG_04
+      or page 0x21, the world standing. App::NextLevel `0x407c70`: MG_01 and MG_06 at once after Level_01 and
+      Level_07, Level_08 to the end of the game (0x1f, not ported), else the next level with page 0x20 over it.
+    - Page 0x21 (the seeds taken in the level counting into the total, the pulse, held confirm to hurry), page 0x2b
+      ("Do you want to go to the Fantasy Garden?", skipped once the 12 bonus bytes are all set; the panel sliding out),
+      page 0x20 (the six characters, the locked ones refused, the slide at 500 a second; its confirm starts the game
+      and five frames later sets the player's friend, which the HUD's icon follows). The panel's states 3 and 4 run
+      (the step 50 note that they never run was wrong for these pages). The menu code's globals (the dt, the pulse,
+      the panel's clocks and sparkles) are kept across level changes, as in the original.
+    - `tools/menucmp.py --end-after S` calls the level's end in the original in place of the pause key, `--view-level`
+      shoots another level in `--view`; `tools/textcmp.py` now checks positions and texels too. Checked on Level_02:
+      page 0x21 61 / 61, 0x2b 103 / 103 settled and 8 / 8 sliding out, 0x20 over MG_02 139 / 139 settled, 126 / 126
+      after a slide and mid-slide. Unchanged: 0x24 10, 0x01 347, 0x02 134, 0x1d 160, 0x1e 40, in a game 0x1a 29 and
+      0x1e 41, page 3 with a save, textcmp Garden 173 / 173. In `--view`: New Adventure → the key sequence → 0x21 → 6 →
+      7 → 0x2b → No → MG_01; Level_02 → … → MG_02 with page 0x20, a locked friend refused, Strawberry confirmed.
+    - Not ported: page 0x1f (the end of the game), the tally's burst and sounds, the friend's model swap, the
+      mini-game's countdown, the level select's `App+0xec`, `App+0x190` bit 0x20's reader; page 4 and page 0x21
+      while counting are not checked against the original.

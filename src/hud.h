@@ -43,6 +43,10 @@ typedef struct {
 void hud_init(Hud *h);
 /* the 512-step cosine table 0x5cc814 (0x4895f0), also read by the menus' panel (src/menu.c) */
 const float *hud_cos_table(void);
+/* 0x457c10(x, y, sprite, sx, sy, colour, flag, 0): an entry of the sprite table 0x4cdc98 centred on (x, y), its size
+ * the source's times (sx, sy), through 0x421ed0; also page 0x20's characters (21..27) */
+void hud_sprite(TextList *l, const TextBank *b, float x, float y, int sprite, float sx, float sy, uint32_t colour,
+                int flag);
 /* the VM's messages 1150, 1151, 1172 and 1173; 1 when it was one of them */
 int hud_msg(Hud *h, uint32_t id);
 /* 0x459070, from message 368: she was given tool (1..4) */

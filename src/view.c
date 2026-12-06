@@ -258,6 +258,10 @@ typedef struct {
      * +0x164 the page. App::Frame counts it down by the frame's dt (0x4022ff), draws its black screen from 0.08 s
      * (0x401ec0) and changes level at 0 (0x40234d) */
     struct { int pending; float t; int level, mode, page; } req;
+    int outfit;          /* the player's +0xba4: -1 (her own), or the friend page 0x20 chose (0x451ba0) */
+    int char_wait;       /* App+0x17c: the frames until the character is put on (page 0x20's confirm: 5) */
+    float mg_time;       /* the player's +0xb84 (message 349): a mini-game's time; at most 0 its end plays it again */
+    int cheat[2];        /* the key sequences' progress (0x4c57a0) */
 } World;
 
 /* the level table 0x4c585c (VM.md 9.1): index -> StrawData folder; 15..17 are LvlMenu */
@@ -2103,12 +2107,11 @@ static void dial_log_cam(World *w)
  *   to n % per second (clear_tick_all, obj_alpha). */
 static float class_radius(uint32_t type);
 
-/* what the HUD 0x458da0 reads: the level index, her outfit +0xba4 (no message of the levels changes it: -1), the
- * collectibles taken [0x5593e0] (src/collect.c; on Garden App+0xc0's +4, the save's, 0 for now), her
- * tool, the tools she has and her gauge */
+/* what the HUD 0x458da0 reads: the level index, her outfit +0xba4 (-1 but for page 0x20's choice), the collectibles
+ * taken [0x5593e0] (src/collect.c; on Garden the progress App+0xc0's +4), her tool, the tools she has and her gauge */
 static HudIn hud_in(World *w)
 {
-    HudIn hi = { w->level_index, -1, w->level_index == 14 ? 0 : w->coll.count, 0, NULL, 1, NULL };
+    HudIn hi = { w->level_index, w->outfit, w->level_index == 14 ? w->menu.game.seeds : w->coll.count, 0, NULL, 1, NULL };
     if (w->player_slot >= 0) {
         hi.tool = w->player.tool;
         hi.owned = w->player.owned;
@@ -2152,6 +2155,26 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
                 w->player_slot >= 0 ? w->player.gauge : 0.0f);
 }
 
+/* 0x4079f0, the level's end (message 1076, the cheat 0x404120): src/menu.c's, with the seeds taken [0x5593e0]; a
+ * page it opens runs with App+0 = 0 (0x401d60(0)) */
+static void level_end(World *w)
+{
+    if (!w->have_text) return;
+    w->menu.taken = w->coll.count;
+    MenuReq r = menu_level_end(&w->menu, w->req.pending, w->mg_time);
+    say(L"the end of %ls (0x4079f0): ", k_level_name[w->level_index < 0 || w->level_index > 17 ? 15 : w->level_index]);
+    if (r.kind == MENU_REQ_LEVEL) {
+        request_level(w, r.fade, r.level, r.mode, r.page);
+        say(L"RequestLevel(%g, %d, %d, 0x%02x): %ls\n", r.fade, r.level, r.mode, r.page,
+            k_level_name[r.level < 0 || r.level > 17 ? 15 : r.level]);
+    } else if (r.kind == MENU_REQ_MENU) {
+        w->paused = 1;
+        say(L"page 0x%02x, %d seeds (the progress: level %d, %d seeds, difficulty %d)\n", w->menu.cur, w->menu.taken,
+            w->menu.game.level, w->menu.game.seeds, w->menu.game.difficulty);
+    } else
+        say(L"nothing (a level change is pending)\n");
+}
+
 static void script_drain(World *w, Script *sc)
 {
     EkoVM *vm = sc->vm;
@@ -2171,6 +2194,10 @@ static void script_drain(World *w, Script *sc)
             continue;
         }
         if (m->nargs < 1) continue;
+        if (m->id == 1076) {   /* [n] (0x44aab0): the level's end, 0x4079f0 */
+            level_end(w);
+            continue;
+        }
         if (m->id == 1075) {   /* [level] (0x44aab0): RequestLevel(1.5, level, 1, 1); only Level_03 sends it */
             int32_t lv = (int32_t)m->args[0];
             if (lv >= 0 && lv < 18) request_level(w, 1.5f, lv, 1, 1);
@@ -2192,6 +2219,10 @@ static void script_drain(World *w, Script *sc)
         }
         Obj *o = msg_obj(w, m->args[0]), *b = m->nargs >= 2 ? msg_obj(w, m->args[1]) : NULL;
         uint32_t slot = m->args[0] & 0xffffff;
+        if (m->id == 349 && m->nargs >= 2 && (int32_t)slot == w->player_slot) {   /* [player, n] (0x454599): +0xb84 */
+            w->mg_time = (float)(int32_t)m->args[1];
+            continue;
+        }
         if (o && (m->id == 1191 || m->id == 1192)) {   /* App messages on any object of the table */
             o->look |= m->id == 1191 ? 0x61 : 0x60;
             continue;
@@ -3101,9 +3132,8 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         MenuReq r = { MENU_REQ_NONE, 0, 0, 0, 0 };
         if (!w->req.pending && page >= 0) r = menu_action(&w->menu, act);
         if (!w->req.pending && page >= 0 && (act || r.kind != MENU_REQ_NONE || w->menu.cur != page)) {
-            if (r.kind == MENU_REQ_PAGE || r.kind == MENU_REQ_NEXT) {   /* not ported: LvlMenu's page 2, or the game */
-                if (r.kind == MENU_REQ_PAGE) say(L"menu page 0x%02x: page 0x%02x is not ported", page, r.page);
-                else say(L"menu page 0x%02x: App::NextLevel (0x407c70) is not ported", page);
+            if (r.kind == MENU_REQ_PAGE) {   /* not ported: LvlMenu's page 2, or the game */
+                say(L"menu page 0x%02x: page 0x%02x is not ported", page, r.page);
                 if (!w->in_game) menu_goto(&w->menu, 2), say(L": page 2 instead");
                 else r.kind = MENU_REQ_RESUME;
                 say(L"\n");
@@ -3116,7 +3146,10 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
                 say(L" -> RequestLevel(%g, %d, %d, %d): %ls", r.fade, r.level, r.mode, r.page,
                     k_level_name[r.level < 0 || r.level > 17 ? 15 : r.level]);
             } else if (w->in_game) {   /* from the pause page (0x408dc4) and the pages it opens */
-                if (r.kind == MENU_REQ_RESUME) say(L" -> back to the game (0x401d60(1))");
+                if (r.kind == MENU_REQ_GAME) {   /* page 0x20 (0x408172): App+0x17c = 5 */
+                    w->char_wait = 5;
+                    say(L" -> the game starts (0x401d60(1)), character %d", menu_character(&w->menu));
+                } else if (r.kind == MENU_REQ_RESUME) say(L" -> back to the game (0x401d60(1))");
                 else if (w->menu.cur >= 0 && !menu_ported(w->menu.cur))
                     say(L": page 0x%02x is not ported, back to the game", w->menu.cur);
                 if (r.kind != MENU_REQ_NONE || (w->menu.cur >= 0 && !menu_ported(w->menu.cur))) {
@@ -3358,14 +3391,16 @@ static int menu_read_raw(MenuRaw *r, int *page, float *dt, const wchar_t *path)
 }
 
 /* --press S:KEY[,S:KEY..]: the menu keys pressed at S seconds of the run (all levels), for tests without a hand on
- * the keyboard. KEY: left, right, up, down, enter, back, p (Input::Pressed 0..3, 6, 7, 0xb) */
+ * the keyboard. KEY: left, right, up, down, enter, back, p (Input::Pressed 0..3, 6, 7, 0xb); hold: enter pressed and
+ * kept down 1.5 s (0x4841d0, page 0x21's fast count) */
 #define MAX_PRESS 64
-typedef struct { double at; int code; } Press;
+typedef struct { double at; int code; double hold; } Press;
 
 static int parse_press(const wchar_t *s, Press *out, int *n)
 {
-    static const struct { const wchar_t *name; int code; } k[] = {
-        { L"left", 0 }, { L"right", 1 }, { L"up", 2 }, { L"down", 3 }, { L"enter", 6 }, { L"back", 7 }, { L"p", 0xb } };
+    static const struct { const wchar_t *name; int code; double hold; } k[] = {
+        { L"left", 0, 0 }, { L"right", 1, 0 }, { L"up", 2, 0 }, { L"down", 3, 0 }, { L"enter", 6, 0 }, { L"back", 7, 0 },
+        { L"p", 0xb, 0 }, { L"hold", 6, 1.5 } };
     while (*s) {
         wchar_t *e;
         double at = wcstod(s, &e);
@@ -3373,14 +3408,41 @@ static int parse_press(const wchar_t *s, Press *out, int *n)
         s = e + 1;
         size_t len = wcscspn(s, L",");
         int code = -1;
+        double hold = 0;
         for (size_t i = 0; i < sizeof k / sizeof k[0]; i++)
-            if (wcslen(k[i].name) == len && !_wcsnicmp(s, k[i].name, len)) code = k[i].code;
+            if (wcslen(k[i].name) == len && !_wcsnicmp(s, k[i].name, len)) code = k[i].code, hold = k[i].hold;
         if (code < 0) return -1;
-        out[*n].at = at, out[*n].code = code, (*n)++;
+        out[*n].at = at, out[*n].code = code, out[*n].hold = hold, (*n)++;
         s += len;
         if (*s == L',') s++;
     }
     return 0;
+}
+
+/* 0x404120, App::Frame's key sequences (the table 0x4c57a0, two of eight codes): a code of the sequence pressed moves
+ * it on, any other pressed resets it (the original also counts the other codes held, 0x4841d0, and all 26 codes).
+ * The first, left left up up right right down down, ends the level (0x4079f0(0.5); not on LvlMenu); the second, down
+ * down right right up up left left, on LvlMenu's page 5 opens all sixteen of the progress's bonus bytes at no cost
+ * (0x45eb50(i, 1), sound 0x6e) */
+static void cheats(World *w)
+{
+    static const int seq[2][8] = { { 0, 0, 2, 2, 1, 1, 3, 3 }, { 3, 3, 1, 1, 2, 2, 0, 0 } };
+    for (int i = 0; i < 2; i++) {
+        uint32_t want = MENU_KEY(seq[i][w->cheat[i]]);
+        if (!(w->menu_keys & want)) {
+            if ((w->menu_keys | w->menu.held) & ~want & 0xfffu) w->cheat[i] = 0;
+            continue;
+        }
+        if (++w->cheat[i] < 8) continue;
+        w->cheat[i] = 0;
+        if (i == 0 && w->level_index != 15) {
+            say(L"the key sequence of the level's end\n");
+            level_end(w);
+        } else if (i == 1 && w->have_menu && w->menu.level == 16 && w->menu.cur == 0x05) {
+            for (int k = 0; k < 16; k++) w->menu.game.owned[k] = 1;
+            say(L"the key sequence of the bonuses\n");
+        }
+    }
 }
 
 static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
@@ -3402,6 +3464,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     const wchar_t *save_opt = NULL;
     int menu_page = 0x24, menu_synced = 0, menu_from = -1;   /* the first page after the logo videos (0x402129) */
     int menu_page_set = 0, raw_page = -1, npress = 0, next_press = 0;
+    double hold_until = 0;   /* --press's hold: enter kept down until then */
     Press press[MAX_PRESS];
     double run_t = 0;   /* seconds of the run, over every level: --press's clock */
     double shot_at = 0;  /* --shot-at: --shot and --q2d-dump at the first frame from these seconds of the run, not frame 2 */
@@ -3531,6 +3594,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     SaveProgress keep_game;
     SaveFile keep_save;
     int keep_from = 16;
+    static Menu keep_menu;   /* the menu code's globals ([0x4cb994], the pulse, the panel's clocks and sparkles) */
+    int have_keep_menu = 0;
     memset(&keep_game, 0, sizeof keep_game);
     memset(&keep_save, 0, sizeof keep_save);
     /* game.sav: --save, else <game>\saves\game.sav (the original's is game.sav in its own folder) */
@@ -3544,6 +3609,7 @@ next_level:
     w.cam.fov = 70;   /* until the window's camera sets it: --anim-log has none */
     w.cam.c[0][0] = w.cam.c[1][1] = w.cam.c[2][2] = 1;
     w.sky = -1;
+    w.outfit = -1;   /* the player's +0xba4 from her ctor */
     w.player_slot = -1;
     tools_init(&w.tools);
     /* 0x4509c9: tool 0 when the difficulty App+0x3f4 is 0 and the level index App+0x3f0 is at most 2 (Level_01,
@@ -3595,6 +3661,7 @@ next_level:
         w.lbank.tex_base = TEXT_TEX_LEVEL;
         menu_init(&w.menu, lang, req_level >= 0 ? req_level : menu_page == 0x24 ? 15 : 16);
         menu_keep(&w.menu, have_vol ? keep_vol : NULL, &keep_game, &keep_save, keep_from, difficulty, save_path);
+        if (have_keep_menu) menu_keep_globals(&w.menu, &keep_menu);
         if (menu_page < 0 || menu_page >= MENU_PAGES || !w.menu.page[menu_page].ported) {
             say_err(L"--menu-page 0x%x: not ported (0x00..0x1a, 0x1d, 0x1e and 0x24 are)\n", menu_page);
             return 1;
@@ -3624,12 +3691,16 @@ next_level:
     if (w.have_text && w.level_index != 15) {   /* a story level: the pause page and the pages it opens */
         menu_init(&w.menu, lang, w.level_index);
         menu_keep(&w.menu, have_vol ? keep_vol : NULL, &keep_game, &keep_save, keep_from, difficulty, save_path);
+        if (have_keep_menu) menu_keep_globals(&w.menu, &keep_menu);
         menu_clear(&w.menu);
         menu_level_fade(&w.menu, 0);   /* LoadLevel 0x4068fa: 0x401e20(1, black) */
         w.in_game = 1;
         if (menu_page_set) {
-            if (menu_page != 0x1a && menu_page != 0x1d && menu_page != 0x1e) {
-                say_err(L"--menu-page 0x%x: in a game only 0x1a, 0x1d and 0x1e\n", menu_page);
+            /* the pause page and its pages; App::NextLevel's 0x20; the level's end's 0x21, 0x2b and the save pages */
+            if (menu_page != 0x1a && menu_page != 0x1d && menu_page != 0x1e && menu_page != 0x20 && menu_page != 0x21 &&
+                menu_page != 0x2b && !(menu_page >= 0x06 && menu_page <= 0x0d)) {
+                say_err(L"--menu-page 0x%x: in a game only 0x06..0x0d, 0x1a, 0x1d, 0x1e, 0x20, 0x21 and 0x2b\n",
+                        menu_page);
                 return 1;
             }
             /* 0x407fa0 from App::Frame's pause key (no page before), or --menu-from's page */
@@ -3877,15 +3948,20 @@ next_level:
             /* and P the pause key (0xb: page 1's confirm, the pause page's Continue) */
             static const int vk[12] = { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, 0, 0, VK_RETURN, VK_BACK, 0, 0, 0, 'P' };
             static int held[12];
+            w.menu.held = 0;
             for (int k = 0; k < 12; k++) {
                 int on = vk[k] && ui.keys[vk[k]];
                 if (on && !held[k]) w.menu_keys |= MENU_KEY(k);
+                if (on) w.menu.held |= MENU_KEY(k);
                 held[k] = on;
             }
             for (; next_press < npress && press[next_press].at <= run_t; next_press++) {
                 w.menu_keys |= MENU_KEY(press[next_press].code);
+                if (press[next_press].hold > 0) hold_until = run_t + press[next_press].hold;
                 say(L"--press: key %d at %.2f s\n", press[next_press].code, run_t);
             }
+            if (run_t < hold_until) w.menu.held |= MENU_KEY(6);
+            cheats(&w);
             if (frame == 2 && menu_synced) {   /* the original's values, with the dt of its frame */
                 w.menu.sync = 3 | (w.menu.sync_st >= 0 ? 4 : 0);
                 if (w.menu.sync_dt > 0) w.frame_dt = w.menu.sync_dt;
@@ -3903,8 +3979,14 @@ next_level:
             say(L"pause (page 0x1a) at %.2f s of the level's code\n", sc.vm ? sc.vm->time * 0.01f : 0);
         }
         /* App+0x190 bit 8 while paused: the game's clock (+0x10) stands, the VM does not tick, the frame's dt is 0 */
-        if (w.paused) pause_acc += t - t_prev;
+        if (w.paused && menu_stops_world(&w.menu)) pause_acc += t - t_prev;
         t_prev = t;
+        /* App::Frame 0x403228 in a game: App+0x17c counts the frames down; at 0 the character page 0x20 showed is put
+         * on (0x451ba0 on the player, slot 0: her friend's model is not ported; the HUD's icon follows) */
+        if (w.in_game && !w.paused && w.char_wait > 0 && --w.char_wait == 0) {
+            w.outfit = menu_character(&w.menu);
+            say(L"character %d (0x451ba0)\n", w.outfit);
+        }
         double gt = t - pause_acc;
         /* free camera: right drag or arrows to look (not in the menus), WASD to move, Q/E down/up, Shift faster, C
          * prints it */
@@ -4028,6 +4110,7 @@ next_level:
             have_vol = 1;
             keep_game = w.menu.game, keep_save = w.menu.save, keep_from = w.menu.garden_from;
             difficulty = w.menu.difficulty;   /* [0x534cf0]+0x3f4: a new game's 0, a loaded slot's */
+            keep_menu = w.menu, have_keep_menu = 1;   /* the menu code's globals */
         }
         world_free(dev, &w);
         level = k_level_name[lv];
@@ -4049,8 +4132,10 @@ next_level:
                 say(L"page 0x%02x is not ported: page 2 instead\n", pg);
                 menu_page = 2;
             }
-        } else if (mode == 0)
-            say(L"page 0x%02x over the level is not ported: the game starts\n", pg);
+        } else if (mode == 0) {   /* the front end's page over the level (App+0 = 0): App::NextLevel's 0x20 */
+            if (pg >= 0 && pg < MENU_PAGES && menu_ported(pg)) menu_page = pg, menu_page_set = 1;
+            else say(L"page 0x%02x over the level is not ported: the game starts\n", pg);
+        }
         goto next_level;
     }
     free(pixels);

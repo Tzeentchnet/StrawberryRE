@@ -3,9 +3,10 @@
  * 0x44e7f0 .. 0x44ea60), the panel 0x44eba0 with its clocks 0x44eb20, the second base (vtable 0x4beb14: its update
  * 0x4733f0 and list 0x473610) with its frame 0x559e98 (0x481720 .. 0x482010), App::StateMachine's reaction to the
  * pages' actions (0x409184), and the pages ported so far: 0x00 ("press a key", list only), 0x01 ("press a key" and its
- * intro 0x4753f0), 0x02 (the main menu), 0x1a (pause), 0x1d (the options), 0x1e ("are you sure?") and 0x24 (the
- * language page 0x476ba0), App's four screen fades App+0x100 (LoadLevel's, the scripts' 1080..1085). The pause in a
- * game (App::Frame 0x403fd1) is src/view.c's. The quads go into the frame's 2D list (src/text.c) in the original's order, from the common
+ * intro 0x4753f0), 0x02 (the main menu), 0x1a (pause), 0x1d (the options), 0x1e ("are you sure?"), 0x24 (the
+ * language page 0x476ba0), the save pages 3..0x19, the level's end 0x4079f0 with App::NextLevel 0x407c70 and its
+ * pages 0x21 (the seeds), 0x2b (the Garden?) and 0x20 (the character), App's four screen fades App+0x100 (LoadLevel's,
+ * the scripts' 1080..1085). The pause in a game (App::Frame 0x403fd1) and the key sequences are src/view.c's. The quads go into the frame's 2D list (src/text.c) in the original's order, from the common
  * bank ([0x50ba1c]) and the level's bank ([0x50ba24], StrawData\LvlMenu\LvlMenu.rck).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef MENU_H
@@ -83,6 +84,21 @@ typedef struct {
     int32_t gst;
     float gt;
     int32_t gact;
+    /* page 0x21, the seeds of the level (enter 0x477ae0): +0x18 the count's clock, +0x1c the pulse's (1000 on entry),
+     * +0x20 the level's seeds still to count, +0x24 the total shown, +0x28 the level's name, +0x2c the count's
+     * steps, +0x30 the big seed's scale, +0x34 / +0x38 the last burst's time and the sound's step (the sound), +0x3c
+     * fast (confirm held) */
+    float tk, tp;
+    int32_t left, total;
+    uint32_t name;    /* also page 0x20's +0x70 */
+    int32_t ticks;
+    float scale, fast;
+    /* page 0x20, the character (enter 0x475f90): six of 12 bytes from +0x18 (the name, the HUD sprite 21..26, open),
+     * +0x60 the slide (1 to the left one, 2 to the right one), +0x64 the one shown, +0x6c the slide's offset */
+    struct { uint32_t str; int32_t sprite; uint8_t open; } ch[6];
+    int32_t slide, chr, off;
+    /* page 0x2b: +0x18 the answer, returned once the panel has slid out */
+    int32_t ans;
     MenuItem item[MENU_MAX_ITEMS];
     int nitem;
 } MenuPage;
@@ -93,8 +109,10 @@ enum {
     MENU_REQ_LEVEL,    /* App::RequestLevel (0x407910): fade, level, mode, page */
     MENU_REQ_RESUME,   /* 0x401d60(1): back to the game */
     MENU_REQ_QUIT,     /* 0x407dd0: the game ends */
-    MENU_REQ_NEXT,     /* App::NextLevel (0x407c70) after the save pages (not ported) */
     MENU_REQ_PAGE,     /* a page that is not ported: printed, the menu goes to .page instead */
+    MENU_REQ_GAME,     /* page 0x20's confirm (0x408172): 0x401d60(1), App+4 = 0 and App+0x17c = 5, the frames before
+                        * the character is put on (App::Frame 0x403228) */
+    MENU_REQ_MENU,     /* the level's end opened a page: 0x401d60(0), App+0 = 0 (App::StateMachine runs it) */
 };
 typedef struct {
     int kind;
@@ -127,6 +145,8 @@ typedef struct {
     int wait;          /* App+0xd4: the frames pages 0xc, 0xd and 0xf wait before the file is read or written (0) */
     int save_slot;     /* App+0xd8: the slot page 4 asked to write over (page 0x18) */
     int garden_from;   /* App+0xe8: the level the Garden was entered from (the save pages after the Garden) */
+    int32_t taken;     /* [0x5593e0]: the seeds taken in the level, page 0x21's count (the view sets it) */
+    uint32_t held;     /* the codes down this frame (0x4841d0), as MENU_KEY bits: page 0x21's fast count */
     /* --menu-sync: the original's values as drawn at its shot, applied at the next frame (bit 0 the clock and the
      * sparkles, applied by the panel; bit 1 the pulse, by the update; bit 2 page 1's state, by its draw) */
     int sync;
@@ -170,13 +190,29 @@ int32_t menu_frame(Menu *m, TextList *l, TextFont *f, const TextBank *common, co
  * the App */
 MenuReq menu_action(Menu *m, int32_t action);
 int menu_ported(int id);
+/* App+0x190 bit 8 for the current page (the byte table 0x409158): the world stands while it runs */
+int menu_stops_world(const Menu *m);
+/* the menu code's globals, which outlive a level: the last dt [0x4cb994], the pulse, the panel's clocks, state and
+ * sparkles */
+void menu_keep_globals(Menu *m, const Menu *from);
+/* the end of a level, 0x4079f0 (message 1076, the cheat 0x404120): nothing while a request is pending (App+0x158);
+ * MG_01, MG_03, MG_05 and MG_06 again when the player's +0xb84 (mg_time, message 349) is at most 0; else the progress
+ * takes the next level (Level_08: the difficulty up, at most 4, and Level_01 again) and the difficulty, and page 0x21
+ * opens (page 6 after MG_02 and MG_04): MENU_REQ_MENU. On LvlMenu (16) App::NextLevel */
+MenuReq menu_level_end(Menu *m, int pending, float mg_time);
+/* App::NextLevel 0x407c70 by App+0xe4: the next level with mode 0 and page 0x20; MG_01 and MG_06 (after Level_01 and
+ * Level_07) with (1, 1); after Level_08 LvlMenu's page 0x1f; on LvlMenu (16) Level_01; nothing on Garden */
+MenuReq menu_next_level(const Menu *m);
+/* page 0x20's +0x64 as the character App::Frame puts on (0x40325d: 0x451ba0 with -1, 0, 1, 3, 2, 4) */
+int menu_character(const Menu *m);
 
 /* The original's menu state before a frame's update, as tools/menucmp.py reads it at 0x44dc80 (MENU.md §8): the
  * current page's object (MENU_RAW_PAGE bytes: +4 the cursor .. the second base's +0x18..+0x28, page 0x1a's
- * +0x2c..+0x4c, page 0x1d's +0x2c..+0x3c), the frame 0x559e98 (MENU_RAW_FRAME bytes) and the globals: the pulse
+ * +0x2c..+0x4c, page 0x1d's +0x2c..+0x3c, page 0x20's +0x18..+0x74, page 0x21's +0x18..+0x3c, page 0x2b's +0x18),
+ * the frame 0x559e98 (MENU_RAW_FRAME bytes) and the globals: the pulse
  * [0x5349d8], the panel's clocks and state [0x5349dc..0x5349e4], the last update's dt [0x4cb994], the sparkles
  * [0x4cba40], the volumes [0x4d5468] and App's four fades App+0x100. Applied to the current page; the next menu_frame then runs as the original's */
-#define MENU_RAW_PAGE 0x50
+#define MENU_RAW_PAGE 0x78
 #define MENU_RAW_FRAME 0x6c
 typedef struct {
     uint8_t page[MENU_RAW_PAGE];

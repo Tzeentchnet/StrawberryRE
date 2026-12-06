@@ -22,6 +22,10 @@
   --level: in a game (Garden, Level_01..08): the pause key is answered once a second from --pause-after seconds
     (default 12) after the level's code is loaded until page 0x1a opens; --page 0x1a, or 0x1d / 0x1e with
     --keys 0x1a:3,6 / 0x1a:3,3,6. --wait may be short (0.3 s: the pause page's white flash).
+  --end-after: with --level, the level ends (0x4079f0(0.5), as message 1076 or the key sequence ends it) this many
+    seconds after its code is loaded, in place of the pause key; then page 0x21 (or 6) opens, and --keys steers on
+    to 0x2b, the next level's 0x20: e.g. --page 0x20 --keys "0x21:6;6:6;7:2,6;0x2b:3,6".
+  --view-level: the level --view shoots the page on, when it is not --level (page 0x20 comes on the next one).
   --save: a game.sav (tools/savegame.py) the original reads as game.sav in its folder for the run (one already there
     is put back after) and --view as --save, for the slot pages (Continue: --keys 2:3,6).
   --view-only: use the original's shot already in --out."""
@@ -41,9 +45,11 @@ BP_GOTO = 0x44dcb0     # Menu::GoTo(page*), thiscall on the manager: the page be
 BP_UPDATE = 0x44dc80   # the current page's update, once a frame while a menu runs
 MANAGER = 0x5349d4     # the manager: 44 page pointers, +0xb0 the current page
 PAUSE_RET = 0x403fde   # App::Frame's in-game test Input::Pressed(0xb) at 0x403fd9 returns here
+END_RET = 0x403ffd     # past that test
+LEVEL_END = 0x4079f0   # App's level end (message 1076, the cheat 0x404120): thiscall, one float
 APP = 0x4d62d0         # the App object: +0xc8 App::Frame's counter
 FRAME = 0x559e98       # the second base's frame (MENU.md 7.5)
-RAW_PAGE, RAW_FRAME = 0x50, 0x6c
+RAW_PAGE, RAW_FRAME = 0x78, 0x6c
 
 
 def snapshot(dbg, ctx):
@@ -156,6 +162,18 @@ def shoot_original(a, png):
             ret = dbg.u32(ctx.Esp)
             now = time.perf_counter()
             cur = dbg.u32(dbg.u32(MANAGER) + 0xb0)
+            if ret == PAUSE_RET and a.end_after is not None:
+                # the level's end in place of the pause key's test: 0x4079f0(0.5) on the App, the same thiscall
+                # shape with one argument, returning past the test (0x403ffd), as the cheat 0x404120 calls it
+                if (code != 0xb or cur or st.get('ended') or st['loaded'] is None
+                        or now - st['loaded'] < a.end_after):
+                    return None
+                st['ended'] = True
+                dbg.write(ctx.Esp, vmtrace.struct.pack('<If', END_RET, 0.5))
+                ctx.Ecx = dbg.u32(APP)
+                ctx.Eip = LEVEL_END
+                dbg.log('# menucmp: the level ends (0x4079f0) at %.2f s in the level' % (now - st['loaded']))
+                return 'skip'
             if ret == PAUSE_RET:
                 if (code != 0xb or cur or st['loaded'] is None or now - st['loaded'] < a.pause_after
                         or now - st['last'] < 1.0 or st['page'] == a.page):
@@ -227,6 +245,8 @@ def main():
     ap.add_argument('--view-only', action='store_true')
     ap.add_argument('--level')
     ap.add_argument('--pause-after', type=float, default=12)
+    ap.add_argument('--end-after', type=float)
+    ap.add_argument('--view-level')
     ap.add_argument('--save')
     a = ap.parse_args()
     keys = {}
@@ -272,7 +292,7 @@ def main():
         sys.exit('no StrawberryRE.exe: build.bat dev')
     view = os.path.join(a.out, 'view_%02x.png' % a.page)
     q2d = os.path.join(a.out, 'view_%02x.q2d' % a.page)
-    cmd = [exe, '--view', a.level or 'LvlMenu', '--dir', a.gamedir, '--size', size, '--menu-page', '0x%x' % a.page,
+    cmd = [exe, '--view', a.view_level or a.level or 'LvlMenu', '--dir', a.gamedir, '--size', size, '--menu-page', '0x%x' % a.page,
            '--shot', view, '--q2d-dump', q2d]
     if a.level:
         # the original's state before its shot frame's update, its camera and the level's code time
