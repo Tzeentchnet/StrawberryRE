@@ -10,6 +10,7 @@
 #define IMG_GLOW 9         /* +0xaf8: the glow behind a slot's seed */
 #define IMG_SEED 47        /* +0x3948: a slot's seed */
 #define IMG_SPARK 102      /* +0x7c50: the panel's sparkles */
+#define IMG_MUSIC 85       /* +0x6798: page 0x25's picture */
 #define IMG_LEVEL 112      /* +0x8880: a slot's five difficulty marks */
 #define IMG_PANEL 117      /* +0x8e98: the panel, the banner, the slider arrows, the frame's ends */
 #define IMG_BACKDROP 118   /* +0x8fd0: App::StateMachine's backdrop */
@@ -53,10 +54,17 @@ static void page_items(MenuPage *p, const MenuItem *it, int n)
     p->nitem = n;
 }
 
+static void page_items_at(MenuPage *p, int i, const MenuItem *it)
+{
+    if (i >= MENU_MAX_ITEMS) return;
+    p->item[i] = *it;
+    if (p->nitem < i + 1) p->nitem = i + 1;
+}
+
 int menu_ported(int id)
 {
-    return (id >= 0x00 && id <= 0x1a) || id == 0x1d || id == 0x1e || id == 0x1f || id == 0x20 || id == 0x21 || id == 0x24 ||
-           id == 0x2b;
+    return (id >= 0x00 && id <= 0x1a) || (id >= 0x1d && id <= 0x21) || (id >= 0x24 && id <= 0x26) ||
+           (id >= 0x28 && id <= 0x2b);
 }
 
 /* pages 6 .. 0x19: the save and load messages (vtables 0x4bce5c .. 0x4bc8c8, update 0x472f50, draw 0x473050) */
@@ -162,6 +170,24 @@ void menu_init(Menu *m, int lang, int level)
     /* page 0x2b (0x4bc4f4): "Do you want to go to the Fantasy Garden?", Yes / No */
     static const MenuItem p2b[] = { { 0x20073, 2, 0, 0 }, { 0x20001, 2, 0, 0 }, { 0x2001d, 1, 14, 0 }, { 0x2001e, 1, 15, 0 } };
     page_items(&m->page[0x2b], p2b, 4);
+    /* page 0x2a (0x4bc648, 0x4d0ff8): the bonus area, Recipes / Trailer / Music (0x401: locked until the enter says) /
+     * Play a level */
+    static const MenuItem p2a[] = { { 0x20028, 0x401, 6, 1 }, { 0x20029, 0x401, 7, 1 }, { 0x20066, 0x401, 8, 1 },
+                                    { 0x2002a, 1, 9, 0 } };
+    page_items(&m->page[0x2a], p2a, 4);
+    /* page 0x28 (0x4bc70c, 0x4d0ed8): "Choose a recipe" and the four recipes */
+    static const MenuItem p28[] = { { 0x201e4, 2, 0, 0 }, { 0x201e5, 0x401, 0xa, 1 }, { 0x201e6, 0x401, 0xb, 1 },
+                                    { 0x201e7, 0x401, 0xc, 1 }, { 0x201e8, 0x401, 0xd, 1 } };
+    page_items(&m->page[0x28], p28, 5);
+    /* page 0x26 (0x4bc7cc, 0x4d0d70): the level select, the fourteen levels in the order played */
+    static const int32_t a26[14] = { 0x1d, 0x26, 0x1e, 0x27, 0x1f, 0x28, 0x20, 0x21, 0x29, 0x22, 0x2a, 0x23, 0x2b, 0x24 };
+    for (int i = 0; i < 14; i++) {
+        MenuItem it = { 0x202f2u + (uint32_t)i, 1, a26[i], 0 };
+        page_items_at(&m->page[0x26], i, &it);
+    }
+    /* page 0x25 (0x4bc548, 0x4d0d50): the music, Sweet Dreams / Sweet Dreams Finale */
+    static const MenuItem p25[] = { { 0x202e8, 1, 0, 0 }, { 0x202e9, 1, 0, 0 } };
+    page_items(&m->page[0x25], p25, 2);
     /* page 0x24 (0x4bc820): the language page; its one item is not drawn */
     static const MenuItem p24[] = { { 0x20001, 1, 15, 0 } };
     page_items(&m->page[0x24], p24, 1);
@@ -213,7 +239,7 @@ static float page_gap(int id, const TextFont *f) { return id == 0x1d ? -10.0f : 
 static uint32_t page_flags(const Menu *m, int id)
 {
     switch (id) {
-    case 0x03: case 0x04: case 0x05: case 0x18:
+    case 0x03: case 0x04: case 0x05: case 0x18: case 0x25: case 0x26: case 0x28: case 0x2a:
     case 0x1d: return 3;                               /* 0x478ef0 */
     case 0x1e: return m->prev != -1 ? ~0u : 0;         /* 0x44f710 */
     case 0x06: case 0x07: case 0x08: case 0x09: case 0x0a: case 0x0b: case 0x10: case 0x11: case 0x12: case 0x13:
@@ -470,30 +496,44 @@ static void sync_clock(Menu *m)
 
 /* 0x44eba0(logo, pictures, panel, keep): the twenty sparkles always; the panel at the bottom, the top banner, the two
  * pictures of the level bank that bob, the logo of the language and the title (string 0x2005e). States 3 (page 0x21's
- * enter) and 4 (page 0x2b's answer) slide the panel in and out over the clock B's first second; states 1 and 2 (the
- * flash) never run */
-static void panel(Ctx *c, int logo, int pics, int with_panel)
+ * enter) and 4 (page 0x2b's answer) slide the panel in and out over the clock B's first second. State 1 (pages 0x28
+ * and 0x2a's confirm) is a flash over B's first 0.5 s: the panel, the corner and the banner drawn again additively
+ * with the level image 2 and the pictures with the level image 1 in a grey up to 127 and down, the pictures sent far
+ * off past its middle; then state 2, which holds A at 0 and draws neither the pictures nor, without keep, the panel */
+static void panel_k(Ctx *c, int logo, int pics, int with_panel, int keep)
 {
     Menu *m = c->m;
     TextList *l = c->l;
     const TextBank *cb = c->cb, *lb = c->lb;
     sync_clock(m);
     const float *cs = hud_cos_table();
-    uint32_t col[4];
+    uint32_t col[4], flash = 0;
     float c0 = 0, c1 = 0, k = 1;
-    if (m->state == 3) {   /* 0x44ebcd: in, k = B; at 1 the state is 0 */
+    switch (m->state) {
+    case 3:   /* 0x44ebcd: in, k = B; at 1 the state is 0 */
         if (m->clock_b < 1) k = m->clock_b;
         else m->state = 0;
-    } else if (m->state == 4) {   /* 0x44ebf9: out, k = 1 - B; at 1 the panel is not drawn */
+        break;
+    case 4:   /* 0x44ebf9: out, k = 1 - B; at 1 the panel is not drawn */
         if (m->clock_b < 1) k = 1 - m->clock_b;
         else with_panel = 0;
+        break;
+    case 2: m->clock_a = 0; break;   /* 0x44ecfd */
+    default:   /* 512 steps a turn, 716.8 a second: the pictures bob once in 0.714 s, half a turn apart */
+        if (pics) {
+            c0 = cs[ftol(m->clock_a * 716.8f) & 0x1ff];
+            c1 = cs[ftol((m->clock_a + 0.5f) * 716.8f) & 0x1ff];
+        }
+        if (m->state != 1) break;
+        if (m->clock_b < 0.5f) {   /* 0x44ec90: the grey 2B x 255, then 255 less it past 127 */
+            int32_t g = ftol((float)((double)m->clock_b * 2 * 255));
+            if (g > 127) g = 255 - g, c0 = c1 = 10000;
+            flash = 0xfe000000u | (uint32_t)g * 0x10101u;
+        } else
+            m->state = 2, m->clock_a = 0;
+        break;
     }
     float kq = 1 - k;   /* k' */
-    if (pics && m->state != 3 && m->state != 4) {   /* 512 steps a turn, 716.8 a second: the pictures bob once in
-                                                     * 0.714 s, half a turn apart (states 3 and 4 skip it) */
-        c0 = cs[ftol(m->clock_a * 716.8f) & 0x1ff];
-        c1 = cs[ftol((m->clock_a + 0.5f) * 716.8f) & 0x1ff];
-    }
     for (int i = 0; i < 20; i++) {
         int32_t n = ++m->spark[i];
         if (n > 40) {
@@ -505,25 +545,39 @@ static void panel(Ctx *c, int logo, int pics, int with_panel)
         quad4(col, 0xfe000000u | v << 16 | v << 8 | v);
         text_quad_int(l, cb, IMG_SPARK, k_spark_x[i] - 30, k_spark_y[i] - 30, 60, 60, 0, 0, 64, 64, col, 0x207);
     }
+    uint32_t fc[4];
+    quad4(fc, flash);
     if (with_panel) {
         /* the corners at x 640 + 329 k' and 212.3 + 427.7 k' */
         float xa = 640 + 329 * kq, xb = 212.3f + 427.7f * kq;
         const float xy[4][2] = { { xa, 301.9f }, { xb, 301.9f }, { xb, 480 }, { xa, 480 } };
         const float st[4][2] = { { 375, 184 }, { 375, 511 }, { 511, 511 }, { 511, 184 } };
         quad4(col, 0xaa808080u);
-        text_quad_free(l, cb, IMG_PANEL, xy, st, col, 0x107);
+        if (m->state != 2 || keep) text_quad_free(l, cb, IMG_PANEL, xy, st, col, 0x107);
+        if (flash) text_quad_free(l, lb, 2, xy, st, fc, 0x207);
         quad4(col, 0xfe808080u);   /* the bottom left, x - 379.6 k' */
-        text_quad_int(l, cb, IMG_PANEL, -ftol(379.6f * kq), 480 - 150, 380, 150, 220, 67, 292, 115, col, 0x107);
+        int32_t cx = -ftol(379.6f * kq), by = -ftol(124 * kq);
+        text_quad_int(l, cb, IMG_PANEL, cx, 480 - 150, 380, 150, 220, 67, 292, 115, col, 0x107);
+        if (flash) text_quad_int(l, lb, 2, cx, 480 - 150, 380, 150, 220, 67, 292, 115, fc, 0x207);
         quad4(col, 0x80808080u);   /* the top banner, mirrored, y - 124 k' */
-        text_quad_int(l, cb, IMG_PANEL, 0, -ftol(124 * kq), 640, 124, 0, 182, -512, -116, col, 0x107);
+        text_quad_int(l, cb, IMG_PANEL, 0, by, 640, 124, 0, 182, -512, -116, col, 0x107);
+        if (flash) text_quad_int(l, lb, 2, 0, by, 640, 124, 0, 182, -512, -116, fc, 0x207);
     }
     quad4(col, 0xfe808080u);
-    if (pics) text_quad_int(l, lb, 0, -20, ftol(c0 * 20) + 130, 256, 157, 298, 0, 213, 131, col, 0x107);
+    if (pics) {
+        int32_t y0 = ftol(c0 * 20) + 130;
+        if (m->state != 2) text_quad_int(l, lb, 0, -20, y0, 256, 157, 298, 0, 213, 131, col, 0x107);
+        if (flash) text_quad_int(l, lb, 1, -20, y0, 256, 157, 298, 0, 213, 131, fc, 0x207);
+    }
     if (logo) {   /* by the language App+0x18c: fra 6, dan 10, nor 9; eng the level image 0's corner */
         int img = m->lang == 0 ? 6 : m->lang == 2 ? 10 : m->lang == 3 ? 9 : 0;
         text_quad_int(l, lb, img, 320 - 313 / 2, 60, 313, 175, 0, 0, img ? 255 : 261, img ? 255 : 146, col, 0x107);
     }
-    if (pics) text_quad_int(l, lb, 0, 390, ftol((1 - c1) * 20) + 15, 383, 239, 0, 147, 319, 199, col, 0x107);
+    if (pics) {
+        int32_t y1 = ftol((1 - c1) * 20) + 15;
+        if (m->state != 2) text_quad_int(l, lb, 0, 390, y1, 383, 239, 0, 147, 319, 199, col, 0x107);
+        if (flash) text_quad_int(l, lb, 1, 390, y1, 383, 239, 0, 147, 319, 199, fc, 0x207);
+    }
     if (logo && c->f) {
         TextFont *f = c->f;
         const uint16_t *s = text_string(f->b, 0x2005e);
@@ -539,6 +593,8 @@ static void panel(Ctx *c, int logo, int pics, int with_panel)
         text_font_draw(f, l, &px, &py, s);
     }
 }
+
+static void panel(Ctx *c, int logo, int pics, int with_panel) { panel_k(c, logo, pics, with_panel, 0); }
 
 /* ---- the item lists 0x44df50 (the base) and 0x473610 (the second base) ---- */
 
@@ -712,6 +768,14 @@ static void list2_draw(Ctx *c, MenuPage *p)
         }
         float d = p->lh * 0.5f - cell(f) * 0.5f;
         y += d;
+        if (fl & 0x400) {   /* 0x473e25: the padlock both sides, z x z at the size now (open: texel u 56) */
+            uint32_t col[4];
+            float z = f->size, u = it->value ? 1.0f : 56.0f;
+            quad4(col, 0xfe7f7f7fu);
+            text_quad_virtual(c->l, c->cb, IMG_PANEL, (float)((double)x - (double)z * (double)0.8f), y + 6, z, z, u, 184,
+                              53, 53, col, 0x107);
+            text_quad_virtual(c->l, c->cb, IMG_PANEL, x + w, y + 6, z, z, u, 184, 53, 53, col, 0x107);
+        }
         f->colour = k_text;
         if (fl & 2) {   /* a label: a black copy 1 off first */
             float px = x + 1, py = off + y + 1;
@@ -1282,6 +1346,163 @@ static void chr_draw(Ctx *c, MenuPage *p)
     level_title(c, p->name, 110);
 }
 
+/* the up and down arrows of pages 0x26 and 0x25: common image 117's arrow turned a quarter, additive, 80 x 60 at x
+ * 280; the lower one (top y0) lit 0.1 s after a press down, the upper one (top y1) after a press up */
+static void ud_arrows(Ctx *c, float y0, float y1, float t, int up)
+{
+    uint32_t col[4];
+    const float lo[4][2] = { { 280, y0 }, { 360, y0 }, { 360, y0 + 60 }, { 280, y0 + 60 } };
+    const float lst[4][2] = { { 60, 430 }, { 60, 510 }, { 0, 510 }, { 0, 430 } };
+    quad4(col, t < 0.1f && !up ? 0xfe808080u : 0xfe404040u);
+    text_quad_free(c->l, c->cb, IMG_PANEL, lo, lst, col, 0x207);
+    const float hi[4][2] = { { 280, y1 }, { 360, y1 }, { 360, y1 + 60 }, { 280, y1 + 60 } };
+    const float hst[4][2] = { { 0, 430 }, { 0, 510 }, { 60, 510 }, { 60, 430 } };
+    quad4(col, t < 0.1f && up ? 0xfe808080u : 0xfe404040u);
+    text_quad_free(c->l, c->cb, IMG_PANEL, hi, hst, col, 0x207);
+}
+
+/* a name at size 30 centred at y (its shadow at +2, +2 in 0xff4b1828), red when locked, with a padlock (open: the
+ * tick, texel u 56) both sides of it: pages 0x26 and 0x25 */
+static void locked_name(Ctx *c, const uint16_t *s, float y, int locked)
+{
+    TextFont *f = c->f;
+    uint32_t col[4];
+    float w, h;
+    text_font_size(f, 30);
+    text_font_measure(f, s, &w, &h);
+    float x = f->vw * 0.5f - w * 0.5f;
+    f->colour = 0xff4b1828u;
+    text_at(c, x + 2, y + 2, s);
+    f->colour = locked ? 0xffff3030u : 0xff7f676fu;
+    float px = x, py = y, u = locked ? 1.0f : 56.0f;
+    text_font_draw(f, c->l, &px, &py, s);
+    quad4(col, 0xfe7f7f7fu);
+    text_quad_virtual(c->l, c->cb, IMG_PANEL, (float)((double)px - w - 26), y + 6, 30, 30, u, 184, 53, 53, col, 0x107);
+    text_quad_virtual(c->l, c->cb, IMG_PANEL, px, y + 6, 30, 30, u, 184, 53, 53, col, 0x107);
+}
+
+/* 0x4749d0, page 0x26's draw (no item list): the panel (0, 0, 1, 0); the level's picture (LvlMenu.rck 33..40 the
+ * story levels, 41..46 the mini-games) at (60, 120); the arrows up and down; the level's name, red with a padlock
+ * while it is past the progress's level at difficulty 0; the arrows left and right of the difficulty and its five
+ * marks (a padlock on each past the highest allowed); "Difficulty" at size 40 and string 0x45 at size 50 */
+static void select_draw(Ctx *c, MenuPage *p)
+{
+    static const int pic[14] = { 33, 41, 34, 42, 35, 43, 36, 37, 44, 38, 45, 39, 46, 40 };   /* 0x475260 */
+    TextList *l = c->l;
+    uint32_t col[4];
+    panel(c, 0, 0, 1);
+    int cur = p->cursor >= 0 && p->cursor < p->nitem ? p->cursor : 0;
+    uint32_t idx = p->item[cur].str - 0x202f2u;
+    quad4(col, 0xfe808080u);
+    if (idx <= 13) text_quad_int(l, c->lb, pic[idx], 60, 120, 160, 160, 0, 0, 127, 127, col, 0x107);
+    ud_arrows(c, 190, 110, p->t_ud, p->ud);
+    if (!c->f) return;
+    locked_name(c, cstr(c, p->item[cur].str), 155, p->slevel < p->cursor && p->sdiff == 0);
+    quad4(col, p->t_lr < 0.1f && !p->lr ? 0xfe808080u : 0xfe404040u);
+    text_quad_virtual(l, c->cb, IMG_PANEL, 130, 320, 59.5f, 79.5f, 0.5f, 430.5f, 59.5f, 79.5f, col, 0x207);
+    quad4(col, p->t_lr < 0.1f && p->lr ? 0xfe808080u : 0xfe404040u);
+    text_quad_virtual(l, c->cb, IMG_PANEL, 450, 320, 59.5f, 79.5f, 60.5f, 430.5f, -59.5f, 79.5f, col, 0x207);
+    for (int j = 0; j < 5; j++) {
+        float x = (float)j * 50 + 195;
+        quad4(col, p->schosen >= j ? 0xfe808080u : 0xbe101010u);
+        text_quad_virtual(l, c->cb, IMG_LEVEL, x, 333, 50, 50, 0, 0, 64, 64, col, 0x107);
+        if (j > p->smax) {
+            quad4(col, 0xfe7f7f7fu);
+            text_quad_virtual(l, c->cb, IMG_PANEL, x, 333, 30, 30, 1, 184, 53, 53, col, 0x107);
+        }
+    }
+    title(c, cstr(c, 0x20054), 40, 260, 0, 0xff241135u, 0xff7f747eu);
+    title(c, cstr(c, 0x20045), 50, 60, 0, 0xff241135u, 0xff7f747eu);
+}
+
+/* 0x476f60, page 0x29's draw: the sparkles; the clock B (with the last base update's dt) fades the level image 3 in
+ * to alpha 0xaa over 0.3 s at (300, 170); the warning (strings 0x2ec.. at size 30, centred from y 100), or the
+ * recipe's page (fifteen lines of strings 0x1e9 + 45 recipe + 15 page at size 20 from (80, 50)) with its arrows: the
+ * one pressed bigger and lit for 0.1 s, the left one dark on the first page, the right one on the last. A line's
+ * shadow is 1 off; a line goes 0.8 of a cell down */
+static void recipe_draw(Ctx *c, MenuPage *p)
+{
+    Menu *m = c->m;
+    TextFont *f = c->f;
+    TextList *l = c->l;
+    uint32_t col[4];
+    panel(c, 0, 0, 0);
+    if (!f) return;
+    m->clock_b += m->dt;
+    quad4(col, m->clock_b < 0.3f ? (uint32_t)ftol((float)((double)m->clock_b * (double)3.3333333f * 170)) << 24 | 0x808080u
+                                 : 0xaa808080u);
+    text_quad_int(l, c->lb, 3, 300, 170, 255, 255, 0, 0, 255, 255, col, 0x107);
+    float y = 50;
+    if (p->rst == 0) {
+        y = 100;
+        for (int i = 0; i < 6; i++) {
+            const uint16_t *s = cstr(c, 0x202ecu + (uint32_t)i);
+            float w, h;
+            text_font_size(f, 30);
+            text_font_measure(f, s, &w, &h);
+            float x = f->vw * 0.5f - w * 0.5f;
+            f->colour = 0xfe4b1828u;
+            text_at(c, x + 1, y + 1, s);
+            f->colour = 0xfe7f676fu;
+            text_at(c, x, y, s);
+            y = (float)((double)cell(f) * (double)0.8f + y);
+        }
+        return;
+    }
+    uint32_t base = 0x201e9u + (uint32_t)(45 * p->recipe + 15 * p->rpage);
+    for (int i = 0; i < 15; i++) {
+        const uint16_t *s = cstr(c, base + (uint32_t)i);
+        text_font_size(f, 20);
+        f->colour = 0xfe4b1828u;
+        text_at(c, 81, y + 1, s);
+        f->colour = 0xfe7f676fu;
+        text_at(c, 80, y, s);
+        y = (float)((double)cell(f) * (double)0.8f + y);
+    }
+    float sl = 1.3f, sr = 1.3f;
+    uint32_t cl = 0xfe404040u, cr = 0xfe404040u;
+    if (p->rt < 0.1f) {
+        p->rt += m->dt;
+        if (p->rdir) cr = 0xfe808080u, sr = 1.4f;
+        else cl = 0xfe808080u, sl = 1.4f;
+    } else if (p->rpage == 0)
+        cl = 0xfe101010u;
+    else if (p->rpage == p->rlast)
+        cr = 0xfe101010u;
+    quad4(col, cl);
+    text_quad_int(l, c->cb, IMG_PANEL, 50 - ftol(sl * 30), 240 - ftol(sl * 40), ftol(sl * 60), ftol(sl * 80), 0, 430, 60, 80,
+                  col, 0x207);
+    quad4(col, cr);
+    text_quad_int(l, c->cb, IMG_PANEL, 590 - ftol(sr * 30), 240 - ftol(sr * 40), ftol(sr * 60), ftol(sr * 80), 60, 430, -60,
+                  80, col, 0x207);
+}
+
+/* 0x474150, page 0x25's draw: the panel (0, 0, 1, 0); the level image 0's two pictures crossing the screen from the
+ * right (from x 1000 at 200 a second and from 1200 at 150, again every 10 s) and bobbing as the panel's; common image
+ * 85 at (40, 251); the arrows up and down; the music's name, red with a padlock while it is not open; "Music" at size
+ * 50. The HUD's particles (0x472d80) not ported */
+static void music_draw(Ctx *c, MenuPage *p)
+{
+    Menu *m = c->m;
+    TextList *l = c->l;
+    uint32_t col[4];
+    panel(c, 0, 0, 1);
+    const float *cs = hud_cos_table();
+    float c0 = cs[ftol(m->clock_a * 716.8f) & 0x1ff], c1 = cs[ftol((m->clock_a + 0.5f) * 716.8f) & 0x1ff];
+    float t = p->mpic * 0.1f;
+    if (p->mpic > 10) p->mpic = 0;
+    quad4(col, 0xfe606060u);
+    text_quad_int(l, c->lb, 0, 1000 - ftol(t * 2000), ftol(c0 * 20) + 160, 170, 105, 298, 0, 213, 131, col, 0x107);
+    quad4(col, 0xfe808080u);
+    text_quad_int(l, c->lb, 0, 1200 - ftol(t * 1500), ftol((1 - c1) * 20) + 30, 302, 159, 0, 147, 378, 199, col, 0x107);
+    text_quad_int(l, c->cb, IMG_MUSIC, 40, 251, 164, 229, 130, 80, 126, 176, col, 0x107);
+    ud_arrows(c, 290, 210, p->mt, p->mdir);
+    if (!c->f) return;
+    int cur = p->cursor >= 0 && p->cursor < p->nitem ? p->cursor : 0;
+    locked_name(c, cstr(c, p->item[cur].str), 255, !p->mopen);
+    title(c, cstr(c, 0x20066), 50, 140, 0, 0xff241135u, 0xff7f747eu);
+}
+
 static void page_draw(Ctx *c, MenuPage *p)   /* vtable +0x0c */
 {
     Menu *m = c->m;
@@ -1302,6 +1523,17 @@ static void page_draw(Ctx *c, MenuPage *p)   /* vtable +0x0c */
         break;
     case 0x1a: pause_draw(c, p); break;
     case 0x20: chr_draw(c, p); break;
+    case 0x26: select_draw(c, p); break;
+    case 0x29: recipe_draw(c, p); break;
+    case 0x25: music_draw(c, p); break;
+    case 0x2a:   /* 0x4782c0: the panel kept through the flash */
+        panel_k(c, 0, 1, 1, 1);
+        list2_draw(c, p);
+        break;
+    case 0x28:   /* 0x476ed0 */
+        panel(c, 0, 1, 1);
+        list2_draw(c, p);
+        break;
     case 0x21: tally_draw(c, p); break;
     case 0x1d:   /* 0x478e80: in a game the panel and the frame; on the front end's LvlMenu the main menu's look when
                   * it came from page 2, else the pictures and the frame */
@@ -1395,6 +1627,34 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
         if (keys & MENU_KEY(7)) p->action = 0x1c;
         return p->action;
     }
+    if (id == 0x26 || id == 0x25) {   /* the level select (0x4752a0 ..) and the music (0x4748e0 ..): up the next one */
+        int sel = id == 0x26;
+        if (keys & MENU_KEY(2)) {   /* +0x40: 0x4752b0 / 0x4748f0 */
+            if (sel) p->t_ud = 0, p->ud = 1, base_down(m, p);
+            else p->mt = 0, p->mdir = 1, base_up(m, p);
+        }
+        if (keys & MENU_KEY(3)) {   /* +0x3c: 0x4752a0 / 0x4748e0 */
+            if (sel) p->t_ud = 0, p->ud = 0, base_up(m, p);
+            else p->mt = 0, p->mdir = 0, base_down(m, p);
+        }
+        if (sel && (keys & MENU_KEY(1)) && p->schosen < p->smax)   /* 0x4752c0 (sound 0x41) */
+            p->schosen++, p->t_lr = 0, p->lr = 1;
+        if (sel && (keys & MENU_KEY(0)) && p->schosen > 0)   /* 0x4752f0 */
+            p->schosen--, p->t_lr = 0, p->lr = 0;
+        if ((keys & MENU_KEY(6)) && !p->action) {
+            if (sel) {   /* 0x475320: a level past the progress's at difficulty 0 refused (sound 0x43); else the
+                          * difficulty chosen ([0x534cf0]+0x3f4) */
+                if (m->game.level < p->cursor && m->game.difficulty == 0) p->action = 0;
+                else m->difficulty = p->schosen, p->action = base_confirm(p);
+            } else if (p->mopen) {   /* 0x474810: the music (0x12 / 0x13, 0x42d300) played and the particles at (135,
+                                      * 275) the first time (0x49b710): the sound's; 0 returned */
+                p->mplay = 1;
+                p->action = 0;
+            }
+        }
+        if (keys & MENU_KEY(7)) p->action = 0x1c;   /* 0x4748b0: the menu's music again (0x42d300(0, 1)) after one */
+        return p->action;
+    }
     if (id == 0x2b && p->ans) keys &= ~(MENU_KEY(2) | MENU_KEY(3));   /* 0x478540 / 0x478550: not once answered */
     if (keys & MENU_KEY(2)) {   /* +0x40 */
         if (lang) { if (!p->b1c && --p->i18 < 0) p->i18 = 3; if (!p->b1c) m->pulse = 0; }   /* 0x476d40 */
@@ -1424,6 +1684,11 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
         } else if (id == 0x1d) {   /* 0x478e60 */
             p->action = base_confirm(p);
             p->keep = p->action != 0x1b;
+        } else if (id == 0x2a || id == 0x28) {   /* 0x4782e0 (Music, Play a level) / 0x476ef0 (a recipe): the panel's
+                                                   * flash, state 1 from B = 0 */
+            p->action = base_confirm(p);
+            if (id == 0x2a ? p->action == 8 || p->action == 9 : p->action && p->action != 0x1c)
+                m->clock_b = 0, m->state = 1;
         } else if (id == 0x2b) {   /* 0x4784f0: the answer kept, the panel slides out (state 4), 0 returned */
             if (!p->ans) {
                 m->clock_b = m->state ? 1 - m->clock_b : 0;
@@ -1589,9 +1854,51 @@ static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
     case 0x1e: return base2_update(c, p, dt);
     case 0x1f: return end_update(c, p, dt);
     case 0x03: case 0x04: return slots_update(c, p, dt);   /* 0x478990 */
-    case 0x05:   /* 0x476dd0 */
+    case 0x05: case 0x28: case 0x2a:   /* 0x476dd0 */
         clocks(m);
         return base2_update(c, p, dt);
+    case 0x26:   /* 0x474970: the highest difficulty, one below the progress's from its level on (but after the game
+                  * is done at difficulty 4), then the base update */
+        p->smax = p->cursor >= p->slevel && !m->game.done && p->sdiff > 0 ? p->sdiff - 1 : p->sdiff;
+        if (p->schosen > p->smax) p->schosen = p->smax;
+        p->t_ud += dt, p->t_lr += dt;
+        return base_update(c, p, dt);
+    case 0x25:   /* 0x4740e0: the music shown is open by the progress's byte 10 + the cursor */
+        if (m->sync & 8) {   /* --menu-sync: its clocks as the original drew with them */
+            memcpy(&p->mt, &m->sync_st, 4);
+            p->mpic = m->sync_t - dt, p->mt -= dt;   /* read after this update's dt, as page 1's */
+            m->sync &= ~8;
+        }
+        p->mopen = (uint8_t)(p->cursor >= 0 && p->cursor < 2 && m->game.owned[10 + p->cursor]);
+        p->mt += dt, p->mpic += dt, p->m20 += dt;
+        clocks(m);
+        return base_update(c, p, dt);   /* 0x1c clears the particles (0x472e10(-1)) */
+    case 0x29:   /* 0x4773c0: its own input, no base update (so [0x4cb994] keeps the last page's dt). The warning
+                  * takes confirm after 4 s; then right and left turn the pages, back leaves */
+        if (m->sync & 8) {   /* --menu-sync: its state +0x18 and page +0x1c (an int's bits) */
+            p->rst = m->sync_st;
+            memcpy(&p->rpage, &m->sync_t, 4);
+            m->sync &= ~8;
+        }
+        p->action = 0;
+        if (p->rst == 0) {
+            p->rt += dt;
+            if (p->rt > 4 && (c->keys & MENU_KEY(6))) p->rst = 1, p->rt = 0.1f;
+        } else if (p->input) {
+            if (c->keys & MENU_KEY(1)) {
+                if (++p->rpage > p->rlast) p->rpage = p->rlast;
+                else p->rt = 0;
+                p->rdir = 1;
+            }
+            if (c->keys & MENU_KEY(0)) {
+                if (--p->rpage < 0) p->rpage = 0;
+                else p->rt = 0;
+                p->rdir = 0;
+            }
+            if (c->keys & MENU_KEY(7)) p->action = 0x1c;   /* +0x4c 0x44ea60 (and the input object's back) */
+        }
+        page_draw(c, p);
+        return p->action;
     case 0x20: {   /* 0x476160: the base update (its draw, the input), then the slide at 500 a second (fistp) */
         act = base_update(c, p, dt);
         int32_t step = ftol(dt * 500);
@@ -1654,11 +1961,29 @@ static uint32_t level_name(int level) { return level >= 1 && level <= 13 ? 0x202
 
 void menu_clear(Menu *m) { m->cur = -1; }
 
+/* page 0x29's vtable +0x54 (0x44fbe0), which App::StateMachine calls after its GoToPage: the recipe, three pages for
+ * the first */
+static void recipe_set(MenuPage *p, int i)
+{
+    p->recipe = i;
+    if (i == 0) p->rlast = 2;
+}
+
+static void page_enter(Menu *m, int id);
+
+void menu_recipe(Menu *m, int i) { recipe_set(&m->page[0x29], i); }
+
 void menu_goto(Menu *m, int id)
 {
     if (id < 0 || id >= MENU_PAGES) return;
     m->prev = m->cur;
     m->cur = id;
+    page_enter(m, id);
+}
+
+/* a page's enter, vtable +0x50 */
+static void page_enter(Menu *m, int id)
+{
     MenuPage *p = &m->page[id];
     Ctx c = { m, NULL, NULL, NULL, NULL, 0 };
     switch (id) {
@@ -1726,6 +2051,35 @@ void menu_goto(Menu *m, int id)
             if (!p->slot_free[i]) { p->cursor = i; break; }
         break;
     case 0x05: base2_enter(&c, p); break;   /* 0x473390 */
+    case 0x2a:   /* 0x478310: Recipes open with one of the progress's bytes 6..9, Trailer with 5, Music with 10 or 11 */
+        p->item[0].value = !(m->game.owned[6] || m->game.owned[7] || m->game.owned[8] || m->game.owned[9]);
+        p->item[1].value = !m->game.owned[5];
+        p->item[2].value = !(m->game.owned[10] || m->game.owned[11]);
+        base2_enter(&c, p);
+        break;
+    case 0x28:   /* 0x476df0: recipe i open with the progress's byte 6 + i */
+        for (int i = 0; i < p->nitem - 1; i++) p->item[i + 1].value = i < 4 ? !m->game.owned[6 + i] : 1;
+        base2_enter(&c, p);
+        break;
+    case 0x29:   /* 0x476f20: the panel's state 0 and B 0; the warning first; two pages (recipe_set gives the first
+                  * three) */
+        m->state = 0, m->clock_b = 0;
+        base_enter(m, p);
+        p->rpage = 0, p->recipe = 0, p->rst = 0, p->rlast = 1, p->rt = 0.1f;
+        break;
+    case 0x26:   /* 0x474910: the panel's state 0 and B 0; the progress's difficulty and level */
+        m->state = 0, m->clock_b = 0;
+        base_enter(m, p);
+        p->lr = p->ud = 0;
+        p->t_ud = p->t_lr = 100;
+        p->sdiff = m->game.difficulty, p->slevel = m->game.level, p->schosen = p->sdiff;
+        break;
+    case 0x25:   /* 0x4740b0 */
+        m->state = 0, m->clock_b = 0;
+        base_enter(m, p);
+        p->mt = p->mpic = p->m20 = 0;
+        p->mdir = 0, p->mopen = 1, p->mplay = 0;
+        break;
     case 0x20: {   /* 0x475f90: the level's name, the six characters (the friends open by the progress's bytes) */
         static const struct { uint32_t str; int32_t sprite; int owned; } k[6] = {
             { 0x20060, 0x15, -1 }, { 0x20064, 0x16, 0 }, { 0x20065, 0x17, 1 },
@@ -1784,7 +2138,8 @@ void menu_goto(Menu *m, int id)
 /* the second base's enter needs the font for a line's height: menu_frame gives it before the first update */
 static void enter_font(Ctx *c, MenuPage *p)
 {
-    if (p->lh == 0 && c->f && (p->id == 0x05 || p->id == 0x1a || p->id == 0x1e || (p->id == 0x1d && p->from != 2))) {
+    if (p->lh == 0 && c->f && (p->id == 0x05 || p->id == 0x1a || p->id == 0x1e || p->id == 0x28 || p->id == 0x2a ||
+                               (p->id == 0x1d && p->from != 2))) {
         text_font_size(c->f, page_size(p->id));
         p->lh = cell(c->f) + gap(c->f);
     }
@@ -1800,7 +2155,7 @@ void menu_set_raw(Menu *m, const MenuRaw *r)
     const uint8_t *b = r->page, *F = r->frame;
     p->cursor = ri(b, 4), p->input = b[8], p->action = ri(b, 0xc);
     p->arrow_t = rf(b, 0x10), p->arrow_dir = b[0x14];
-    int second = p->id == 0x1a || p->id == 0x1e || (p->id == 0x1d && ri(b, 0x3c) != 2);
+    int second = p->id == 0x1a || p->id == 0x1e || p->id == 0x28 || p->id == 0x2a || (p->id == 0x1d && ri(b, 0x3c) != 2);
     if (second) {   /* 0x473300's fields */
         p->t = rf(b, 0x18), p->act2 = ri(b, 0x1c), p->st = ri(b, 0x20);
         p->close = b[0x24], p->fadeout = b[0x25], p->lh = rf(b, 0x28);
@@ -1823,6 +2178,16 @@ void menu_set_raw(Menu *m, const MenuRaw *r)
         p->name = (uint32_t)ri(b, 0x28), p->ticks = ri(b, 0x2c), p->scale = rf(b, 0x30), p->fast = rf(b, 0x3c);
     } else if (p->id == 0x2b)
         p->ans = ri(b, 0x18);
+    else if (p->id == 0x26) {   /* 0x474910's */
+        p->lr = b[0x18], p->ud = b[0x19], p->t_ud = rf(b, 0x1c), p->t_lr = rf(b, 0x20);
+        p->sdiff = ri(b, 0x24), p->slevel = ri(b, 0x28), p->schosen = ri(b, 0x2c), p->smax = ri(b, 0x30);
+    } else if (p->id == 0x29) {   /* 0x476f20's */
+        p->rst = ri(b, 0x18), p->rpage = ri(b, 0x1c), p->recipe = ri(b, 0x20), p->rt = rf(b, 0x24);
+        p->rdir = b[0x28], p->rlast = ri(b, 0x2c);
+    } else if (p->id == 0x25) {   /* 0x4740b0's */
+        p->mt = rf(b, 0x18), p->mpic = rf(b, 0x1c), p->m20 = rf(b, 0x20);
+        p->mdir = b[0x24], p->mopen = b[0x25], p->mplay = b[0x26];
+    }
     else if (p->id == 0x1f) {   /* 0x4785b0's */
         p->hold = ri(b, 0x1c), p->fly = rf(b, 0x20), p->show = rf(b, 0x24), p->secs = rf(b, 0x28);
         p->alpha = ri(b, 0x30), p->pic_next = ri(b, 0x34) & 0xffff, p->pic = ri(b, 0x38) & 0xffff;
@@ -1905,6 +2270,7 @@ int32_t menu_frame(Menu *m, TextList *l, TextFont *f, const TextBank *cb, const 
     if (!p->ported) return 0;
     Ctx c = { m, l, f, cb, lb, keys };
     enter_font(&c, p);
+    if (m->dt == 0) m->dt = dt;   /* a page opened first that runs no base update (0x29) has no [0x4cb994] before it */
     int32_t act = page_update(&c, p, dt);
     m->sync = 0;
     return act;
@@ -1960,8 +2326,8 @@ MenuReq menu_level_end(Menu *m, int pending, float mg_time)   /* 0x4079f0 */
     MenuReq r = { MENU_REQ_NONE, 0, 0, 0, 0 };
     int lv = m->level, go = 1;
     if (pending) return r;
-    /* App+0xec (a level asked from the level select, page 0x26, not ported) would go back there:
-     * RequestLevel(0.5, 16, 0, 0x26) */
+    if (m->from_select) return req_level(0.5f, 16, 0, 0x26);   /* App+0xec: back to the level select (and App+0x190
+                                                                 * |= 0x20); the progress untouched */
     if ((lv == 1 || lv == 10 || lv == 5 || lv == 12) && chop(mg_time) <= 0)   /* the mini-game again (_ftol) */
         return req_level(0.5f, lv, 1, 1);
     if (lv >= 0 && lv <= 12) m->game.level = lv + 1;   /* 0x479cd0: the next one */
@@ -2002,6 +2368,7 @@ void menu_keep_globals(Menu *m, const Menu *from)
     m->clock_a = from->clock_a, m->clock_b = from->clock_b;
     m->state = from->state;
     memcpy(m->spark, from->spark, sizeof m->spark);
+    m->from_select = from->from_select;
 }
 
 MenuReq menu_action(Menu *m, int32_t act)
@@ -2071,7 +2438,7 @@ MenuReq menu_action(Menu *m, int32_t act)
             if (m->game.level == 1 || m->game.level == 12) return req_level(0.5f, m->game.level, 1, 1);
             return req_level(0.5f, m->game.level, 0, 0x20);
         case 45: return req_level(0.5f, 14, 1, 1);   /* 0x40905d: the Fantasy Garden */
-        case 46: r.kind = MENU_REQ_PAGE, r.page = 0x2a; return r;   /* 0x408743: the bonus area */
+        case 46: menu_goto(m, 0x2a); break;                         /* 0x408743: the bonus area */
         case 4: m->back = 5; menu_goto(m, 0x1d); break;             /* 0x4085e6 */
         case 0x1c: menu_goto(m, 0x02); break;                       /* 0x408d39 */
         }
@@ -2135,6 +2502,44 @@ MenuReq menu_action(Menu *m, int32_t act)
             else if (m->prev != -1) menu_goto(m, 0x1a);   /* 0x407fa0 */
             else r.kind = MENU_REQ_RESUME;
         }
+        break;
+    case 0x2a:   /* 0x408602, the byte table 0x409348 */
+        switch (act) {
+        case 6: menu_goto(m, 0x28); break;   /* 0x408755: the recipes */
+        case 7:   /* 0x40861d: the trailer, Videos\10.avi (20 in French) in App's state 2 (0x401f20), then page 0x2a's
+                   * enter again (0x402150, the page itself not changed) and the menu's music */
+            r.kind = MENU_REQ_VIDEO, r.level = m->lang == 0 ? 20 : 10;
+            page_enter(m, 0x2a);
+            return r;
+        case 8: menu_goto(m, 0x25); break;   /* 0x408675: the music */
+        case 9: menu_goto(m, 0x26); break;   /* 0x409129: the level select */
+        case 0x1c: menu_goto(m, 0x05); break;   /* 0x408567 */
+        }
+        break;
+    case 0x28:   /* 0x408687: recipe 0xa.. on page 0x29 */
+        if (act >= 0xa && act <= 0xd) {
+            menu_goto(m, 0x29);
+            recipe_set(&m->page[0x29], act - 0xa);
+        } else if (act == 0x1c)
+            menu_goto(m, 0x2a);   /* 0x408743 */
+        break;
+    case 0x29:   /* 0x408735 */
+        if (act == 0x1c) menu_goto(m, 0x28);
+        else if (act == 0x28) menu_goto(m, 0x2a);
+        break;
+    case 0x25:   /* 0x408f76: back to the page before */
+        if (act == 0x1c && m->prev >= 0) menu_goto(m, m->prev);
+        break;
+    case 0x26:   /* 0x408f96, the byte tables 0x4094a4 / 0x409458: a level, with page 0x20 over it (mode 0) but the
+                  * Garden, MG_01 and MG_06 (1, 1); 3 page 2, back page 0x2a, anything else page 1 */
+        if (act >= 0x1d && act <= 0x2b) {
+            static const int lv[15] = { 0, 2, 4, 6, 7, 9, 11, 13, 14, 1, 3, 5, 8, 10, 12 };
+            int v = lv[act - 0x1d];
+            return v == 14 || v == 1 || v == 12 ? req_level(0.5f, v, 1, 1) : req_level(0.5f, v, 0, 0x20);
+        }
+        if (act == 3) menu_goto(m, 0x02);            /* 0x408d39 */
+        else if (act == 0x1c) menu_goto(m, 0x2a);    /* 0x408743 */
+        else menu_goto(m, 0x01);                     /* 0x4090fa */
         break;
     case 0x24:   /* 0x408e5c: App+0x18c, App+0x184's extension, then level 16's page 1 */
         if (act >= 0x14 && act <= 0x17) {

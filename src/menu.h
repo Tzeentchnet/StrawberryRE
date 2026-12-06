@@ -105,6 +105,21 @@ typedef struct {
     int32_t hold;
     float fly, show, secs;
     int32_t alpha, pic_next, pic;
+    /* page 0x26, the level select (enter 0x474910): +0x18 the left/right arrow lit (1 the right one), +0x19 the
+     * up/down arrow lit (1 the upper one), +0x1c / +0x20 their clocks, +0x24 the progress's difficulty, +0x28 its
+     * level, +0x2c the difficulty chosen, +0x30 the highest it may be (0x474970) */
+    uint8_t lr, ud;
+    float t_ud, t_lr;
+    int32_t sdiff, slevel, schosen, smax;
+    /* page 0x29, a recipe (enter 0x476f20): +0x18 0 the warning, 1 the recipe; +0x1c its page, +0x20 the recipe,
+     * +0x24 the arrows' clock, +0x28 the arrow lit (1 the right one), +0x2c the last page */
+    int32_t rst, rpage, recipe, rlast;
+    float rt;
+    uint8_t rdir;
+    /* page 0x25, the music (enter 0x4740b0): +0x18 the arrows' clock, +0x1c the pictures' (back to 0 past 10 s),
+     * +0x20 a clock nothing reads, +0x24 the arrow lit (1 the upper one), +0x25 the music open, +0x26 one played */
+    float mt, mpic, m20;
+    uint8_t mdir, mopen, mplay;
     MenuItem item[MENU_MAX_ITEMS];
     int nitem;
 } MenuPage;
@@ -119,6 +134,8 @@ enum {
     MENU_REQ_GAME,     /* page 0x20's confirm (0x408172): 0x401d60(1), App+4 = 0 and App+0x17c = 5, the frames before
                         * the character is put on (App::Frame 0x403228) */
     MENU_REQ_MENU,     /* the level's end opened a page: 0x401d60(0), App+0 = 0 (App::StateMachine runs it) */
+    MENU_REQ_VIDEO,    /* page 0x2a's Trailer (0x40861d): App+0xf4 = .level (Videos\10.avi, 20 in French), 0x401d60(2),
+                        * then page 0x2a's enter again (0x402150); the video is Phase 6's, not played */
 };
 typedef struct {
     int kind;
@@ -153,13 +170,17 @@ typedef struct {
     int garden_from;   /* App+0xe8: the level the Garden was entered from (the save pages after the Garden) */
     int32_t taken;     /* [0x5593e0]: the seeds taken in the level, page 0x21's count (the view sets it) */
     uint32_t held;     /* the codes down this frame (0x4841d0), as MENU_KEY bits: page 0x21's fast count */
+    uint8_t from_select;   /* App+0xec: the level was asked from the level select (RequestLevel 0x4079c8); its end
+                            * goes back there */
     float scroll;      /* [0x559e4c]: the credits' scroll (0x471260), 25 units a second */
     uint8_t scroll_done;   /* [0x559e50]: the credits have all gone past the top */
     /* --menu-sync: the original's values as drawn at its shot, applied at the next frame (bit 0 the clock and the
      * sparkles, applied by the panel; bit 1 the pulse, by the update; bit 2 page 1's state, by its draw) */
     int sync;
     float sync_a, sync_pulse, sync_dt;
-    int32_t sync_st;   /* bit 2: page 1's intro state (+0x18) and clock (+0x1c), as drawn */
+    int32_t sync_st;   /* bit 2: page 1's intro state (+0x18) and clock (+0x1c), as drawn; bit 3: page 0x25's +0x18
+                        * (a float's bits) and +0x1c */
+    int sync_page;
     float sync_t;
     int32_t sync_spark[20];
 } Menu;
@@ -198,6 +219,8 @@ int32_t menu_frame(Menu *m, TextList *l, TextFont *f, const TextBank *common, co
  * the App */
 MenuReq menu_action(Menu *m, int32_t action);
 int menu_ported(int id);
+/* page 0x29's vtable +0x54 (0x44fbe0): the recipe i it shows (App::StateMachine after page 0x28's action 0xa + i) */
+void menu_recipe(Menu *m, int i);
 /* App+0x190 bit 8 for the current page (the byte table 0x409158): the world stands while it runs */
 int menu_stops_world(const Menu *m);
 /* the menu code's globals, which outlive a level: the last dt [0x4cb994], the pulse, the panel's clocks, state and

@@ -270,12 +270,14 @@ static const wchar_t *const k_level_name[18] = {
     L"Level_06", L"MG_05", L"Level_07", L"MG_06", L"Level_08", L"Garden", L"LvlMenu", L"LvlMenu", L"LvlMenu" };
 
 /* App::RequestLevel (0x407910): the request kept, the first free fade fading out to black over its time (0x401e70);
- * the stream's fade (0x42d420 .. 0x42da00) is the sound's */
+ * the stream's fade (0x42d420 .. 0x42da00) is the sound's. App+0xec = a playable level asked from the level select
+ * (0x4079a8: not 15 or 16, App+0 = 0 and the current page 0x26), else 0 */
 static void request_level(World *w, float fade, int level, int mode, int page)
 {
     w->req.pending = 1;
     w->req.t = fade;
     w->req.level = level, w->req.mode = mode, w->req.page = page;
+    w->menu.from_select = (uint8_t)(level != 15 && level != 16 && w->menu.cur == 0x26);
     if (w->have_text) menu_fade_out(&w->menu, fade, 0);
 }
 
@@ -3160,6 +3162,8 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
                 say(L" -> back to the game (0x401d60(1)): not followed on LvlMenu");
             else if (r.kind == MENU_REQ_QUIT)
                 say(L" -> the game quits (0x407dd0(%g))", r.fade);
+            else if (r.kind == MENU_REQ_VIDEO)
+                say(L" -> the trailer, Videos\\%d.avi (0x401d60(2)): not played (Phase 6), page 0x2a again", r.level);
             say(L"\n");
         }
     }
@@ -3339,8 +3343,10 @@ static int menu_read_sync(Menu *m, const wchar_t *path)
             m->page[0x1d].vol_in[0] = v0, m->page[0x1d].vol_in[1] = v1;
         }
         float t1c;
-        if (page == 1 && (t = strstr(q, " p18 ")) && sscanf(t + 5, "%d p1c %f", &v0, &t1c) == 2)
-            m->sync_st = v0, m->sync_t = t1c;   /* page 1's intro: its state and clock */
+        m->sync_page = page;
+        if ((page == 1 || page == 0x25 || page == 0x29) && (t = strstr(q, " p18 ")) && sscanf(t + 5, "%d p1c %f", &v0, &t1c) == 2)
+            m->sync_st = v0, m->sync_t = t1c;   /* page 1's intro: its state and clock; page 0x25's two clocks;
+                                                 * page 0x29's state and page */
         else
             m->sync_st = -1;
         rc = 0;
@@ -3466,7 +3472,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG;
     float npc_speed = 0, hud_clock[2] = { -1, -1 };
     const wchar_t *save_opt = NULL;
-    int menu_page = 0x24, menu_synced = 0, menu_from = -1;   /* the first page after the logo videos (0x402129) */
+    int menu_page = 0x24, menu_synced = 0, menu_from = -1, slot_opt = -1;   /* the first page after the logo videos (0x402129) */
     int menu_page_set = 0, raw_page = -1, npress = 0, next_press = 0;
     double hold_until = 0;   /* --press's hold: enter kept down until then */
     Press press[MAX_PRESS];
@@ -3501,6 +3507,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--menu-sync") && i + 1 < argc) menu_sync = argv[++i];   /* the shim's "menu" line */
         else if (!wcscmp(a, L"--menu-from") && i + 1 < argc) menu_from = (int)wcstol(argv[++i], NULL, 0);
         else if (!wcscmp(a, L"--save") && i + 1 < argc) save_opt = argv[++i];   /* game.sav's path */
+        else if (!wcscmp(a, L"--slot") && i + 1 < argc) slot_opt = _wtoi(argv[++i]);   /* the progress of a slot */
         else if (!wcscmp(a, L"--shot-at") && i + 1 < argc) shot_at = _wtof(argv[++i]);   /* with --press: the run's s */
         else if (!wcscmp(a, L"--press") && i + 1 < argc) {   /* a test: keys at seconds of the run */
             if (parse_press(argv[++i], press, &npress)) {
@@ -3578,8 +3585,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
                 L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug]\n"
-                L"                [--menu-page 0x00..0x1a|0x1d|0x1e|0x24] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
+                L"                [--menu-page N] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
                 L"                [--menu-raw ORIG.raw] [--press S:KEY[,S:KEY..]] [--shot-at S] [--save GAME.SAV]\n"
+                L"                [--slot 0..3]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
                 L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key).\n"
                 L"On the other levels P pauses (page 0x1a; --menu-page 0x1a, 0x1d or 0x1e starts paused there).\n");
@@ -3667,7 +3675,7 @@ next_level:
         menu_keep(&w.menu, have_vol ? keep_vol : NULL, &keep_game, &keep_save, keep_from, difficulty, save_path);
         if (have_keep_menu) menu_keep_globals(&w.menu, &keep_menu);
         if (menu_page < 0 || menu_page >= MENU_PAGES || !w.menu.page[menu_page].ported) {
-            say_err(L"--menu-page 0x%x: not ported (0x00..0x1a, 0x1d, 0x1e and 0x24 are)\n", menu_page);
+            say_err(L"--menu-page 0x%x: not ported (0x00..0x1a, 0x1d..0x21, 0x24..0x26 and 0x28..0x2b are)\n", menu_page);
             return 1;
         }
         /* LoadLevel's fade from black, frozen while a menu runs; the language page is level 15 (the boot, 0x402129),
@@ -3676,9 +3684,17 @@ next_level:
         if (menu_page == 0x24) menu_level_fade(&w.menu, 0);
         /* the slot pages come after page 0xc or 0xf, which read game.sav */
         if (menu_page == 0x03 || menu_page == 0x04) save_read(&w.menu.save, save_path);
+        /* --slot I: game.sav's slot I loaded as page 3's confirm loads it (0x408486), for the pages after it */
+        if (slot_opt >= 0 && slot_opt < SAVE_SLOTS && req_level < 0 && save_read(&w.menu.save, save_path)) {
+            w.menu.game = w.menu.save.slot[slot_opt];
+            w.menu.difficulty = w.menu.game.difficulty;
+            w.menu.vol[1] = w.menu.save.music[slot_opt] ? w.menu.save.music[slot_opt] : 1;
+            w.menu.vol[0] = w.menu.save.sfx[slot_opt];
+        }
         /* --menu-from: the page before it (the manager's +0xb8), which some pages' enters look at (0x1d, 0x1e, 0x1a) */
         if (menu_from >= 0 && menu_from < MENU_PAGES) w.menu.cur = menu_from;
         menu_goto(&w.menu, menu_page);
+        if (menu_page == 0x29) menu_recipe(&w.menu, 0);   /* page 0x28's first recipe (App::StateMachine 0x4086a2) */
         w.have_menu = 1;
         if (menu_sync && !(menu_synced = !menu_read_sync(&w.menu, menu_sync)))
             say_err(L"%ls: no \"menu\" line\n", menu_sync);
@@ -3967,7 +3983,8 @@ next_level:
             if (run_t < hold_until) w.menu.held |= MENU_KEY(6);
             cheats(&w);
             if (frame == 2 && menu_synced) {   /* the original's values, with the dt of its frame */
-                w.menu.sync = 3 | (w.menu.sync_st >= 0 ? 4 : 0);
+                w.menu.sync = 3 | (w.menu.sync_st >= 0 && w.menu.sync_page == 1 ? 4 : 0) |
+                              (w.menu.sync_st >= 0 && (w.menu.sync_page == 0x25 || w.menu.sync_page == 0x29) ? 8 : 0);
                 if (w.menu.sync_dt > 0) w.frame_dt = w.menu.sync_dt;
             }
             if (frame == 2 && menu_raw) {   /* the original's state before its shot frame's update, and its dt */

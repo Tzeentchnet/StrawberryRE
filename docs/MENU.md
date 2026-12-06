@@ -13,12 +13,14 @@ change (§1.2.1), the pause in a game (§1.3) with the scripts' screen fades (§
 0x1d, 0x1e and 0x24, and the save pages: Continue and its load (§1.2), the message pages 6..0x19 (§7.8), the slot grid
 of pages 3 and 4 (§7.9), page 5 (§7.10) and `game.sav` (§10, `src/save.c`), and the end of a level: its function
 `0x4079f0` (message 1076 and the key sequence, §7.11), App::NextLevel, the seed tally 0x21 (§7.12), the Garden's
-question 0x2b (§7.13) and the character page 0x20 (§7.14), and the end of the game, page 0x1f (§7.15). Pages 0x24 (the language page), 0x01
+question 0x2b (§7.13) and the character page 0x20 (§7.14), the end of the game, page 0x1f (§7.15), and the bonus
+area: page 0x2a (§7.16), the recipes 0x28 and 0x29 (§7.17), the music 0x25 (§7.18) and the level select 0x26 with
+`App+0xec` (§7.19). Pages 0x24 (the language page), 0x01
 ("press a key" and its intro), 0x02 (the main menu), 0x1d and 0x1e (from the main menu and from the pause page), the
 pause page 0x1a in a game, at each of its states, Continue's pages 0x03, 0x05, 0x08 and 0x0b, and after a level's
-end pages 0x21, 0x2b and 0x20, and page 0x1f after Level_08's, are checked equal to the original with
-`tools/menucmp.py` (§8). The other 9 pages are
-listed in §3 with their own functions, not ported.
+end pages 0x21, 0x2b and 0x20, page 0x1f after Level_08's, and the bonus area's 0x2a, 0x28, 0x29, 0x25 and 0x26 (the
+panel's flash too) are checked equal to the original with `tools/menucmp.py` (§8). The other 5 pages (0x1b, 0x1c,
+0x22, 0x23 and 0x27) are listed in §3 with their own functions, not ported.
 
 ## 1. The manager
 
@@ -107,6 +109,12 @@ pages ported:
 | 0x03 | 0x10..0x13 | slot i: the progress `App+0xc0` = slot i (`0x4717d0`), the difficulty `[0x534cf0]+0x3f4` = its `+8`, the music `[0x4d546c]` = `+0x88[i]` (0 becomes 1), the sound effects `[0x4d5468]` = `+0x98[i]`, the stream's volumes, the pad's `+4` = `+0xa8[i]`, page 5 (`0x408486`); 0x1c: page 2 |
 | 0x04 | 0x10..0x13 | `App+0xd8` = i; a slot that holds a game opens page 0x18, a free one is written: the volumes, the pad's value and the progress into slot i (`0x471810`, `0x471860`, `0x4717b0`), page 0xd, `App+0xd4` = 0 (`0x408971`); 0x1c: page 6 |
 | 0x05 | 44 / 45 / 46 / 4 / 0x1c | the progress's level with mode 0 and page 0x20, or (1, 1) for MG_01 and MG_06, the difficulty from the progress (`0x408594`) / the Garden, RequestLevel(0.5, 14, 1, 1) (`0x40905d`) / page 0x2a (`0x408743`) / `App+0xe0` = 5, page 0x1d / page 2 |
+| 0x2a | 6 / 7 / 8 / 9 / 0x1c | (`0x408602`, the byte table `0x409348`) page 0x28 / the trailer: `App+0xf0` = 0, `+0xf4` = 10 (20 in French, `App+0x18c` 0), `+0xf8` = 0, `0x401d60(2)`: App's state 2 plays `Videos\N.avi`; its end (`0x401f20`) calls page 0x2a's enter again (`0x402150`, the page unchanged) and the menu's music 0 / page 0x25 / page 0x26 / page 5 |
+| 0x28 | 0xa..0xd / 0x1c | page 0x29, then its vtable `+0x54` (`0x44fbe0`) with the recipe 0..3 (`0x408687`) / page 0x2a |
+| 0x29 | 0x1c / 0x28 | page 0x28 / page 0x2a (`0x408735`) |
+| 0x25 | 0x1c | the page before (`+0xb8`, `0x408f76`) |
+| 0x26 | 0x1d..0x2b / 3 / 0x1c / else | (the byte tables `0x4094a4`, `0x409458`) the level {0, 2, 4, 6, 7, 9, 11, 13, 14, 1, 3, 5, 8, 10, 12}[action − 0x1d]: RequestLevel(0.5, level, 0, 0x20), but (1, 1) for the Garden, MG_01 and MG_06 (§7.19) / page 2 / page 0x2a / page 1 |
+| 0x27 | 3 | page 0x26 |
 | 0x06 | 14 / 15 | Yes: the slot `+0x1c` (`0x47c2d0`, nothing on the PC), then by `+0xc`: page 0xf (`App+0xd4` = 0) when `game.sav` opens, else the four slots cleared (`0x4717f0`) and page 4 (`0x408785`) / No: page 7 |
 | 0x07 | 14 / 15 | "Cancel save?" Yes: as page 9's Continue (`0x4087fd`) / No: page 6 |
 | 0x08, 0x0b | 3 | page 2 (`0x408422`) |
@@ -272,12 +280,12 @@ Found by the vtables whose slot `+0x1c` is `0x44ea90`. English strings from `com
 | 0x22 | `0x4bd0d8` | `0x4d0fd0` × 1 | `0x477850` / `0x477880` | the panel (0, 0, 1), then quads of `[0x50c570]` |
 | 0x23 | `0x4bd12c` | `0x4d0f28` × 1 | base / `0x477510` | |
 | 0x24 | `0x4bc820` | `0x4d0ec8` × 1 | base / `0x476ba0` | **the language page**; **ported** (§7.1) |
-| 0x25 | `0x4bc548` | `0x4d0d50` × 2 | `0x4740e0` / `0x474150` | Sweet Dreams / Sweet Dreams Finale |
-| 0x26 | `0x4bc7cc` | `0x4d0d70` × 14 | `0x474970` / `0x4749d0` | the level select: Strawberryland .. Welcome home (actions 29..43); size 22 (`0x44fb40`) |
+| 0x25 | `0x4bc548` | `0x4d0d50` × 2 | `0x4740e0` / `0x474150` | the music: Sweet Dreams / Sweet Dreams Finale; **ported** (§7.18) |
+| 0x26 | `0x4bc7cc` | `0x4d0d70` × 14 | `0x474970` / `0x4749d0` | the level select: Strawberryland .. Welcome home (actions 29..43); size 22 (`0x44fb40`); **ported** (§7.19) |
 | 0x27 | `0x4bc778` | `0x4d06e0` × 1 | base / `0x472e40` | |
-| 0x28 | `0x4bc70c` | `0x4d0ed8` × 5 | `0x476dd0` / `0x476ed0` | "Choose a recipe" + four recipes (flags 0x401) |
-| 0x29 | `0x4bc6b4` | none | `0x4773c0` / `0x476f60` | |
-| 0x2a | `0x4bc648` | `0x4d0ff8` × 4 | `0x476dd0` / `0x4782c0` | the bonus area: Recipes, Trailer, Music (0x401), Play a level |
+| 0x28 | `0x4bc70c` | `0x4d0ed8` × 5 | `0x476dd0` / `0x476ed0` | "Choose a recipe" + four recipes (flags 0x401); **ported** (§7.17) |
+| 0x29 | `0x4bc6b4` | none | `0x4773c0` / `0x476f60` | a recipe's pages; **ported** (§7.17) |
+| 0x2a | `0x4bc648` | `0x4d0ff8` × 4 | `0x476dd0` / `0x4782c0` | the bonus area: Recipes, Trailer, Music (0x401), Play a level; **ported** (§7.16) |
 | 0x2b | `0x4bc4f4` | `0x4d1078` × 4 | `0x478440` / base | "Do you want to go to the Fantasy Garden?" Yes / No, ported (§7.13) |
 
 The panel's arguments by caller (logo, pictures, panel, keep; §6): (1, 1, 1, 0) the main menu `0x478b00` and `0x478e80` (level 16, `+0x3c` = 2);
@@ -350,7 +358,11 @@ Nothing is drawn when `[0x5349e8]` (the font) is 0. With `W`, `H` the font's vir
 written directly instead: 0 (`0x4740b6`), 3 by page 0x21's enter (B = 0) and 4 by page 0x2b's confirm (B = 0, or 1 − B
 when it was moving). In state 0 the panel is all the way in (k = 1, k' = 1 − k = 0 below). **State 3** slides it in:
 k = B while B < 1, then state 0. **State 4** slides it out: k = 1 − B while B < 1, then the panel is not drawn. Both
-skip the pictures' cosines (step 3). States 1 (a flash, then 2) and 2 never run.
+skip the pictures' cosines (step 3). **State 1**, a flash, is set (B = 0) by the confirm of pages 0x2a (actions 8
+and 9, `0x4782e0`) and 0x28 (any action but 0 and 0x1c, `0x476ef0`): while B < 0.5, g = ftol(2B × 255), and past 127
+g = 255 − g with c0 = c1 = 10000 (the pictures out of sight); the flash's colour `0xfe000000 | g · 0x10101`. At B ≥ 0.5
+state 2 and A = 0. **State 2**: A = 0, no pictures, and the panel is drawn only with keep (page 0x2a's draw keeps it).
+The page itself changes when the action is read, so the flash shows on the page that opens.
 
 **The draw**, in this order:
 
@@ -364,7 +376,8 @@ skip the pictures' cosines (step 3). States 1 (a flash, then 2) and 2 never run.
    (375, 511), (511, 511), (511, 184) (drawn unless state 2 without **keep**); a `0x421a20` quad at
    (−ftol(379.6 k'), 330), 380 × 150, texels (220, 67) + (292, 115), `0xfe808080`; the top banner at
    (0, −ftol(124 k')), 640 × 124, texels (0, 182) + (−512, −116), `0x80808080`. In state 1 each is drawn again
-   additively with the level bank's image 2 in the flash's grey.
+   additively (flag `0x207`) with the level bank's image 2 in the flash's grey; the pictures (steps 3 and 5) again
+   with the level image 1.
 3. With **pictures**: c0 = cos[ftol(716.8 A) & 511], c1 = cos[ftol(716.8 (A + 0.5)) & 511] (the 512-step table
    `0x5cc814`; one bob in 0.714 s). The level bank's image 0 (`[0x50ba24]`), `0xfe808080`, flag `0x107`: at
    (−20, ftol(20 c0) + 130), 256 × 157, texels (298, 0) + (213, 131).
@@ -483,8 +496,9 @@ alignment, sliders and toggles and their arrows as in §5 (steps 4 and 5). Then 
 y += d; a label (flag 2) is drawn first in black (the text colour's alpha) at (x + 1, y + off + 1); the text at
 (x, y + off) in `+0x20`, the cursor's item (without 0x800, and with 0x400 only when its value is 0) in `+0x24`, a
 0x400 item of value 1 in `0xffff3030` (`0xffff5050` selected); then y += `+0x28` − d. The alpha it computes first for
-the font (by the state) is overwritten by `+0x20` before any draw, so the items do not fade. Not ported: the two
-padlock quads of a 0x400 item (pages 0x28 and 0x2a).
+the font (by the state) is overwritten by `+0x20` before any draw, so the items do not fade. A 0x400 item (pages 0x28
+and 0x2a) has two padlocks, z × z with z its size, at (x − 0.8 z, y + d + 6) and (x + w, y + d + 6): the panel's
+texels (u, 184) + (53, 53), u 1 locked or 56 open (the tick), `0xfe7f7f7f`, flag `0x107`.
 
 ### 7.6 Page 0x1d, the options
 
@@ -598,7 +612,8 @@ actions (44, 45, 46, 4) fades the frame out (§7.5's table `0x4735f0`).
 ### 7.11 The end of a level
 
 `0x4079f0(fade)` on the App, called by the VM's message 1076 (`0x44aab0`) and by the key sequence below. Nothing while
-a request is pending (`App+0x158`). A level started from the level select (`App+0xec`): RequestLevel(0.5, 16, 0, 0x26).
+a request is pending (`App+0x158`). A level started from the level select (`App+0xec`, §7.19): RequestLevel(0.5, 16,
+0, 0x26) and `App+0x190` |= 0x20.
 Else, by the level `App+0xe4`:
 
 - MG_01, MG_03, MG_05 and MG_06 (1, 5, 10, 12): when `_ftol` of the player's `+0xb84` (`[App+0x9c]+0xb84`, the
@@ -701,6 +716,68 @@ codes skipped); else 0.8; the size is that × 26. The shadow `0xff000000` at (x 
 colour at x = 640 − w − 32, y; then y += a line's height + the gap. When no line was shown, the scroll = 0 and done =
 1 (the page then holds its picture from 0 s), else done = 0. The recomp uses the update's dt for the scroll.
 
+### 7.16 Page 0x2a, the bonus area
+
+The second base (§7.5) with the items of `0x4d0ff8`: Recipes (0x28, flags 0x401, action 6), Trailer (0x29, 7), Music
+(0x66, 8) and Play a level (0x2a, flag 1, 9). The enter `0x478310` sets the locks (value 1 locked): Recipes unless one
+of the progress's bonus bytes 6..9, Trailer unless byte 5, Music unless byte 10 or 11; then the second base's enter. The
+update is page 5's `0x476dd0` (the clocks, the second base); the draw `0x4782c0` the panel (0, 1, 1, keep 1) and the
+list. Its confirm `0x4782e0` starts the panel's flash (§6) for Music and Play a level. Flags 3. The trailer (action 7)
+is App's video state (§1.2); the recomp says so and stays on the page (`--view`: Phase 6).
+
+### 7.17 Pages 0x28 and 0x29, the recipes
+
+**0x28**: the second base with "Choose a recipe" (0x1e4, a label) and four recipes 0x1e5..0x1e8 (0x401, actions
+0xa..0xd); the enter `0x476df0` locks recipe i unless the progress's byte 6 + i. Update `0x476dd0`, draw `0x476ed0`
+(panel (0, 1, 1, 0)); the confirm `0x476ef0` flashes on any action but 0 and 0x1c, so page 0x29 opens in state 1.
+
+**0x29** has no items. The enter `0x476f20`: the panel's state 0 and B 0, the page, recipe, state 0 (the warning),
+the last page 1 and the clock 0.1. Vtable `+0x54` (`0x44fbe0`) sets the recipe; recipe 0 has three pages. The update
+`0x4773c0` runs no base update (so `[0x4cb994]` keeps the last page's dt) and reads its own input: on the warning,
+confirm after 4 s gives the recipe (state 1, clock 0.1); then right and left turn the pages (the clock 0 when one
+turns, the arrow's side kept), back returns 0x1c. The draw `0x476f60`: the panel (0, 0, 0, 0); B += dt; the level
+image 3 at (300, 170), 255 × 255, its alpha B × 3.33 × 170 to 0xaa at 0.3 s. The warning: strings 0x2ec..0x2f1 at
+size 30, centred from y 100, the shadow `0xfe4b1828` at +1, the text `0xfe7f676f`, a line 0.8 cell down. A page:
+fifteen lines, strings 0x1e9 + 45 recipe + 15 page, size 20 at (80, 50) (shadow at (81, y + 1)); the arrows (the
+panel's texels (0, 430) + (±60, 80), flag `0x207`) centred at (50, 240) and (590, 240), scaled 1.3, the one pressed
+1.4 and `0xfe808080` for 0.1 s, the left one `0xfe101010` on the first page, the right one on the last, else
+`0xfe404040`.
+
+### 7.18 Page 0x25, the music
+
+Items `0x4d0d50`: Sweet Dreams (0x2e8), Sweet Dreams Finale (0x2e9). The enter `0x4740b0`: the panel's state 0 and B
+0, its clocks 0, open 1. The update `0x4740e0`: the one shown is open by the progress's byte 10 + the cursor; its
+clocks (the arrows' +0x18, the pictures' +0x1c, +0x20) += dt; the panel's clocks; the base update. Up (`0x4748f0`)
+moves up and lights the upper arrow, down (`0x4748e0`) the lower; confirm (`0x474810`) on an open one plays the
+music (0x12 / 0x13, `0x42d300`) and the particles `0x49b710` at (135, 275), returning 0; back (`0x4748b0`) the menu's
+music again and 0x1c. The draw `0x474150`: the panel (0, 0, 1, 0); t = +0x1c × 0.1 (back to 0 past 10 s): the level
+image 0's picture (298, 0) + (213, 131) at (1000 − ftol(2000 t), ftol(20 c0) + 160), 170 × 105, `0xfe606060`, and
+(0, 147) + (378, 199) at (1200 − ftol(1500 t), ftol(20 (1 − c1)) + 30), 302 × 159, `0xfe808080` (c0, c1 as the
+panel's); common image 85 at (40, 251), 164 × 229, texels (130, 80) + (126, 176); the up and down arrows (the panel's
+arrow turned, free quads at x 280..360, y 210 and 290, flag `0x207`, lit `0xfe808080` for 0.1 s, else `0xfe404040`);
+the name at size 30 centred at y 255 (shadow `0xff4b1828` at +2, the text `0xff7f676f`, or `0xffff3030` locked) with
+a padlock 30 × 30 each side (y + 6, u 1 locked, 56 open); "Music" (0x66) at size 50, y 140.
+
+### 7.19 Page 0x26, the level select, and `App+0xec`
+
+Items `0x4d0d70`: the fourteen levels' names 0x2f2..0x2ff in the order played, actions {0x1d, 0x26, 0x1e, 0x27, 0x1f,
+0x28, 0x20, 0x21, 0x29, 0x22, 0x2a, 0x23, 0x2b, 0x24}; size 22. Opened by page 0x2a's Play a level. The enter
+`0x474910`: the panel's state 0 and B 0, the clocks 100, the progress's difficulty and level, the difficulty chosen =
+the progress's. The update `0x474970`: the highest difficulty allowed is the progress's, one less from the progress's
+level on unless the game is done (`+0x1c`) or the difficulty is 0; the chosen one kept below it; the base update.
+Up and down (`0x4752b0`, `0x4752a0`) move the cursor, right and left (`0x4752c0`, `0x4752f0`) the difficulty. Confirm
+`0x475320` refuses a level past the progress's at difficulty 0 (sound 0x43), else sets the difficulty
+(`[0x534cf0]+0x3f4`) and returns the item's action. The draw `0x4749d0`: the panel (0, 0, 1, 0); the level's picture
+(LvlMenu.rck {33, 41, 34, 42, 35, 43, 36, 37, 44, 38, 45, 39, 46, 40}) at (60, 120), 160 × 160, texels (0, 0) +
+(127, 127); the up and down arrows at y 110 and 190; the name as page 0x25's at y 155 (red, padlocked: past the
+progress's level at difficulty 0); the left and right arrows at (130, 320) and (450, 320), 59.5 × 79.5; five
+difficulty marks (the level image, (195 + 50 j, 333), 50 × 50, `0xfe808080` up to the chosen, else `0xbe101010`),
+a padlock on each past the highest allowed; "Difficulty" (0x54) at size 40, y 260, and string 0x45 at size 50, y 60.
+
+RequestLevel (`0x4079a8`) sets `App+0xec` = 1 when the level asked is not 15 or 16, `App+0` is 0 and the current page
+is 0x26; else 0. With it set, a level's end (`0x4079f0`, §7.11) goes back to the level select: RequestLevel(0.5, 16,
+0, 0x26).
+
 ## 8. How it is checked
 
 `tools/menucmp.py --page N` runs the original under `tools/vmtrace.py`. It logs each page `GoToPage` (`0x44dcb0`)
@@ -766,10 +843,20 @@ reaches page 0x1f (0x21, "Do you want to save?" No, "Cancel save?" Yes, 0x2b No,
 names, a cross-fade) 347 / 347. Unchanged: 0x24 10, 0x01 339, 0x02 136, 0x1d 160, 0x1e 42, page 3 with a save 189, page 5
 63; in a game 0x1a, 0x1e, 0x21, 0x2b (both), 0x20 (both).
 
+**The bonus area** (`--slot I` gives `--view` the save's slot I as its progress; `tools/savegame.py --owned` sets a
+slot's bonus bytes): with a save whose slot 0 has bytes 5, 6, 8 and 10, `--keys "2:3,6;3:6;5:3,3,6"` reaches page
+0x2a; keys given for the target page are answered too (the wait starts after the last). `--raw` takes the snapshot of
+§8's game path on the front end as well, so a page is caught mid-way. Results (2026-12-05, 1024 × 768, all 0.000 px):
+page 0x2a 51 / 51; 0x28 125 / 125; 0x26 112 / 112, and from slot 2 (Level_07, difficulty 0) at the last level, red and
+padlocked, 114 / 114; 0x25 48 / 48; 0x29 the warning 177 / 177 and recipe 0's third page 1330 / 1330; with `--raw`
+page 0x28 0.15 s after a recipe is chosen (the flash, state 1) 132 / 132, and page 0x2a 0.3 s after Music (state 2,
+the panel kept) 11 / 11. Unchanged: 0x24 10, 0x01 348, 0x02 134, 0x1d 158, 0x1e 41, page 3 186 and page 5 60 with the
+bonus save; in a game 0x1a 28.
+
 ## 9. Not ported
 
-- The other 9 pages (§3): the bonus area 0x2a, the level select 0x26 (and `App+0xec`), the second
-  base's padlocks.
+- Pages 0x1b, 0x1c (the PS2's controller), 0x22, 0x23 and 0x27 (§3).
+- The trailer (`Videos\10.avi`, App's state 2), the music page's playback and particles (`0x49b710`, `0x472d80`).
 - Page 4 after a level and page 0x21 while it counts are not checked against the original; page 0's actions; the end
   of the game (`0x407dd0`). Page 0x1f's ten particles (`0x49b710`) and the credits' picture entries and other
   alignments (in no entry).
@@ -780,7 +867,6 @@ names, a cross-fade) 347 / 347. Unchanged: 0x24 10, 0x01 339, 0x02 136, 0x1d 160
 - The Garden's page 6 after Quit's Yes; the other fade starters (`0x45f36f`, `0x45f547`,
   `0x47ef1e`).
 - The sounds (`0x45eec0`: 0x3f confirm, 0x40 back, 0x41 move, 0x42 change, 0x43 refused) and the volumes' effect.
-- The panel's states 1 and 2, which never run.
 
 ## 10. The progress and `game.sav`
 

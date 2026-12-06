@@ -66,7 +66,8 @@ BP_ACTION = 0x484210       # Input::Pressed(action): true once when the action's
 CONFIRM = (6, 0xb)         # confirm: 6 in the menu widget 0x44dee2 (0xb or 6 for its kind-1 items), 0xb in 0x408000
 MENU_CALLERS = ((0x408000, 0x40913c),   # the game-state machine (title, language screen)
                 (0x44ddc0, 0x44df40),   # the menu widget's input method (actions 0..3 move, 6 confirm, 7 back)
-                (0x477c40, 0x477d30))   # page 0x21's update (the seeds of the level: confirm)
+                (0x477c40, 0x477d30),   # page 0x21's update (the seeds of the level: confirm)
+                (0x4773c0, 0x4774b0))   # page 0x29's update (a recipe: confirm after the warning, left, right)
 BP_KEYPOLL = 0x48480d      # Keyboard::Poll 0x4847e0, right after IDirectInputDevice8::GetDeviceState(256, buf)
 KEYBUF_ESP = 8             # buf is at [esp+8] there
 DIK = {'ESCAPE': 0x01, 'RETURN': 0x1c, 'SPACE': 0x39, 'UP': 0xc8, 'DOWN': 0xd0, 'LEFT': 0xcb, 'RIGHT': 0xcd,

@@ -961,3 +961,19 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       10, 0x01 339, 0x02 136, 0x1d 160, 0x1e 42, page 3 189, page 5 63; in a game 0x1a, 0x1e, 0x21, 0x2b, 0x20.
     - Not ported: the page's ten particles (`0x49b710`), the credits' picture entries and other alignments (no
       entry uses them), the end of the game `0x407dd0`.
+57. ~~The bonus area and the level select.~~ Done 2026-12-05 ([docs/MENU.md](MENU.md) §6, §7.16–7.19):
+    - Page 0x2a (Recipes, Trailer, Music, Play a level, locked by the progress's bonus bytes 5..11), the recipes 0x28
+      (four, each by its byte) and 0x29 (the warning, confirm after 4 s, then each recipe's pages turned with the
+      arrows), the music 0x25 (two pieces, the pictures crossing the screen, a padlock by bytes 10 and 11) and the
+      level select 0x26 (fourteen levels in the order played, the difficulty with its five marks and padlocks, a level
+      past the progress's refused at difficulty 0); App::StateMachine's actions for all five; RequestLevel's `App+0xec`
+      and the level's end back to page 0x26. The second base's padlocks. The panel's states 1 (the flash after a
+      recipe, Music or Play a level) and 2 run after all (the doc had said they never did). The trailer is App's
+      video state (Phase 6); `--view` says so and stays on page 0x2a.
+    - `--view --slot I` takes the save's slot I as the progress; `tools/savegame.py --owned` sets a slot's bonus
+      bytes; `tools/menucmp.py --slot`, keys on the target page too, and `--raw` (the game path's snapshot on the
+      front end). Checked (1024 × 768, 0.000 px): 0x2a 51 / 51, 0x28 125 / 125, 0x26 112 / 112 and 114 / 114 (locked),
+      0x25 48 / 48, 0x29 177 / 177 (the warning) and 1330 / 1330 (recipe 0, page 3), the flash on 0x28 132 / 132 and
+      state 2 on 0x2a 11 / 11. Unchanged: 0x24 10, 0x01 348, 0x02 134, 0x1d 158, 0x1e 41, page 3 186, page 5 60; in a
+      game 0x1a 28.
+    - Not ported: the trailer's video, the music's playback and particles (`0x49b710`, `0x472d80`), page 0x27.

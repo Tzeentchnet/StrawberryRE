@@ -5,10 +5,12 @@
 # Phase 5.
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/savegame.py FILE                     prints the slots
-          python tools/savegame.py FILE --set I:LEVEL,SEEDS,DIFF[,MUSIC,SFX] [--set ..]
+          python tools/savegame.py FILE --set I:LEVEL,SEEDS,DIFF[,MUSIC,SFX] [--owned I:B+B+..] [--set ..]
                                                             writes the slots given (the others free, or kept when FILE
                                                             is there), version 0x60703
-  LEVEL is the level index (0 Level_01 .. 13 Level_08, 14 Garden); a slot with level 0 and difficulty 0 shows as Free."""
+  LEVEL is the level index (0 Level_01 .. 13 Level_08, 14 Garden); a slot with level 0 and difficulty 0 shows as Free.
+  --owned sets the slot's bonus bytes B (the progress's +0xc: 0..4 the friends, 5 the trailer, 6..9 the recipes, 10 and
+  11 the music; 'all' for the sixteen), after the --set of that slot."""
 import os
 import struct
 import sys
@@ -51,6 +53,7 @@ def main(argv):
         return 1
     path = argv[0]
     sets = []
+    owned = []
     i = 1
     while i < len(argv):
         if argv[i] == '--set' and i + 1 < len(argv):
@@ -58,10 +61,17 @@ def main(argv):
             n = [int(x, 0) for x in v.split(',')]
             sets.append((int(k), n))
             i += 2
+        elif argv[i] == '--owned' and i + 1 < len(argv):
+            k, v = argv[i + 1].split(':', 1)
+            b = bytearray(16)
+            for x in (range(16) if v == 'all' else [int(t, 0) for t in v.split('+')]):
+                b[x] = 1
+            owned.append((int(k), bytes(b)))
+            i += 2
         else:
             print('unknown argument %s' % argv[i])
             return 1
-    if sets:
+    if sets or owned:
         if os.path.exists(path):
             with open(path, 'rb') as f:
                 _, slots, music, sfx, pad, data = parse(f.read())
@@ -73,6 +83,8 @@ def main(argv):
             slots[k] = {'level': n[0], 'seeds': n[1], 'diff': n[2], 'owned': b'', 'done': 0}
             if len(n) >= 5:
                 music[k], sfx[k] = n[3], n[4]
+        for k, b in owned:
+            slots[k]['owned'] = b
         with open(path, 'wb') as f:
             f.write(build(slots, music, sfx, pad, rest))
     with open(path, 'rb') as f:

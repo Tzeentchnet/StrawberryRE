@@ -16,7 +16,8 @@
   --page: the page id (0x24 the language page, 0x01 "press a key", 0x02 the main menu, 0x1d the options, 0x1e quit).
   --keys: on page P answer the Input::Pressed actions A in turn (0 left, 1 right, 2 up, 3 down, 6 confirm, 7 back),
     one a second, instead of confirm; e.g. 2:3,3,6 for the options, 2:3,3,3,6 for "Quit". The page before page N
-    is passed to --view as --menu-from.
+    is passed to --view as --menu-from. Keys given for page N itself are answered there too, and the --wait starts
+    after the last (page 0x29: "0x29:6,1", the recipe's second page).
   --wait: seconds on the page before the shot (default 2). --seconds: give up after this long (default 90).
   --out: where the files go (default out/menu): orig_<N>.png (+ .txt), view_<N>.png, view_<N>.q2d, trace_<N>.txt.
   --level: in a game (Garden, Level_01..08): the pause key is answered once a second from --pause-after seconds
@@ -28,6 +29,11 @@
   --view-level: the level --view shoots the page on, when it is not --level (page 0x20 comes on the next one).
   --save: a game.sav (tools/savegame.py) the original reads as game.sav in its folder for the run (one already there
     is put back after) and --view as --save, for the slot pages (Continue: --keys 2:3,6).
+  --slot: --view takes the progress of that slot of --save, as page 3's confirm loads it (the pages after it: 5, the
+    bonus area 0x2a and its pages 0x28, 0x29, 0x25, 0x26), e.g. --page 0x2a --keys "2:3,6;3:6;5:3,3,6" --slot 0.
+  --raw: in the front end too, the page's object, the frame and the menu's globals of the shot frame go to --view as
+    --menu-raw (as with --level), for a page caught moving: e.g. --page 0x28 --keys "..;0x28:6" --wait 0.2, the
+    panel's flash after a recipe is chosen.
   --view-only: use the original's shot already in --out."""
 import argparse
 import os
@@ -96,13 +102,13 @@ def shoot_original(a, png):
             cur = dbg.u32(ctx.Ecx + 0xb0)   # the page it leaves: none after a LoadLevel (0x44dc50)
             st['from'] = page_id(dbg, cur) if cur else -1
             st['page'] = page_id(dbg, dbg.u32(ctx.Esp + 4))
-            st['since'] = time.perf_counter() if st['page'] == a.page else None
+            st['since'] = time.perf_counter() if st['page'] == a.page and not queue.get(a.page) else None
             dbg.log('# menucmp: page 0x%02x (from 0x%02x)' % (st['page'], st['from'] & 0xff))
             if st['page'] == a.page:
                 a.came_from = st['from']
 
         def on_update(ctx):
-            if a.level and not st['done']:
+            if (a.level or a.raw) and not st['done']:
                 n, line = snapshot(dbg, ctx)
                 if line:
                     st['snaps'][n] = line
@@ -127,7 +133,7 @@ def shoot_original(a, png):
                 if r is not None or old_action is None:
                     return r
                 return old_action(ctx)
-            if st['page'] == a.page:
+            if st['page'] == a.page and not queue.get(a.page):
                 return None
             want = queue.get(st['page'])
             if want is not None:
@@ -144,6 +150,8 @@ def shoot_original(a, png):
             st['last'] = now
             if want:
                 want.pop(0)
+                if st['page'] == a.page and not want:   # the page's own keys done: the wait starts
+                    st['since'] = now
             dbg.log('# menucmp: action %d on page 0x%02x (caller %08x)' % (code, st['page'], ret))
             return dbg.stdcall_return(ctx, 1, 1)
 
@@ -218,7 +226,7 @@ def shoot_original(a, png):
         argv += ['--level', a.level]
     vmtrace.main(argv, setup)
     del os.environ['STRAWBERRYRE_SHOT']
-    if a.level and st['done']:
+    if (a.level or a.raw) and st['done']:
         # the snapshot of the frame the shim drew (its "menu" line's App+0xc8)
         n = None
         with open(png + '.txt', encoding='utf-8') as f:
@@ -251,6 +259,8 @@ def main():
     ap.add_argument('--end-after', type=float)
     ap.add_argument('--view-level')
     ap.add_argument('--save')
+    ap.add_argument('--slot', type=int)
+    ap.add_argument('--raw', action='store_true')
     a = ap.parse_args()
     keys = {}
     for part in filter(None, a.keys.split(';')):
@@ -307,11 +317,14 @@ def main():
             for line in f:
                 if line.startswith('vmtime '):
                     cmd += ['--time', '%.2f' % (int(line.split()[1]) / 100.0)]
+    if a.level or a.raw:
         cmd += ['--menu-raw', orig + '.raw']
     elif menu:
         cmd += ['--menu-sync', orig + '.txt']
     if a.save:
         cmd += ['--save', os.path.abspath(a.save)]
+    if a.slot is not None:
+        cmd += ['--slot', str(a.slot)]
     if a.came_from >= 0:
         cmd += ['--menu-from', '0x%x' % a.came_from]
     elif a.view_only and a.keys:
