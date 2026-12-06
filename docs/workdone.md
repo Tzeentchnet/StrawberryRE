@@ -1059,3 +1059,40 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       its first list. Level_01: 66 of 89 lines the same (57 of 90 before). Its original steps six NPCs in its first
       frame and stops their loops as they leave the list at 0.10 s; the viewer has them detached before its first
       tick (NPC.md §8, item 6). Unchanged: npccmp Level_07, blendcmp, movecmp, facecmp and voicecmp Level_02.
+62. ~~The game camera (Phase 5).~~ Done 2026-12-06 ([docs/CAMERA.md](CAMERA.md)):
+    - **Decompiled.**
+      - Camera 0's three holders (A `0x4da4f0`, the free one; B `0x4dbac0`, the scripts'; C `0x4dd108`, the
+        cinematic one) with the selector `0x4de6d0`, and the motion manager.
+      - Kind 2 at an instance (`0x410d40`) and kind 10, the 2DCAMERA (`0x40ed60`). The 2DCAMERA turns toward minus
+        the player's facing once per frame, with a side distance, heights and a front / rear lead; message 560 sets
+        its six parameters.
+      - Holder C (`0x40f7c0`), which reads the camera node, flag 0x800, of message 550's posed object.
+      - CCactusInterpolator (`0x4134e0` .. `0x413620`) and the messages 500..564 (`0x40d260`).
+      - The feed `0x44bc40` and the frame order: the player, the cameras, the objects (her slot 4 sets `+0x2d0`),
+        then the VM.
+    - **Found.**
+      - The level's first frame ticks the VM at time 0, and the next tick is at 10. On Level_01 a camera volume
+        fires at time 0, and the cut-scene's 550 behind `DELAY 1` comes in the next tick. `src/view.c` now runs that
+        first tick before the clock moves.
+      - The `.ins` file's CAMERA points are instances the scripts name. Garden's 521 [0, 625] is one, so
+        `src/level/ins.c` keeps them (`Ins.camera`).
+    - **Ported.**
+      - `src/camera.c`.
+      - `src/view.c` is the host: the player's `+0x2d0` from her first flag-2 mesh node (`player_cam_target`), the
+        objects' and CAMERA points' positions, and the camera node from `obj_pose`.
+      - The window draws through the selected holder (eye, yaw, pitch, the fov across) unless `--cam` is given.
+        That holder also drives the culling, the NPC lists, the listener and the lights. **G** switches to the free
+        camera.
+    - **`tools/camcmp.py`.** It logs the original's holder after `0x40c300` (breakpoint `0x44c833`) and the viewer's
+      ticks (`--anim-log`). With `--shift 0.1`:
+      - Garden: kind 2 exact, and the follow within 2–4 units.
+      - Level_01: holder C, eye median 1.9 over 1,400 frames, forward within 0.31°.
+      - Level_02: eye median 5.4.
+      - Level_07: eye median 2.4.
+      - The follow turns once per frame, so the viewer's 100 Hz settles a little slower than the original's ~168
+        fps under the debugger.
+    - **Other comparisons.** blendcmp Level_02 7 of 8 (6 before), animcmp Level_02 14 of 15 (13 before), and
+      toolcmp Level_02's worst axis error from 157.6° to 153.9°. Unchanged: soundcmp Level_01 and Level_07, npccmp
+      Level_07, voicecmp Level_01 and Level_02, facecmp Level_02, movecmp Level_01. movecmp Level_02 has 953 of 973
+      ticks within 1 unit (954 before).
+    - **Not ported.** Kinds 3–7 and 9, the stick, the shake, cameras 1..3 (CAMERA.md §9).

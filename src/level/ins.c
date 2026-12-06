@@ -101,6 +101,7 @@ void ins_free(Ins *s)
             free(s->model[i].pt);
         }
     free(s->model);
+    free(s->camera);
     memset(s, 0, sizeof *s);
 }
 
@@ -359,8 +360,18 @@ int ins_load(const wchar_t *path, Ins *s, char *err, size_t errn)
     for (uint32_t mi = 0; mi < s->nmodel && !why; mi++) why = read_model(&r, &s->model[mi], &npolys);
     if (why) goto out;
     s->ncamera = u32(&r);
+    if (r.bad || s->ncamera > size / 16) {
+        why = "bad camera count";
+        goto out;
+    }
+    s->camera = calloc(s->ncamera ? s->ncamera : 1, sizeof *s->camera);
+    if (!s->camera) {
+        why = "out of memory";
+        goto out;
+    }
     for (uint32_t i = 0; i < s->ncamera && !r.bad; i++) {
-        skip(&r, 16);                         /* position, id */
+        for (int k = 0; k < 3; k++) s->camera[i].pos[k] = f32(&r);   /* position, id */
+        s->camera[i].id = u32(&r);
         skip_trajectory(&r);
     }
     u32(&r);                                  /* trailer */

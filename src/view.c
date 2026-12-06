@@ -52,6 +52,7 @@
 #include "player.h"
 #include "soft.h"
 #include "way.h"
+#include "camera.h"
 #include "level/level.h"
 #include "render/rhi.h"
 
@@ -281,6 +282,11 @@ typedef struct {
     int char_wait;       /* App+0x17c: the frames until the character is put on (page 0x20's confirm: 5) */
     float mg_time;       /* the player's +0xb84 (message 349): a mini-game's time; at most 0 its end plays it again */
     Boot *boot;          /* App's state 2: the trailer's request starts it */
+    Camera camera;       /* camera 0's holders (src/camera.c, docs/CAMERA.md) */
+    int cam_target_ok;   /* her slot 4 has set cam_target since the level's load */
+    float cam_now;       /* the camera's tick, seconds of VM time (holder C poses its object then) */
+    float cam_target[3]; /* the player's +0x2d0: her slot 4 sets it, the follow camera adds its lead (0x454bd0) */
+    int game_cam;        /* the window draws from the game camera once it has a motion (no --cam; G toggles) */
     int cheat[2];        /* the key sequences' progress (0x4c57a0) */
 } World;
 
@@ -711,6 +717,7 @@ typedef struct {
     int difficulty;          /* [0x534cf0]+0x3f4: 0..4 (0x407b74 caps it at 4) */
     EkoMsg defer[MAX_DEFER];
     int ndefer;
+    int ticked0;             /* the first tick at time 0 has run */
 } Script;
 
 static Obj *msg_obj(World *w, uint32_t arg)   /* the object an instance argument names, NULL = none */
@@ -1891,6 +1898,31 @@ static void clear_tick_all(World *w, float dt)
  * m, 2) -> 0x435510) as its axes +0x34..+0x4c and position +0xc, is re-celled there (0x413b10, 0x413a50) and posed
  * (slot 3); kinds 0 and 2 show frame +0xba4 + 1 of their first texture entry (mode 7; +0xba4 = -1, the outfit, is
  * not modelled). --anim-log: a TOOL line per controller and tick (tools/toolcmp.py) */
+/* 0x451a60 first (her slot 4): her camera target +0x2d0, the world position of her first mesh node with bit 2
+ * (0x435360(2, m, 1)), her feet without one (+0xa78's vehicle is not ported); 1 = w->pose now holds her pose */
+static int player_cam_target(World *w, float now)
+{
+    w->cam_target_ok = 1;
+    if (w->player_slot < 0) return 0;
+    Obj *me = &w->obj[w->player_slot];
+    int mark = -1;
+    if (me->model >= 0) {
+        const InsModel *md = &w->ins.model[me->model];
+        for (uint32_t i = 0; i < md->nmesh && mark < 0; i++)
+            if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head2 & 2))
+                mark = (int)md->mesh[i];
+    }
+    if (mark > 0 && w->pose) {
+        int a;
+        float f;
+        obj_pose(w, me, now, &a, &f);
+        for (int k = 0; k < 3; k++) w->cam_target[k] = w->pose[mark].m[k][3];
+        return 1;
+    }
+    memcpy(w->cam_target, w->player.pos, sizeof w->cam_target);
+    return 0;
+}
+
 static void tool_tick_all(World *w, float dt, float now)
 {
     if (w->player_slot < 0) return;
@@ -1902,6 +1934,7 @@ static void tool_tick_all(World *w, float dt, float now)
     for (uint32_t i = 0; i < md->nmesh && hand < 0; i++)
         if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head2 & 0x10000000))
             hand = (int)md->mesh[i];
+    posed = player_cam_target(w, now);
     if (w->animlog && w->tools.ctl[0].obj >= 0)   /* the original's INFO line: tool index, +0xd4, layers (none) */
         fprintf(w->animlog, "INFO %d tool %d anim %d layers 0 feet %.3f %.3f %.3f\n", (int)lroundf(now * 100),
                 w->player.tool, anim, w->player.pos[0], w->player.pos[1], w->player.pos[2]);
@@ -2281,6 +2314,81 @@ static const float *snd_inst_pos(void *user, uint32_t arg)   /* 1717: the instan
     return p;
 }
 
+/* The camera's host (src/camera.h): an instance argument's slot 16 vector, the player's +0x2d0 (0x454bd0), any other
+ * object's +0xc (0x40dd20) as its matrix has it now */
+static int cam_ref(void *ctx, CamRef *r)
+{
+    World *w = ctx;
+    if (!w->obj || r->slot < 0 || (uint32_t)r->slot >= w->ins.nslots) return 0;
+    if (r->slot == w->player_slot) {
+        r->p = w->cam_target;
+        return 1;
+    }
+    const Obj *o = &w->obj[r->slot];
+    if (o->model < 0) {   /* one of the .ins's CAMERA points (FORMAT_INS.md §5): its +0xc */
+        for (uint32_t i = 0; i < w->ins.ncamera; i++)
+            if ((w->ins.camera[i].id & 0xffffff) == (uint32_t)r->slot) {
+                memcpy(r->v, w->ins.camera[i].pos, sizeof r->v);
+                r->p = r->v;
+                return 1;
+            }
+        return 0;
+    }
+    Mat34 b;
+    obj_base(w, o, &b);
+    r->v[0] = b.m[0][3], r->v[1] = b.m[1][3], r->v[2] = b.m[2][3];
+    r->p = r->v;
+    return 1;
+}
+
+static int cam_axis(void *ctx, int32_t slot, float out[3])   /* the object's +0x40 axis, unscaled */
+{
+    World *w = ctx;
+    if (!w->obj || slot < 0 || (uint32_t)slot >= w->ins.nslots || w->obj[slot].model < 0) return 0;
+    Mat34 b;
+    obj_base(w, &w->obj[slot], &b);
+    float l = sqrtf(b.m[0][1] * b.m[0][1] + b.m[1][1] * b.m[1][1] + b.m[2][1] * b.m[2][1]);
+    if (!(l > 0)) return 0;
+    for (int k = 0; k < 3; k++) out[k] = b.m[k][1] / l;
+    return 1;
+}
+
+/* holder C (0x40f7c0): the object posed now, its first mesh node with the flag 0x800 (N+4, head0) */
+static int cam_node(void *ctx, int32_t slot, float m[3][4])
+{
+    World *w = ctx;
+    if (!w->obj || slot < 0 || (uint32_t)slot >= w->ins.nslots || w->obj[slot].model < 0 || !w->pose) return 0;
+    const Obj *o = &w->obj[slot];
+    const InsModel *md = &w->ins.model[o->model];
+    int node = -1;
+    for (uint32_t i = 0; i < md->nmesh && node < 0; i++)
+        if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head0 & 0x800))
+            node = (int)md->mesh[i];
+    if (node < 0) return 0;
+    int a;
+    float f;
+    obj_pose(w, o, w->cam_now, &a, &f);
+    memcpy(m, w->pose[node].m, sizeof w->pose[node].m);
+    return 1;
+}
+
+static CamHost cam_host(World *w)
+{
+    CamHost h = { w, cam_ref, cam_axis, cam_node };
+    return h;
+}
+
+/* the objects' vectors the camera reads, as they are this frame (the player's +0x2d0 is her own) */
+static void cam_refresh(World *w, Camera *c)
+{
+    CamHost h = cam_host(w);
+    for (int k = 0; k < 3; k++) {
+        CamRef *r[3] = { &c->h[k].m.pos, &c->h[k].m.target, &c->h[k].look };
+        for (int i = 0; i < 3; i++)
+            if (r[i]->slot >= 0 && r[i]->slot != w->player_slot) cam_ref(h.ctx, r[i]);
+    }
+}
+
 static void script_drain(World *w, Script *sc)
 {
     EkoVM *vm = sc->vm;
@@ -2300,6 +2408,11 @@ static void script_drain(World *w, Script *sc)
             continue;
         }
         if (m->nargs < 1) continue;
+        if (m->id >= 500 && m->id <= 564) {   /* the cameras (0x40d260, src/camera.c) */
+            CamHost ch = cam_host(w);
+            cam_msg(&w->camera, &ch, m->id, m->args, (int)m->nargs);
+            continue;
+        }
         if (m->id == 1076) {   /* [n] (0x44aab0): the level's end, 0x4079f0 */
             level_end(w);
             continue;
@@ -2691,6 +2804,15 @@ static void script_run(World *w, Script *sc, int32_t t)
 {
     if (!sc->vm) return;
     if (t - sc->vm->time > 1000) t = sc->vm->time + 1000;   /* a long stall: catch up a little at a time */
+    if (!sc->ticked0 && sc->vm->time == 0 && t > 0) {   /* the level's first frame ticks the VM before its clock moves
+                                                         * (vmtrace: TICK time=0, then 10): what a volume starts there
+                                                         * comes a tick before the threads that wait for time 1 */
+        sc->ticked0 = 1;
+        g_facetime = 0;
+        snd_set_time(0);
+        eko_tick(sc->vm);
+        script_drain(w, sc);
+    }
     while (sc->vm->time < t) {
         sc->vm->time++;
         g_facetime = sc->vm->time;
@@ -2698,6 +2820,18 @@ static void script_run(World *w, Script *sc, int32_t t)
         eko_tick(sc->vm);
         script_drain(w, sc);
         class_tick(w, sc->vm->time * 0.01f);
+        {   /* 0x4025d0 after the player's update 0x4028b0: 0x44bc40 feeds the follow camera her facing, then
+             * 0x40c300 runs the cameras; her slot 4 (below) sets the +0x2d0 they read next frame */
+            CamHost ch = cam_host(w);
+            if (w->player_slot >= 0)
+                cam_feed(&w->camera, 0.01f, w->player.face, w->player.reverse, 0);   /* +0x134: the stick's */
+            if (!w->cam_target_ok)   /* the original's objects have run once before its camera's first frame */
+                player_cam_target(w, sc->vm->time * 0.01f);
+            cam_refresh(w, &w->camera);
+            w->cam_now = sc->vm->time * 0.01f;
+            cam_tick(&w->camera, &ch, 0.01f);
+            if (w->animlog) cam_log(&w->camera, w->animlog, sc->vm->time);
+        }
         clear_tick_all(w, 0.01f);
         tool_tick_all(w, 0.01f, sc->vm->time * 0.01f);
         if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
@@ -3719,6 +3853,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
     float fov = 55.41f;   /* the original: 70 degrees across at 4:3 (xs = 1.428, ys = 1.904 live) */
+    float fov_free = fov;   /* the free camera's; the game camera's holder sets fov while it runs */
     float pre_time = 0;   /* --time: seconds of the level's code before the first frame */
     for (int i = 0; i < argc; i++) {
         const wchar_t *a = argv[i];
@@ -3728,7 +3863,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 return 1;
             }
         } else if (!wcscmp(a, L"--msaa") && i + 1 < argc) msaa = _wtoi(argv[++i]);
-        else if (!wcscmp(a, L"--fov") && i + 1 < argc) fov = (float)_wtof(argv[++i]);
+        else if (!wcscmp(a, L"--fov") && i + 1 < argc) fov = fov_free = (float)_wtof(argv[++i]);
         else if (!wcscmp(a, L"--no-vsync")) vsync = 0;
         else if (!wcscmp(a, L"--time") && i + 1 < argc) pre_time = (float)_wtof(argv[++i]);
         else if (!wcscmp(a, L"--skin-dump") && i + 1 < argc) skindump = argv[++i];   /* the palettes of frame 3 */
@@ -3829,7 +3964,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--slot 0..3]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
                 L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key).\n"
-                L"On the other levels P pauses (page 0x1a; --menu-page 0x1a, 0x1d or 0x1e starts paused there).\n");
+                L"On the other levels P pauses (page 0x1a; --menu-page 0x1a, 0x1d or 0x1e starts paused there).\n"
+                L"The levels' camera (the scripts' messages 500..564, docs/CAMERA.md) shows them unless --cam is given;\n"
+                L"G switches between it and the free camera (WASD, QE, the arrows; C prints its --cam).\n");
         return 1;
     }
 
@@ -3888,6 +4025,9 @@ next_level:
     w.outfit = -1;   /* the player's +0xba4 from her ctor */
     w.player_slot = -1;
     tools_init(&w.tools);
+    w.cam_target_ok = 0;
+    cam_init(&w.camera);   /* 0x40bed0 from the level's load (0x406a20): every holder, the free one selected */
+    w.game_cam = !cam;
     /* 0x4509c9: tool 0 when the difficulty App+0x3f4 is 0 and the level index App+0x3f0 is at most 2 (Level_01,
      * MG_01, Level_02; VM.md 9.1); --early-save forces it */
     w.early_save = early_save || (difficulty <= 0 && (!_wcsicmp(level, L"Level_01") || !_wcsicmp(level, L"MG_01") ||
@@ -4366,6 +4506,18 @@ next_level:
                 pitch * 180 / 3.14159265f);
             ui.keys['C'] = 0;
         }
+        if (ui.keys['G']) {   /* the game camera on or off; off, the free camera starts where it was */
+            w.game_cam = !w.game_cam;
+            ui.keys['G'] = 0;
+            say(L"game camera %ls\n", w.game_cam ? L"on" : L"off");
+        }
+        if (w.game_cam && cam_live(&w.camera)) {   /* camera 0's holder (src/camera.c): no roll, its fov across */
+            const CamHolder *ch = cam_cur(&w.camera);
+            memcpy(eye, ch->eye, sizeof eye);
+            yaw = atan2f(ch->f[0], ch->f[2]);
+            pitch = asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]);
+            fov = 2 * atanf(tanf(ch->fov * 3.14159265f / 360) * 0.75f) * 180 / 3.14159265f;
+        } else fov = fov_free;
 
         /* near 6 cm as measured; the far plane covers the whole level (the original's is about 700 m) */
         Mat4 v = view_matrix(eye, yaw, pitch), p = proj_matrix(fov * 3.14159265f / 180, (float)rw / rh, 6,

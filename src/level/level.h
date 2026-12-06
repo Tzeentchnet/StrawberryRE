@@ -148,9 +148,15 @@ typedef struct {
     InsInstance *inst;
 } InsModel;
 
+typedef struct {           /* a CAMERA record (FORMAT_INS.md §5, vtable 0x4bbeb8): a point the scripts name */
+    float pos[3];          /* cam+0xc, what its slot 16 (0x40dd20) answers */
+    uint32_t id;           /* the slot is id & 0xffffff */
+} InsCamera;
+
 typedef struct {
     uint32_t nslots, nmodel, ncamera;
     InsModel *model;
+    InsCamera *camera;
 } Ins;
 
 int ins_load(const wchar_t *path, Ins *out, char *err, size_t errn);   /* 0 = loaded, every byte read */

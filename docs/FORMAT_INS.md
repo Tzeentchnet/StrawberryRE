@@ -179,7 +179,9 @@ u32  id               slot in the same object table as the instances
 TRAJ trajectory       read, then freed with "Polyligne non utilisee sur Camera (instance 0x%x)"
 ```
 
-Cameras never keep a path in Strawberry (Woody switched to a path camera class).
+Cameras never keep a path in Strawberry (Woody switched to a path camera class). The scripts name these points as
+instances: Garden's message 521 [0, 625] puts the camera at one ([CAMERA.md](CAMERA.md) §3). `src/level/ins.c` keeps
+their positions and ids (`Ins.camera`).
 
 ## 6. Cross-check with the `code` files
 

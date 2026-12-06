@@ -223,11 +223,14 @@ graphics API directly.
 - [ ] **The game drawn in `--view`** (static world, visibility, models, animation, the player, NPCs, faces, dialogue,
       fades, tools, voice timing, subtitles, HUD, the pickups, the menus' front end, the pause in a game and the
       level requests with App::Frame's level change, Continue and the save pages, the end of a level, the end of the
-      game, the bonus area and all 44 menu pages are done; see workdone.md Phase 5 and steps 23–57 and 60).
+      game, the bonus area, all 44 menu pages and the game camera are done; see workdone.md Phase 5 and steps 23–57,
+      60 and 62).
       Left:
       - the seeds she drops when hurt, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
       - the tools in use and type 320's swarm
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
+      - the camera's other motions (kinds 3–7 and 9: messages 522–527 and 530, mostly in the mini-games) and the
+        stick's part in the follow camera ([docs/CAMERA.md](docs/CAMERA.md) §9)
       - the HUD's particles, the KeyFinder, the mini-games' HUD; the subtitles' button icons and portrait
       - cartoon outlines, the stencil shadow volumes (`0x429b90`), the shader-less paths of the non-skinned meshes
         (`0x444870`, `0x445a40`), particles
@@ -306,10 +309,10 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–61 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
+Steps 1–62 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
 
 1. The tools in use and type 320's swarm.
 2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
 3. The level's first frame: which NPCs the original steps before the scripts detach them (Level_01's six,
-   docs/NPC.md §8), and the game camera that decides which NPCs are listed. Both are needed before the level's
-   `rand()` can stay in step with the original's.
+   docs/NPC.md §8). It is needed before the level's `rand()` can stay in step with the original's. The game camera
+   that decides which NPCs are listed is done (step 62), and so is the first VM tick at time 0.

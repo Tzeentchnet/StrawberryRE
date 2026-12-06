@@ -56,7 +56,9 @@ or `--play --skip-intro` / `--intro` for one run. The game goes straight to its 
 later in the game still play. This needs the windowed-mode shim.
 
 `--view LEVEL` (`Garden`, `Level_01`…`08`, `LvlMenu`, `MG_01`…`06`) is the first piece of the recomp's own renderer
-(D3D11). It draws the level's sky box and static world from the installed data (`--only sky|world` for one of them). Right mouse drag or the arrow keys look around;
+(D3D11). It draws the level's sky box and static world from the installed data (`--only sky|world` for one of them).
+The level is seen through its own camera (the scripts' follow, fixed and cut-scene cameras, docs/CAMERA.md) unless
+`--cam` is given; G switches to the free camera. With the free camera, right mouse drag or the arrow keys look around;
 WASD move, Q/E go down/up, Shift is faster. C prints the camera as a `--cam` value, F12 saves a PNG, F11 or Alt+Enter
 toggles borderless full screen. `--shot FILE.png` saves one frame and exits. `--view LvlMenu` starts as the game does,
 with the logo videos (any key skips them; `--skip-intro`, or `SkipIntro=1` in `StrawberryRE.ini`, leaves them out),
