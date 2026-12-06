@@ -7,7 +7,10 @@
 #include <string.h>
 
 /* images of the common bank ([0x50ba1c] + 0x138 n) and of the level's bank ([0x50ba24] + 0x138 n) */
+#define IMG_GLOW 9         /* +0xaf8: the glow behind a slot's seed */
+#define IMG_SEED 47        /* +0x3948: a slot's seed */
 #define IMG_SPARK 102      /* +0x7c50: the panel's sparkles */
+#define IMG_LEVEL 112      /* +0x8880: a slot's five difficulty marks */
 #define IMG_PANEL 117      /* +0x8e98: the panel, the banner, the slider arrows, the frame's ends */
 #define IMG_BACKDROP 118   /* +0x8fd0: App::StateMachine's backdrop */
 
@@ -51,8 +54,13 @@ static void page_items(MenuPage *p, const MenuItem *it, int n)
 
 int menu_ported(int id)
 {
-    return id == 0x00 || id == 0x01 || id == 0x02 || id == 0x1a || id == 0x1d || id == 0x1e || id == 0x24;
+    return (id >= 0x00 && id <= 0x1a) || id == 0x1d || id == 0x1e || id == 0x24;
 }
+
+/* pages 6 .. 0x19: the save and load messages (vtables 0x4bce5c .. 0x4bc8c8, update 0x472f50, draw 0x473050) */
+static int page_msg(int id) { return id >= 0x06 && id <= 0x19; }
+/* pages 3 and 4: the slot grid (update 0x478990 -> 0x4821c0, draw 0x4824b0) */
+static int page_slots(int id) { return id == 0x03 || id == 0x04; }
 
 /* 0x478b60, page 0x1d's ctor (and its enter when +0x2c is set): the sliders take the volumes, the music's 1 shown as 0 */
 static void options_values(Menu *m)
@@ -77,6 +85,62 @@ void menu_init(Menu *m, int lang, int level)
     /* page 0x02 (0x4becbc): the main menu, New Adventure / Continue Adventure / Options / Quit */
     static const MenuItem p02[] = { { 0x20023, 1, 1, 0 }, { 0x20024, 1, 2, 0 }, { 0x2002d, 1, 4, 0 }, { 0x2001a, 1, 5, 0 } };
     page_items(&m->page[0x02], p02, 4);
+    /* page 0x03 (0x4bec04) and 0x04 (0x4bec60): the slot grid; their items are not drawn (the heading is vtable
+     * +0x58's string), page 4's four the slots' actions */
+    static const MenuItem p03[] = { { 0x2002c, 2, 0, 0 } };
+    page_items(&m->page[0x03], p03, 1);
+    static const MenuItem p04[] = { { 0x2002b, 2, 0, 0 }, { 0x2002b, 1, 16, 0 }, { 0x2002b, 1, 17, 0 }, { 0x2002b, 1, 18, 0 },
+                                    { 0x2002b, 1, 19, 0 } };
+    page_items(&m->page[0x04], p04, 5);
+    /* page 0x05 (0x4bcf04): a saved game's menu, Continue Adventure / Fantasy Garden / Bonus Area / Options */
+    static const MenuItem p05[] = { { 0x20025, 1, 44, 0 }, { 0x20026, 1, 45, 0 }, { 0x20027, 1, 46, 0 }, { 0x2002d, 1, 4, 0 } };
+    page_items(&m->page[0x05], p05, 4);
+    /* pages 6 .. 0x19 (0x4d0770 .. 0x4d0c40): labels, then Yes / No or Continue; most are the PS2's memory card's, left
+     * in the PC build and never opened there */
+#define L(n) { 0x20000 | (n), 2, 0, 0 }
+#define YES { 0x2001d, 1, 14, 0 }, { 0x2001e, 1, 15, 0 }
+#define CONT { 0x2001c, 1, 3, 0 }
+    static const MenuItem p06[] = { L(0x36), L(1), YES };            /* Do you want to save? */
+    static const MenuItem p07[] = { L(0x9c), L(1), YES };            /* Cancel save? */
+    static const MenuItem p08[] = { L(0x3c), L(0x3d), L(0x3e), L(1), CONT };   /* No saved game on hard disk, ... */
+    static const MenuItem p09[] = { L(0x3f), L(1), CONT };           /* Game saved */
+    static const MenuItem p0a[] = { L(0x37), L(1), CONT };           /* Save failed. */
+    static const MenuItem p0b[] = { L(0x38), L(1), CONT };           /* Load failed. */
+    static const MenuItem p0c[] = { L(1), { 0x20001, 1, 0, 0 } };    /* 0xc, 0xd, 0xf: blank while the file is read */
+    static const MenuItem p0e[] = { L(0x309), L(0x30a), L(0x30b), L(0x30c), L(0x30d), { 0x20001, 1, 0, 0 } };
+    static const MenuItem p10[] = { L(0x7f), L(0x80), L(0x81), L(1), CONT };
+    static const MenuItem p11[] = { L(0x82), L(0x83), L(0x84), L(0x85), L(1), CONT };
+    static const MenuItem p12[] = { L(0x74), L(0x75), L(0x76), L(1), CONT };
+    static const MenuItem p13[] = { L(0x74), L(0x75), L(0x76), L(0x77), L(1), YES };
+    static const MenuItem p14[] = { L(0x8c), L(0x8d), L(0x8e), L(1), CONT };
+    static const MenuItem p15[] = { L(0x8f), L(0x90), L(0x91), L(1), CONT };
+    static const MenuItem p16[] = { L(0x78), L(0x79), L(0x7a), L(0x7b), L(0x7c), L(0x7d), L(1), CONT };
+    static const MenuItem p17[] = { L(0x78), L(0x79), L(0x7a), L(0x7b), L(0x7c), L(0x7d), L(0x7e), L(1), YES };
+    static const MenuItem p18[] = { L(0x39), L(1), YES };            /* Are you sure you want to overwrite ...? */
+    static const MenuItem p19[] = { L(0x95), L(0x96), L(0x97), L(0x98), L(0x99), L(0x9a), L(0x9b), L(1), { 0x20001, 1, 0, 0 } };
+#undef L
+#undef YES
+#undef CONT
+    page_items(&m->page[0x06], p06, 4);
+    page_items(&m->page[0x07], p07, 4);
+    page_items(&m->page[0x08], p08, 5);
+    page_items(&m->page[0x09], p09, 3);
+    page_items(&m->page[0x0a], p0a, 3);
+    page_items(&m->page[0x0b], p0b, 3);
+    page_items(&m->page[0x0c], p0c, 2);
+    page_items(&m->page[0x0d], p0c, 2);
+    page_items(&m->page[0x0e], p0e, 6);
+    page_items(&m->page[0x0f], p0c, 2);
+    page_items(&m->page[0x10], p10, 5);
+    page_items(&m->page[0x11], p11, 6);
+    page_items(&m->page[0x12], p12, 5);
+    page_items(&m->page[0x13], p13, 7);
+    page_items(&m->page[0x14], p14, 5);
+    page_items(&m->page[0x15], p15, 5);
+    page_items(&m->page[0x16], p16, 8);
+    page_items(&m->page[0x17], p17, 10);
+    page_items(&m->page[0x18], p18, 4);
+    page_items(&m->page[0x19], p19, 9);
     /* page 0x1a (0x4bd06c): pause, Continue / Options / Quit */
     static const MenuItem p1a[] = { { 0x2001c, 1, 3, 0 }, { 0x2002d, 1, 4, 0 }, { 0x2001a, 1, 5, 0 } };
     page_items(&m->page[0x1a], p1a, 3);
@@ -101,6 +165,17 @@ void menu_init(Menu *m, int lang, int level)
     F->y = F->ty = 300;
 }
 
+void menu_keep(Menu *m, const int32_t vol[2], const SaveProgress *game, const SaveFile *save, int garden_from,
+               int difficulty, const wchar_t *save_path)
+{
+    if (vol) m->vol[0] = vol[0], m->vol[1] = vol[1], options_values(m);
+    m->game = *game;
+    m->save = *save;
+    m->garden_from = garden_from;
+    m->difficulty = difficulty;
+    m->save_path = save_path;
+}
+
 /* vtable +0x00: the items' font size */
 static float page_size(int id) { return id == 0x01 ? 40.0f : id == 0x26 ? 22.0f : k_size; }   /* 0x44f7d0, 0x44fb40 */
 /* vtable +0x30: the list's top, times the font's height */
@@ -109,8 +184,13 @@ static float page_top(int id)
     switch (id) {
     case 0x00: return 0.7f;                                         /* 0x44f7f0 */
     case 0x01: case 0x02: case 0x1d: case 0x24: return 0.6f;        /* 0x44fc20 */
+    case 0x04: case 0x06: case 0x07: case 0x08: case 0x09: case 0x0a: case 0x0b: case 0x0c: case 0x0d: case 0x0f:
+    case 0x10: case 0x11: case 0x15: case 0x18:
     case 0x1e: return 0.4f;                                         /* 0x44fca0 */
+    case 0x0e: case 0x12: case 0x13: case 0x14: return 0.3f;        /* 0x44f9e0 */
+    case 0x16: case 0x17:
     case 0x1a: return 0.05f;                                        /* 0x44fa50 */
+    case 0x19: return 0.2f;                                         /* 0x44fa80 */
     default: return 0.1f;                                           /* 0x44f690 */
     }
 }
@@ -123,8 +203,11 @@ static float page_gap(int id, const TextFont *f) { return id == 0x1d ? -10.0f : 
 static uint32_t page_flags(const Menu *m, int id)
 {
     switch (id) {
+    case 0x03: case 0x04: case 0x05: case 0x18:
     case 0x1d: return 3;                               /* 0x478ef0 */
     case 0x1e: return m->prev != -1 ? ~0u : 0;         /* 0x44f710 */
+    case 0x06: case 0x07: case 0x08: case 0x09: case 0x0a: case 0x0b: case 0x10: case 0x11: case 0x12: case 0x13:
+    case 0x14: case 0x15: case 0x16: case 0x17:
     case 0x1a: return 1;                               /* 0x44f750 */
     default: return 0;                                 /* 0x406460 */
     }
@@ -166,6 +249,31 @@ static int frame_left(const MenuFrame *F) { return F->x - frame_width(F->wkind) 
 static int frame_top(const MenuFrame *F)                                                                 /* 0x481de0 */
 {
     return F->anchor == 1 ? F->y - F->h : F->anchor == 2 ? F->y - F->h / 2 : F->y;
+}
+
+static void frame_init(MenuFrame *F)   /* 0x481730 */
+{
+    memset(F, 0, sizeof *F);
+    F->anchor = -1;
+    F->wkind = F->style = 1;
+    F->colour = 0x80000000u;
+}
+
+static void frame_place(MenuFrame *F, int x, int y)   /* 0x481cc0: no move */
+{
+    F->mstate = 0;
+    F->x = F->tx = x;
+    F->y = F->ty = y;
+}
+
+/* 0x481ce0(x, y, speed): a move from where it is, over its length / speed (the vectors (x, 0, y) of 0x4475f0) */
+static void frame_move(MenuFrame *F, int x, int y, float speed)
+{
+    F->tx = x, F->ty = y;
+    F->sx = F->x, F->sy = F->y;
+    F->mstate = 1, F->mt = 0;
+    double dx = (double)(float)F->sx - (double)(float)x, dy = (double)(float)F->sy - (double)(float)y;
+    F->mdur = (float)(sqrt(dx * dx + dy * dy) / speed);
 }
 
 static void frame_open(MenuFrame *F, int anchor, float dur, int height)   /* 0x481e80; nothing while opening or open */
@@ -229,8 +337,8 @@ static void frame_update(MenuFrame *F, float dt)   /* 0x481780 */
 }
 
 /* 0x4818e0: the two ends of common image 117, in a grey and alpha by the fade (fading in: the alpha up over the first
- * half, then the grey from 254 down to 127; out the other way round). Style 1, the only one 0x559e98 has, draws no
- * middle */
+ * half, then the grey from 254 down to 127; out the other way round). Style 1, 0x559e98's, draws no middle; style 2
+ * (the slots of pages 3 and 4) a middle first, in its colour times the alpha, its texels' height by the height opened */
 static void frame_draw(Ctx *c, const MenuFrame *F)
 {
     if (!F->fstate) return;
@@ -241,8 +349,19 @@ static void frame_draw(Ctx *c, const MenuFrame *F)
         else a = a2, b = 1;
     }
     uint32_t g = (uint32_t)chop(b * 254), al = (uint32_t)chop(a * 254), col[4];
-    quad4(col, al << 24 | g << 16 | g << 8 | g);
     int w = frame_width(F->wkind), u0 = frame_width(1) / 2 - w / 2, h = F->h, left = frame_left(F);
+    if (F->style == 2) {   /* 0x481af8: the middle of common image 117 in +0x20, its channels times the alpha */
+        uint32_t k = F->colour, mc = 0;
+        for (int sh = 24; sh >= 0; sh -= 8) mc |= (uint32_t)chop((float)((k >> sh) & 0xff) * a) << sh;
+        /* fild, fidiv, fmul, _ftol: a slot never opened is 0 / 0, and _ftol's 64-bit fistp gives NaN as
+         * 0x8000000000000000, whose low half is 0 */
+        double r = (double)h / (double)F->htarget * 232.0;
+        int32_t dv = r == r && r > -9.2e18 && r < 9.2e18 ? (int32_t)(int64_t)r : 0;
+        int32_t v = (int32_t)((uint32_t)232 - (uint32_t)dv) / 2 + 237;
+        quad4(col, mc);
+        text_quad_int(c->l, c->cb, IMG_PANEL, left + 14, frame_top(F) - 26, w - 27, h + 26, 63, v, 312, dv, col, 0x107);
+    }
+    quad4(col, al << 24 | g << 16 | g << 8 | g);
     int top = F->anchor == 1 ? -h : F->anchor == 2 ? -(h / 2) : 0;   /* 0x481e50(0): 46 high, 5 inside */
     text_quad_int(c->l, c->cb, IMG_PANEL, left, F->y + top - 41, w, 41, u0, 0, w, 41, col, 0x107);
     int bot = F->anchor == 0 ? h : F->anchor == 2 ? h / 2 : 0;       /* 0x481e50(1): 14 high, 5 more inside */
@@ -591,6 +710,136 @@ static void list2_draw(Ctx *c, MenuPage *p)
 
 /* ---- the pages' own functions ---- */
 
+/* 0x4288f0: a number in string 0x20000's digits (below 0 as 0) */
+static void num_str(Ctx *c, int32_t v, uint16_t *num, int cap)
+{
+    const uint16_t *dg = text_string(c->cb, 0x20000);
+    char t[12];
+    int k = 0, nt = 0;
+    if (v < 0) v = 0;
+    do t[nt++] = (char)(v % 10), v /= 10;
+    while (v && nt < 11);
+    while (nt && k < cap - 1) num[k++] = dg ? dg[(int)t[--nt]] : (uint16_t)('0' + t[--nt]);
+    num[k] = 0;
+}
+
+/* the slot grid's vtable +0x54: page 3 shows the slots that hold a game (0x4789c0), page 4 all four (0x478a70) */
+static int slot_shown(const MenuPage *p, int i) { return p->id == 0x04 || !p->slot_free[i]; }
+
+static void text_at(Ctx *c, float x, float y, const uint16_t *s)   /* 0x446bb0 with its own x, y */
+{
+    text_font_draw(c->f, c->l, &x, &y, s);
+}
+
+/* 0x482620: each slot shown, in its frame, from state 2 (fading in over 0.25 s) to 4 (out); before and after, nothing
+ * and the font's colour 0. A free slot says "Free"; else the level's name (strings 0x2f2..0x2ff by its index),
+ * "Difficulty" and five marks (common image 112, lit up to the difficulty), the seed (images 9 and 47) and the seeds.
+ * The cursor's slot is brighter */
+static void slots_text(Ctx *c, MenuPage *p)
+{
+    Menu *m = c->m;
+    TextFont *f = c->f;
+    float k;
+    switch (p->gst) {
+    case 2: k = p->gt * 4; break;
+    case 3: k = 1; break;
+    case 4: k = 1 - p->gt * 4; break;
+    default: f->colour = 0; return;
+    }
+    uint32_t col[4];
+    for (int i = 0; i < SAVE_SLOTS; i++) {
+        if (!slot_shown(p, i)) continue;
+        const MenuFrame *F = &p->slot[i];
+        const SaveProgress *g = &m->save.slot[i];
+        uint32_t A, text, shadow;
+        if (i == p->cursor) {
+            A = (uint32_t)ftol((float)(k * 254.0f)) << 24;
+            text = A | 0x7f747e, shadow = A | 0x241135;
+        } else {
+            A = (uint32_t)ftol((float)(k * 177.8f)) << 24;
+            text = A | 0x7f676f, shadow = A | 0x4b1828;
+        }
+        int left = frame_left(F), top = frame_top(F), width = frame_width(F->wkind);
+        float x = (float)left + 20, y = (float)top, w, h;
+        if (save_slot_free(g)) {   /* 0x482733 */
+            const uint16_t *s = text_string(c->cb, 0x20044);
+            text_font_size(f, fit(f, s, (float)width - 16, 25, 10));
+            text_font_measure(f, s, &w, &h);
+            f->colour = shadow;
+            text_at(c, x + 1, y + 1, s);
+            f->colour = text;
+            text_at(c, x, y, s);
+            continue;
+        }
+        uint32_t name = g->level >= 0 && g->level <= 13 ? 0x202f2u + (uint32_t)g->level : 0x202f2u;
+        const uint16_t *s = text_string(c->cb, name), *sd = text_string(c->cb, 0x20054);
+        float S = fit(f, s, (float)width - 16, 20, 10);
+        text_font_size(f, S);
+        text_font_measure(f, s, &w, &h);
+        f->colour = shadow;
+        text_at(c, x + 1, y + 1, s);
+        f->colour = text;
+        text_at(c, x, y, s);
+        text_font_size(f, S);
+        text_font_measure(f, sd, &w, &h);
+        y = (float)top + 40;
+        f->colour = shadow;
+        text_at(c, x + 1, y + 1, sd);
+        f->colour = text;
+        text_at(c, x, y, sd);
+        for (int j = 0; j < 5; j++) {   /* 0x482a50 */
+            quad4(col, g->difficulty >= j ? 0xfe808080u : 0xbe101010u);
+            text_quad_virtual(c->l, c->cb, IMG_LEVEL, (float)(left + width) - 180 + (float)j * 32, (float)top + 40, 32, 32,
+                              0, 0, 64, 64, col, 0x107);
+        }
+        quad4(col, 0xfebbbbbbu);
+        text_quad_virtual(c->l, c->cb, IMG_GLOW, (float)left + 40 - 34, (float)top + 80 - 34, 100, 100, 0, 0, 128, 128, col,
+                          0x207);
+        quad4(col, 0xfe808080u);
+        text_quad_virtual(c->l, c->cb, IMG_SEED, (float)left + 40, (float)top + 80, 32, 32, 0, 0, 64, 64, col, 0x107);
+        uint32_t t2 = text, s2 = shadow;
+        if (i == p->cursor) s2 = A | 0x8b1828, t2 = A | 0x7f676f;
+        uint16_t num[16];
+        num_str(c, g->seeds, num, 16);
+        text_font_size(f, S + 20);
+        text_font_measure(f, sd, &w, &h);   /* "Difficulty" again, unused */
+        x = (float)left + 90, y = (float)top + 70;
+        f->colour = s2;
+        text_at(c, x + 1, y + 1, num);
+        f->colour = t2;
+        text_at(c, x, y, num);
+        f->colour = (uint32_t)ftol((float)(k * 254.0f)) << 24;
+    }
+}
+
+/* 0x4824b0: the four slots' frames, their text, then the heading (vtable +0x58: page 3 "Select a game", page 4
+ * "Create a save game") at size 30 fitted to the width, centred 16 below the middle, in the alpha the slots left */
+static void slots_draw(Ctx *c, MenuPage *p)
+{
+    TextFont *f = c->f;
+    for (int i = 0; i < SAVE_SLOTS; i++) frame_draw(c, &p->slot[i]);
+    if (!f) return;
+    slots_text(c, p);
+    const uint16_t *s = text_string(c->cb, p->id == 0x03 ? 0x2002c : 0x2002b);
+    float w, h;
+    text_font_size(f, fit(f, s, f->vw, 30, 10));
+    text_font_measure(f, s, &w, &h);
+    float x = f->vw * 0.5f - w * 0.5f, y = f->vh * 0.5f - cell(f) * 0.5f + 16;
+    f->colour = (f->colour & 0xff000000u) | (page_shadow(p->id) & 0xffffffu);
+    text_at(c, x + 2, y + 2, s);
+    f->colour = (f->colour & 0xff000000u) | (k_sel & 0xffffffu);
+    text_at(c, x, y, s);
+}
+
+/* 0x473050, the message pages' draw: a black quad of alpha [0x5349ec] x 51 ([0x5349ec] is only ever 0), then the list */
+static void msg_draw(Ctx *c, MenuPage *p)
+{
+    uint32_t col[4];
+    quad4(col, 0);
+    text_quad_int(c->l, text_white_bank(), 0, 0, 0, 640, 480, 0, 0, 0, 0, col, 0x107);
+    list_draw(c, p);
+}
+
 /* page 0x24's draw 0x476ba0: the level image 5 over the screen, then four flags and names of the level image 4, the
  * chosen one (+0x18) opaque, the others at alpha 0x80 */
 static void lang_draw(Ctx *c, MenuPage *p)
@@ -774,6 +1023,14 @@ static void page_draw(Ctx *c, MenuPage *p)   /* vtable +0x0c */
         list_draw(c, p);
         break;
     case 0x01: page1_draw(c, p); break;
+    case 0x03: case 0x04:   /* 0x4789a0: the sparkles alone, then the grid */
+        panel(c, 0, 0, 0);
+        slots_draw(c, p);
+        break;
+    case 0x05:   /* 0x476ed0 */
+        panel(c, 0, 1, 1);
+        list2_draw(c, p);
+        break;
     case 0x1a: pause_draw(c, p); break;
     case 0x1d:   /* 0x478e80: in a game the panel and the frame; on the front end's LvlMenu the main menu's look when
                   * it came from page 2, else the pictures and the frame */
@@ -798,7 +1055,10 @@ static void page_draw(Ctx *c, MenuPage *p)   /* vtable +0x0c */
             list_draw(c, p);
         }
         break;
-    default: list_draw(c, p); break;
+    default:
+        if (page_msg(p->id)) msg_draw(c, p);
+        else list_draw(c, p);
+        break;
     }
 }
 
@@ -808,6 +1068,24 @@ static void options_side(Menu *m, MenuPage *p, int right)
     base_side(m, p, right);
     if (p->cursor == 0) m->vol[0] = p->item[0].value;
     else if (p->cursor == 1) m->vol[1] = p->item[1].value ? p->item[1].value : 1;
+}
+
+/* the slot grid's up and down (0x482de0, +0x40 jumps to it): to the other row's slot in the same column, else the
+ * other one; left and right (0x482ef0): to the other slot of the row, when shown (sound 0x41) */
+static void slots_vert(MenuPage *p)
+{
+    static const int to[4][2] = { { 2, 3 }, { 3, 2 }, { 0, 1 }, { 1, 0 } };
+    int c = p->cursor;
+    if (c < 0 || c > 3) return;
+    if (slot_shown(p, to[c][0])) p->cursor = to[c][0];
+    else if (slot_shown(p, to[c][1])) p->cursor = to[c][1];
+}
+
+static void slots_horiz(MenuPage *p)
+{
+    int c = p->cursor;
+    if (c < 0 || c > 3) return;
+    if (slot_shown(p, c ^ 1)) p->cursor = c ^ 1;
 }
 
 /* the base update 0x44ddc0: the pulse, the draw (vtable +0x0c), then the input of the page's vtable */
@@ -828,6 +1106,15 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
     page_draw(c, p);
     if (!p->input) return p->action;
     int id = p->id, lang = id == 0x24;
+    if (page_slots(id)) {   /* the slot grid's vtable: confirm 0x482d80 answers 0x10 + the slot (sound 0x3f) */
+        if (keys & MENU_KEY(2)) slots_vert(p);   /* +0x40 */
+        if (keys & MENU_KEY(3)) slots_vert(p);   /* +0x3c */
+        if (keys & MENU_KEY(1)) slots_horiz(p);
+        if (keys & MENU_KEY(0)) slots_horiz(p);
+        if ((keys & MENU_KEY(6)) && !p->action) p->action = p->cursor >= 0 && p->cursor <= 3 ? 0x10 + p->cursor : 0;
+        if (keys & MENU_KEY(7)) p->action = 0x1c;
+        return p->action;
+    }
     if (keys & MENU_KEY(2)) {   /* +0x40 */
         if (lang) { if (!p->b1c && --p->i18 < 0) p->i18 = 3; if (!p->b1c) m->pulse = 0; }   /* 0x476d40 */
         else base_up(m, p);
@@ -926,6 +1213,61 @@ static int32_t base2_update(Ctx *c, MenuPage *p, float dt)
     return ret ? p->act2 : 0;
 }
 
+/* 0x4821c0, the slot grid's update: the slots slide in (0.56 s; they started in the enter), open (state 1, 0.25 s), their
+ * text fades in (2, 0.25 s), the input runs (3); an action fades the text out (4), closes the slots (5) and slides
+ * them out (6) before it is returned. Each slot's frame is lit while it is the cursor's */
+static int32_t slots_update(Ctx *c, MenuPage *p, float dt)
+{
+    int done = 0;
+    p->input = 0;
+    switch (p->gst) {
+    case 0:
+        p->gt += dt;
+        if (p->gt >= 0.56f) {   /* [0x4bee34] */
+            p->gst = 1, p->gt = 0;
+            for (int i = 0; i < SAVE_SLOTS; i++)
+                if (slot_shown(p, i)) frame_open(&p->slot[i], 2, 0.25f, 128);
+        }
+        break;
+    case 1:
+    case 2:
+        p->gt += dt;
+        if (p->gt >= 0.25f) p->gst++, p->gt = 0;
+        break;
+    case 3: p->input = 1; break;
+    case 4:
+        p->gt += dt;
+        if (p->gt >= 0.25f) {
+            p->gst = 5, p->gt = 0;
+            for (int i = 0; i < SAVE_SLOTS; i++) frame_close(&p->slot[i], 0.25f);
+        }
+        break;
+    case 5:
+        p->gt += dt;
+        if (p->gt >= 0.25f) {   /* out the way they came, at 600 a second */
+            p->gst = 6, p->gt = 0;
+            for (int i = 0; i < SAVE_SLOTS; i++) {
+                int wd = frame_width(p->slot[i].wkind) / 2;
+                frame_move(&p->slot[i], i & 1 ? wd + 640 : -wd, i < 2 ? 152 : 392, 600);
+            }
+        }
+        break;
+    case 6:
+        p->gt += dt;
+        if (p->gt > 0.56f) done = 1;
+        break;
+    }
+    for (int i = 0; i < SAVE_SLOTS; i++) {
+        p->slot[i].style = 2;
+        p->slot[i].colour = p->cursor == i ? 0xfe808080u : 0x40808080u;
+        frame_update(&p->slot[i], dt);
+    }
+    int32_t act = base_update(c, p, dt);
+    if (act) p->gact = act, p->gst = 4, p->gt = 0;
+    clocks(c->m);
+    return done ? p->gact : 0;
+}
+
 static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
 {
     Menu *m = c->m;
@@ -958,7 +1300,16 @@ static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
         clocks(m);
         return act;
     case 0x1e: return base2_update(c, p, dt);
-    default: return base_update(c, p, dt);
+    case 0x03: case 0x04: return slots_update(c, p, dt);   /* 0x478990 */
+    case 0x05:   /* 0x476dd0 */
+        clocks(m);
+        return base2_update(c, p, dt);
+    default:
+        if (page_msg(p->id)) {   /* 0x472f50: the clocks, the panel, then the base update (its draw 0x473050) */
+            clocks(m);
+            panel(c, 0, 0, 1);
+        }
+        return base_update(c, p, dt);
     }
 }
 
@@ -1015,6 +1366,34 @@ void menu_goto(Menu *m, int id)
         base_enter(m, p);
         p->i18 = 1, p->b1c = 0;
         break;
+    case 0x03: case 0x04:   /* 0x478960: 0x482040, then the cursor on the first slot that holds a game */
+        base_enter(m, p);
+        p->cursor = -1;
+        for (int i = 0; i < SAVE_SLOTS; i++) {
+            MenuFrame *F = &p->slot[i];
+            frame_init(F);
+            F->wkind = 1;
+            F->style = 2, F->colour = 0x40808080u;
+            frame_fade_in(F, 0, 0.1f);
+            p->slot_free[i] = (uint8_t)save_slot_free(&m->save.slot[i]);
+        }
+        for (int i = 0; i < SAVE_SLOTS; i++) {   /* from outside the screen to (160|480, 152|392) at 600 a second */
+            int wd = frame_width(p->slot[i].wkind) / 2, y = i < 2 ? 152 : 392;
+            frame_place(&p->slot[i], i & 1 ? wd + 640 : -wd, y);
+        }
+        for (int i = 0; i < SAVE_SLOTS; i++) frame_move(&p->slot[i], i & 1 ? 480 : 160, i < 2 ? 152 : 392, 600);
+        p->cursor = 0, p->gst = 0, p->gt = 0;
+        for (int i = 0; i < SAVE_SLOTS; i++)
+            if (!p->slot_free[i]) { p->cursor = i; break; }
+        break;
+    case 0x05: base2_enter(&c, p); break;   /* 0x473390 */
+    case 0x06: case 0x07: case 0x18:   /* 0x473030: the cursor on No */
+        base_enter(m, p);
+        p->cursor = 3;
+        break;
+    case 0x13: base_enter(m, p); p->cursor = 6; break;   /* 0x472fa0 */
+    case 0x17: base_enter(m, p); p->cursor = 9; break;   /* 0x473010 */
+    case 0x19: base_enter(m, p); p->cursor = 8; break;   /* 0x472fe0 */
     default: base_enter(m, p); break;
     }
 }
@@ -1022,7 +1401,7 @@ void menu_goto(Menu *m, int id)
 /* the second base's enter needs the font for a line's height: menu_frame gives it before the first update */
 static void enter_font(Ctx *c, MenuPage *p)
 {
-    if (p->lh == 0 && c->f && (p->id == 0x1a || p->id == 0x1e || (p->id == 0x1d && p->from != 2))) {
+    if (p->lh == 0 && c->f && (p->id == 0x05 || p->id == 0x1a || p->id == 0x1e || (p->id == 0x1d && p->from != 2))) {
         text_font_size(c->f, page_size(p->id));
         p->lh = cell(c->f) + gap(c->f);
     }
@@ -1139,9 +1518,50 @@ static MenuReq req_level(float fade, int level, int mode, int page)
     return r;
 }
 
+/* 0x4089d4 / 0x408b29: the volumes (and the pad's value, with a pad) and the progress into slot i, then page 0xd */
+static void save_store(Menu *m, int i)
+{
+    m->save.music[i] = m->vol[1];
+    m->save.sfx[i] = m->vol[0];
+    m->save.slot[i] = m->game;
+    m->wait = 0;
+    menu_goto(m, 0x0d);
+}
+
+/* after "Game saved" or "Cancel save?" Yes (0x4087fd, 0x408c54): from the Garden back where it was entered from (the
+ * menu's page 5, or App::NextLevel), else page 0x2b "Do you want to go to the Fantasy Garden?" */
+static MenuReq save_done(Menu *m)
+{
+    MenuReq r = { MENU_REQ_NONE, 0, 0, 0, 0 };
+    if (m->level == 14) {
+        m->level = m->garden_from;
+        if (m->level == 16) return req_level(0.5f, 16, 0, 5);
+        r.kind = MENU_REQ_NEXT;
+        return r;
+    }
+    r.kind = MENU_REQ_PAGE, r.page = 0x2b;
+    return r;
+}
+
 MenuReq menu_action(Menu *m, int32_t act)
 {
     MenuReq r = { MENU_REQ_NONE, 0, 0, 0, 0 };
+    /* the pages the switch runs every frame, whatever the update returned: the file is read or written once App+0xd4
+     * (0 on the PC) has counted down, so each shows for one frame */
+    switch (m->cur) {
+    case 0x0c:   /* 0x40843d: Continue's load, then the slots or "Load failed." */
+        if (m->wait > 0) { m->wait--; return r; }
+        menu_goto(m, save_read(&m->save, m->save_path) ? 0x03 : 0x0b);
+        return r;
+    case 0x0d:   /* 0x408bc1: the write, then "Game saved" or "Save failed." (and the stream's fade, 0x42d570(0.5)) */
+        if (m->wait > 0) { m->wait--; return r; }
+        menu_goto(m, save_write(&m->save, m->save_path) ? 0x09 : 0x0a);
+        return r;
+    case 0x0f:   /* 0x40893e: the slots read before page 4, or back to "Do you want to save?" */
+        if (m->wait > 0) { m->wait--; return r; }
+        menu_goto(m, save_read(&m->save, m->save_path) ? 0x04 : 0x06);
+        return r;
+    }
     if (!act) return r;
     switch (m->cur) {
     case 0x01:   /* 0x408422 */
@@ -1149,12 +1569,78 @@ MenuReq menu_action(Menu *m, int32_t act)
         break;
     case 0x02:   /* 0x4082ca, the byte table 0x40924c */
         switch (act) {
-        case 1: return req_level(0.5f, 0, 1, 1);   /* 0x4082e3: a new game (0x45ead0 resets the progress) */
-        case 2: r.kind = MENU_REQ_SAVE; return r;  /* 0x408318: by the save object's state, pages 8, 0xc, 0x10..0x12 */
+        case 1:   /* 0x4082e3: a new game, the progress cleared (0x45ead0) and its difficulty taken */
+            save_progress_clear(&m->game);
+            m->difficulty = m->game.difficulty;
+            return req_level(0.5f, 0, 1, 1);
+        case 2:   /* 0x408318: by the save object's slot +0xc, 0x45ebf0: "loading" when game.sav opens, else "no saved
+                   * game" (its other answers, 3..6 and 8, are the PS2's memory card pages) */
+            if (save_check(m->save_path) == 0) m->wait = 0, menu_goto(m, 0x0c);
+            else menu_goto(m, 0x08);
+            break;
         case 4: m->back = 2; menu_goto(m, 0x1d); break;   /* 0x4083d6 */
         case 5: menu_goto(m, 0x1e); break;                /* 0x408dd3 */
         case 0x2e: menu_goto(m, 0x26); break;             /* 0x409129 */
         }
+        break;
+    case 0x03:   /* 0x408486: slot 0x10.. loaded into the progress, its difficulty and volumes taken, page 5 */
+        if (act >= 0x10 && act <= 0x13) {
+            int i = act - 0x10;
+            m->game = m->save.slot[i];
+            m->difficulty = m->game.difficulty;
+            m->vol[1] = m->save.music[i] ? m->save.music[i] : 1;
+            m->vol[0] = m->save.sfx[i];
+            menu_goto(m, 0x05);
+        } else if (act == 0x1c)
+            menu_goto(m, 0x02);
+        break;
+    case 0x04:   /* 0x408971: a slot that holds a game asks first (page 0x18), a free one is written */
+        if (act >= 0x10 && act <= 0x13) {
+            int i = act - 0x10;
+            m->save_slot = i;
+            if (!save_slot_free(&m->save.slot[i])) menu_goto(m, 0x18);
+            else save_store(m, i);
+        } else if (act == 0x1c)
+            menu_goto(m, 0x06);
+        break;
+    case 0x05:   /* 0x408579 */
+        switch (act) {
+        case 44:   /* 0x408594: the saved level, with page 0x20 over it (MG_01 and MG_06 start at once) */
+            m->difficulty = m->game.difficulty;
+            if (m->game.level == 1 || m->game.level == 12) return req_level(0.5f, m->game.level, 1, 1);
+            return req_level(0.5f, m->game.level, 0, 0x20);
+        case 45: return req_level(0.5f, 14, 1, 1);   /* 0x40905d: the Fantasy Garden */
+        case 46: r.kind = MENU_REQ_PAGE, r.page = 0x2a; return r;   /* 0x408743: the bonus area */
+        case 4: m->back = 5; menu_goto(m, 0x1d); break;             /* 0x4085e6 */
+        case 0x1c: menu_goto(m, 0x02); break;                       /* 0x408d39 */
+        }
+        break;
+    case 0x06:   /* 0x408767: Yes reads the slots first when game.sav opens (page 0xf), else clears them (page 4) */
+        if (act == 14) {
+            if (save_check(m->save_path) == 0) m->wait = 0, menu_goto(m, 0x0f);
+            else {
+                for (int i = 0; i < SAVE_SLOTS; i++) save_progress_clear(&m->save.slot[i]);   /* 0x4717f0 */
+                menu_goto(m, 0x04);
+            }
+        } else if (act == 15)
+            menu_goto(m, 0x07);
+        break;
+    case 0x07:   /* 0x4087df: "Cancel save?" */
+        if (act == 14) return save_done(m);
+        if (act == 15) menu_goto(m, 0x06);
+        break;
+    case 0x08: case 0x0b:   /* 0x408422 */
+        if (act == 3) menu_goto(m, 0x02);
+        break;
+    case 0x09:   /* 0x408c4b */
+        if (act == 3) return save_done(m);
+        break;
+    case 0x0a:   /* 0x408c30 */
+        if (act == 3) menu_goto(m, 0x06);
+        break;
+    case 0x18:   /* 0x408a9b: write over the slot page 4 chose */
+        if (act == 14) save_store(m, m->save_slot);
+        else if (act == 15 || act == 0x1c) menu_goto(m, 0x06);
         break;
     case 0x1a:   /* 0x408dc4 */
         if (act == 3) r.kind = MENU_REQ_RESUME;

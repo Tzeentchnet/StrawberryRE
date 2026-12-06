@@ -222,13 +222,14 @@ graphics API directly.
       screen; SPIR-V with the Vulkan backend
 - [ ] **The game drawn in `--view`** (static world, visibility, models, animation, the player, NPCs, faces, dialogue,
       fades, tools, voice timing, subtitles, HUD, the pickups, the menus' front end, the pause in a game and the
-      level requests with App::Frame's level change are done; see workdone.md Phase 5 and steps 23–53).
+      level requests with App::Frame's level change, Continue and the save pages are done; see workdone.md Phase 5
+      and steps 23–54).
       Left:
       - the seeds she drops when hurt, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
-      - the menus' other 37 pages (the save and load pages, the bonus area, the level select, page 0x20 before the
-        next level), page 0's and the save object's actions (Continue) ([docs/MENU.md](docs/MENU.md); the manager,
-        both bases, the frame, the panel, the pause in a game, the scripts' screen fades, the level requests and
-        pages 0x00, 0x01, 0x02, 0x1a, 0x1d, 0x1e, 0x24 are done)
+      - the menus' other 13 pages (the bonus area, the level select, page 0x20 before the next level, pages 0x21
+        and 0x2b after a level), the end of a level (message 1076) and App::NextLevel, page 0's actions
+        ([docs/MENU.md](docs/MENU.md); the manager, both bases, the frame, the panel, the pause in a game, the
+        scripts' screen fades, the level requests, `game.sav` and pages 0x00..0x1a, 0x1d, 0x1e, 0x24 are done)
       - the tools in use and type 320's swarm
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the HUD's particles, the KeyFinder, the mini-games' HUD; the subtitles' button icons and portrait
@@ -300,9 +301,10 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–53 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
+Steps 1–54 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
 
-1. The tools in use and type 320's swarm.
-2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
-3. The save pages and Continue (the save object `App+0xc4`: slot `+0xc` `0x45ebf0` answers 0 or 7 by `game.sav`;
-   pages 3, 4, 6..0x19), and page 0x20 that App::NextLevel opens over the next level.
+1. The end of a level: message 1076 (`0x4079f0`) storing the next level in the progress, page 0x21 (or page 6 after
+   MG_02 / MG_04), page 0x2b after a save, App::NextLevel and its page 0x20 over the next level; then page 4 can be
+   checked against the original.
+2. The tools in use and type 320's swarm.
+3. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.

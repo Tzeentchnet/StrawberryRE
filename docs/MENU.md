@@ -9,10 +9,12 @@ App's four screen fades and the backdrop. Written for ROADMAP Phase 5, "the menu
 **Ported** in `src/menu.c` (`--view LvlMenu --menu-page N`, and on a story level the pause key): the manager, the
 base page (its update, input and item list), the panel, the fades and backdrop, the second base with its frame (§7.5),
 App::StateMachine's reaction to the actions of the pages ported (§1.2), the level requests and App::Frame's level
-change (§1.2.1), the pause in a game (§1.3) with the scripts' screen fades (§1.1), and pages 0x00, 0x01, 0x02, 0x1a, 0x1d, 0x1e and 0x24. Pages 0x24 (the language page), 0x01
-("press a key" and its intro), 0x02 (the main menu), 0x1d and 0x1e (from the main menu and from the pause page) and
-the pause page 0x1a in a game, at each of its states, are checked equal to the original with `tools/menucmp.py`
-(§8). The other 37 pages are listed in §3 with their own functions, not ported.
+change (§1.2.1), the pause in a game (§1.3) with the scripts' screen fades (§1.1), pages 0x00, 0x01, 0x02, 0x1a,
+0x1d, 0x1e and 0x24, and the save pages: Continue and its load (§1.2), the message pages 6..0x19 (§7.8), the slot grid
+of pages 3 and 4 (§7.9), page 5 (§7.10) and `game.sav` (§10, `src/save.c`). Pages 0x24 (the language page), 0x01
+("press a key" and its intro), 0x02 (the main menu), 0x1d and 0x1e (from the main menu and from the pause page), the
+pause page 0x1a in a game, at each of its states, and Continue's pages 0x03, 0x05, 0x08 and 0x0b are checked equal to
+the original with `tools/menucmp.py` (§8). The other 13 pages are listed in §3 with their own functions, not ported.
 
 ## 1. The manager
 
@@ -95,9 +97,21 @@ pages ported:
 | 0x24 | 0x14..0x17 | `App+0x18c` = 1, 0, 2, 3 (English, French, Danish, Norwegian; the jump table `0x409448`), `App+0x184` = ".eng", ".fra", ".dan", ".nor", `App+0x179` = `App+0x17a` = 1, then RequestLevel(0.1, 16, 0, 1) (`0x408f6c`) |
 | 0x01 | 3 | page 2 (`0x408422`) |
 | 0x02 | 1 | a new game: `0x45ead0` on `App+0xc0`, then RequestLevel(0.5, 0, 1, 1) (`0x4082e3`) |
-| 0x02 | 2 | Continue: by the save object `App+0xc4`'s vtable `+0xc` (3..8), pages 0x10, 0x11, 0x12, 8 or 0xc (`0x408318`) |
+| 0x02 | 2 | Continue: by the save object `App+0xc4`'s vtable `+0xc` (3..8), pages 0x10, 0x11, 0x12, 8 or 0xc (`0x408318`); on the PC `0x45ebf0` answers 0 when `game.sav` opens (page 0xc, `App+0xd4` = 0) and 7 when not (asked again, page 8) |
 | 0x02 | 4 | `App+0xe0` = 2, page 0x1d (`0x4083d6`) |
 | 0x02 | 5 | page 0x1e (`0x408dd3`); 0x2e: page 0x26 (`0x409129`). The byte table `0x40924c` maps the rest to nothing |
+| 0x03 | 0x10..0x13 | slot i: the progress `App+0xc0` = slot i (`0x4717d0`), the difficulty `[0x534cf0]+0x3f4` = its `+8`, the music `[0x4d546c]` = `+0x88[i]` (0 becomes 1), the sound effects `[0x4d5468]` = `+0x98[i]`, the stream's volumes, the pad's `+4` = `+0xa8[i]`, page 5 (`0x408486`); 0x1c: page 2 |
+| 0x04 | 0x10..0x13 | `App+0xd8` = i; a slot that holds a game opens page 0x18, a free one is written: the volumes, the pad's value and the progress into slot i (`0x471810`, `0x471860`, `0x4717b0`), page 0xd, `App+0xd4` = 0 (`0x408971`); 0x1c: page 6 |
+| 0x05 | 44 / 45 / 46 / 4 / 0x1c | the progress's level with mode 0 and page 0x20, or (1, 1) for MG_01 and MG_06, the difficulty from the progress (`0x408594`) / the Garden, RequestLevel(0.5, 14, 1, 1) (`0x40905d`) / page 0x2a (`0x408743`) / `App+0xe0` = 5, page 0x1d / page 2 |
+| 0x06 | 14 / 15 | Yes: the slot `+0x1c` (`0x47c2d0`, nothing on the PC), then by `+0xc`: page 0xf (`App+0xd4` = 0) when `game.sav` opens, else the four slots cleared (`0x4717f0`) and page 4 (`0x408785`) / No: page 7 |
+| 0x07 | 14 / 15 | "Cancel save?" Yes: as page 9's Continue (`0x4087fd`) / No: page 6 |
+| 0x08, 0x0b | 3 | page 2 (`0x408422`) |
+| 0x09 | 3 | after the Garden (`App+0xe4` 14): `App+0xe4` = `App+0xe8`, then RequestLevel(0.5, 16, 0, 5) when that is 16, else App::NextLevel; else page 0x2b (`0x408c4b`) |
+| 0x0a | 3 | page 6 (`0x408c30`) |
+| 0x0c | every frame | `App+0xd4` > 0: it counts down; else the slot `+0x14` (`0x45ed70`, `game.sav` read): page 3, or 0xb when it fails (`0x40843d`) |
+| 0x0d | every frame | the same count, then `+0x10` (`0x45eca0`, `game.sav` written): page 9, or 0xa; the stream's `0x42d570(0.5)` (`0x408bc1`) |
+| 0x0f | every frame | the same count, then `+0x14`: page 4, or page 6 when it fails (`0x40893e`) |
+| 0x18 | 14 / 15, 0x1c | write slot `App+0xd8` as page 4 does (`0x408b29`) / page 6 |
 | 0x1a | 3 / 4 / 5 | `0x401d60(1)`, back to the game / `App+0xe0` = 0x1a, page 0x1d / page 0x1e (`0x408dc4`) |
 | 0x1d | 3 or 0x1c | page `App+0xe0` (`0x408c9a`); 0x1b: page 0x22 |
 | 0x1e | 14 (Yes) | on level 16 `0x407dd0(0.5)` (the game ends: `App+0x151`); on Garden (14) page 6; else RequestLevel(0.5, 16, 0, 1) and `[0x4c5854]` = 0 (`0x408d74`) |
@@ -234,10 +248,10 @@ Found by the vtables whose slot `+0x1c` is `0x44ea90`. English strings from `com
 | 0x00 | `0x4bd1ec` | `0x4d0e98` × 1 | base / base | "Press a key" (0x801, action 3); **ported** |
 | 0x01 | `0x4bcf70` | `0x4d0e88` × 1 | `0x4753a0` / `0x4753f0` | "Press a key" at size 40 (`0x44f7d0`) after an intro animation (`+0x18`); confirm `0x475f70`; **ported** (§7.4) |
 | 0x02 | `0x4becbc` | `0x4d1140` × 4 | `0x478ad0` / `0x478b00` | **the main menu**: New Adventure (1), Continue Adventure (2), Options (4), Quit (5); **ported** (§7.2) |
-| 0x03 | `0x4bec04` | `0x4d10e0` × 1 | `0x478990` / `0x4789a0` | "Select a game" (a label) and the save slots (`0x481720`) |
-| 0x04 | `0x4bec60` | `0x4d10f0` × 5 | `0x478990` / `0x4824b0` | "Create a save game" (a label), then four slots (actions 16..19) |
-| 0x05 | `0x4bcf04` | `0x4d1038` × 4 | `0x476dd0` / `0x476ed0` | Continue Adventure / Fantasy Garden / Bonus Area / Options (second base) |
-| 0x06 .. 0x19 | `0x4bce5c` .. `0x4bc8c8` | `0x4d0770` .. `0x4d0c40` | `0x472f50` / `0x473050` | the save and load messages (most strings are the PS2 memory card's, left in): the panel (0, 0, 1) in the update, then a black quad of alpha `[0x5349ec]` × `[0x4beb10]` and the list |
+| 0x03 | `0x4bec04` | `0x4d10e0` × 1 | `0x478990` / `0x4789a0` | "Select a game": the slot grid of the games saved (§7.9); **ported** |
+| 0x04 | `0x4bec60` | `0x4d10f0` × 5 | `0x478990` / `0x4789a0` | "Create a save game": the slot grid, all four (§7.9); **ported**, not checked |
+| 0x05 | `0x4bcf04` | `0x4d1038` × 4 | `0x476dd0` / `0x476ed0` | a saved game's menu: Continue Adventure (44) / Fantasy Garden (45) / Bonus Area (46) / Options (4) (second base, §7.10); **ported** |
+| 0x06 .. 0x19 | `0x4bce5c` .. `0x4bc8c8` | `0x4d0770` .. `0x4d0c40` | `0x472f50` / `0x473050` | the save and load messages (§7.8; most strings are the PS2 memory card's, left in); **ported** |
 | 0x1a | `0x4bd06c` | `0x4d0f38` × 3 | `0x4775d0` / `0x477630` | **pause**: Continue (3), Options (4), Quit (5); its own fade at `+0x38`; **ported**, not checked (§7.7) |
 | 0x1b, 0x1c | `0x4bd018`, `0x4bcfc4` | `0x4d0f68`, `0x4d0f98` × 3 | base / base | "controller not detected" (PS2 strings 65..67) |
 | 0x1d | `0x4bed10` | `0x4d1180` × 3 | `0x478ba0` / `0x478e80` | **the options**: Sound effects volume, Music volume (sliders), Continue (3); **ported** (§7.6) |
@@ -414,6 +428,13 @@ panel's three) or 1 (the pictures and the logo, texels (0, 0) + (261, 146)). Las
 | `+0x38` .. `+0x4c` | the height: state (0 closed, 1 opening, 2 open, 3 closing), anchor (y is the top 0, bottom 1, middle 2; `0x481de0` gives the top), target, height, clock, length |
 | `+0x5c` .. `+0x68` | the fade: state (0 hidden, 1 in, 2 shown, 3 out), its argument, clock, length |
 
+A frame of style 2 (the slots of §7.9; `0x482020(style, colour)`) first draws a middle of common image 117 (flag
+`0x107`): at (left + 14, top − 26), (width − 27) × (h + 26), texels (63, v) + (312, dv) with dv = `_ftol`(h / target ×
+232) and v = (232 − dv) / 2 + 237, in the colour `+0x20` with each channel times the fade's alpha (`_ftol`). A frame
+never opened divides 0 by 0, and `_ftol`'s 64-bit `fistp` turns the NaN into `0x8000000000000000`, whose low half 0 is
+dv. `0x481cc0(x, y)` places a frame; `0x481ce0(x, y, speed)` moves it from where it is over the distance / speed
+(`+0x58`), `0x481780` stepping x and y as `_ftol`((target − start) × k) from the start.
+
 `0x481e80(anchor, length, height)` opens it (only from states 0 and 3, turning a closing round), `0x481ef0(length)`
 closes it, `0x481f50` and `0x481fb0` fade it in and out the same way. `0x481780(dt)`, after each update, moves the
 clocks (each held at its length): the fade ends in state 2 or 0; the height is `_ftol`(target × k) opening and
@@ -489,6 +510,79 @@ Update `0x4775d0`: in state 1 the pause key (0xb) confirms (Continue: state 2); 
 
 The page: the backdrop (as App::StateMachine's, §1.1), the panel (0, 0, 1), the second base's list, its fade with dt.
 
+### 7.8 The message pages 6 .. 0x19
+
+One class (vtables `0x4bce5c` .. `0x4bc8c8`): the update `0x472f50` runs the clocks (`0x44eb20(5)`), the panel
+(0, 0, 1) and the base update, whose draw `0x473050` lays a 640 × 480 quad of the white texture in alpha `_ftol`(
+`[0x5349ec]` × 51) (only ever 0: the constructor `0x44dd00` clears it, nothing sets it) under the base list. The enter
+is the base's, then the cursor: on No (3) for pages 6, 7 and 0x18 (`0x473030`), 6 for 0x13 (`0x472fa0`), 9 for 0x17
+(`0x473010`), 8 for 0x19 (`0x472fe0`). The list's top is 0.4 H (`0x44fca0`) but 0.3 for 0xe, 0x12..0x14, 0.05 for
+0x16, 0x17 and 0.2 for 0x19; the flags are 1 (`0x44f750`), 3 for 0x18, 0 for 0xc, 0xd, 0xe, 0xf and 0x19. The PC opens:
+
+| Page | Says | Opened by |
+|---|---|---|
+| 6 | "Do you want to save?" Yes / No | the end of a level (`0x407be4`), the Garden's Quit, 0x18's and 0xa's way back |
+| 7 | "Cancel save?" Yes / No | 6's No |
+| 8 | "No saved game on hard disk, select New Adventure." Continue | Continue without `game.sav` |
+| 9 | "Game saved" Continue | 0xd |
+| 0xa | "Save failed." Continue | 0xd |
+| 0xb | "Load failed." Continue | 0xc (an obsolete `game.sav`: the log line "Save file %s is obsolete...") |
+| 0xc, 0xd, 0xf | a blank label and a blank item | Continue, page 4 and 0x18, page 6: each shows for one frame while the file is read or written (§1.2) |
+| 0x18 | "Are you sure you want to overwrite your saved game?" Yes / No | page 4 on a slot that holds a game |
+
+Pages 0xe and 0x10 .. 0x17, 0x19 are the PS2's memory card messages; the PC's save object never leads to them.
+
+### 7.9 Pages 3 and 4, the slot grid
+
+The ctors (`0x478900`, `0x478a00`) give the page four slots of 0x70 bytes from `+0x18`: a byte "free" and a frame
+(§7.5) of style 2. `+0x1d8` is the grid's state, `+0x1dc` its clock, `+0x1e0` the action it waits to return. Vtable
+`+0x54(i)` says whether slot i is shown: page 3 the slots that hold a game (`0x4789c0`), page 4 all (`0x478a70`);
+`+0x58` the heading, string 0x2c "Select a game" or 0x2b "Create a save game".
+
+**Enter** `0x478960` → `0x482040`: the base enter, then each slot's frame cleared (`0x481730`), 300 wide, style 2 in
+`0x40808080`, fading in over 0.1 s, and its byte set when the save object's slot has level 0 and difficulty 0. The
+four are placed outside the screen, (−150, 152), (790, 152), (−150, 392), (790, 392), and move to (160, 152),
+(480, 152), (160, 392), (480, 392) at 600 a second; state 0. Then the cursor goes to the first slot that holds a game
+(0 when none does).
+
+**Update** `0x478990` → `0x4821c0(dt)`: input off, then by the state:
+
+| State | What |
+|---|---|
+| 0 | t += dt; from 0.56 s each slot shown opens to 128, anchored in the middle, over 0.25 s; state 1 |
+| 1, 2 | t += dt; at 0.25 s the next state (2: the text fades in) |
+| 3 | input on |
+| 4 | after an action: t += dt; at 0.25 s the four close over 0.25 s, state 5 |
+| 5 | at 0.25 s the four move back out of the screen at 600 a second, state 6 |
+| 6 | past 0.56 s the action is returned |
+
+Then each slot's frame takes style 2 in `0xfe808080` for the cursor's, `0x40808080` for the others, and its update
+(`0x481780`); the base update (it draws); an action sets state 4; last the clocks. The input is the grid's own:
+up and down (`0x482de0`, `+0x40` jumps to it) go to the other row's slot of the same column when shown, else the
+other one of that row; left and right (`0x482ef0`) to the other slot of the row; confirm (`0x482d80`) answers 0x10 +
+the cursor. Back is the base's 0x1c.
+
+**Draw** `0x4789a0`: the panel's sparkles alone (0, 0, 0), then `0x4824b0`: the four frames, the slots' text
+`0x482620`, and the heading at size `0x44f5e0`(s, 640, 30, 10), centred at x, y = H/2 − cell/2 + 16, its shadow
+(`+0x28`) at (+2, +2) and its text in `+0x24`, both in the alpha the slots' text left in the font. `0x482620` draws
+only in states 2 (k = 4t), 3 (k = 1) and 4 (k = 1 − 4t), else the font's colour becomes 0. For each slot shown, its
+alpha A = `fistp`(k × 254) and colours `0x7f747e` / shadow `0x241135` when it is the cursor's, else `fistp`(k × 177.8)
+with `0x7f676f` / `0x4b1828`; x = left + 20, y = top, each line's shadow 1 off first:
+
+- **Free**: string 0x44 ("Free") at `0x44f5e0`(s, 284, 25, 10).
+- **A game**: the level's name, strings 0x2f2 .. 0x2ff by its index (0x2f2 past 13), at S = `0x44f5e0`(s, 284, 20,
+  10); string 0x54 ("Difficulty") at S, at top + 40; five quads of common image 112 (`0x421ed0`), 32 × 32, texels
+  (0, 0) + (64, 64), at (left + width − 180 + 32 j, top + 40), `0xfe808080` for j up to the difficulty, else
+  `0xbe101010`; common image 9 additive (`0x207`, `0xfebbbbbb`) at (left + 6, top + 46), 100 × 100, texels + (128, 128);
+  common image 47 at (left + 40, top + 80), 32 × 32; the seeds (`0x4288f0`) at size S + 20 at (left + 90, top + 70),
+  in `0x7f676f` with the shadow `0x8b1828` when it is the cursor's; then the font's colour A << 24.
+
+### 7.10 Page 5, a saved game's menu
+
+Second base (§7.5), enter `0x473390`; update `0x476dd0`: the clocks, then the second base's update; draw `0x476ed0`:
+the panel (0, 1, 1) and the second base's list; flags 3, so back closes the frame and returns 0x1c. None of its
+actions (44, 45, 46, 4) fades the frame out (§7.5's table `0x4735f0`).
+
 ## 8. How it is checked
 
 `tools/menucmp.py --page N` runs the original under `tools/vmtrace.py`. It logs each page `GoToPage` (`0x44dcb0`)
@@ -523,6 +617,13 @@ gives that counter for the shot frame, and its snapshot goes to `--view LEVEL --
 camera and the level's code time; `--view` puts it in place at its shot frame (`menu_set_raw`) and runs that frame's
 update with the same dt. So a page is compared mid-way as well as settled.
 
+`--save FILE` (a `game.sav` made by `tools/savegame.py`) is copied to the original's folder as `game.sav` for the
+run (and taken away after) and given to `--view` as `--save`. Results (2026-12-05, 1024 × 768, a save with slot 0
+Level_03 at difficulty 2 with 123 seeds and slot 2 Level_07 with 57): page 3 from Continue (`--keys 2:3,6`), 189 /
+189 (the four frames, the two games' text and marks, the free slots' flat middles, the heading); page 5 from slot 0
+(`2:3,6;3:6`), 63 / 63; page 8 without a save, 121 / 121; page 0xb with the save's version changed, 46 / 46. The traces
+show the same pages in turn: 0x02, 0x0c, 0x03 (or 0x0b after the "obsolete" line).
+
 Results in a game (2026-12-05, Level_02, 1024 × 768, paused about 9.6 s into the level's code): page 0x1a 2 / 2 in its
 flash (state 0, 0.3 s), 10 / 10 with the frame opening (state 0, 0.8 s), 29 / 29 settled (state 1: the fade from
 black of 9.19 s standing at alpha 0x8f, the backdrop, the sparkles, the panel, the frame and the three items), 11 / 11 after Continue
@@ -531,11 +632,41 @@ page 0x1e from the pause page 40 / 40.
 
 ## 9. Not ported
 
-- The other 37 pages (§3): the save and load pages, the bonus area and level select, the second base's padlocks.
-- App::StateMachine's other actions: page 0's, the save object's (Continue: pages 0xc, 8, 0x10..0x12 by its slot
-  `+0xc`), the end of the game (`0x407dd0`); App::NextLevel's page 0x20 over the next level.
+- The other 13 pages (§3): the bonus area and level select, page 0x20 over the next level, page 0x21 and 0x2b after a
+  level, the second base's padlocks.
+- The end of a level (message 1076, `0x4079f0`) that opens page 0x21 or 6, so the save pages after a level and
+  page 4 are not checked against the original yet; App::NextLevel; page 0's actions; the end of the game
+  (`0x407dd0`).
+- The pad's value in the slots (`[0x559fd8]+4`): the recomp keeps what the file had.
 - The pause's sound: the stream's pause, the volume ramp of `0x401d60`, message 1195's music.
 - The Garden's page 6 after Quit's Yes; the other fade starters (`0x45f36f`, `0x45f547`,
   `0x47ef1e`).
 - The sounds (`0x45eec0`: 0x3f confirm, 0x40 back, 0x41 move, 0x42 change, 0x43 refused) and the volumes' effect.
 - The panel's states 1..4, which never run.
+
+## 10. The progress and `game.sav`
+
+**The progress** `App+0xc0` (0x20 bytes, also `[0x55869c]`; `0x45ead0` clears it): `+0` the level index to play
+next, `+4` the seeds (`0x45eb80`), `+8` the difficulty, `+0xc` 16 bytes the bonus pages read (`0x45eb90`; 6..9 the
+recipes of page 0x28; `0x45eb50(i)` sets one and takes off its cost, `0x45eaf0`: 300, 400, 200, 150), `+0x1c` set
+when Level_08 ends at difficulty 4. A new game clears it; the end of a level (`0x4079f0`, message 1076) stores the
+next level's index and the difficulty (Level_08 raises the difficulty, at most 4, and starts again at Level_01).
+
+**The save object** `App+0xc4` (`operator new(0xd8)` at `0x4037eb`, ctor `0x45eba0` on the base `0x471720`, also
+`[0x559e54]`): `+4` the version `0x60703`, `+8` four progress slots (`0x4717a0(i)`: copy in `0x4717b0`, out
+`0x4717d0`, all four cleared `0x4717f0`), `+0x88` four music volumes, `+0x98` four sound-effect volumes (`0x471810`,
+`0x471830`, `0x471840`), `+0xa8` four floats, the first pad's `[0x559fd8]+4` (`0x471850`, `0x471860`), and 0x20 bytes
+nothing reads. Its vtable `0x4bd78c` on the PC:
+
+| Slot | Function | What |
+|---|---|---|
+| `+0x04`, `+0x08`, `+0x18` | `0x472f20` | 0 (the PS2's memory card states) |
+| `+0x0c` | `0x45ebf0` | `game.sav` opened for reading (`0x4470b0`, flags 5): 0, else 7 |
+| `+0x10` | `0x45eca0` | `game.sav` opened for writing (flags 6), `+4` = `0x60703`, the 0xd4 bytes from `+4` written (`0x4471a0`): 1, else 0 |
+| `+0x14` | `0x45ed70` | `game.sav` opened, 0xd4 bytes read over `+4` (`0x447160`, the count not checked); 1 when `+4` is `0x60703`, else the log line "Save file %s is obsolete..." and 0 |
+| `+0x1c` | `0x47c2d0` | false |
+
+So **`game.sav` is 0xd4 bytes**, the object from `+4`, in the original's working folder. The recomp reads and writes
+the same bytes (`src/save.c`), by default in `saves\game.sav` of the game folder (`--save` another), so a copy of the
+original's file works there and back. `tools/savegame.py FILE [--set I:LEVEL,SEEDS,DIFF[,MUSIC,SFX]]` prints or writes
+one.

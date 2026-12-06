@@ -3096,8 +3096,18 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         if (menu_backdrop(&w->menu)) menu_draw_backdrop(&w->q2d, &w->bank);
         int page = w->menu.cur;
         int32_t act = menu_frame(&w->menu, &w->q2d, &w->font, &w->bank, &w->lbank, w->frame_dt, w->menu_keys);
-        if (act && !w->req.pending) {   /* 0x408151: no action while a level change is pending (App+0x150) */
-            MenuReq r = menu_action(&w->menu, act);
+        /* 0x408151: the switch on the page runs every frame (pages 0xc, 0xd and 0xf read or write game.sav there),
+         * but not while a level change is pending (App+0x150) */
+        MenuReq r = { MENU_REQ_NONE, 0, 0, 0, 0 };
+        if (!w->req.pending && page >= 0) r = menu_action(&w->menu, act);
+        if (!w->req.pending && page >= 0 && (act || r.kind != MENU_REQ_NONE || w->menu.cur != page)) {
+            if (r.kind == MENU_REQ_PAGE || r.kind == MENU_REQ_NEXT) {   /* not ported: LvlMenu's page 2, or the game */
+                if (r.kind == MENU_REQ_PAGE) say(L"menu page 0x%02x: page 0x%02x is not ported", page, r.page);
+                else say(L"menu page 0x%02x: App::NextLevel (0x407c70) is not ported", page);
+                if (!w->in_game) menu_goto(&w->menu, 2), say(L": page 2 instead");
+                else r.kind = MENU_REQ_RESUME;
+                say(L"\n");
+            }
             say(L"menu page 0x%02x: action %d (cursor %d)", page, act, w->menu.page[page].cursor);
             if (w->menu.cur != page) say(L" -> page 0x%02x", w->menu.cur);
             if (r.kind == MENU_REQ_LEVEL) {
@@ -3117,8 +3127,6 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
                 say(L" -> back to the game (0x401d60(1)): not followed on LvlMenu");
             else if (r.kind == MENU_REQ_QUIT)
                 say(L" -> the game quits (0x407dd0(%g))", r.fade);
-            else if (r.kind == MENU_REQ_SAVE)
-                say(L" -> the save object's state decides (not ported)");
             say(L"\n");
         }
     }
@@ -3391,10 +3399,12 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     float vispos[3];
     int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG;
     float npc_speed = 0, hud_clock[2] = { -1, -1 };
+    const wchar_t *save_opt = NULL;
     int menu_page = 0x24, menu_synced = 0, menu_from = -1;   /* the first page after the logo videos (0x402129) */
     int menu_page_set = 0, raw_page = -1, npress = 0, next_press = 0;
     Press press[MAX_PRESS];
     double run_t = 0;   /* seconds of the run, over every level: --press's clock */
+    double shot_at = 0;  /* --shot-at: --shot and --q2d-dump at the first frame from these seconds of the run, not frame 2 */
     const wchar_t *menu_sync = NULL, *menu_raw = NULL;
     MenuRaw raw;
     float raw_dt = 0;
@@ -3423,6 +3433,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--menu-raw") && i + 1 < argc) menu_raw = argv[++i];   /* tools/menucmp.py's "menuraw" */
         else if (!wcscmp(a, L"--menu-sync") && i + 1 < argc) menu_sync = argv[++i];   /* the shim's "menu" line */
         else if (!wcscmp(a, L"--menu-from") && i + 1 < argc) menu_from = (int)wcstol(argv[++i], NULL, 0);
+        else if (!wcscmp(a, L"--save") && i + 1 < argc) save_opt = argv[++i];   /* game.sav's path */
+        else if (!wcscmp(a, L"--shot-at") && i + 1 < argc) shot_at = _wtof(argv[++i]);   /* with --press: the run's s */
         else if (!wcscmp(a, L"--press") && i + 1 < argc) {   /* a test: keys at seconds of the run */
             if (parse_press(argv[++i], press, &npress)) {
                 say_err(L"--press %ls: use S:KEY[,S:KEY..], KEY left, right, up, down, enter, back or p\n", argv[i]);
@@ -3499,8 +3511,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
                 L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug]\n"
-                L"                [--menu-page 0x24|0x01|0x02|0x1d|0x1e|0x1a|0x00] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
-                L"                [--menu-raw ORIG.raw] [--press S:KEY[,S:KEY..]]\n"
+                L"                [--menu-page 0x00..0x1a|0x1d|0x1e|0x24] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
+                L"                [--menu-raw ORIG.raw] [--press S:KEY[,S:KEY..]] [--shot-at S] [--save GAME.SAV]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
                 L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key).\n"
                 L"On the other levels P pauses (page 0x1a; --menu-page 0x1a, 0x1d or 0x1e starts paused there).\n");
@@ -3515,6 +3527,17 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int req_level = -1;    /* the level a request loaded (App+0x15c), -1 the command line's */
     int32_t keep_vol[2] = { 0, 0 };   /* [0x4d5468], [0x4d546c]: they outlive the level */
     int have_vol = 0;
+    /* App+0xc0 and App+0xc4: the progress and the save object outlive the level too */
+    SaveProgress keep_game;
+    SaveFile keep_save;
+    int keep_from = 16;
+    memset(&keep_game, 0, sizeof keep_game);
+    memset(&keep_save, 0, sizeof keep_save);
+    /* game.sav: --save, else <game>\saves\game.sav (the original's is game.sav in its own folder) */
+    wchar_t save_path[MAX_PATH * 2];
+    if (save_opt) wcsncpy(save_path, save_opt, MAX_PATH * 2 - 1);
+    else _snwprintf(save_path, MAX_PATH * 2 - 1, L"%ls\\saves\\game.sav", gamedir);
+    save_path[MAX_PATH * 2 - 1] = 0;
     World w;
 next_level:
     memset(&w, 0, sizeof w);
@@ -3571,15 +3594,17 @@ next_level:
         if (text_bank_load_level(path0, &w.lbank, berr, sizeof berr)) say_err(L"%ls: %hs; no pictures\n", path0, berr);
         w.lbank.tex_base = TEXT_TEX_LEVEL;
         menu_init(&w.menu, lang, req_level >= 0 ? req_level : menu_page == 0x24 ? 15 : 16);
-        if (have_vol) memcpy(w.menu.vol, keep_vol, sizeof keep_vol);
+        menu_keep(&w.menu, have_vol ? keep_vol : NULL, &keep_game, &keep_save, keep_from, difficulty, save_path);
         if (menu_page < 0 || menu_page >= MENU_PAGES || !w.menu.page[menu_page].ported) {
-            say_err(L"--menu-page 0x%x: not ported (0x00, 0x01, 0x02, 0x1a, 0x1d, 0x1e and 0x24 are)\n", menu_page);
+            say_err(L"--menu-page 0x%x: not ported (0x00..0x1a, 0x1d, 0x1e and 0x24 are)\n", menu_page);
             return 1;
         }
         /* LoadLevel's fade from black, frozen while a menu runs; the language page is level 15 (the boot, 0x402129),
          * the others level 16 (its confirm: RequestLevel(16, 0, page 1), 0x408f71), which LoadLevel gives none
          * (0x4068f0: App+0xe4 == 16) */
         if (menu_page == 0x24) menu_level_fade(&w.menu, 0);
+        /* the slot pages come after page 0xc or 0xf, which read game.sav */
+        if (menu_page == 0x03 || menu_page == 0x04) save_read(&w.menu.save, save_path);
         /* --menu-from: the page before it (the manager's +0xb8), which some pages' enters look at (0x1d, 0x1e, 0x1a) */
         if (menu_from >= 0 && menu_from < MENU_PAGES) w.menu.cur = menu_from;
         menu_goto(&w.menu, menu_page);
@@ -3598,7 +3623,7 @@ next_level:
     }
     if (w.have_text && w.level_index != 15) {   /* a story level: the pause page and the pages it opens */
         menu_init(&w.menu, lang, w.level_index);
-        if (have_vol) memcpy(w.menu.vol, keep_vol, sizeof keep_vol);
+        menu_keep(&w.menu, have_vol ? keep_vol : NULL, &keep_game, &keep_save, keep_from, difficulty, save_path);
         menu_clear(&w.menu);
         menu_level_fade(&w.menu, 0);   /* LoadLevel 0x4068fa: 0x401e20(1, black) */
         w.in_game = 1;
@@ -3949,10 +3974,12 @@ next_level:
             if (w.hud_clock[0] >= 0) w.hud.spin_d = w.hud_clock[0];
             if (w.hud_clock[1] >= 0) w.hud.spin2_d = w.hud_clock[1];
         }
-        draw_2d(dev, &w, q2ddump && frame == 2 ? q2ddump : NULL);
+        int shoot = shot_at > 0 ? run_t >= shot_at && !ui.quit : frame == 2;
+        draw_2d(dev, &w, q2ddump && shoot ? q2ddump : NULL);
+        if (shot_at > 0 && shoot) shot_at = -1;   /* once; the shot below quits */
 
         frame++;
-        if ((shot && frame == 3) || ui.shot_key) {
+        if ((shot && shoot) || ui.shot_key) {
             wchar_t name[MAX_PATH];
             if (shot) wcsncpy(name, shot, MAX_PATH - 1), name[MAX_PATH - 1] = 0;
             else _snwprintf(name, MAX_PATH - 1, L"view_%ls_%d.png", level, ++nshot), name[MAX_PATH - 1] = 0;
@@ -3999,13 +4026,19 @@ next_level:
             lang = w.menu.lang;
             memcpy(keep_vol, w.menu.vol, sizeof keep_vol);
             have_vol = 1;
+            keep_game = w.menu.game, keep_save = w.menu.save, keep_from = w.menu.garden_from;
+            difficulty = w.menu.difficulty;   /* [0x534cf0]+0x3f4: a new game's 0, a loaded slot's */
         }
         world_free(dev, &w);
         level = k_level_name[lv];
         req_level = lv;
         say(L"level change: %ls (index %d, mode %d, page 0x%02x)\n", level, lv, mode, pg);
         /* the command line's first-level options are done with */
-        cam = shot = pxdump = q2ddump = visdump = skindump = objdump = NULL;
+        {   /* --shot-at's shot may come in a later level */
+            const wchar_t *ks = shot, *kq = q2ddump;
+            cam = shot = pxdump = q2ddump = visdump = skindump = objdump = NULL;
+            if (shot_at > 0) shot = ks, q2ddump = kq;
+        }
         menu_sync = menu_raw = NULL;
         menu_synced = 0, menu_from = -1, pre_time = 0, early_save = 0;
         hud_clock[0] = hud_clock[1] = -1;

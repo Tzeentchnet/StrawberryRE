@@ -22,6 +22,8 @@
   --level: in a game (Garden, Level_01..08): the pause key is answered once a second from --pause-after seconds
     (default 12) after the level's code is loaded until page 0x1a opens; --page 0x1a, or 0x1d / 0x1e with
     --keys 0x1a:3,6 / 0x1a:3,3,6. --wait may be short (0.3 s: the pause page's white flash).
+  --save: a game.sav (tools/savegame.py) the original reads as game.sav in its folder for the run (one already there
+    is put back after) and --view as --save, for the slot pages (Continue: --keys 2:3,6).
   --view-only: use the original's shot already in --out."""
 import argparse
 import os
@@ -225,6 +227,7 @@ def main():
     ap.add_argument('--view-only', action='store_true')
     ap.add_argument('--level')
     ap.add_argument('--pause-after', type=float, default=12)
+    ap.add_argument('--save')
     a = ap.parse_args()
     keys = {}
     for part in filter(None, a.keys.split(';')):
@@ -237,7 +240,23 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     orig = os.path.join(a.out, 'orig_%02x.png' % a.page)
     if not a.view_only:
-        shoot_original(a, orig)
+        sav = os.path.join(a.gamedir, 'game.sav')
+        keep = None
+        if a.save:
+            if os.path.exists(sav):
+                with open(sav, 'rb') as f:
+                    keep = f.read()
+            with open(a.save, 'rb') as f, open(sav, 'wb') as g:
+                g.write(f.read())
+        try:
+            shoot_original(a, orig)
+        finally:
+            if a.save:
+                if keep is not None:
+                    with open(sav, 'wb') as g:
+                        g.write(keep)
+                elif os.path.exists(sav):
+                    os.remove(sav)
     menu, size = None, '640x480'
     with open(orig + '.txt', encoding='utf-8') as f:
         for line in f:
@@ -268,6 +287,8 @@ def main():
         cmd += ['--menu-raw', orig + '.raw']
     elif menu:
         cmd += ['--menu-sync', orig + '.txt']
+    if a.save:
+        cmd += ['--save', os.path.abspath(a.save)]
     if a.came_from >= 0:
         cmd += ['--menu-from', '0x%x' % a.came_from]
     elif a.view_only and a.keys:

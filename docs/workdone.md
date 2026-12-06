@@ -899,3 +899,29 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       0x1d and 0x1e; textcmp Garden 173 / 173, Level_07 21 / 21, Level_02 12 / 12.
     - Not ported: App::NextLevel's page 0x20 over the next level, the Garden's page 6, Continue's save pages, the end
       of the game, the stream's fade-out.
+54. ~~The save pages and Continue.~~ Done 2026-12-05 ([docs/MENU.md](MENU.md) §1.2, §7.8–7.10, §10):
+    - `game.sav` (`src/save.c`, `tools/savegame.py`): the save object `App+0xc4` from `+4`, 0xd4 bytes: the version
+      `0x60703`, four progress slots of 0x20 bytes (level, seeds, difficulty, 16 bytes the bonus pages read, done),
+      four music and four sound-effect volumes, four pad values and 0x20 bytes nothing reads. Slot `+0xc`
+      (`0x45ebf0`) 0 / 7 by whether it opens, `+0x10` (`0x45eca0`) writes, `+0x14` (`0x45ed70`) reads and checks the
+      version ("Save file %s is obsolete..."). The recomp keeps it in `saves\game.sav` of the game folder, or
+      `--save FILE`; the same bytes, so the original's file works.
+    - App::StateMachine's actions for pages 2 (New Adventure clears the progress; Continue by `+0xc`), 3, 4, 5, 6, 7,
+      8, 9, 0xa, 0xb, 0x18 and the per-frame pages 0xc, 0xd, 0xf (`App+0xd4` counting down, then the read or
+      write); a slot's load sets the progress, the difficulty and the volumes (music 0 becomes 1); page 5's Continue
+      Adventure requests the progress's level (mode 0, page 0x20; (1, 1) for MG_01 / MG_06), Fantasy Garden the Garden.
+    - The message pages 6..0x19 (update `0x472f50`, draw `0x473050`: their tops, flags and enter cursors), page 5 on
+      the second base, and pages 3 / 4's slot grid (`0x4821c0`, seven states; four frames of style 2 sliding in at 600
+      a second, opening, the text fading in; `0x482620`: the level's name, "Difficulty" and its five marks, the glow,
+      the seed and its count, or "Free"; its own up/down/left/right). The frame's style 2 draws its middle band; a
+      never-opened frame's 0 / 0 gives `_ftol`'s low half 0.
+    - `--view` runs the action switch every frame (the pages that act without input), carries the progress, the save
+      and the Garden's return level across level changes, `--shot-at S` shoots at a time of the run (across level
+      changes); `--menu-page 3/4` reads the save first. `tools/menucmp.py --save FILE` gives both the same `game.sav`.
+    - Checked against the original: page 3 189 / 189 quads, page 5 63 / 63, page 8 (no save) 121 / 121, page 0xb (an
+      obsolete save) 46 / 46, the same pages in turn in the traces. Continue → slot → Continue Adventure loads the
+      slot's level in `--view`; page 6 → 4 → a slot → 0xd → 9 writes `game.sav` (checked with `savegame.py`).
+      Unchanged: menucmp 0x01 339, 0x02 136, 0x1d 158, 0x1e 42, 0x24 10; in a game 0x1a at its five states, 0x1d,
+      0x1e; Quit → Yes → LvlMenu.
+    - Not ported: the end of a level (message 1076) and its pages 0x21 / 0x2b, App::NextLevel and page 0x20, page
+      0x2a; page 4 is not checked against the original (only a level's end opens it); the pad value is kept as read.

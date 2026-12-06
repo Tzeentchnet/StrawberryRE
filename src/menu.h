@@ -11,6 +11,8 @@
 #ifndef MENU_H
 #define MENU_H
 #include <stdint.h>
+#include <wchar.h>
+#include "save.h"
 #include "text.h"
 
 #define MENU_PAGES 44
@@ -73,6 +75,14 @@ typedef struct {
     float pt;
     uint8_t pflash, p4c;
     MenuFade pfade;
+    /* pages 3 and 4, the slot grid (0x478900, 0x478a00): four slots of 0x70 bytes from +0x18, each a byte "free"
+     * (+0x18 + 0x70 i: level 0 and difficulty 0) and its own frame (+0x1c + 0x70 i, 0x481720); +0x1d8 the state,
+     * +0x1dc its clock, +0x1e0 the action it returns once the slots have gone */
+    uint8_t slot_free[SAVE_SLOTS];
+    MenuFrame slot[SAVE_SLOTS];
+    int32_t gst;
+    float gt;
+    int32_t gact;
     MenuItem item[MENU_MAX_ITEMS];
     int nitem;
 } MenuPage;
@@ -83,7 +93,8 @@ enum {
     MENU_REQ_LEVEL,    /* App::RequestLevel (0x407910): fade, level, mode, page */
     MENU_REQ_RESUME,   /* 0x401d60(1): back to the game */
     MENU_REQ_QUIT,     /* 0x407dd0: the game ends */
-    MENU_REQ_SAVE,     /* the save object App+0xc4 decides (not ported) */
+    MENU_REQ_NEXT,     /* App::NextLevel (0x407c70) after the save pages (not ported) */
+    MENU_REQ_PAGE,     /* a page that is not ported: printed, the menu goes to .page instead */
 };
 typedef struct {
     int kind;
@@ -108,6 +119,14 @@ typedef struct {
     int32_t spark[20]; /* [0x4cba40]: the panel's twenty sparkles' counters */
     MenuFrame frame;   /* 0x559e98 */
     MenuFade fade[4];  /* App+0x100 */
+    /* the progress and the save object (save.h): App+0xc0 and App+0xc4 ([0x559e54]); game.sav's path */
+    SaveProgress game;
+    SaveFile save;
+    const wchar_t *save_path;
+    int difficulty;    /* [0x534cf0]+0x3f4: the progress's +8 when a slot is loaded (0x4084db), 0 for a new game */
+    int wait;          /* App+0xd4: the frames pages 0xc, 0xd and 0xf wait before the file is read or written (0) */
+    int save_slot;     /* App+0xd8: the slot page 4 asked to write over (page 0x18) */
+    int garden_from;   /* App+0xe8: the level the Garden was entered from (the save pages after the Garden) */
     /* --menu-sync: the original's values as drawn at its shot, applied at the next frame (bit 0 the clock and the
      * sparkles, applied by the panel; bit 1 the pulse, by the update; bit 2 page 1's state, by its draw) */
     int sync;
@@ -121,6 +140,10 @@ typedef struct {
 #define MENU_KEY(code) (1u << (code))
 
 void menu_init(Menu *m, int lang, int level);
+/* what outlives a level, given back to a new level's menu: the volumes (NULL: the defaults), the progress App+0xc0,
+ * the save object App+0xc4, App+0xe8, the difficulty [0x534cf0]+0x3f4 and game.sav's path */
+void menu_keep(Menu *m, const int32_t vol[2], const SaveProgress *game, const SaveFile *save, int garden_from,
+               int difficulty, const wchar_t *save_path);
 void menu_goto(Menu *m, int id);   /* 0x44dca0 Menu::GoToPage: the page's enter (vtable +0x50) */
 void menu_clear(Menu *m);          /* 0x44dc50 (LoadLevel 0x406760): no current page */
 /* App::StateMachine before the menu: does this page draw the 640 x 480 backdrop (common image 118)? */
