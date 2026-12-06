@@ -95,7 +95,7 @@ Entry 21 + (player `+0xba4` + 1) for an outfit of −1..4, else 27, at (15, 5), 
 
 `[0x5593e0]` is the number of collectibles taken in the level. Type 20 (4,689 instances, vtable `0x4bda90`) adds one to
 its list `0x558744` when it is taken (`0x465470`) and removes it at a reset (`0x465350`). Its ctor `0x465240` sets the
-count to 0.
+count to 0. The seeds and their pickup are in [COLLECT.md](COLLECT.md).
 
 ## 5. The tool's change `0x4590f0`
 
@@ -183,8 +183,9 @@ So the held tool is the big one in the middle (i = 2), with the one before it on
 - The KeyFinder `0x459250` (difficulty 0): an arrow (entries 70, 71) to the key object `0x467cc0` finds, with its
   distance in the debug log ("KeyFinder KeyDist:%f"). While there is no key object it is in state 2 and draws nothing.
 - The mini-games' HUD (`0x4908b0`, `0x458b30`).
-- What changes the count, the outfit and the gauge in play: taking a type-20 collectible, `+0xba4`, her use of the
-  tools. The viewer keeps 0, −1 and 1.
+- What changes the outfit and the gauge in play: `+0xba4`, her use of the tools. The viewer keeps −1, and the gauge
+  changes only through the tool's change and the energy pickups (COLLECT.md §4). The count follows the seeds she takes
+  (COLLECT.md §3) since 2026-12-05.
 
 ## 8. The port and its checks
 
@@ -205,7 +206,7 @@ Results (2026-12-05, ENG, 1024 × 768, difficulty 0):
 |---|---|---|---|---|
 | Level_02 | 22 s | 9.7 s | 12 / 12 (icon, panel, count "x 0"; no tools) | none |
 | Garden | 26 s | — | 12 / 12 | none |
-| Level_07 | 12 s | — | 21 / 21 (with the gauge full and four tools, tool 1 held) | the count's digit: the original had taken 2 collectibles ("x 2" against "x 0") |
+| Level_07 | 12 s | — | 21 / 21 (with the gauge full and four tools, tool 1 held) | none since the seeds' pickup (COLLECT.md §5): "x 2" in both; before it the count's digit differed |
 
 The subtitle checks of TEXT.md §7 (Garden 6 s, Level_05 12 s, Level_03 11 s) fall while 1150 hides the HUD, and are
 unchanged.

@@ -221,8 +221,9 @@ graphics API directly.
       are used by `--view`.* Left: `straight`, `lightsource` and the inline toon/outline pair; check the rest on
       screen; SPIR-V with the Vulkan backend
 - [ ] **The game drawn in `--view`** (static world, visibility, models, animation, the player, NPCs, faces, dialogue,
-      fades, tools, voice timing, subtitles and HUD are done; see workdone.md Phase 5 and steps 23–48). Left:
-      - the collectibles (type 20) and their pickup, which also gives the HUD's count
+      fades, tools, voice timing, subtitles, HUD and the pickups are done; see workdone.md Phase 5 and steps 23–49).
+      Left:
+      - the seeds she drops when hurt, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
       - the menus' 2D (the widgets `0x44d2e0`)
       - the tools in use and type 320's swarm
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
@@ -295,8 +296,8 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–48 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
+Steps 1–49 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
 
-1. The collectibles (type 20) and their count.
-2. The menus' 2D (the widgets `0x44d2e0`).
-3. The tools in use and type 320's swarm.
+1. The menus' 2D (the widgets `0x44d2e0`).
+2. The tools in use and type 320's swarm.
+3. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.

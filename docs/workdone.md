@@ -793,3 +793,22 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       Level_07 21/21, the count's digit aside (the original had taken 2). The subtitle checks are unchanged.
     - Not ported: the dashboard's particles (`0x472d80`, `0x490ce0`), the KeyFinder `0x459250`, the mini-games' HUD
       (`0x4908b0`, `0x458b30`), and the collectibles' pickup that would change the count.
+
+      Next: the collectibles' pickup and the count.
+49. ~~The pickups.~~ Done 2026-12-05 ([docs/COLLECT.md](COLLECT.md)):
+    - The scripts take a pickup: its object's code sends message 300 [obj] when she enters its volume (5,247 such
+      SENDs). Types 20, 21 and 23 (the class `0x4bd9f8`) send it to slot 34 through their handler `0x465210`.
+    - The seed (type 20, `0x465470`): taken when its retake delay `+0x18c` is at most 4.5 (5 only for a seed she has
+      dropped). It joins the list `0x558744`, the count `[0x5593e0]` goes up, the sound step `[0x5593c8]` (0..6) and
+      the time `[0x5593c4]` are set, the seed goes on the reset list and is detached, and she leaves its first volume
+      at once (`0x449b30`, as the original's trace shows).
+    - The energy pickups (types 21 and 23, `0x466070`): her gauge `+0xbac` + 1 (the 0.25 branch is never used), at most
+      1; hidden (`+0x78` = 1) for 4 s, then back once she is 130 away (`0x465f60`), its fade tick skipped meanwhile.
+    - `src/collect.c`, `pickup` in `src/view.c`; the HUD's count is the seeds taken. `--anim-log` writes TAKE and BACK
+      lines.
+    - Level_07: the viewer takes the original's two seeds (1003, 1004) 0.09 s ahead, and `tools/textcmp.py --wait 12`
+      gives 21 / 21 HUD quads equal to the original's, "x 2" included. movecmp, animcmp, voicecmp, npccmp and toolcmp
+      on Level_07 are unchanged. The mini-games' seeds (39–125 in the original's traces) need their player; types 21
+      and 23 are not taken in any reference.
+    - Not ported: the sparkles, bursts and sounds, the seeds she drops when hurt (`0x465540`, `0x465b70` and their
+      flights), the reset list (`0x456790`).

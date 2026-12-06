@@ -43,6 +43,7 @@
 #include "tool.h"
 #include "text.h"
 #include "hud.h"
+#include "collect.h"
 #include "voice.h"
 #include "player.h"
 #include "soft.h"
@@ -160,6 +161,8 @@ typedef struct {
     Npc *npc;                /* types 100 and 101: their walk along an NpcPath (src/npc.c); NULL = none */
     NpcPoint *npts;          /* type 50, an NpcPath: its records per trajectory point (+0x16c, message 304) */
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
+    float pick_clock;        /* type 20: +0x18c, the retake delay of a dropped seed (0 here); types 21 and 23: +0x17c,
+                              * the respawn clock (src/collect.c) */
 } Obj;
 
 /* A mocap file, loaded once by name (LoadMocap 0x406ff0 loads the level's set; 0x468ac0 those the scripts name) */
@@ -231,6 +234,7 @@ typedef struct {
     TextBox box;         /* App+0x8c: the subtitles' text box */
     TextList q2d;        /* the 2D quads of the frame, in draw order */
     Hud hud;             /* [App+0x98]: the HUD 0x458da0 (src/hud.c) */
+    Collect coll;        /* type 20's globals: the seeds taken (src/collect.c) */
     int level_index;     /* App+0x3f0 (VM.md 9.1) */
     int difficulty;      /* App+0x3f4 */
     float hud_clock[2];  /* --hud-clock S,G: the panel's and the gauge's clocks at the shot frame (tools/textcmp.py),
@@ -1490,6 +1494,8 @@ static void class_start(World *w, Obj *o)
             fprintf(w->animlog, "NPCINIT %d %u %.3f %.3f %.3f %.4f\n", g_facetime, (uint32_t)(o - w->obj),
                     o->npc->pos[0], o->npc->pos[1], o->npc->pos[2], o->npc->turn.b);
     }
+    o->pick_clock = 0;   /* types 20, 21, 23: zeroed memory; type 20's reset 0x465350 and 21/23's 0x465f40 clear it */
+    if (o->type == 20) collect_made(&w->coll);   /* the ctor 0x465240 */
     if (o->type == 110) {   /* the ctor 0x45c4a0 makes it the holder ([0x558638]), the reset (slot 1) clears it */
         if (!w->dial) w->dial = malloc(sizeof *w->dial);
         if (w->dial) dialog_reset(w->dial, (int32_t)(o - w->obj));
@@ -1623,6 +1629,16 @@ static void class_tick(World *w, float now)
         const InsModel *md = &w->ins.model[o->model];
         int me = o->type == 1 && (int32_t)i == w->player_slot;
         int32_t t = (int32_t)lroundf(now * 100);
+        if ((o->type == 21 || o->type == 23) && o->pick_clock > 0 && o->sector >= 0 && w->player_slot >= 0) {
+            /* slot 6 0x465f60: the respawn clock; back (0x465f40 -> 0x456840) once she is 130 away */
+            const float *p = md->inst[o->inst].pos, *f = w->player.pos;
+            float dx = f[0] - p[0], dy = f[1] + 70.0f - p[1], dz = f[2] - p[2];
+            if (energy_tick(&o->pick_clock, 0.01f, dx * dx + dy * dy + dz * dz)) {
+                o->clear = o->clear_to = 0;
+                o->gone = 0;
+                if (w->animlog) fprintf(w->animlog, "BACK %d %u\n", t, i);
+            }
+        }
         if (!o->ctl) {   /* type 200's tick (slot 6, 0x462080): the base's 0x456920, then its face 0x47bf60; the
                           * original ticks the frame's listed objects (0x402990), the viewer every attached one */
             if (o->type == 200 && o->face && o->sector >= 0) {
@@ -1722,6 +1738,7 @@ static void clear_tick_all(World *w, float dt)
         Obj *o = &w->obj[i];
         if (o->model < 0 || (o->sector < 0 && (int32_t)i != w->player_slot)) continue;
         if (o->type == 0xFFFFFFFFu) continue;
+        if ((o->type == 21 || o->type == 23) && o->pick_clock > 0) continue;   /* 0x465f60 skips 0x466390 */
         float old = o->clear;
         if (o->clear < o->clear_to) {
             o->clear += dt * o->clear_rate;
@@ -2045,11 +2062,11 @@ static void dial_log_cam(World *w)
 static float class_radius(uint32_t type);
 
 /* what the HUD 0x458da0 reads: the level index, her outfit +0xba4 (no message of the levels changes it: -1), the
- * collectibles taken [0x5593e0] (type 20 is not ported: 0; on Garden App+0xc0's +4, the save's, also 0 for now), her
+ * collectibles taken [0x5593e0] (src/collect.c; on Garden App+0xc0's +4, the save's, 0 for now), her
  * tool, the tools she has and her gauge */
 static HudIn hud_in(World *w)
 {
-    HudIn hi = { w->level_index, -1, 0, 0, NULL, 1, NULL };
+    HudIn hi = { w->level_index, -1, w->level_index == 14 ? 0 : w->coll.count, 0, NULL, 1, NULL };
     if (w->player_slot >= 0) {
         hi.tool = w->player.tool;
         hi.owned = w->player.owned;
@@ -2057,6 +2074,40 @@ static HudIn hud_in(World *w)
         hi.gauge = &w->player.gauge;
     }
     return hi;
+}
+
+/* Message 300 [obj] (0x465210 -> slot 34) to what she picks up (src/collect.c, docs/COLLECT.md):
+ * - a seed (type 20, 0x465470): listed and counted; slot 33 (0x466410) clears +0x174 and detaches it; with +0x17c
+ *   clear (always, but for the dropped seeds' flight) she leaves its first volume at once (0x44cab0(0), 0x449b30), as
+ *   the detached object is no longer tested;
+ * - an energy pickup (types 21, 23, 0x466070): her gauge goes up, the object hides (+0x78 = 1) for 4 s.
+ * --anim-log: TAKE time slot type count gauge */
+static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
+{
+    float now = sc->vm->time * 0.01f;
+    int taken = 0;
+    if (o->type == 20) {
+        if ((taken = collect_take(&w->coll, (int32_t)slot, o->pick_clock, now))) {
+            obj_detach(w, slot);
+            if (o->model >= 0) {
+                const InsModel *md = &w->ins.model[o->model];
+                const InsInstance *in = &md->inst[o->inst];
+                if (md->nvol && in->vol && w->player_slot >= 0) {
+                    if (w->animlog && eko_vol_has_actor_f1(sc->vm, in->vol[0], w->player_id))
+                        fprintf(w->animlog, "VOL %d leave %u\n", sc->vm->time, in->vol[0]);
+                    eko_vol_perso_leave(sc->vm, in->vol[0], w->player_id);
+                }
+            }
+        }
+    } else if (o->type == 21 || o->type == 23) {
+        float none = 0, *gauge = w->player_slot >= 0 ? &w->player.gauge : &none;
+        if ((taken = energy_take(&o->pick_clock, gauge))) {
+            o->clear = o->clear_to = 1.0f;   /* +0x78 = 1; +0x174 = 0 */
+        }
+    }
+    if (taken && w->animlog)
+        fprintf(w->animlog, "TAKE %d %u %u %d %.3f\n", sc->vm->time, slot, o->type, w->coll.count,
+                w->player_slot >= 0 ? w->player.gauge : 0.0f);
 }
 
 static void script_drain(World *w, Script *sc)
@@ -2085,7 +2136,7 @@ static void script_drain(World *w, Script *sc)
             o->look |= m->id == 1191 ? 0x61 : 0x60;
             continue;
         }
-        if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376))
+        if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300))
             continue;
         switch (m->id) {
         case 30:
@@ -2261,6 +2312,9 @@ static void script_drain(World *w, Script *sc)
             break;
         case 94:
             o->cut = m->args[1] != 0;
+            break;
+        case 300:   /* [obj] (0x465210 -> slot 34): the scripts send it when she enters the object's volume */
+            pickup(w, sc, o, slot);
             break;
         case 320:   /* [obj, n], the base handler 0x456a40 -> slot 29 0x4568c0(n * 0.01, 0): fade toward n % (100 =
                      * gone), no snap; the tick moves +0x78 there */
