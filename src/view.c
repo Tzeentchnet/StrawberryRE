@@ -3025,6 +3025,34 @@ static RhiTexture *text_texture(RhiDevice *dev, World *w, int tex)
     return w->ttex[i];
 }
 
+/* the language page's choice (0x408e5c): App+0x184 becomes the language's extension, and level 16's LoadLevel reads
+ * StrawData\common.<ext> (MainInit 0x403ca0's bank) again; the font follows it */
+static void menu_reload_lang(RhiDevice *dev, World *w)
+{
+    static const wchar_t *const ext[] = { L"fra", L"eng", L"dan", L"nor" };
+    wchar_t bp[MAX_PATH * 2];
+    char berr[256];
+    TextBank nb;
+    _snwprintf(bp, MAX_PATH * 2 - 1, L"%ls\\StrawData\\common.%ls", w->gamedir, ext[w->menu.lang & 3]);
+    bp[MAX_PATH * 2 - 1] = 0;
+    memset(&nb, 0, sizeof nb);
+    if (text_bank_load(bp, &nb, berr, sizeof berr) || !nb.have_font) {
+        say_err(L"%ls: %hs; the bank is kept\n", bp, berr);
+        if (nb.data) text_bank_free(&nb);
+        return;
+    }
+    if (w->ttex) {
+        for (uint32_t i = 0; i < w->bank.nimg + w->bank.npages; i++)
+            if (w->ttex[i]) rhi_texture_destroy(dev, w->ttex[i]);
+        free(w->ttex);
+        w->ttex = NULL;
+    }
+    text_bank_free(&w->bank);
+    w->bank = nb;
+    float ow = w->font.ow, oh = w->font.oh;
+    text_font_init(&w->font, &w->bank, ow, oh);
+}
+
 static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
 {
     if (!w->have_text) return;
@@ -3039,8 +3067,29 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
     if (w->have_menu) {   /* App::StateMachine 0x408000: the backdrop 0x4080d8, then the page's update 0x44dc80 */
         menu_draw_fades(&w->menu, &w->q2d, 0);
         if (menu_backdrop(&w->menu)) menu_draw_backdrop(&w->q2d, &w->bank);
+        int page = w->menu.cur;
         int32_t act = menu_frame(&w->menu, &w->q2d, &w->font, &w->bank, &w->lbank, w->frame_dt, w->menu_keys);
-        if (act) say(L"menu page 0x%02x: action %d (cursor %d)\n", w->menu.cur, act, w->menu.page[w->menu.cur].cursor);
+        if (act) {
+            int lang = w->menu.lang;
+            MenuReq r = menu_action(&w->menu, act);
+            say(L"menu page 0x%02x: action %d (cursor %d)", page, act, w->menu.page[page].cursor);
+            if (w->menu.cur != page) say(L" -> page 0x%02x", w->menu.cur);
+            if (r.kind == MENU_REQ_LEVEL && r.level == 16 && r.mode == 0) {
+                /* RequestLevel(fade, 16, 0, page): LvlMenu again as level 16, done at once (the request's fade-out and
+                 * App::Frame's black screen are not drawn); a new language loads its common bank */
+                if (w->menu.lang != lang) menu_reload_lang(dev, w);
+                menu_enter_level16(&w->menu, r.page);
+                say(L" -> RequestLevel(%g, 16, 0, %d): page 0x%02x", r.fade, r.page, w->menu.cur);
+            } else if (r.kind == MENU_REQ_LEVEL)
+                say(L" -> RequestLevel(%g, %d, %d, %d): not followed by --view", r.fade, r.level, r.mode, r.page);
+            else if (r.kind == MENU_REQ_RESUME)
+                say(L" -> back to the game (0x401d60(1)): not followed on LvlMenu");
+            else if (r.kind == MENU_REQ_QUIT)
+                say(L" -> the game quits (0x407dd0(%g))", r.fade);
+            else if (r.kind == MENU_REQ_SAVE)
+                say(L" -> the save object's state decides (not ported)");
+            say(L"\n");
+        }
     }
     FILE *f = dump ? _wfopen(dump, L"w") : NULL;
     int pipe = -1;
@@ -3202,6 +3251,20 @@ static int menu_read_sync(Menu *m, const wchar_t *path)
         if (m->cur >= 0 && cursor >= 0 && cursor < m->page[m->cur].nitem) m->page[m->cur].cursor = cursor;
         if (m->cur == 0x24 && cursor >= 0) m->page[0x24].i18 = cursor;   /* its flag +0x18 */
         m->sync_a = a, m->sync_pulse = u;   /* applied at the shot frame (view_run) */
+        const char *t = strstr(q, " dt ");   /* the dt of the shot frame's update [0x4cb994] */
+        m->sync_dt = t ? strtof(t + 4, NULL) : 0;
+        int v0, v1;
+        if ((t = strstr(q, " vol ")) && sscanf(t + 5, "%d %d", &v0, &v1) == 2) {   /* [0x4d5468], [0x4d546c] */
+            m->vol[0] = v0, m->vol[1] = v1;
+            m->page[0x1d].item[0].value = v0;   /* as the page's ctor 0x478b60 and enter 0x478c00 take them */
+            m->page[0x1d].item[1].value = v1 == 1 ? 0 : v1;
+            m->page[0x1d].vol_in[0] = v0, m->page[0x1d].vol_in[1] = v1;
+        }
+        float t1c;
+        if (page == 1 && (t = strstr(q, " p18 ")) && sscanf(t + 5, "%d p1c %f", &v0, &t1c) == 2)
+            m->sync_st = v0, m->sync_t = t1c;   /* page 1's intro: its state and clock */
+        else
+            m->sync_st = -1;
         rc = 0;
     }
     fclose(f);
@@ -3224,7 +3287,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     float vispos[3];
     int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG;
     float npc_speed = 0, hud_clock[2] = { -1, -1 };
-    int menu_page = 0x24, menu_synced = 0;   /* the first page after the logo videos (0x402129) */
+    int menu_page = 0x24, menu_synced = 0, menu_from = -1;   /* the first page after the logo videos (0x402129) */
     const wchar_t *menu_sync = NULL;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     float pscroll[PX_MAXLAYER][2];
@@ -3248,6 +3311,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--early-save")) early_save = 1;
         else if (!wcscmp(a, L"--menu-page") && i + 1 < argc) menu_page = (int)wcstol(argv[++i], NULL, 0);   /* LvlMenu */
         else if (!wcscmp(a, L"--menu-sync") && i + 1 < argc) menu_sync = argv[++i];   /* the shim's "menu" line */
+        else if (!wcscmp(a, L"--menu-from") && i + 1 < argc) menu_from = (int)wcstol(argv[++i], NULL, 0);
         else if (!wcscmp(a, L"--lang") && i + 1 < argc) {   /* App+0x18c: the voice lines' lengths */
             const wchar_t *l = argv[++i];
             lang = !_wcsicmp(l, L"fra") ? VOICE_FRA : !_wcsicmp(l, L"dan") ? VOICE_DAN
@@ -3318,9 +3382,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
                 L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug]\n"
-                L"                [--menu-page 0x24|0x02|0x00] [--menu-sync ORIG.png.txt]\n"
+                L"                [--menu-page 0x24|0x01|0x02|0x1d|0x1e|0x1a|0x00] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
-                L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them.\n");
+                L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key).\n");
         return 1;
     }
 
@@ -3378,19 +3442,30 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         path0[MAX_PATH * 2 - 1] = 0;
         if (text_bank_load_level(path0, &w.lbank, berr, sizeof berr)) say_err(L"%ls: %hs; no pictures\n", path0, berr);
         w.lbank.tex_base = TEXT_TEX_LEVEL;
-        menu_init(&w.menu, lang);
+        menu_init(&w.menu, lang, menu_page == 0x24 ? 15 : 16);
         if (menu_page < 0 || menu_page >= MENU_PAGES || !w.menu.page[menu_page].ported) {
-            say_err(L"--menu-page 0x%x: not ported (0x00, 0x02 and 0x24 are)\n", menu_page);
+            say_err(L"--menu-page 0x%x: not ported (0x00, 0x01, 0x02, 0x1a, 0x1d, 0x1e and 0x24 are)\n", menu_page);
             return 1;
         }
         /* LoadLevel's fade from black, frozen while a menu runs; the language page is level 15 (the boot, 0x402129),
          * the others level 16 (its confirm: RequestLevel(16, 0, page 1), 0x408f71), which LoadLevel gives none
          * (0x4068f0: App+0xe4 == 16) */
         if (menu_page == 0x24) menu_level_fade(&w.menu, 0);
+        /* --menu-from: the page before it (the manager's +0xb8), which some pages' enters look at (0x1d, 0x1e, 0x1a) */
+        if (menu_from >= 0 && menu_from < MENU_PAGES) w.menu.cur = menu_from;
         menu_goto(&w.menu, menu_page);
         w.have_menu = 1;
         if (menu_sync && !(menu_synced = !menu_read_sync(&w.menu, menu_sync)))
             say_err(L"%ls: no \"menu\" line\n", menu_sync);
+        if (menu_synced) {   /* the original's shot is taken once its page has settled: run its intro and frame first */
+            TextList scratch = { 0 };
+            scratch.sw = w.q2d.sw, scratch.sh = w.q2d.sh;
+            for (int k = 0; k < 300; k++) {
+                scratch.n = 0;
+                menu_frame(&w.menu, &scratch, &w.font, &w.bank, &w.lbank, 1.0f / 60, 0);
+            }
+            free(scratch.q);
+        }
     }
     if (animlog && !(w.animlog = _wfopen(animlog, L"w"))) {
         say_err(L"%ls: cannot write\n", animlog);
@@ -3614,14 +3689,18 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         w.frame_dt = dt;
         w.menu_keys = 0;
         if (w.have_menu) {
-            static const int vk[8] = { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, 0, 0, VK_RETURN, VK_BACK };
-            static int held[8];
-            for (int k = 0; k < 8; k++) {
+            /* and P the pause key (0xb: page 1's confirm, the pause page's Continue) */
+            static const int vk[12] = { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, 0, 0, VK_RETURN, VK_BACK, 0, 0, 0, 'P' };
+            static int held[12];
+            for (int k = 0; k < 12; k++) {
                 int on = vk[k] && ui.keys[vk[k]];
                 if (on && !held[k]) w.menu_keys |= MENU_KEY(k);
                 held[k] = on;
             }
-            if (frame == 2 && menu_synced) w.menu.sync = 1;
+            if (frame == 2 && menu_synced) {   /* the original's values, with the dt of its frame */
+                w.menu.sync = 3 | (w.menu.sync_st >= 0 ? 4 : 0);
+                if (w.menu.sync_dt > 0) w.frame_dt = w.menu.sync_dt;
+            }
         }
         /* free camera: right drag or arrows to look (not in the menus), WASD to move, Q/E down/up, Shift faster, C
          * prints it */

@@ -126,7 +126,8 @@ static int g_hud_count;
  * page +0xb0), the page's cursor +4 and +0x18, the panel's clock [0x5349dc], the pulse [0x5349d8] and the twenty
  * sparkles' counters [0x4cba40]. The 2D is flushed after the menu's update, so these are the values it drew with */
 static int g_menu_ok, g_menu_page, g_menu_cursor, g_menu_i18;
-static float g_menu_clock, g_menu_pulse;
+static float g_menu_clock, g_menu_pulse, g_menu_dt, g_menu_f1c;
+static int g_menu_vol[2], g_menu_st;
 static int g_menu_spark[20];
 
 static void read_menu(void)
@@ -136,7 +137,7 @@ static void read_menu(void)
     const unsigned char *mgr = *(unsigned char *const *)0x5349d4;
     if (!mgr || IsBadReadPtr(mgr, 0xbc)) return;
     const unsigned char *cur = *(unsigned char *const *)(mgr + 0xb0);
-    if (!cur || IsBadReadPtr(cur, 0x1c)) return;
+    if (!cur || IsBadReadPtr(cur, 0x24)) return;
     g_menu_page = -1;
     for (int i = 0; i < 44; i++)
         if (*(unsigned char *const *)(mgr + 4 * i) == cur) g_menu_page = i;
@@ -145,6 +146,10 @@ static void read_menu(void)
     memcpy(&g_menu_clock, (const void *)0x5349dc, 4);
     memcpy(&g_menu_pulse, (const void *)0x5349d8, 4);
     memcpy(g_menu_spark, (const void *)0x4cba40, 80);
+    memcpy(&g_menu_dt, (const void *)0x4cb994, 4);   /* the dt of the last update */
+    memcpy(g_menu_vol, (const void *)0x4d5468, 8);   /* the sound effects' and the music's volume */
+    memcpy(&g_menu_st, cur + 0x20, 4);               /* the second base's state */
+    memcpy(&g_menu_f1c, cur + 0x1c, 4);              /* page 1's intro clock (its state is +0x18) */
     g_menu_ok = 1;
 }
 
@@ -439,7 +444,8 @@ static void write_q2d(FILE *f, const char *png)
         fprintf(f, "menu page %d cursor %d clock %.9g pulse %.9g spark", g_menu_page,
                 g_menu_page == 0x24 ? g_menu_i18 : g_menu_cursor, g_menu_clock, g_menu_pulse);
         for (int i = 0; i < 20; i++) fprintf(f, " %d", g_menu_spark[i]);
-        fputc('\n', f);
+        fprintf(f, " dt %.9g vol %d %d st %d p18 %d p1c %.9g\n", g_menu_dt, g_menu_vol[0], g_menu_vol[1], g_menu_st,
+                g_menu_i18, g_menu_f1c);
     }
     for (int i = 0; i < g_nq2d; i++) {
         int same = -1;

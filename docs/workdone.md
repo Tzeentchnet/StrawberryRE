@@ -835,3 +835,26 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       unchanged (173 / 173).
     - Not ported: the other 41 pages (page 1's intro, the pause page, the options and save pages, the second base's
       list `0x473610`), the state machine's actions, the sounds.
+
+      Next: the menus' next pages (page 1, the pause page, the second base's list) and the state machine's actions.
+51. ~~The menus' front end.~~ Done 2026-12-05 ([docs/MENU.md](MENU.md)):
+    - Page 1 ("press a key", `0x4753a0` / `0x4753f0`): its intro, the panel sliding in over 1 s, the logo and the
+      title fading in, the pictures sliding in, a 0.5 s additive flash of the level images 1 and 2, then the pictures
+      bobbing; three lines of strings 0x382..0x384 at size 16; its own colours (`0xfeff66cc`, `0xfe7f0000`) and size 40.
+    - The second base (`0x473300`: the update `0x4733f0`, a state machine of eight, and the list `0x473610`) and the
+      frame `0x559e98` it shares (`0x481720` .. `0x482010`: fade, height, move, the two ends of common image 117).
+      An action comes back only after the frame has closed (0.5 or 0.75 s).
+    - Pages 0x1d (the options: two sliders on the volumes `[0x4d5468]`/`[0x4d546c]`, Continue; the base list from the
+      main menu, the frame from elsewhere), 0x1e ("Are you sure?" / "Quit", its table turned round by its enter) and
+      0x1a (pause: its white flash, the backdrop, the frame; not checked, the original shows it only in a game).
+    - App::StateMachine's switch `0x409184` for these pages: the language (a reload as level 16 with the language's
+      common bank), page 1 → 2, the options and back, quit and back; a new game, Continue, the end and back to the
+      game are printed by `--view`, not followed. MENU.md's pages 3 and 4 corrected (the save slots, not the
+      options); the base list's arrows are at v 430.5, its fit uses the page's size.
+    - `tools/menucmp.py --keys P:A,..` steers the original with other actions than confirm; the shim's "menu" line
+      gives the update's dt, the volumes, the second base's state and page 1's state and clock; `--view
+      --menu-sync` settles the page for 5 s and draws with the original's dt. Page 1 is equal at every step of its
+      intro (8, 340, 341, 343 and 339 quads), page 0x1d 158 / 158, page 0x1e 42 / 42; pages 0x24 (10 / 10) and 0x02
+      (136 / 136) and textcmp Garden (173 / 173) unchanged.
+    - Not ported: the other 37 pages (the save and load pages, the bonus area, the level select), page 0's and the
+      save object's actions, the request's fade-out, the pause page in a game, the sounds.

@@ -1,9 +1,11 @@
 /* menu.h - the menus of Strawberry.exe (ROADMAP Phase 5, docs/MENU.md): the menu manager App+0xb4 (0x44d2e0, 44 page
  * objects), the base page (vtable 0x4bd240: the input 0x44ddc0, the item list 0x44df50, up/down/left/right/confirm/back
- * 0x44e7f0 .. 0x44ea60), the panel 0x44eba0 with its clocks 0x44eb20, and the pages ported so far: 0x00 ("press a
- * key", list only), 0x02 (the main menu: panel 1,1,1 and the list) and 0x24 (the language page 0x476ba0). The quads
- * go into the frame's 2D list (src/text.c) in the original's order, from the common bank ([0x50ba1c]) and the level's
- * bank ([0x50ba24], StrawData\LvlMenu\LvlMenu.rck).
+ * 0x44e7f0 .. 0x44ea60), the panel 0x44eba0 with its clocks 0x44eb20, the second base (vtable 0x4beb14: its update
+ * 0x4733f0 and list 0x473610) with its frame 0x559e98 (0x481720 .. 0x482010), App::StateMachine's reaction to the
+ * pages' actions (0x409184), and the pages ported so far: 0x00 ("press a key", list only), 0x01 ("press a key" and its
+ * intro 0x4753f0), 0x02 (the main menu), 0x1a (pause), 0x1d (the options), 0x1e ("are you sure?") and 0x24 (the
+ * language page 0x476ba0). The quads go into the frame's 2D list (src/text.c) in the original's order, from the common
+ * bank ([0x50ba1c]) and the level's bank ([0x50ba24], StrawData\LvlMenu\LvlMenu.rck).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef MENU_H
 #define MENU_H
@@ -20,6 +22,28 @@ typedef struct {
     int32_t value;    /* +0xc: a slider's 0..100, a toggle's 0/1 */
 } MenuItem;
 
+/* one of App's four screen fades App+0x100, or a page's own (pause +0x38): 0x44d170 clears, 0x44d180 starts, 0x44d1c0
+ * draws */
+typedef struct { float t, dur; uint32_t rgb, alpha; uint8_t dir; } MenuFade;
+
+/* the frame 0x559e98 the second base's pages share (0x473300 builds it: 0x481730, then at (320, 300)) */
+typedef struct {
+    int32_t x, y;          /* +0x00 */
+    int32_t tx, ty;        /* +0x08: where a move goes (0x481ce0, never used here) */
+    int32_t sx, sy;        /* +0x10: where it came from */
+    int32_t wkind;         /* +0x18: the width, 0x481e20: 0 172, 1 300, 2 600 */
+    int32_t style;         /* +0x1c: 1 the two ends only; 2 and 3 a middle too (never for 0x559e98) */
+    uint32_t colour;       /* +0x20: the middle's colour */
+    int32_t hstate;        /* +0x38: 0 closed, 1 opening, 2 open, 3 closing */
+    int32_t anchor;        /* +0x3c: y is its 0 top, 1 bottom, 2 middle */
+    int32_t htarget, h;    /* +0x40, +0x44: the height it opens to, its height now */
+    float ht, hdur;        /* +0x48, +0x4c */
+    int32_t mstate;        /* +0x50: 1 moving */
+    float mt, mdur;        /* +0x54, +0x58 */
+    int32_t fstate, farg;  /* +0x5c: 0 hidden, 1 fading in, 2 shown, 3 fading out; +0x60 */
+    float ft, fdur;        /* +0x64, +0x68 */
+} MenuFrame;
+
 typedef struct {
     int id;            /* vtable +0x18 */
     int ported;        /* 0: not ported, not drawn */
@@ -28,18 +52,52 @@ typedef struct {
     int32_t action;    /* +0xc: the action of this frame */
     float arrow_t;     /* +0x10: a slider's or toggle's arrow lit for 0.1 s */
     uint8_t arrow_dir; /* +0x14: 1 the left arrow, 0 the right one */
-    int32_t i18;       /* +0x18: page 0x24's flag; page 2's clock (a float there) */
-    float f18;
-    uint8_t b1c;       /* +0x1c: page 2's "confirmed once"; page 0x24's "chosen" (an int there) */
+    int32_t i18;       /* +0x18: page 0x24's flag */
+    float f18;         /* +0x18: page 2's clock */
+    uint8_t b1c;       /* page 2's "confirmed once" (+0x1c), page 1's (+0x20); page 0x24's "chosen" (+0x1c) */
+    /* page 1: +0x18 the intro's state, +0x1c its clock. The second base: +0x20 its state, +0x18 its clock */
+    int32_t st;
+    float t;
+    /* the second base: +0x1c the action it waits to return, +0x24 close the frame, +0x25 fade it out too, +0x28 a
+     * line's height */
+    int32_t act2;
+    uint8_t close, fadeout;
+    float lh;
+    /* page 0x1d: +0x3c the page it came from, +0x2c keep the volumes, +0x30/+0x34 the volumes on entry */
+    int32_t from;
+    uint8_t keep;
+    int32_t vol_in[2];
+    /* page 0x1a: +0x2c its state, +0x30 its clock, +0x34 its flash on, +0x4c, +0x38 its white fade */
+    int32_t pst;
+    float pt;
+    uint8_t pflash, p4c;
+    MenuFade pfade;
     MenuItem item[MENU_MAX_ITEMS];
     int nitem;
 } MenuPage;
+
+/* what App::StateMachine asks of the App after an action (0x409184) */
+enum {
+    MENU_REQ_NONE,
+    MENU_REQ_LEVEL,    /* App::RequestLevel (0x407910): fade, level, mode, page */
+    MENU_REQ_RESUME,   /* 0x401d60(1): back to the game */
+    MENU_REQ_QUIT,     /* 0x407dd0: the game ends */
+    MENU_REQ_SAVE,     /* the save object App+0xc4 decides (not ported) */
+};
+typedef struct {
+    int kind;
+    float fade;
+    int level, mode, page;
+} MenuReq;
 
 typedef struct {
     MenuPage page[MENU_PAGES];
     int cur;           /* +0xb0: the current page's id, -1 none */
     int prev;          /* +0xb8: the previous page's id, -1 none */
     int lang;          /* App+0x18c: 0 fra, 1 eng, 2 dan, 3 nor (the panel's logo) */
+    int level;         /* App+0xe4 / [0x534cf0]+0x3f0: 15 the boot's LvlMenu, 16 the front end's, < 15 a game level */
+    int back;          /* App+0xe0: the page the options go back to */
+    int32_t vol[2];    /* [0x4d5468], [0x4d546c]: the sound effects' and the music's volume */
     /* the globals of the menu code */
     float dt;          /* [0x4cb994]: the dt of the last update (0x44ddc0 sets it; 0x44eb20 adds it the next frame) */
     float pulse;       /* [0x5349d8]: the selected item's pulse, 0 .. 0.5 s */
@@ -47,20 +105,24 @@ typedef struct {
     float clock_b;     /* [0x5349e0] */
     int32_t state;     /* [0x5349e4]: the panel's state; 0, as only 0x44eb20(5) runs (MENU.md §6) */
     int32_t spark[20]; /* [0x4cba40]: the panel's twenty sparkles' counters */
-    /* App's four screen fades App+0x100 (0x14 bytes each: 0x44d170 clears, 0x44d180 starts, 0x44d1c0 draws) */
-    struct { float t, dur; uint32_t rgb, alpha; uint8_t dir; } fade[4];
-    /* --menu-sync: the original's values as drawn at its shot, applied at the next frame */
+    MenuFrame frame;   /* 0x559e98 */
+    MenuFade fade[4];  /* App+0x100 */
+    /* --menu-sync: the original's values as drawn at its shot, applied at the next frame (bit 0 the clock and the
+     * sparkles, applied by the panel; bit 1 the pulse, by the update; bit 2 page 1's state, by its draw) */
     int sync;
-    float sync_a, sync_pulse;
+    float sync_a, sync_pulse, sync_dt;
+    int32_t sync_st;   /* bit 2: page 1's intro state (+0x18) and clock (+0x1c), as drawn */
+    float sync_t;
     int32_t sync_spark[20];
 } Menu;
 
 /* the input of a frame: Input::Pressed (0x484210) codes as bits: 0 left, 1 right, 2 up, 3 down, 6 confirm, 7 back */
 #define MENU_KEY(code) (1u << (code))
 
-void menu_init(Menu *m, int lang);
+void menu_init(Menu *m, int lang, int level);
 void menu_goto(Menu *m, int id);   /* 0x44dca0 Menu::GoToPage: the page's enter (vtable +0x50) */
-/* App::StateMachine (0x408000) before the menu: does this page draw the 640 x 480 backdrop (common image 118)? */
+void menu_clear(Menu *m);          /* 0x44dc50 (LoadLevel 0x406760): no current page */
+/* App::StateMachine before the menu: does this page draw the 640 x 480 backdrop (common image 118)? */
 int menu_backdrop(const Menu *m);
 /* LoadLevel 0x4068d6: the fades cleared, then 0x401e20(1, colour): the first free one fades in from colour over 1 s */
 void menu_level_fade(Menu *m, uint32_t colour);
@@ -70,5 +132,12 @@ void menu_draw_backdrop(TextList *l, const TextBank *b);
 /* 0x44dc80: the current page's update (its clocks, the input, its draw) for one frame of dt; returns its action */
 int32_t menu_frame(Menu *m, TextList *l, TextFont *f, const TextBank *common, const TextBank *level, float dt,
                    uint32_t keys);
+/* App::StateMachine's switch 0x409184 on the current page and its action: a new page (done here), or a request for
+ * the App */
+MenuReq menu_action(Menu *m, int32_t action);
+/* RequestLevel's level 16 with mode 0 done at once: LoadLevel (no current page, no fade on 16), then the page
+ * (App::Frame 0x402449: 0x407fc0 for page 1) */
+void menu_enter_level16(Menu *m, int page);
+int menu_ported(int id);
 
 #endif

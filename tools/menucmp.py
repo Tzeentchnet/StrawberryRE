@@ -4,10 +4,15 @@
 # tools/textcmp.py. The original runs under tools/vmtrace.py; it is steered to the page by answering "confirm" in the
 # menus' input (Input::Pressed 0x484210 from 0x408000 or 0x44ddc0) until GoToPage (0x44dcb0) opens it. The shim's
 # "menu" line (the cursor, the panel's clock, the pulse, the sparkles' counters as drawn) is passed to --view as
-# --menu-sync. Written for ROADMAP Phase 5 (docs/MENU.md).
+# --menu-sync. --keys answers other actions on chosen pages (down to the options, say) the same way. Written for
+# ROADMAP Phase 5 (docs/MENU.md).
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""usage: python tools/menucmp.py --page N [--wait S] [--seconds S] [--out DIR] [--exe PATH] [--view-only] [GAME_DIR]
-  --page: the page id (0x24 the language page, 0x00 "press a key", 0x02 the main menu).
+"""usage: python tools/menucmp.py --page N [--keys P:A,A,..[;P:..]] [--wait S] [--seconds S] [--out DIR] [--exe PATH]
+                                 [--view-only] [GAME_DIR]
+  --page: the page id (0x24 the language page, 0x01 "press a key", 0x02 the main menu, 0x1d the options, 0x1e quit).
+  --keys: on page P answer the Input::Pressed actions A in turn (0 left, 1 right, 2 up, 3 down, 6 confirm, 7 back),
+    one a second, instead of confirm; e.g. 2:3,3,6 for the options, 2:3,3,3,6 for "Quit". The page before page N
+    is passed to --view as --menu-from.
   --wait: seconds on the page before the shot (default 2). --seconds: give up after this long (default 90).
   --out: where the files go (default out/menu): orig_<N>.png (+ .txt), view_<N>.png, view_<N>.q2d, trace_<N>.txt.
   --view-only: use the original's shot already in --out."""
@@ -33,7 +38,8 @@ def shoot_original(a, png):
         if os.path.exists(p):
             os.remove(p)
     os.environ['STRAWBERRYRE_SHOT'] = png
-    st = {'page': -1, 'since': None, 'asked': False, 'done': False, 'last': 0.0}
+    st = {'page': -1, 'since': None, 'asked': False, 'done': False, 'last': 0.0, 'from': -1}
+    queue = {p: list(acts) for p, acts in a.keys.items()}
 
     def page_id(dbg, ptr):
         mgr = dbg.u32(MANAGER)
@@ -44,9 +50,13 @@ def shoot_original(a, png):
 
     def setup(dbg, args):
         def on_goto(ctx):
+            cur = dbg.u32(ctx.Ecx + 0xb0)   # the page it leaves: none after a LoadLevel (0x44dc50)
+            st['from'] = page_id(dbg, cur) if cur else -1
             st['page'] = page_id(dbg, dbg.u32(ctx.Esp + 4))
             st['since'] = time.perf_counter() if st['page'] == a.page else None
-            dbg.log('# menucmp: page 0x%02x' % st['page'])
+            dbg.log('# menucmp: page 0x%02x (from 0x%02x)' % (st['page'], st['from'] & 0xff))
+            if st['page'] == a.page:
+                a.came_from = st['from']
 
         def on_update(ctx):
             if st['since'] is None or st['done']:
@@ -61,8 +71,15 @@ def shoot_original(a, png):
                 dbg.kill()
 
         def on_action(ctx):
-            # confirm once a second in the menus' own input until the page is there
-            if st['page'] == a.page or dbg.u32(ctx.Esp + 4) not in vmtrace.CONFIRM:
+            # confirm once a second in the menus' own input until the page is there, or the page's --keys
+            code = dbg.u32(ctx.Esp + 4)
+            if st['page'] == a.page:
+                return None
+            want = queue.get(st['page'])
+            if want is not None:
+                if not want or code != want[0]:
+                    return None
+            elif code not in vmtrace.CONFIRM:
                 return None
             ret = dbg.u32(ctx.Esp)
             if not any(lo <= ret < hi for lo, hi in vmtrace.MENU_CALLERS):
@@ -71,7 +88,9 @@ def shoot_original(a, png):
             if now - st['last'] < 1.0:
                 return None
             st['last'] = now
-            dbg.log('# menucmp: confirm on page 0x%02x (caller %08x)' % (st['page'], ret))
+            if want:
+                want.pop(0)
+            dbg.log('# menucmp: action %d on page 0x%02x (caller %08x)' % (code, st['page'], ret))
             return dbg.stdcall_return(ctx, 1, 1)
 
         def on_black(ctx):   # App::Frame's black screen 0x401ee0 (App+0x150: a level change is pending)
@@ -105,12 +124,19 @@ def main():
     ap = argparse.ArgumentParser(usage=__doc__)
     ap.add_argument('gamedir', nargs='?', default=os.path.join(root, 'game'))
     ap.add_argument('--page', required=True, type=lambda s: int(s, 0))
+    ap.add_argument('--keys', default='', help='P:A,A,..;P:..')
     ap.add_argument('--wait', type=float, default=2)
     ap.add_argument('--seconds', type=float, default=90)
     ap.add_argument('--out', default=os.path.join(root, 'out', 'menu'))
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
     a = ap.parse_args()
+    keys = {}
+    for part in filter(None, a.keys.split(';')):
+        pg, acts = part.split(':')
+        keys[int(pg, 0)] = [int(x, 0) for x in acts.split(',') if x]
+    a.keys = keys
+    a.came_from = -1
     a.gamedir = os.path.abspath(a.gamedir)
     a.out = os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
@@ -136,6 +162,10 @@ def main():
            '--shot', view, '--q2d-dump', q2d]
     if menu:
         cmd += ['--menu-sync', orig + '.txt']
+    if a.came_from >= 0:
+        cmd += ['--menu-from', '0x%x' % a.came_from]
+    elif a.view_only and a.keys:
+        cmd += ['--menu-from', '0x%x' % max(a.keys)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
         sys.exit('%s failed:\n%s%s' % (' '.join(cmd), r.stdout, r.stderr))

@@ -221,13 +221,13 @@ graphics API directly.
       are used by `--view`.* Left: `straight`, `lightsource` and the inline toon/outline pair; check the rest on
       screen; SPIR-V with the Vulkan backend
 - [ ] **The game drawn in `--view`** (static world, visibility, models, animation, the player, NPCs, faces, dialogue,
-      fades, tools, voice timing, subtitles, HUD, the pickups and the menus' first pages are done; see workdone.md
-      Phase 5 and steps 23–50).
+      fades, tools, voice timing, subtitles, HUD, the pickups and the menus' front end are done; see workdone.md
+      Phase 5 and steps 23–51).
       Left:
       - the seeds she drops when hurt, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
-      - the menus' other 41 pages (page 1's intro, the pause page `0x477630`, the options, the save pages, the second
-        base's list `0x473610`) and App::StateMachine's actions (`0x409184`), so that `--view` walks the front end
-        ([docs/MENU.md](docs/MENU.md); the manager, the item list, the panel and pages 0x00, 0x02, 0x24 are done)
+      - the menus' other 37 pages (the save and load pages, the bonus area, the level select), page 0's and the save
+        object's actions (Continue), the pause page in a game ([docs/MENU.md](docs/MENU.md); the manager, both bases,
+        the frame, the panel and pages 0x00, 0x01, 0x02, 0x1a, 0x1d, 0x1e, 0x24 are done)
       - the tools in use and type 320's swarm
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the HUD's particles, the KeyFinder, the mini-games' HUD; the subtitles' button icons and portrait
@@ -299,9 +299,9 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–50 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
+Steps 1–51 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
 
-1. The menus' next pages: page 1 ("press a key" and its intro), the pause page `0x1a`, the second base's list
-   `0x473610` (pages 5, 0x1d, 0x1e, 0x28, 0x2a), and App::StateMachine's actions so the front end can be walked.
+1. The pause page in a game: `--view` on a story level stops the world on the pause key and runs page 0x1a, the
+   options and quit from there (the frame's way in, checked mid-way), then the save pages and Continue.
 2. The tools in use and type 320's swarm.
 3. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
