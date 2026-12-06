@@ -107,9 +107,10 @@ For a listed (shown) NPC the tick `0x463a90` runs the step:
 6. The sounds (§5.1), also after a hide.
 7. Not ported: the frustum test and the push of the player (`0x4629f0`), the volumes, the shadow (`0x463c40`).
 
-The matrix's second axis is minus the direction of b: a model faces −Y. An NPC with no path and no `+0x2fd` should
-end up turned half round from its `.ins` placement after its first step, as the reset turned b to face0's heading
-(§8).
+The matrix's second axis is minus the direction of b: a model faces −Y. An NPC with no path and no `+0x2fd` ends
+up turned half round from its `.ins` placement after its first step, as the reset turned b to face0's heading. With
+`+0x2fd`, b turns half round instead and the axis stays face0. Both are seen on Level_01 (§6.1): after their first
+step 1824, 1827 and 1958 have `+0x40` = −face0, and 1937 and 1949 (sub-id 49) have b + π and `+0x40` = face0.
 
 ### 5.1 The sounds
 
@@ -152,6 +153,42 @@ The init (slot 1, `0x462230`) runs `0x463690`: the parameters' defaults (`0x480e
 `rand()`s (`0x420010` for `+0x2b4`, `0x41fff0` for `+0x364`). The reset (slot 2, `0x462360`, `0x463730`) puts it back
 at `+0x2b8`, snaps the turn controller to face0's heading (`0x480a50`), runs slot 49 again and shows it.
 
+### 6.1 The level's start
+
+`App::EnterLevel` (`0x406760`) loads the level in this order (traced on Level_01 with `0x447880`, `0x44a7fe`,
+`0x462470`, `0x4638f0` and `0x463910` logged):
+
+1. `MainLoad` (`0x406e30`): the init rounds, where message 1200 runs each NPC's init and reset (SetTypeInstance
+   `0x404ea0` detaches the object at `0x4061c9`, then slot 1 and slot 2 attach and show it), and then one
+   `Game::VMFrame` (`0x406ecf` → `0x402600`): a tick at time 0, which sends nothing on Level_01.
+2. The player's init (`0x406f40` → `0x44b6a0`).
+3. **The reset-all** `0x44a7e0`: slot 2 of every object in the VM's table (`0x533b88`, count `[0x53498c]`) whose
+   class kind (slot 8, `& 0x1f`) is 2. On Level_01 and Level_07 those are the NPCs (vtable `0x4bd7dc`, `0x462360`)
+   and type 102 (`0x4632b0`). The reset takes the height that the init's messages have set by then, so an NPC
+   flying at height 0 comes down to the floor (Level_01's 1958 at 7.5, not 77.5). It also attaches and shows every
+   NPC, including the ones that the init's messages hid (`0x46379a`, `0x463910`).
+4. The level's "confirm" screen. Its frames run the walk `0x402990` and the list build `0x4026a0`, but they step
+   no NPC and do not tick the VM (why they step none is not traced).
+5. The first frame after it: the objects' walk (`0x402990`) at time 0 steps the listed NPCs, then the VM ticks at
+   time 0 again. This is the tick where the volumes fire (CAMERA.md §2).
+6. The next frame is long. The walk at time 0.10 steps them again, and the VM's tick at 10 runs the threads behind
+   `DELAY 1`. On Level_01 those threads give 1937, 1949 and 1958 their paths and then detach them (1180 [obj, 30],
+   the difficulty's mask), and hide 1822, 1824 and 1827 (30 [obj, 0]).
+
+The viewer does the same: `npc_reset_all` (src/view.c) after `player_begin`, and an NPC walk at time 0 before its
+first tick (`script_run`, `class_tick(w, 0, 1)`). Each later viewer tick runs the VM at t, then the walk at t, which
+pairs them as the original's frames do (the walk, then the tick that sets the time to the next value). The viewer has
+no second walk before the tick at 10, since its ticks are 1/100 s apart. It also leaves out MainLoad's own tick
+(step 1).
+
+**The tracer's heap.** The step hides an NPC with `+0x2f9` once its follower's `+0x19` is set (§5, item 4). Neither
+the follower's ctor (`0x4803e0`, `0x481300`, `0x481070`) nor anything else before a path sets `+0x19`. Started under
+a debugger, Windows' heap fills new blocks with `0xbaadf00d`, so `+0x19` is `0xf0` and 1822, 1824 and 1827 hid
+themselves at their first step. Run normally (`_NO_DEBUG_HEAP=1`), the bytes were 0 for those three (and 0xff for
+1958), and the threads in step 6 hid them. `tools/vmtrace.py` now starts the game with `_NO_DEBUG_HEAP=1`
+(`--debug-heap` keeps the old behaviour). The viewer reads that byte as 0: `npc_step` hides an NPC only once its path
+has gone round.
+
 ## 7. Checked
 
 `tools/npccmp.py LEVEL` breaks on the original's step `0x462470` and logs each NPC's position, heading, follower
@@ -176,7 +213,8 @@ six and five walk from 0.14 s. The viewer has no game camera and steps every att
   last point within 0.18 of the viewer's track.
 - **The init**: on Level_04, 07 and 08, of the 15 NPCs the original steps before they have a path, 14 are where the
   viewer's init leaves them, position and heading exact (Level_07's slot 1108 lifted from 313.7 to 70 above a floor
-  4,300 below it); Level_08's slot 1838 is the exception (§8).
+  4,300 below it). The 15th, Level_08's slot 1838, flies at height 0. The reset-all (§6.1) puts it on the floor, and
+  since then the six NPCs that Level_01, Level_07 and Level_08 each step before a path are all exact (2026-12-06).
 - **The matrix**: on 227 samples the original's `+0x40` is −(cos b, 0, sin b) within 0.0001.
 - The player's paths (`tools/movecmp.py --view-only`: Garden, Level_01, 02, 04, 06, 08) and the blend comparisons
   (`tools/blendcmp.py --view-only`: Level_02–04, 07, MG_02) are the same as before; the two init `rand()`s per NPC
@@ -191,8 +229,9 @@ six and five walk from 0.14 s. The viewer has no game camera and steps every att
   list (SSTOP 52, 0.03 s).
 - **Level_01.** The original's first frame lists six NPCs (1822, 1824, 1827, 1937, 1949, 1958). Five queue 52 and a
   chatter, and 1958 only a chatter: it flies at height 0. The original stops all five loops at 0.10 to 0.11 s
-  (`0x456240(0x34)` from slot 18), when the NPCs leave its list. The viewer inits all six but they are detached
-  before its first tick, so it never steps them (§8).
+  (`0x456240(0x34)` from slot 18), when the NPCs leave its list. Since its walk at time 0 (§6.1), the viewer steps
+  all six there too, and their sounds and `rand()`s come at the level's start as in the original. soundcmp Level_01
+  gives 71 of 90 lines the same (66 before), Level_07 168 of 197 (165).
 - The `rand()` stream is shared, so which ids come out depends on how many NPCs each side steps, and on the
   original's frame lengths. Two runs of the original on Level_07 drew different ids. The viewer still steps every
   attached NPC whenever its camera lists it (it has no game camera), and in the run ahead it steps all of them.
@@ -205,10 +244,7 @@ six and five walk from 0.14 s. The viewer has no game camera and steps every att
 2. The butterfly mode (`+0x2fa`, `0x462c80`, `0x462e10`), which the player's code starts.
 3. The list (sub-id 50) and the path kinds 7 and 8; kind 2's object; the second table (kinds 5 and 6).
 4. The volumes (`+0x2fc`) and the player's push.
-5. Level_08's slot 1838 (flying at height 0 from the messages right after its init) is already on the floor at its
-   first step in the original, 70 below the viewer's init; the viewer lifts it at its first step.
-6. Level_01's first-frame NPCs (1822 .. 1958): the original steps them once at t = 0, before they leave its list at
-   0.10 s. The viewer has them detached before its first tick. Which message detaches them, and when the original
-   handles it, is not traced; it is 18 `rand()`s at the level's start.
-7. A standing NPC without a path is turned half round from its `.ins` placement after its first step (§5): derived
-   from the code, not seen, as the original stepped no such NPC in the captures.
+5. Why the "confirm" screen's walks step no NPC (§6.1, step 4); MainLoad's own tick at time 0, quiet on Level_01,
+   is not run by the viewer.
+6. The follower's `+0x19` before a path is whatever the heap left (§6.1): an NPC with sub-id 47 and no path hides at
+   its first step when that byte is not 0. The viewer takes it as 0.

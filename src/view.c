@@ -1758,13 +1758,14 @@ static void npc_unlisted(World *w)
 /* The classes' share of a tick (dt = 1/100 s). Types 100 and 101 step along their NpcPath (npc_tick) and post the
  * request 0x462940 picks (slot 51 from their tick 0x463a90): 0, or 1 / 2 when flying at height 0. The
  * player's request comes from src/player.c: the scripts' walks, standing and her idle fidgets (FORMAT_ANI.md §9);
- * the original runs it once a rendered frame, the viewer once a tick. Then the controller runs */
-static void class_tick(World *w, float now)
+ * the original runs it once a rendered frame, the viewer once a tick. Then the controller runs. npc_only: the NPCs'
+ * share alone (the walk at time 0, script_run) */
+static void class_tick(World *w, float now, int npc_only)
 {
     if (!w->obj) return;
     for (uint32_t i = 0; i < w->ins.nslots; i++) {
         Obj *o = &w->obj[i];
-        if (o->model < 0 || !w->astate) continue;
+        if (o->model < 0 || !w->astate || (npc_only && !o->npc)) continue;
         InsAnimState *st = &w->astate[o->model][o->inst];
         const InsModel *md = &w->ins.model[o->model];
         int me = o->type == 1 && (int32_t)i == w->player_slot;
@@ -2742,6 +2743,29 @@ static void script_free(Script *sc)
  * - 1064 [line, var] (0x44b252 -> 0x471bc0): var = (the voice line's length + 1.5 s) x 100 (src/voice.c) */
 static void snd_set_var(void *vm, uint32_t var, int32_t v) { eko_set_var(vm, var, v); }
 
+/* App::EnterLevel 0x4069b1, after the player's init 0x406f40: 0x44a7e0 calls slot 2 of every object of the VM's
+ * table whose class kind (slot 8, & 0x1f) is 2. On Level_01 and Level_07 those are the NPCs (vtable 0x4bd7dc, the reset
+ * 0x462360) and type 102 (0x4632b0, not ported). The reset takes the height the init's messages gave (sub-id 41), so
+ * one flying at height 0 comes down to the floor, and it attaches and shows every NPC, the ones the init's messages
+ * hid too (0x46379a, 0x463910). The animation controller's reset and request 0 (0x462377, 0x462384) change nothing
+ * before the first step */
+static void npc_reset_all(World *w)
+{
+    for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++) {
+        Obj *o = &w->obj[i];
+        if (!o->npc || o->model < 0) continue;
+        NpcHost h = { w, 0 };
+        npc_reset(o->npc, npc_floor, &h);
+        npc_rows(w, o, 0);
+        o->clear = o->clear_to = 0;   /* 0x463910: the fade snapped to 0 */
+        o->gone = 0;
+        if (o->sector < 0) obj_attach(w, i);
+        if (w->animlog)
+            fprintf(w->animlog, "NPCRESET 0 %u %.3f %.3f %.3f %.4f\n", i, o->npc->pos[0], o->npc->pos[1],
+                    o->npc->pos[2], o->npc->turn.b);
+    }
+}
+
 static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
 {
     Script *sc = user;
@@ -2795,6 +2819,7 @@ static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wcha
     eko_msg_reset(sc->vm);
     while (eko_init_next(sc->vm)) script_drain(w, sc);
     player_begin(w);   /* after the init script (0x44b6a0 -> 0x450c40), before the first tick's messages */
+    npc_reset_all(w);
     player_volumes(w, sc->vm, 0);   /* her first frame: the level's "confirm" screen, before the first tick */
     return 0;
 }
@@ -2810,6 +2835,13 @@ static void script_run(World *w, Script *sc, int32_t t)
         sc->ticked0 = 1;
         g_facetime = 0;
         snd_set_time(0);
+        /* the original's first frame after the level's "confirm" screen walks the objects at time 0 (0x402990)
+         * before its VM ticks at 0, then at 10 (its long first frame), where the threads behind DELAY 1 resume:
+         * Level_01's NPCs 1822 .. 1958 are stepped here, then detached by those threads (30 [obj, 0], 1180). Each
+         * later viewer tick runs the VM at t before the walk at t, as the original's frames pair them, so without
+         * this walk they are never stepped (docs/NPC.md §6). The NPCs alone: the player's share of that frame is
+         * not ported (her first frames, PLAYER_MOVE.md) */
+        class_tick(w, 0.0f, 1);
         eko_tick(sc->vm);
         script_drain(w, sc);
     }
@@ -2819,7 +2851,7 @@ static void script_run(World *w, Script *sc, int32_t t)
         snd_set_time(sc->vm->time);
         eko_tick(sc->vm);
         script_drain(w, sc);
-        class_tick(w, sc->vm->time * 0.01f);
+        class_tick(w, sc->vm->time * 0.01f, 0);
         {   /* 0x4025d0 after the player's update 0x4028b0: 0x44bc40 feeds the follow camera her facing, then
              * 0x40c300 runs the cameras; her slot 4 (below) sets the +0x2d0 they read next frame */
             CamHost ch = cam_host(w);

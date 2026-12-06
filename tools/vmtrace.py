@@ -6,7 +6,7 @@
 # plus the immediate SENDNOW path, a level warp through App::RequestLevel, the fatal-error logger.
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/vmtrace.py [GAME_DIR] [--seconds N] [--out FILE] [--level NAME] [--quiet-ticks]
-                              [--keys "T:KEY[:D] ..."] [--goto LEVEL] [--allow-pause]
+                              [--keys "T:KEY[:D] ..."] [--goto LEVEL] [--allow-pause] [--debug-heap]
   GAME_DIR defaults to game/. Starts GAME_DIR/Strawberry.exe with GAME_DIR as the working directory (it needs that,
   ROADMAP Q3), so the windowed d3d9 shim and StrawberryRE.ini there apply (SkipIntro=1 saves ~30 s).
   --level MG_03 (or Level_05, Garden, ...): warp. The first time the game asks for a playable level
@@ -17,6 +17,9 @@
   The game stops running while its window is not the active one (WinMain 0x4094d0 waits in WaitMessage); the tracer
   keeps it active (WndProc 0x409e92 stores WM_ACTIVATEAPP's wParam: it is made 1), so it runs behind other windows.
   --allow-pause leaves that alone.
+  The game runs with _NO_DEBUG_HEAP=1, as it does outside a debugger: started under one, Windows' heap fills new
+  blocks with 0xbaadf00d, and the game reads some memory it never sets (the NPC follower's +0x19, docs/NPC.md §8).
+  --debug-heap keeps the debugger's heap.
   --goto Level_01: the way a player gets there: "confirm" every 3 s from the first INIT until that level's code is
   loaded and its VM has ticked twice (language screen, title, main menu, new game: the defaults lead to Level_01; a
   warped level also has a "confirm to start" screen). It answers the menus' own test
@@ -147,7 +150,10 @@ def main(argv=None, setup=None):
     ap.add_argument('--keys', default='')
     ap.add_argument('--allow-pause', action='store_true')
     ap.add_argument('--goto')
+    ap.add_argument('--debug-heap', action='store_true')
     a = ap.parse_args(argv)
+    if not a.debug_heap:
+        os.environ['_NO_DEBUG_HEAP'] = '1'   # inherited by the game (CreateProcessA with no environment block)
     keys = []
     for item in a.keys.split():
         parts = item.split(':')

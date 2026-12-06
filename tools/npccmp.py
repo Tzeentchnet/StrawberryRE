@@ -13,7 +13,8 @@
   walking its path: how far each original sample is from the viewer's track, how far ahead the viewer is there
   (its walk starts before the original's long first frames), and the heading there. For one standing: its position
   and +0x40 axis at the original's last sample. NPCs the original steps before they have a path are compared with
-  the viewer's NPCINIT lines (the init's lift to 70 above the floor and the reset's heading).
+  the viewer's NPCINIT lines (the init's lift to 70 above the floor and the reset's heading), or its NPCRESET line
+  (App::EnterLevel's reset of every NPC, with the height the messages have set) after them.
   --speed V: a test of the walk where the level's NPCs stand still (speed 0) or off screen: both sides set the speed
   +0x1c8 of every NPC on a path to V before each step (the viewer's --npc-speed). -v: every sample.
 
@@ -21,7 +22,8 @@ Lines (time in 1/100 s of VM time):
   NPC t slot x y z heading point sub speed wait hidden path fx fy fz
       position +0xc, heading +0x290 (the turn controller +0x280's second angle, which the matrix uses), the follower's
       point +0x14 and sample +0x20, its speed +0x24 and wait +0x1c (-1 -1 0 0 without a path), +0x2e3 (hidden), 1 when
-      it has a path (+0x2d4), and the matrix row +0x40 (forward: minus the heading's direction)"""
+      it has a path (+0x2d4), and the matrix row +0x40 (forward: minus the heading's direction)
+  NPCINIT t slot x y z heading, NPCRESET 0 slot x y z heading (the viewer's): after the init, after the reset-all"""
 import argparse
 import math
 import os
@@ -82,8 +84,21 @@ def run_original(a, path):
                     f32(dbg, fol + 0x24) if on else 0, f32(dbg, fol + 0x1c) if on else 0,
                     dbg.read(n + 0x2e3, 1)[0], on, f32(dbg, n + 0x40), f32(dbg, n + 0x44), f32(dbg, n + 0x48)))
 
+        old_tick = dbg.pre_bps[vmtrace.BP_TICK]
+
+        def on_tick(ctx):   # done at the VM's time too: the level may step no NPC that late (Level_01's cut-scene).
+            # The first tick of a level still sees the last level's time
+            st['ticks'] = st.get('ticks', 0) + 1 if st['lvl'] else 0
+            if st['ticks'] > 1 and not st['done'] and a.seconds * 100 < dbg.u32(vmtrace.VAR_TIME) < 1 << 31:
+                st['done'] = True
+                out.flush()
+                dbg.kill()
+                return
+            return old_tick(ctx)
+
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
         dbg.pre_bps[BP_STEP] = on_step
+        dbg.pre_bps[vmtrace.BP_TICK] = on_tick
 
     argv = [a.gamedir, '--level', a.level, '--seconds', str(a.seconds + 90), '--quiet-ticks',
             '--out', os.path.join(a.out, 'trace_npc_%s.txt' % a.level)]
@@ -158,7 +173,7 @@ def main():
     with open(view) as f:
         for ln in f:
             p = ln.split()
-            if len(p) >= 7 and p[0] == 'NPCINIT':
+            if len(p) >= 7 and p[0] in ('NPCINIT', 'NPCRESET'):   # the reset-all after the init, when there
                 init[int(p[2])] = [float(x) for x in p[3:7]]
     firsts = [(s, o[s][0][1]) for s in sorted(o) if o[s][0][1][9] == 0 and s in init]
     if firsts:   # the original's first step before any path: where the init and reset left it

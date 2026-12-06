@@ -1096,3 +1096,30 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       Level_07, voicecmp Level_01 and Level_02, facecmp Level_02, movecmp Level_01. movecmp Level_02 has 953 of 973
       ticks within 1 unit (954 before).
     - **Not ported.** Kinds 3–7 and 9, the stick, the shake, cameras 1..3 (CAMERA.md §9).
+63. ~~The level's first frame (Phase 5).~~ Done 2026-12-06 ([docs/NPC.md](NPC.md) §5, §6.1; [docs/VM.md](VM.md) §5):
+    - **Traced.** On Level_01, `App::EnterLevel` runs these in order:
+      1. `MainLoad`, which ends with a `Game::VMFrame` of its own (a quiet tick at time 0).
+      2. The player's init `0x44b6a0`.
+      3. `0x44a7e0`: slot 2, the reset, of every object of class kind 2. Those are the NPCs (`0x462360`) and type 102.
+      4. The "confirm" screen.
+      5. The first frame after it walks the objects at time 0 (Level_01's six listed NPCs are stepped there), then
+         ticks the VM at 0.
+      6. The walk at 0.10, then the tick at 10, where the threads behind `DELAY 1` detach the six (1180 [obj, 30],
+         30 [obj, 0]).
+    - **Found: the debug heap.** Under the tracer, 1822, 1824 and 1827 hid themselves at their first step. They read
+      their follower's `+0x19`, which nothing sets before a path, and the heap Windows gives a debugged process
+      fills it with `0xbaadf00d`. Run with `_NO_DEBUG_HEAP=1`, the byte was 0 and they did not hide.
+      `tools/vmtrace.py` now sets `_NO_DEBUG_HEAP=1` for every tool (`--debug-heap` turns it off).
+    - **Seen.** After its first step, an NPC with no path turns half round (§5 had only derived it).
+    - **Ported.**
+      - `npc_reset` is split out of `npc_init` (src/npc.c). `npc_reset_all` runs it after `player_begin`: home,
+        facing, lifted with the messages' height, attached and shown. It writes an NPCRESET line to `--anim-log`.
+      - `script_run` walks the NPCs at time 0 before the first tick (`class_tick(w, 0, 1)`).
+    - **Tools.** `tools/npccmp.py` also stops at the VM's time, since Level_01 steps no NPC after 0.1 s. It compares
+      the first steps with NPCRESET when that line is there.
+    - **Checked.**
+      - npccmp's first steps before a path are exact on Level_01, Level_07 and Level_08. Level_08's slot 1838 was 70
+        off in y (NPC.md §8 items 5–7 closed).
+      - soundcmp Level_01: 71 of 90 the same (66 before). Level_07: 168 of 197 (165 before).
+      - Unchanged: camcmp Level_01 with `--shift 0.1` (eye median 2.0), movecmp Level_01 and Level_02, npccmp
+        Level_07, blendcmp Level_02 7 of 8, facecmp Level_02, and voicecmp Level_01 (9 / 9) and Level_02 (8 / 8).

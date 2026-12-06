@@ -146,8 +146,14 @@ void npc_init(Npc *n, const float pos[3], const float rot[3][3], NpcFloor floor,
     /* 0x462346: the chatter 0x463090(self, +0x2fb) -> 0x463140: none left, timer 0 (so it speaks at its first step) */
     n->chat_left = 0;
     n->chat_timer = 0;
+    npc_reset(n, floor, user);   /* SetTypeInstance runs slot 2 after slot 1 */
+}
+
+void npc_reset(Npc *n, NpcFloor floor, void *user)
+{
     /* the reset 0x462360 -> 0x463730: back home, facing face0 (0x480a50: snapped, turning at +0x1d0), and lifted
-     * again; then shown (0x463910) */
+     * again (slot 49, with the height the messages have set by then); then shown (0x463910). The follower and its
+     * path are left as they are */
     memcpy(n->pos, n->home, sizeof n->pos);
     n->turn.rate = n->turn_rate;
     turn_to(&n->turn, (float)npc_heading_of(n->face0), 1);

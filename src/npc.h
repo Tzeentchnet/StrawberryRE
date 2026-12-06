@@ -65,6 +65,9 @@ typedef int (*NpcFloor)(void *user, const float p[3], float *dist);
 /* the init 0x462230 -> 0x463690 (rot: the .ins matrix, rows as in the original: rot[k] is the k-th axis), then the
  * reset 0x462360 -> 0x463730 */
 void npc_init(Npc *n, const float pos[3], const float rot[3][3], NpcFloor floor, void *user);
+/* the reset 0x462360 -> 0x463730 alone: home, face0's heading snapped, lifted at the current height. App::EnterLevel
+ * runs it again for every NPC after the player's init (0x44a7e0) */
+void npc_reset(Npc *n, NpcFloor floor, void *user);
 /* slot 49 0x462ba0: y = the world's floor under pos + height (probing down from pos.y + 12.5) */
 void npc_lift(Npc *n, NpcFloor floor, void *user);
 /* 0x480570 -> 0x481320 (message 302 sub-ids 40, 45, 46): at the first point, facing the second */

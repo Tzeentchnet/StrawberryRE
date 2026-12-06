@@ -179,7 +179,13 @@ while the queued SENDs of pass 1 are thrown away. The scripts use it 434 times, 
    2. runs **`VM::InitPass1`** (`0x447e60`): every object once, its leading `JMP` replaced by `NOP`s, with the queue
       cleared after each object (SENDNOW messages are delivered);
    3. calls **`VM::InitNext`** (`0x447fa0`) until it returns 0. Each call runs one object from its start, and
-      `Game::DrainMessages` delivers that object's queue before the next call.
+      `Game::DrainMessages` delivers that object's queue before the next call;
+   4. runs one `Game::VMFrame` (`0x406ecf` → `0x402600`, below): a tick at time 0.
+5. The player's init (`0x406f40` → `0x44b6a0`), then slot 2 (the reset) of every object of class kind 2
+   (`0x44a7e0`: the NPCs, docs/NPC.md §6.1).
+
+The first frame after the level's "confirm" screen ticks again at time 0, after its objects' walk. That is the tick
+where the volumes first fire (CAMERA.md §2).
 
 **Frame.** `Game::VMFrame` (`0x402600`) runs these steps:
 

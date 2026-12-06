@@ -67,7 +67,8 @@ previous frame.
     minus her facing (`S+0x10`, read by `0x44caf0`) and M+0x18c to her `+0x29f` (backwards).
 
 **The first tick.** The level's first frame runs the VM's tick with the clock still at 0, and the next tick is +10
-(`vmtrace`: `TICK time=0`, then `time=10`). Level_01 depends on it:
+(`vmtrace`: `TICK time=0`, then `time=10`). MainLoad has already run one quiet tick at time 0 during the load
+(VM.md §5), and the objects' walk comes before the frame's tick (NPC.md §6.1). Level_01 depends on it:
 
 - At time 0, a volume trigger (object 1810, `VOL_ACTOR_F2 547 1`) sends 500 [0, 1] and 521.
 - At time 10, the cut-scene's thread (object 1678, behind `DELAY 1`) sends 550, and holder C stays selected.
