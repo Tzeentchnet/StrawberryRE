@@ -43,6 +43,7 @@
 #include "tool.h"
 #include "text.h"
 #include "hud.h"
+#include "menu.h"
 #include "collect.h"
 #include "voice.h"
 #include "player.h"
@@ -240,6 +241,13 @@ typedef struct {
     float hud_clock[2];  /* --hud-clock S,G: the panel's and the gauge's clocks at the shot frame (tools/textcmp.py),
                           * < 0 = their own */
     RhiTexture **ttex;   /* the bank's images, then its font pages; made at their first draw */
+    TextBank lbank;      /* the level's bank (bank 1, [0x50ba24]): StrawData\<level>\<level>.rck, its images */
+    RhiTexture **ltex;   /* its images' textures */
+    RhiTexture *wtex;    /* the white 32 x 32 (TEXT_TEX_WHITE) */
+    int have_menu;       /* LvlMenu: the menus run (src/menu.c) */
+    Menu menu;           /* App+0xb4 */
+    float frame_dt;      /* this frame's dt, for the menu's update in the 2D */
+    uint32_t menu_keys;  /* the Input::Pressed codes of this frame (menu.h MENU_KEY) */
 } World;
 
 static void world_free(RhiDevice *dev, World *w)
@@ -250,6 +258,15 @@ static void world_free(RhiDevice *dev, World *w)
         free(w->ttex);
         w->ttex = NULL;
     }
+    if (w->ltex) {
+        for (uint32_t i = 0; i < w->lbank.nimg; i++)
+            if (w->ltex[i] && dev) rhi_texture_destroy(dev, w->ltex[i]);
+        free(w->ltex);
+        w->ltex = NULL;
+    }
+    if (w->lbank.data) text_bank_free(&w->lbank);
+    if (w->wtex && dev) rhi_texture_destroy(dev, w->wtex);
+    w->wtex = NULL;
     free(w->q2d.q);
     memset(&w->q2d, 0, sizeof w->q2d);
     if (w->have_text) text_bank_free(&w->bank);
@@ -2965,6 +2982,28 @@ static int by_depth(const void *x, const void *y)
  * SRCALPHA / INVSRCALPHA). dump: the quads as the shim's "q2d" lines (src/shim/shot.c, tools/textcmp.py) ---- */
 static RhiTexture *text_texture(RhiDevice *dev, World *w, int tex)
 {
+    if (tex >= TEXT_TEX_WHITE) {   /* the engine's white 32 x 32 */
+        if (!w->wtex) {
+            const TextImage *im = &text_white_bank()->img[0];
+            const void *lv = im->px;
+            w->wtex = rhi_texture_create(dev, im->w, im->h, 1, &lv);
+        }
+        return w->wtex;
+    }
+    if (tex >= TEXT_TEX_LEVEL) {   /* the level's bank */
+        uint32_t k = (uint32_t)(tex - TEXT_TEX_LEVEL);
+        if (k >= w->lbank.nimg || !w->lbank.img[k].px) return NULL;
+        if (!w->ltex && !(w->ltex = calloc(w->lbank.nimg, sizeof *w->ltex))) return NULL;
+        if (w->ltex[k]) return w->ltex[k];
+        const TextImage *im = &w->lbank.img[k];
+        uint32_t *px = malloc((size_t)im->w * im->h * 4);
+        if (!px) return NULL;
+        for (int j = 0; j < im->w * im->h; j++) px[j] = im->alpha ? im->px[j] : im->px[j] | 0xff000000u;
+        const void *lv = px;
+        w->ltex[k] = rhi_texture_create(dev, im->w, im->h, 1, &lv);
+        free(px);
+        return w->ltex[k];
+    }
     uint32_t i = tex >= TEXT_TEX_FONT ? w->bank.nimg + (uint32_t)(tex - TEXT_TEX_FONT) : (uint32_t)tex;
     if (i >= w->bank.nimg + w->bank.npages) return NULL;
     if (!w->ttex && !(w->ttex = calloc(w->bank.nimg + w->bank.npages, sizeof *w->ttex))) return NULL;
@@ -2990,12 +3029,19 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
 {
     if (!w->have_text) return;
     w->q2d.n = 0;
-    {   /* 0x402d10: the HUD 0x458da0 first, then 0x44cac0 */
+    if (!w->have_menu || w->menu.cur == 0x00) {   /* 0x402d10: the HUD 0x458da0 first, then 0x44cac0; in the menus
+                                                    * only App::StateMachine's 0x458da0(.., 2), on page 0 (0x408069) */
         HudIn hi = hud_in(w);
         hud_draw(&w->hud, &w->q2d, &w->font, &w->bank, &hi);
     }
     if (w->voice.placed) text_cloud_box(&w->q2d, &w->bank, w->voice.box_y);
     textbox_draw(&w->box, &w->font, &w->q2d);
+    if (w->have_menu) {   /* App::StateMachine 0x408000: the backdrop 0x4080d8, then the page's update 0x44dc80 */
+        menu_draw_fades(&w->menu, &w->q2d, 0);
+        if (menu_backdrop(&w->menu)) menu_draw_backdrop(&w->q2d, &w->bank);
+        int32_t act = menu_frame(&w->menu, &w->q2d, &w->font, &w->bank, &w->lbank, w->frame_dt, w->menu_keys);
+        if (act) say(L"menu page 0x%02x: action %d (cursor %d)\n", w->menu.cur, act, w->menu.page[w->menu.cur].cursor);
+    }
     FILE *f = dump ? _wfopen(dump, L"w") : NULL;
     int pipe = -1;
     for (int i = 0; i < w->q2d.n; i++) {
@@ -3004,8 +3050,10 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         rhi_set_texture(dev, 0, text_texture(dev, w, q->tex));
         rhi_draw_immediate(dev, RHI_TRIANGLES, q->v, 6, sizeof q->v[0]);
         if (!f) continue;
-        int tw = q->tex >= TEXT_TEX_FONT ? (int)w->bank.page : w->bank.img[q->tex].w;
-        int th = q->tex >= TEXT_TEX_FONT ? (int)w->bank.page : w->bank.img[q->tex].h;
+        const TextImage *ti = q->tex >= TEXT_TEX_WHITE ? &text_white_bank()->img[0]
+                              : q->tex >= TEXT_TEX_LEVEL ? &w->lbank.img[q->tex - TEXT_TEX_LEVEL]
+                              : q->tex < TEXT_TEX_FONT ? &w->bank.img[q->tex] : NULL;
+        int tw = ti ? ti->w : (int)w->bank.page, th = ti ? ti->h : (int)w->bank.page;
         fprintf(f, "q2d %d prim 4 n 2 tex %d %dx%d blend 1 %s", i, q->tex, tw, th, q->add ? "2/2" : "5/6");
         for (int k = 0; k < 6; k++)
             fprintf(f, "  (%.3f %.3f %.3f %.3f #%08lx %.5f %.5f)", q->v[k].x, q->v[k].y, q->v[k].z, q->v[k].rhw,
@@ -3126,6 +3174,40 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, msg, wp, lp);
 }
 
+/* --menu-sync: the shim's "menu" line (src/shim/shot.c) at the original's shot: the page's cursor, the panel's clock
+ * [0x5349dc], the pulse [0x5349d8] and the sparkles' counters [0x4cba40], as the frame drew them (the 2D flush comes
+ * after the menu's update) */
+static int menu_read_sync(Menu *m, const wchar_t *path)
+{
+    FILE *f = _wfopen(path, L"r");
+    if (!f) return -1;
+    char line[1024];
+    int rc = -1;
+    while (fgets(line, sizeof line, f)) {
+        int page, cursor, n = 0;
+        float a, u;
+        if (sscanf(line, "menu page %d cursor %d clock %f pulse %f%n", &page, &cursor, &a, &u, &n) != 4) continue;
+        const char *q = strstr(line, " spark ");
+        if (!q) continue;
+        q += 7;
+        int k = 0;
+        for (; k < 20; k++) {
+            char *e;
+            long v = strtol(q, &e, 10);
+            if (e == q) break;
+            m->sync_spark[k] = (int32_t)v;
+            q = e;
+        }
+        if (k < 20) continue;
+        if (m->cur >= 0 && cursor >= 0 && cursor < m->page[m->cur].nitem) m->page[m->cur].cursor = cursor;
+        if (m->cur == 0x24 && cursor >= 0) m->page[0x24].i18 = cursor;   /* its flag +0x18 */
+        m->sync_a = a, m->sync_pulse = u;   /* applied at the shot frame (view_run) */
+        rc = 0;
+    }
+    fclose(f);
+    return rc;
+}
+
 static int parse_cam(const wchar_t *s, float eye[3], float *yaw, float *pitch)
 {
     float y, p;
@@ -3142,6 +3224,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     float vispos[3];
     int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG;
     float npc_speed = 0, hud_clock[2] = { -1, -1 };
+    int menu_page = 0x24, menu_synced = 0;   /* the first page after the logo videos (0x402129) */
+    const wchar_t *menu_sync = NULL;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
@@ -3162,6 +3246,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--obj-dump") && i + 1 < argc) objdump = argv[++i];     /* the object list of frame 3 */
         else if (!wcscmp(a, L"--anim-log") && i + 1 < argc) animlog = argv[++i];   /* the player's requests; no window */
         else if (!wcscmp(a, L"--early-save")) early_save = 1;
+        else if (!wcscmp(a, L"--menu-page") && i + 1 < argc) menu_page = (int)wcstol(argv[++i], NULL, 0);   /* LvlMenu */
+        else if (!wcscmp(a, L"--menu-sync") && i + 1 < argc) menu_sync = argv[++i];   /* the shim's "menu" line */
         else if (!wcscmp(a, L"--lang") && i + 1 < argc) {   /* App+0x18c: the voice lines' lengths */
             const wchar_t *l = argv[++i];
             lang = !_wcsicmp(l, L"fra") ? VOICE_FRA : !_wcsicmp(l, L"dan") ? VOICE_DAN
@@ -3232,7 +3318,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
                 L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug]\n"
-                L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n");
+                L"                [--menu-page 0x24|0x02|0x00] [--menu-sync ORIG.png.txt]\n"
+                L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
+                L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them.\n");
         return 1;
     }
 
@@ -3282,6 +3370,27 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             w.voice.font = &w.font;
             w.q2d.sw = (float)rw, w.q2d.sh = (float)rh;
         }
+    }
+    if (w.have_text && w.level_index == 15) {   /* LvlMenu: the menus (src/menu.c) and the level's bank */
+        char berr[256];
+        wchar_t path0[MAX_PATH * 2];
+        _snwprintf(path0, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.rck", gamedir, level, level);
+        path0[MAX_PATH * 2 - 1] = 0;
+        if (text_bank_load_level(path0, &w.lbank, berr, sizeof berr)) say_err(L"%ls: %hs; no pictures\n", path0, berr);
+        w.lbank.tex_base = TEXT_TEX_LEVEL;
+        menu_init(&w.menu, lang);
+        if (menu_page < 0 || menu_page >= MENU_PAGES || !w.menu.page[menu_page].ported) {
+            say_err(L"--menu-page 0x%x: not ported (0x00, 0x02 and 0x24 are)\n", menu_page);
+            return 1;
+        }
+        /* LoadLevel's fade from black, frozen while a menu runs; the language page is level 15 (the boot, 0x402129),
+         * the others level 16 (its confirm: RequestLevel(16, 0, page 1), 0x408f71), which LoadLevel gives none
+         * (0x4068f0: App+0xe4 == 16) */
+        if (menu_page == 0x24) menu_level_fade(&w.menu, 0);
+        menu_goto(&w.menu, menu_page);
+        w.have_menu = 1;
+        if (menu_sync && !(menu_synced = !menu_read_sync(&w.menu, menu_sync)))
+            say_err(L"%ls: no \"menu\" line\n", menu_sync);
     }
     if (animlog && !(w.animlog = _wfopen(animlog, L"w"))) {
         say_err(L"%ls: cannot write\n", animlog);
@@ -3501,9 +3610,27 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         last = now;
         if (dt > 0.1f) dt = 0.1f;
 
-        /* free camera: right drag or arrows to look, WASD to move, Q/E down/up, Shift faster, C prints it */
-        yaw += ui.dyaw + (ui.keys[VK_RIGHT] - ui.keys[VK_LEFT]) * 1.5f * dt;
-        pitch += ui.dpitch + (ui.keys[VK_UP] - ui.keys[VK_DOWN]) * 1.5f * dt;
+        /* the menus take the arrows, Enter (confirm) and Backspace (back): Input::Pressed's 0..3, 6, 7 */
+        w.frame_dt = dt;
+        w.menu_keys = 0;
+        if (w.have_menu) {
+            static const int vk[8] = { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, 0, 0, VK_RETURN, VK_BACK };
+            static int held[8];
+            for (int k = 0; k < 8; k++) {
+                int on = vk[k] && ui.keys[vk[k]];
+                if (on && !held[k]) w.menu_keys |= MENU_KEY(k);
+                held[k] = on;
+            }
+            if (frame == 2 && menu_synced) w.menu.sync = 1;
+        }
+        /* free camera: right drag or arrows to look (not in the menus), WASD to move, Q/E down/up, Shift faster, C
+         * prints it */
+        if (!w.have_menu) {
+            yaw += (ui.keys[VK_RIGHT] - ui.keys[VK_LEFT]) * 1.5f * dt;
+            pitch += (ui.keys[VK_UP] - ui.keys[VK_DOWN]) * 1.5f * dt;
+        }
+        yaw += ui.dyaw;
+        pitch += ui.dpitch;
         ui.dyaw = ui.dpitch = 0;
         if (pitch > 1.55f) pitch = 1.55f;
         if (pitch < -1.55f) pitch = -1.55f;

@@ -22,7 +22,7 @@ static float rdf(const uint8_t *p)
     return f;
 }
 
-int text_bank_load(const wchar_t *path, TextBank *b, char *err, size_t errlen)
+static int bank_load(const wchar_t *path, TextBank *b, char *err, size_t errlen, int need_font)
 {
     memset(b, 0, sizeof *b);
     FILE *f = _wfopen(path, L"rb");
@@ -84,12 +84,34 @@ int text_bank_load(const wchar_t *path, TextBank *b, char *err, size_t errlen)
             }
             p += 8 + size;
         }
-    if (!b->have_font) {
+    if (need_font && !b->have_font) {
         snprintf(err, errlen, "no font (\"Pas de font dans votre common.rck !!!\")");
         text_bank_free(b);
         return -1;
     }
     return 0;
+}
+
+int text_bank_load(const wchar_t *path, TextBank *b, char *err, size_t errlen)
+{
+    return bank_load(path, b, err, errlen, 1);
+}
+
+const TextBank *text_white_bank(void)
+{
+    static uint32_t px[32 * 32];
+    static TextImage img = { 32, 32, px, 1 };
+    static TextBank b;
+    if (!b.nimg) {
+        for (int i = 0; i < 32 * 32; i++) px[i] = 0xffffffffu;
+        b.img = &img, b.nimg = 1, b.tex_base = TEXT_TEX_WHITE;
+    }
+    return &b;
+}
+
+int text_bank_load_level(const wchar_t *path, TextBank *b, char *err, size_t errlen)
+{
+    return bank_load(path, b, err, errlen, 0);
 }
 
 void text_bank_free(TextBank *b)
@@ -164,7 +186,7 @@ void text_quad_virtual(TextList *l, const TextBank *b, int img, float x, float y
 {
     if (img < 0 || (uint32_t)img >= b->nimg || !b->img[img].w || !b->img[img].h) return;
     int n = l->n;
-    quad_virtual(l, img, b->img[img].w, b->img[img].h, x, y, w, h, u, v, du, dv, c);
+    quad_virtual(l, b->tex_base + img, b->img[img].w, b->img[img].h, x, y, w, h, u, v, du, dv, c);
     if (l->n > n) l->q[n].add = (flag >> 8) == 2;
 }
 
@@ -176,7 +198,7 @@ void text_quad_int(TextList *l, const TextBank *b, int img, int x, int y, int w,
     float W = (float)b->img[img].w, H = (float)b->img[img].h;
     float sx = l->sw * (1.0f / 640), sy = l->sh * (1.0f / 480);   /* 0x4bbeb4, 0x4bbeb0 */
     int n = l->n;
-    emit(l, img, (float)x * sx, (float)y * sy, (float)(x + w) * sx, (float)(y + h) * sy, ((float)u + 0.5f) / W,
+    emit(l, b->tex_base + img, (float)x * sx, (float)y * sy, (float)(x + w) * sx, (float)(y + h) * sy, ((float)u + 0.5f) / W,
          1 - ((float)v + 0.5f) / H, ((float)(u + du) + 0.5f) / W, 1 - ((float)(v + dv) + 0.5f) / H, c);
     if (l->n > n) l->q[n].add = (flag >> 8) == 2;
 }
@@ -195,7 +217,7 @@ void text_quad_free(TextList *l, const TextBank *b, int img, const float xy[4][2
     }
     TextQuad *q = push_quad(l);
     if (!q) return;
-    q->tex = img;
+    q->tex = b->tex_base + img;
     q->add = (flag >> 8) == 2;
     q->v[0] = p[0], q->v[1] = p[1], q->v[2] = p[3], q->v[3] = p[1], q->v[4] = p[2], q->v[5] = p[3];
 }

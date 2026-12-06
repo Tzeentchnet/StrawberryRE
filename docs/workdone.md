@@ -340,8 +340,10 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       and Level_05 every 2D quad equals the original's ([docs/TEXT.md](docs/TEXT.md)). Since 2026-12-05 the HUD is
       drawn once the scripts' message 1151 lets it show: the outfit icon, the collection panel with its turning sprites
       and count, and on the story levels the tools' gauge and the tool wheel. On Level_02, Garden and Level_07 every
-      HUD quad equals the original's, apart from the count of collectibles taken ([docs/HUD.md](docs/HUD.md)). Not
-      drawn yet: the sound, the other objects the classes move themselves, the HUD's particles, the menus' 2D. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      HUD quad equals the original's, apart from the count of collectibles taken ([docs/HUD.md](docs/HUD.md)). Since
+      2026-12-05 `--view LvlMenu --menu-page N` draws the menus' first pages: the language page and the main menu
+      equal the original's quad for quad ([docs/MENU.md](docs/MENU.md)). Not drawn yet: the sound, the other objects
+      the classes move themselves, the HUD's particles, the menus' other pages. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 
 ---
@@ -812,3 +814,24 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       and 23 are not taken in any reference.
     - Not ported: the sparkles, bursts and sounds, the seeds she drops when hurt (`0x465540`, `0x465b70` and their
       flights), the reset list (`0x456790`).
+50. ~~The menus' 2D, first pages.~~ Done 2026-12-05 ([docs/MENU.md](MENU.md)):
+    - The 44 pages found by their vtables (slot `+0x1c` = `0x44ea90`), with each one's items, update and draw.
+    - The base page: the update `0x44ddc0` (the pulse, the input, up/down/left/right/confirm/back), the item list
+      `0x44df50` (the size fitted to the widest item, minus 1; the pulse 3 cos(4 pi t); the slider and toggle
+      arrows, which MENU.md first took for a bar; the "press a key" blink; the shadow and the colours).
+    - The panel `0x44eba0` and its clocks `0x44eb20`: every caller passes 5, so its slide and flash states never run.
+      It draws twenty sparkles (counters `0x4cba40`, re-armed by rand), the panel, the bottom corner and the banner
+      from common image 117, the two bobbing pictures from LvlMenu.rck, the language's logo and the title.
+    - App::StateMachine before the page: App's four screen fades `App+0x100` (`0x44d1c0`, drawn with dt 0 in the
+      menus, so LoadLevel's fade from black stays at alpha 0xfe behind the language page; level 16 has none) and the
+      backdrop (common image 118). The engine's white 32 x 32 `[0x50c570]` is a text bank of its own.
+    - Ported in `src/menu.c`: pages 0x24 (the language page `0x476ba0`), 0x02 (the main menu, panel and list) and
+      0x00. `--view LvlMenu` loads the level's bank (images, no font: `text_bank_load_level`) and opens page 0x24,
+      or `--menu-page N`; the arrows, Enter and Backspace drive it. The HUD is no longer drawn on the menu pages but
+      page 0 (only App::StateMachine calls it there).
+    - `tools/menucmp.py --page N` steers the original to the page by answering "confirm", and the shim writes a
+      "menu" line (cursor, the panel's clock, the pulse, the sparkles) that `--view --menu-sync` applies: page 0x24
+      10 / 10 and page 0x02 134 / 134 textured quads equal the original's at 1024 x 768. textcmp on Garden is
+      unchanged (173 / 173).
+    - Not ported: the other 41 pages (page 1's intro, the pause page, the options and save pages, the second base's
+      list `0x473610`), the state machine's actions, the sounds.

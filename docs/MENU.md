@@ -1,0 +1,274 @@
+# The menus
+
+Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This page covers the front end's pages and the in-game pause
+and save dialogs: the menu manager `App+0xb4`, its 44 page objects, the shared item list `0x44df50` and the panel
+`0x44eba0` that most front-end pages draw behind it. It also covers what `App::StateMachine` draws before a page:
+App's four screen fades and the backdrop. Written for ROADMAP Phase 5, "the menus' 2D" (2026-12-05). The font and the
+2D quads are in docs/TEXT.md.
+
+**Ported** in `src/menu.c` (`--view LvlMenu --menu-page N`): the manager, the base page (its update, input and item
+list), the panel, the fades and backdrop, and pages 0x00, 0x02 and 0x24. Pages 0x24 (the language page) and 0x02 (the
+main menu) are checked equal to the original with `tools/menucmp.py` (§8). The other 41 pages are listed in §3 with
+their own functions, not ported.
+
+## 1. The manager
+
+`0x407f40` (from App's init) allocates 0xbc bytes, builds them with `0x44d2e0` and stores the pointer at `App+0xb4`.
+`0x44d2e0` also keeps it in `[0x5349d4]` and calls `0x44d2c0`: `[0x5349bc]` = half the pulse's period `[0x4cb998]`
+(0.5 s), so 0.25. The object is an array of **44 page pointers** (`+0x00 .. +0xac`; page id n is at `+4n`), then:
+
+| Offset | Meaning |
+|---|---|
+| `+0xb0` | the current page (0 until the first `GoToPage`; `0x44dc50` and App's `0x401d60(1)` clear it) |
+| `+0xb8` | the previous page's id (−1 when none) |
+
+| Function | What |
+|---|---|
+| `0x44dca0(id)` Menu::GoToPage | `0x44dcb0(page[id])`: `+0xb8` = the current page's id (or −1), `+0xb0` = the page, then the page's **enter** (vtable `+0x50`) |
+| `0x44dc60` Menu::CurrentPage | the current page's id (vtable `+0x18`), −1 when none |
+| `0x44dc80(dt)` | the current page's **update** (vtable `+0x08`) with the frame's dt (`[App+0x68]+0x28`); returns the item's action (§4) |
+| `0x44dc20` | deletes the 44 pages (each one's vtable `+0x04` with 1), clears `[0x5349d4]` |
+
+**The first page.** After the logo videos `0x402129` loads level 15 (LvlMenu) and opens **page 0x24**, the language
+page. Its confirm makes `App::StateMachine` (`0x408f71`) call RequestLevel(16, 0, page 1): LvlMenu is loaded again,
+as level 16, and opens page 1 ("press a key"), whose confirm opens page 2, the main menu. Other entry points:
+`0x407fa0` (page 0x1a, the pause page), `0x407fc0` (page 1), `0x407fe0` (page 0x1e), App::Frame's level change
+(`0x402449`: page `App+0x164`, or `0x407fc0` when it is 1), `0x403871` (0x20), `0x4040bc` (0x1b), `0x407bec` (6).
+
+### 1.1 What App::StateMachine draws before the page
+
+`App::StateMachine` (`0x408000`) runs every frame while a menu level (15..17) runs. By the current page, through the
+byte table `0x409158` and the jump table `0x40913c`, it sets or clears `App+0x190` bit 8, runs the world's frame
+`0x402fd0`, and then:
+
+| Pages | `App+0x190` bit 8 | Then |
+|---|---|---|
+| 0x00 | cleared | the HUD `0x458da0(…, 2)` (HUD.md §1), the fades |
+| 0x01, 0x02, 0x05, 0x21, 0x25, 0x26, 0x27 | cleared | the fades, the backdrop |
+| 0x03, 0x04, 0x06..0x16, 0x18, 0x1b, 0x1c, 0x1e, 0x20, 0x22, 0x28..0x2b | set | the fades, the backdrop |
+| 0x17, 0x19, 0x1d | set | the fades, the backdrop |
+| 0x1a (pause) | set | the fades |
+| 0x1f, 0x23 | cleared | the fades |
+| 0x24 | set | the fades |
+| past 0x2b | — | the HUD `0x458da0(…, 2)`, the fades |
+
+**The fades.** `App+0x100` holds four screen fades of 0x14 bytes: `+0` the time left, `+4` the length, `+8` the
+colour's RGB, `+0xc` its alpha, `+0x10` the direction. `0x44d170` clears one; `0x44d180(length, dir, colour)` starts
+one (the time = the length; an alpha of 0 or 0xff becomes 0xfe). `0x44d1c0(dt)` draws one when its time is above 0,
+or at most 0 with direction 1, and above −0.2 (`0x4bc4e0`): k = time / length clamped to 0..1,
+a = `_ftol`(alpha · k) (direction 1: alpha − a), a 640 × 480 quad (`0x421a20`, uv 0) of the white 32 × 32 texture
+`[0x50c570]` (`0x4329e0` fills it with `0xffffffff`) in a << 24 | RGB, flag `0x107`; then time −= dt.
+`0x401e20(length, colour)` starts the first free fade fading in (direction 0), and `0x401e70` fading out (1).
+App::Frame `0x40226a` draws the four with the frame's dt, but **the state machine draws them with dt 0**
+(`0x408079`), so a fade stands still while a menu runs. LoadLevel (`0x4068d6`) clears all four, then, unless
+`App+0xe4` is 16, calls `0x401e20(1, colour)`. So the boot's LvlMenu (level 15) keeps a black quad at alpha 0xfe
+behind the language page, and level 16 (from page 1 on) has none.
+
+**The backdrop** (`0x4080d8`): a 640 × 480 quad of common image 118 (`[0x50ba1c]+0x8fd0`), texels (0, 511) to
+(512, 128), the picture turned upside down, colour `0xfe808080`, flag `0x107`.
+
+## 2. The page classes
+
+Every page derives from the base `0x44dce0` (vtable `0x4bd240`); the constructor also clears `[0x5349e8]`, the
+menu's font pointer, which `0x44dd00` sets to the common font (`0x446ec0(0x30000)`, TEXT.md §1). Some pages go
+through a second base, `0x473300` (vtable `0x4beb14`: update `0x4733f0`, draw `0x473610`). The vtable (21 slots):
+
+| Slot | Base | Meaning |
+|---|---|---|
+| `+0x00` | `0x44f6a0`: `[0x4cb99c]` = 28 | the font size of the items |
+| `+0x04` | `0x44f6c0` | destructor |
+| `+0x08` | `0x44ddc0` | **update**: the input, then the draw (§4) |
+| `+0x0c` | `0x44df50` | **draw**: the item list (§5) |
+| `+0x10` | pure | the item table |
+| `+0x14` | pure | the item count |
+| `+0x18` | pure | the page id |
+| `+0x1c` | `0x44ea90(i)` | item i's string: `0x446ec0(table[i].string)` |
+| `+0x20` | `0x44f660`: `0xfe80487a` | the text colour |
+| `+0x24` | `0x44f670`: `0xfe7f747e` | the selected item's colour |
+| `+0x28` | `0x44f680`: `0xfe4b1828` | the shadow colour |
+| `+0x2c` | `0x406460`: 0 | flags (bit 2: back plays sound 0x40); 1 or 3 on many pages |
+| `+0x30` | `0x44f690`: 0.1 | the list's top, as a fraction of the font's virtual height (`0x428ba0`, 480); 0.7 on page 0 (`0x44f7f0`), 0.6 on pages 2 and 0x24 (`0x44fc20`) |
+| `+0x34` | `0x44f6b0`: `0x428b30` | the gap between items (the font's k × extra = 0) |
+| `+0x38` | `0x44eab0` | confirm: 0 for an item that is not selectable or a 0x400 item whose value is 1 (sound 0x43), else its action `+8` (sound 0x3f) |
+| `+0x3c` | `0x44e860` | down: the next item that is not a label, wrapping (sound 0x41); the pulse = 0, or 0.25 when it stayed |
+| `+0x40` | `0x44e7f0` | up: the previous one (sound 0x41); the pulse = 0 |
+| `+0x44` | `0x44e8f0` | right: a 0x10 item's value +5 (at most 100; when it moved, `+0x10` = 0 and `+0x14` = 0); a 0x100/0x200 item toggles (`+0x10` = 0, `+0x14` = 0); the pulse = 0.25; sound 0x42 |
+| `+0x48` | `0x44e9b0` | left: value −5 (at least 0), or toggle, `+0x14` = 1 |
+| `+0x4c` | `0x44ea60` | back: action 0x1c |
+| `+0x50` | `0x44dd20` | enter: the cursor `+4` = 0, or the first item after it that is not a label (the pulse then 0, or 0.25 when there is none); input on; `+0x10` = 0, `+0x14` = 1 |
+
+Page fields: `+4` the cursor, `+8` input on (byte), `+0xc` the action of this frame, `+0x10` how long the pressed
+arrow of a slider or toggle has been lit, `+0x14` (byte) which arrow: 1 the left one, 0 the right one.
+
+## 3. The pages
+
+The id is what vtable `+0x18` returns and the slot it sits in. Items: the table (`+0x10`) and the count (`+0x14`).
+Found by the vtables whose slot `+0x1c` is `0x44ea90`. English strings from `common.eng`.
+
+| Id | Vtable | Items | Update / draw | What |
+|---|---|---|---|---|
+| 0x00 | `0x4bd1ec` | `0x4d0e98` × 1 | base / base | "Press a key" (0x801, action 3); **ported** |
+| 0x01 | `0x4bcf70` | `0x4d0e88` × 1 | `0x4753a0` / `0x4753f0` | "Press a key" at size 40 (`0x44f7d0`) after an intro animation in five states (`+0x18`); confirm `0x475f70` |
+| 0x02 | `0x4becbc` | `0x4d1140` × 4 | `0x478ad0` / `0x478b00` | **the main menu**: New Adventure (1), Continue Adventure (2), Options (4), Quit (5); **ported** (§7.2) |
+| 0x03 | `0x4bec04` | `0x4d10e0` × 1 | `0x478990` / `0x4789a0` | the save slots (`0x481720`) |
+| 0x04 | `0x4bec60` | `0x4d10f0` × 5 | `0x478990` / `0x4824b0` | the options |
+| 0x05 | `0x4bcf04` | `0x4d1038` × 4 | `0x476dd0` / `0x476ed0` | Continue Adventure / Fantasy Garden / Bonus Area / Options (second base) |
+| 0x06 .. 0x19 | `0x4bce5c` .. `0x4bc8c8` | `0x4d0770` .. `0x4d0c40` | `0x472f50` / `0x473050` | the save and load messages (most strings are the PS2 memory card's, left in): the panel (0, 0, 1) in the update, then a black quad of alpha `[0x5349ec]` × `[0x4beb10]` and the list |
+| 0x1a | `0x4bd06c` | `0x4d0f38` × 3 | `0x4775d0` / `0x477630` | **pause**: Continue (3), Options (4), Quit (5); its own fade at `+0x38` |
+| 0x1b, 0x1c | `0x4bd018`, `0x4bcfc4` | `0x4d0f68`, `0x4d0f98` × 3 | base / base | "controller not detected" (PS2 strings 65..67) |
+| 0x1d | `0x4bed10` | `0x4d1180` × 3 | `0x478ba0` / `0x478e80` | the panel (0, 0, 1) and the second base's list; on level 16 (0, 1, 1), or (1, 1, 1) and the base list when `+0x3c` is 2 |
+| 0x1e | `0x4bd180` | `0x4d0d10` | `0x4733f0` / `0x473270` | "Are you sure?" Yes (14) / No (15) |
+| 0x1f | `0x4bebac` | `0x4d10b8` × 1 | `0x478610` / base | three `0x421a20` quads |
+| 0x20 | `0x4bc5f0` | `0x4d0ea8` × 1 | `0x476160` / `0x476200` | the panel (0, 0, 1), string 0x5f at size 50 |
+| 0x21 | `0x4bc59c` | `0x4d0fe0` × 1 | `0x477c40` / `0x477d30` | |
+| 0x22 | `0x4bd0d8` | `0x4d0fd0` × 1 | `0x477850` / `0x477880` | the panel (0, 0, 1), then quads of `[0x50c570]` |
+| 0x23 | `0x4bd12c` | `0x4d0f28` × 1 | base / `0x477510` | |
+| 0x24 | `0x4bc820` | `0x4d0ec8` × 1 | base / `0x476ba0` | **the language page**; **ported** (§7.1) |
+| 0x25 | `0x4bc548` | `0x4d0d50` × 2 | `0x4740e0` / `0x474150` | Sweet Dreams / Sweet Dreams Finale |
+| 0x26 | `0x4bc7cc` | `0x4d0d70` × 14 | `0x474970` / `0x4749d0` | the level select: Strawberryland .. Welcome home (actions 29..43); size 22 (`0x44fb40`) |
+| 0x27 | `0x4bc778` | `0x4d06e0` × 1 | base / `0x472e40` | |
+| 0x28 | `0x4bc70c` | `0x4d0ed8` × 5 | `0x476dd0` / `0x476ed0` | "Choose a recipe" + four recipes (flags 0x401) |
+| 0x29 | `0x4bc6b4` | none | `0x4773c0` / `0x476f60` | |
+| 0x2a | `0x4bc648` | `0x4d0ff8` × 4 | `0x476dd0` / `0x4782c0` | the bonus area: Recipes, Trailer, Music (0x401), Play a level |
+| 0x2b | `0x4bc4f4` | `0x4d1078` × 4 | `0x478440` / base | "Do you want to go to the Fantasy Garden?" Yes / No |
+
+The panel's arguments by caller (logo, pictures, panel, keep; §6): (1, 1, 1, 0) the main menu `0x478b00` and `0x478e80` (level 16, `+0x3c` = 2);
+(0, 1, 1, 1) `0x4782c0`; (0, 1, 1, 0) `0x476ed0` and `0x478e80` (level 16); (0, 0, 1, 0) `0x472f50`, `0x473270`, `0x474150`,
+`0x4749d0`, `0x476200`, `0x477880`, `0x477c40`, `0x478440`, `0x478e80`; (0, 0, 0, 0) `0x476f60`, `0x4789a0`;
+`0x4753f0` and `0x477630` pass values of their own.
+
+## 4. An item and the update
+
+An item is 16 bytes:
+
+| Offset | Meaning |
+|---|---|
+| `+0` | the string, `0x0002nnnn` (common bank string n) |
+| `+4` | flags (below) |
+| `+8` | the action confirm returns (a page id, 14 yes, 15 no, 3 continue, 4 options, 5 quit, …) |
+| `+0xc` | the value: 0..100 for 0x10 items, 0/1 for 0x100/0x200/0x400 items |
+
+| Flag | Meaning |
+|---|---|
+| `0x001` | selectable |
+| `0x002` | a label: skipped by up/down |
+| `0x004` / `0x008` / `0x040` / `0x080` | the alignment (§5) |
+| `0x010` | a slider: "   value" and string 0xf after the text, with two arrows |
+| `0x020` | drawn at 0.8 × the size |
+| `0x100` / `0x200` | a toggle: strings 0x1d/0x1e (0x100) or 0x32/0x33 (0x200) after the text, with two arrows |
+| `0x400` | an item whose value 1 means "locked" (confirm refuses); selected, it takes the selected colour only when locked |
+| `0x800` | no pulse; the text blinks while selected (hidden in the pulse's first 0.25 s) |
+
+**Update** `0x44ddc0(dt)`: clears `+0xc`, stores dt in `[0x4cb994]`, adds dt to the pulse `[0x5349d8]` and sets it to
+0 once above 0.5, sets the font size to 28 and its colour to −1, calls the **draw** (`+0x0c`) and the logger, then,
+when input is on (`+8`), reads `Input::Pressed` (`0x484210`, docs/VM.md §9): 2 → `+0x40`, 3 → `+0x3c`, 1 → `+0x44`,
+0 → `+0x48`. Page 1 ("Press a key") confirms on 0xb or 6, or on any key unless the input object `[0x559fbc]`'s
+`+0x24` says 0x90; the others confirm on 6 while `+0xc` is 0. 7 or the input object's back → `+0x4c`. It returns
+`+0xc`.
+
+## 5. The item list `0x44df50`
+
+Nothing is drawn when `[0x5349e8]` (the font) is 0. With `W`, `H` the font's virtual size (`0x428b90`, `0x428ba0`:
+640, 480):
+
+1. **The size.** S = vtable `+0x00` (28). For each item, `0x44f5e0(s, W − 16, 28, 15)` sets the size 28, measures s
+   (`0x428c10`) and, unless W − 16 > its width, scales the size by (W − 16) / width; it returns the larger of that
+   and 15, **minus 1**. S becomes the smallest result: 27 when everything fits.
+2. `y` = `+0x30` × H.
+3. For each item i: the size s_i = S (0.8 S with flag 0x20), set; the string (`+0x1c`) measured, h0 its height. When
+   i is the cursor and the item has no 0x800, the size becomes s_i + 3 for a slider or a toggle, else
+   s_i + 3 cos(4π · pulse) (x87: `fcos` of pulse × 12.566371), and the string is measured again: w, h.
+   off = (h0 − h) / 4 keeps the pulsing text on its line. x: flag 4 → (W − w) − 0.01 W; flag 8 → 0.01 W;
+   flag 0x80 → W/4 − w/2; flag 0x40 → W; none → W/2 − w/2.
+4. **A slider** (0x10): the text + three spaces (the second code of string 0x18) is measured (w3), then the value's
+   digits (`0x4288f0`, string 0x20000's glyphs) and string 0xf are appended; measured (w, h) and centred at
+   W/2 − w/2. **A toggle** (0x100/0x200): the text + a space + the first code of string 0x12 + three spaces is
+   measured (w3), then string 0x1e (value 0) or 0x1d (0x100), 0x33 or 0x32 (0x200) is appended; measured and centred.
+5. **The arrows** of a slider or toggle, unless it is the cursor and the pulse is below 0.25: two `0x421ed0` quads of
+   common image 117 (`[0x50ba1c]+0x8e98`), flag `0x207` (additive), each 0.75 z wide and z high (z the size as set
+   now), at y + 0.18 h: the left one at x + w3 − 0.6 z, texels (0.5, 430) + (60, 80); the right one at x + w,
+   texels (60.5, 430) + (−60, 80), mirrored. Colour `0xfe404040`; the arrow `+0x14` names (1 left, 0 right) is
+   `0xfe808080` while `+0x10` < 0.1 on the cursor's item, and its draw adds dt to `+0x10`.
+6. **The text** (`0x446bb0`), unless the item has 0x800, is the cursor and the pulse is below 0.25 (the blink): the
+   shadow `+0x28` at (x + 2, y + off + 2), then at (x, y + off) the selected colour `+0x24` for the cursor's item
+   without 0x800 (and, with 0x400, only when its value is 1), else `+0x20`.
+7. The cursor's item gets s_i back; `y` += `+0x34` + the cell height (`0x428a50`).
+
+## 6. The panel `0x44eba0(logo, pictures, panel, keep)` and its clocks
+
+**The clocks** `0x44eb20(n)`: `[0x5349dc]` (A) and `[0x5349e0]` (B) += `[0x4cb994]`, the dt the last update stored
+(so the previous frame's). Then, for n = 5, nothing more. n = 3 or 4 starts the panel sliding in or out (B = 0, or
+1 − B when it turns back), other n set the state `[0x5349e4]` = n with B = 0. **Every caller passes 5**, and the
+only other write (`0x4740b6`) sets the state to 0: states 1 (a flash, then 2), 2, 3 (sliding in) and 4 (out) never
+run. In state 0 the panel is all the way in (k = 1, k' = 1 − k = 0 below).
+
+**The draw**, in this order:
+
+1. **The sparkles**, always: twenty counters `[0x4cba40]` (their first values in the file: −5, −16, … −296), at the
+   points of the tables x `0x4cb9a0`, y `0x4cb9f0`. Each frame a counter goes up by one; past 40 it gets
+   `0x41ffd0(−300, −5)` = −300 + rand() % 295 (the CRT stream, crtrand.h). At 1..40 a `0x421a20` quad of common
+   image 102 (`+0x7c50`) at (x − 30, y − 30), 60 × 60, texels (0, 0) + (64, 64), flag `0x207`, grey
+   v = 8n (n < 20) or 8 (40 − n), colour `0xfe000000 | v · 0x10101`.
+2. With **panel**: the panel (`0x422330`, common image 117, colour `0xaa808080`, flag `0x107`) with corners
+   (640 + 329 k', 301.9), (212.3 + 427.7 k', 301.9), (212.3 + 427.7 k', 480), (640 + 329 k', 480) and texels (375, 184),
+   (375, 511), (511, 511), (511, 184) (drawn unless state 2 without **keep**); a `0x421a20` quad at
+   (−ftol(379.6 k'), 330), 380 × 150, texels (220, 67) + (292, 115), `0xfe808080`; the top banner at
+   (0, −ftol(124 k')), 640 × 124, texels (0, 182) + (−512, −116), `0x80808080`. In state 1 each is drawn again
+   additively with the level bank's image 2 in the flash's grey.
+3. With **pictures**: c0 = cos[ftol(716.8 A) & 511], c1 = cos[ftol(716.8 (A + 0.5)) & 511] (the 512-step table
+   `0x5cc814`; one bob in 0.714 s). The level bank's image 0 (`[0x50ba24]`), `0xfe808080`, flag `0x107`: at
+   (−20, ftol(20 c0) + 130), 256 × 157, texels (298, 0) + (213, 131).
+4. With **logo**, the logo by the language `App+0x18c` at (164, 60), 313 × 175: French (0) the level image 6, Danish
+   (2) 10, Norwegian (3) 9, texels (0, 0) + (255, 255); English the level image 0, texels (0, 0) + (261, 146).
+5. With **pictures**: the level image 0 at (390, ftol(20 (1 − c1)) + 15), 383 × 239, texels (0, 147) + (319, 199).
+6. With **logo**: string 0x5e ("The Sweet Dreams Game") at size 30, centred (W/2 − w/2): the shadow `0xfe432449` at
+   (x + 2, 242), the text `0xfe7f747e` at (x, 240).
+
+ftol is `fistp`, rounding to nearest. The level bank is LvlMenu.rck (47 images): `[0x50ba24]` + 0x138 n is image n.
+
+## 7. The pages ported
+
+### 7.1 Page 0x24, the language page
+
+Base update. Enter `0x476b80`: the base enter, then `+0x18` = 1 (English) and `+0x1c` = 0. Its draw `0x476ba0`, unless
+`+0x1c` is 1: the level image 5 over the screen (`0x421a20`, texels (0, 511) + (512, −383), `0xfe808080`), then for
+i = 0..3 (Danish, English, French, Norwegian) two `0x421ed0` quads of the level image 4 at y = 148 + 60.4 i
+(`0x4beb94`), 50.4 high: the flag at x 220, 69.6 wide, texels (38.5, v) + (57, 41), and the name at x 309.6, 187.2
+wide, texels (100.5, v) + (155, 41), with v = 2.5, 86.5, 170.5, 212.5 (the switch `0x476d00`). The chosen one
+(`+0x18`) is `0xfe808080`, the others `0x80808080`. Down and right (`0x476d10`) and up and left (`0x476d40`) move
+`+0x18` round 0..3 and set the pulse to 0; confirm `0x476d80` returns 0x16, 0x14, 0x15, 0x17 for 0..3; back does
+nothing. Before it, the state machine draws the fades: LoadLevel's black fade, frozen at alpha 0xfe (§1.1).
+
+### 7.2 Page 0x02, the main menu
+
+Enter `0x478ac0`: `+0x18` = 0, `+0x1c` = 0, the base enter. Update `0x478ad0`: `+0x18` += dt, `0x44eb20(5)`, then the
+base update. Draw `0x478b00`: the panel (1, 1, 1, 0), then the list (top 0.6, size 27 here). Confirm `0x478b20`
+answers once (`+0x1c`). Before it: the fades (none on level 16) and the backdrop.
+
+### 7.3 Page 0x00
+
+The base page: the list only, at 0.7 H, "Press a key" blinking. Before it, the state machine draws the HUD
+`0x458da0(…, 2)`. Not checked against the original: the steering of §8 does not reach it.
+
+## 8. How it is checked
+
+`tools/menucmp.py --page N` runs the original under `tools/vmtrace.py`. It logs each page `GoToPage` (`0x44dcb0`)
+opens and answers "confirm" (`Input::Pressed` 6 or 0xb from `0x408000` or `0x44ddc0`) once a second until page N
+opens. Once page N has shown for `--wait` seconds, it asks the shim for a shot (`STRAWBERRYRE_SHOT`, `.req`). The
+shim's "menu" line gives the page, the cursor (page 0x24: `+0x18`), A, the pulse and the twenty sparkles' counters,
+read at the frame's first 2D draw. The 2D is flushed after the menu's update, so these are the values drawn with.
+`StrawberryRE.exe --view LvlMenu --menu-page N --menu-sync` applies them at its shot frame, at the original's
+backbuffer size, and `tools/textcmp.py` compares the q2d lines in order. The script also logs which of App's fades
+and black screens draw on the page.
+
+Results (2026-12-05, 1024 × 768): page 0x24, 10 / 10 textured quads equal (the fade, the backdrop, eight flag and
+name quads); page 0x02, 134 / 134 equal (the backdrop, the sparkles, the panel, the pictures, the logo, the title,
+and the four items with the pulse).
+
+## 9. Not ported
+
+- The other 41 pages (§3), page 1's intro animation and the second base's list `0x473610`.
+- App::StateMachine's reaction to the actions (the switch `0x409184`: the language, RequestLevel, the next pages),
+  so `--view` moves the cursor but does not change pages.
+- The sounds (`0x45eec0`: 0x3f confirm, 0x40 back, 0x41 move, 0x42 change, 0x43 refused).
+- The panel's states 1..4, which never run.

@@ -122,8 +122,35 @@ static int g_hud_ok;
 static float g_hud_spin, g_hud_gauge, g_hud_dt, g_hud_fill;
 static int g_hud_count;
 
+/* the menus' state at the frame's first 2D draw (docs/MENU.md): the manager [0x5349d4] (44 page pointers, the current
+ * page +0xb0), the page's cursor +4 and +0x18, the panel's clock [0x5349dc], the pulse [0x5349d8] and the twenty
+ * sparkles' counters [0x4cba40]. The 2D is flushed after the menu's update, so these are the values it drew with */
+static int g_menu_ok, g_menu_page, g_menu_cursor, g_menu_i18;
+static float g_menu_clock, g_menu_pulse;
+static int g_menu_spark[20];
+
+static void read_menu(void)
+{
+    g_menu_ok = 0;
+    if (IsBadReadPtr((const void *)0x5349d4, 0x18) || IsBadReadPtr((const void *)0x4cba40, 80)) return;
+    const unsigned char *mgr = *(unsigned char *const *)0x5349d4;
+    if (!mgr || IsBadReadPtr(mgr, 0xbc)) return;
+    const unsigned char *cur = *(unsigned char *const *)(mgr + 0xb0);
+    if (!cur || IsBadReadPtr(cur, 0x1c)) return;
+    g_menu_page = -1;
+    for (int i = 0; i < 44; i++)
+        if (*(unsigned char *const *)(mgr + 4 * i) == cur) g_menu_page = i;
+    memcpy(&g_menu_cursor, cur + 4, 4);
+    memcpy(&g_menu_i18, cur + 0x18, 4);
+    memcpy(&g_menu_clock, (const void *)0x5349dc, 4);
+    memcpy(&g_menu_pulse, (const void *)0x5349d8, 4);
+    memcpy(g_menu_spark, (const void *)0x4cba40, 80);
+    g_menu_ok = 1;
+}
+
 static void read_hud(void)
 {
+    read_menu();
     g_hud_ok = 0;
     if (IsBadReadPtr((const void *)0x5451a4, 16) || IsBadReadPtr((const void *)0x5593e0, 4) ||
         IsBadReadPtr((const void *)0x50d174, 4))
@@ -407,6 +434,13 @@ static void write_q2d(FILE *f, const char *png)
     if (g_nq2d && g_hud_ok)
         fprintf(f, "hud spin %.9g gauge %.9g fill %.9g dt %.9g count %d\n", g_hud_spin, g_hud_gauge, g_hud_fill,
                 g_hud_dt, g_hud_count);
+    if (g_nq2d && g_menu_ok) {
+        /* page 0x24 keeps its flag in +0x18; the others' cursor is +4 */
+        fprintf(f, "menu page %d cursor %d clock %.9g pulse %.9g spark", g_menu_page,
+                g_menu_page == 0x24 ? g_menu_i18 : g_menu_cursor, g_menu_clock, g_menu_pulse);
+        for (int i = 0; i < 20; i++) fprintf(f, " %d", g_menu_spark[i]);
+        fputc('\n', f);
+    }
     for (int i = 0; i < g_nq2d; i++) {
         int same = -1;
         for (int j = 0; j < i && same < 0; j++)

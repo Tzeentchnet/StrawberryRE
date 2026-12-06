@@ -28,15 +28,22 @@ typedef struct {
     float H, B, M;                   /* line height, base, margin */
     const uint8_t *glyph;            /* 20 bytes a glyph: f32 w, f32 adv, u16 x, y, w, h, page, junk */
     const uint32_t *pages;           /* npages x page x page D3DCOLOR, top row first */
+    int tex_base;                    /* added to a quad's image index: 0 the common bank, TEXT_TEX_LEVEL a level's */
 } TextBank;
 
 int text_bank_load(const wchar_t *path, TextBank *b, char *err, size_t errlen);   /* 0 = done */
+/* a level's bank (bank 1, StrawData\<level>\<level>.rck): its images and strings, no font needed */
+int text_bank_load_level(const wchar_t *path, TextBank *b, char *err, size_t errlen);
+/* a bank of one image, the white 32 x 32 texture [0x50c570] (image 0, quads' texture TEXT_TEX_WHITE) */
+const TextBank *text_white_bank(void);
 void text_bank_free(TextBank *b);
 const uint16_t *text_string(const TextBank *b, uint32_t ref);   /* 0x446ec0 for 0x0002xxxx; NULL when absent */
 
 /* ---- the 2D quads ---- */
 typedef struct { float x, y, z, rhw; uint32_t c; float u, v; } TextVtx;   /* FVF 0x144, 28 bytes */
 #define TEXT_TEX_FONT 0x10000   /* a quad's texture: an image index, or TEXT_TEX_FONT + a font page */
+#define TEXT_TEX_WHITE 0x30000  /* or the engine's white 32 x 32 texture [0x50c570] (0x4329e0 fills it with 0xffffffff) */
+#define TEXT_TEX_LEVEL 0x20000  /* or TEXT_TEX_LEVEL + an image of the level's bank (bank 1, [0x50ba24]) */
 typedef struct {
     int tex;
     int add;        /* the flag's blend (flag >> 8): 0 for 1, SRCALPHA / INVSRCALPHA (SPRITE); 1 for 2, ONE / ONE */

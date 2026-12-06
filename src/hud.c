@@ -43,6 +43,12 @@ static void trig_init(void)
     g_trig = 1;
 }
 
+const float *hud_cos_table(void)
+{
+    trig_init();
+    return g_cos;
+}
+
 void hud_init(Hud *h)
 {
     memset(h, 0, sizeof *h);
