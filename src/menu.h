@@ -59,7 +59,8 @@ typedef struct {
     int32_t i18;       /* +0x18: page 0x24's flag */
     float f18;         /* +0x18: page 2's clock */
     uint8_t b1c;       /* page 2's "confirmed once" (+0x1c), page 1's (+0x20); page 0x24's "chosen" (+0x1c) */
-    /* page 1: +0x18 the intro's state, +0x1c its clock. The second base: +0x20 its state, +0x18 its clock */
+    /* page 1: +0x18 the intro's state, +0x1c its clock. The second base: +0x20 its state, +0x18 its clock. Page 0x23:
+     * +0x18 the time left (5 s on entry); page 0x27: +0x18 the time shown */
     int32_t st;
     float t;
     /* the second base: +0x1c the action it waits to return, +0x24 close the frame, +0x25 fade it out too, +0x28 a
@@ -172,6 +173,10 @@ typedef struct {
     int garden_from;   /* App+0xe8: the level the Garden was entered from (the save pages after the Garden) */
     int32_t taken;     /* [0x5593e0]: the seeds taken in the level, page 0x21's count (the view sets it) */
     uint32_t held;     /* the codes down this frame (0x4841d0), as MENU_KEY bits: page 0x21's fast count */
+    uint32_t keys;     /* the codes pressed this frame (menu_frame's): App::StateMachine's own Input::Pressed(0xb) on
+                        * pages 0x1b and 0x1c */
+    int pad_from;      /* App+0xdc: the page page 0x1b goes back to, -1 the game (App::Frame 0x404079; the PC's pad
+                        * never goes, so it stays -1) */
     uint8_t from_select;   /* App+0xec: the level was asked from the level select (RequestLevel 0x4079c8); its end
                             * goes back there */
     float scroll;      /* [0x559e4c]: the credits' scroll (0x471260), 25 units a second */

@@ -1026,3 +1026,19 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       and 37 of `10.avi`; an early Enter ignored, a later one skips the trailer. Unchanged: menucmp 0x24 10 / 10,
       0x01, 0x2a 52 / 52.
     - Not ported: the original's 0.2–0.4 s start-up past each video's end, step 2 (nothing sets it).
+60. ~~The menus' last pages and page 0's action (Phase 5).~~ Done 2026-12-06 ([docs/MENU.md](MENU.md) §1.2, §3,
+    §7.20, §8):
+    - Found: the PC never opens pages 0x1b, 0x1c, 0x22, 0x23 or 0x27. Nothing names 0x1c, 0x23 or 0x27; 0x1b needs
+      pad 0's "connected" (`0x406600`) to answer false, and it always answers 1; 0x22 needs the options' action
+      0x1b, which none of their items gives. Page 0's action (`0x4081cb`) waits on the developer input recorder
+      `[App+0xb8]` only while it replays; otherwise it asks for LvlMenu's page 1 at once.
+    - `src/menu.c`: the five pages ported anyway (0x1b and 0x1c base pages; 0x22's red frame and string 0x35 fitted
+      to 560; 0x23's 5 s of black; 0x27's picture, HUD sprite 20 at 1.4 for 3 s) with App::StateMachine's cases
+      (0x1b and 0x1c on the pause key every frame, `App+0xdc`; 0x22 back to the options; 0x23 a new game's LvlMenu;
+      0x27 the level select), and page 0's. `hud_sprite_at` (`0x457b50`) in `src/hud.c`. `--menu-page` takes every
+      page, 0x1b in a game too.
+    - `tools/menucmp.py --force P:Q`: the original's GoToPage(P) opens page Q. At 1024 × 768, all 0.000 px: 0x1b
+      317 / 317, 0x1c 317 / 317, 0x22 53 / 53, with `--raw` 0x27 2 / 2 and 0x23 1 / 1, 0x1b over Level_02 319 / 319;
+      0x27 → 0x26 by itself in both (117 / 117), 0x23 → RequestLevel(0.5, 16, 0, 1) after 5 s. Unchanged: 0x24 10,
+      0x02 134, 0x1d 161, in a game 0x1a 28.
+    - MENU.md §9's trailer line removed (step 59 ported it).

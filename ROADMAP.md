@@ -223,13 +223,9 @@ graphics API directly.
 - [ ] **The game drawn in `--view`** (static world, visibility, models, animation, the player, NPCs, faces, dialogue,
       fades, tools, voice timing, subtitles, HUD, the pickups, the menus' front end, the pause in a game and the
       level requests with App::Frame's level change, Continue and the save pages, the end of a level, the end of the
-      game, the bonus area are done; see workdone.md Phase 5 and steps 23–57).
+      game, the bonus area and all 44 menu pages are done; see workdone.md Phase 5 and steps 23–57 and 60).
       Left:
       - the seeds she drops when hurt, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
-      - the menus' other 5 pages (0x1b, 0x1c, 0x22, 0x23, 0x27), page 0's actions
-        ([docs/MENU.md](docs/MENU.md); the manager, both bases, the frame, the panel, the pause in
-        a game, the scripts' screen fades, the level requests, `game.sav`, the end of a level, App::NextLevel, the
-        level select's `App+0xec` and pages 0x00..0x1a, 0x1d..0x21, 0x24..0x26, 0x28..0x2b are done)
       - the tools in use and type 320's swarm
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the HUD's particles, the KeyFinder, the mini-games' HUD; the subtitles' button icons and portrait
@@ -309,10 +305,9 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–59 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
+Steps 1–60 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
 
 1. The tools in use and type 320's swarm.
 2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
 3. The NPCs' sounds (`0x462470`'s loop, `0x4630b0`'s chatter with its `rand()`s), which keep the level's `rand()`
    in step with the original's after the first ambient sound (docs/SOUND.md §10).
-4. The menus' last pages (0x1b, 0x1c, 0x22, 0x23, 0x27) and page 0's actions.

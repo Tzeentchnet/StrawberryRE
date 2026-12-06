@@ -47,6 +47,9 @@ const float *hud_cos_table(void);
  * the source's times (sx, sy), through 0x421ed0; also page 0x20's characters (21..27) */
 void hud_sprite(TextList *l, const TextBank *b, float x, float y, int sprite, float sx, float sy, uint32_t colour,
                 int flag);
+/* 0x457b50(x, y, sprite, sx, sy, colour, flag): the same entry with its top left corner at (x, y), its size rounded
+ * (fistp), through 0x421a20; menu page 0x27's picture (20) */
+void hud_sprite_at(TextList *l, const TextBank *b, int x, int y, int sprite, float sx, float sy, uint32_t colour, int flag);
 /* the VM's messages 1150, 1151, 1172 and 1173; 1 when it was one of them */
 int hud_msg(Hud *h, uint32_t id);
 /* 0x459070, from message 368: she was given tool (1..4) */

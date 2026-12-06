@@ -3906,7 +3906,7 @@ next_level:
         menu_keep(&w.menu, have_vol ? keep_vol : NULL, &keep_game, &keep_save, keep_from, difficulty, save_path);
         if (have_keep_menu) menu_keep_globals(&w.menu, &keep_menu);
         if (menu_page < 0 || menu_page >= MENU_PAGES || !w.menu.page[menu_page].ported) {
-            say_err(L"--menu-page 0x%x: not ported (0x00..0x1a, 0x1d..0x21, 0x24..0x26 and 0x28..0x2b are)\n", menu_page);
+            say_err(L"--menu-page 0x%x: no such page (0x00..0x2b)\n", menu_page);
             return 1;
         }
         /* LoadLevel's fade from black, frozen while a menu runs; the language page is level 15 (the boot, 0x402129),
@@ -3947,10 +3947,11 @@ next_level:
         menu_level_fade(&w.menu, 0);   /* LoadLevel 0x4068fa: 0x401e20(1, black) */
         w.in_game = 1;
         if (menu_page_set) {
-            /* the pause page and its pages; App::NextLevel's 0x20; the level's end's 0x21, 0x2b and the save pages */
-            if (menu_page != 0x1a && menu_page != 0x1d && menu_page != 0x1e && menu_page != 0x20 && menu_page != 0x21 &&
-                menu_page != 0x2b && !(menu_page >= 0x06 && menu_page <= 0x0d)) {
-                say_err(L"--menu-page 0x%x: in a game only 0x06..0x0d, 0x1a, 0x1d, 0x1e, 0x20, 0x21 and 0x2b\n",
+            /* the pause page and its pages; App::NextLevel's 0x20; the level's end's 0x21, 0x2b and the save pages;
+             * App::Frame's 0x1b when the pad goes (0x4040bc: never on the PC) */
+            if (menu_page != 0x1a && menu_page != 0x1b && menu_page != 0x1d && menu_page != 0x1e && menu_page != 0x20 &&
+                menu_page != 0x21 && menu_page != 0x2b && !(menu_page >= 0x06 && menu_page <= 0x0d)) {
+                say_err(L"--menu-page 0x%x: in a game only 0x06..0x0d, 0x1a, 0x1b, 0x1d, 0x1e, 0x20, 0x21 and 0x2b\n",
                         menu_page);
                 return 1;
             }

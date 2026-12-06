@@ -19,8 +19,9 @@ area: page 0x2a (§7.16), the recipes 0x28 and 0x29 (§7.17), the music 0x25 (§
 ("press a key" and its intro), 0x02 (the main menu), 0x1d and 0x1e (from the main menu and from the pause page), the
 pause page 0x1a in a game, at each of its states, Continue's pages 0x03, 0x05, 0x08 and 0x0b, and after a level's
 end pages 0x21, 0x2b and 0x20, page 0x1f after Level_08's, and the bonus area's 0x2a, 0x28, 0x29, 0x25 and 0x26 (the
-panel's flash too) are checked equal to the original with `tools/menucmp.py` (§8). The other 5 pages (0x1b, 0x1c,
-0x22, 0x23 and 0x27) are listed in §3 with their own functions, not ported.
+panel's flash too) are checked equal to the original with `tools/menucmp.py` (§8). The last five pages (0x1b, 0x1c,
+0x22, 0x23 and 0x27) are never opened on the PC (§7.20); they are ported too, and checked by having the original open
+them in place of the main menu (`--force`).
 
 ## 1. The manager
 
@@ -114,7 +115,12 @@ pages ported:
 | 0x29 | 0x1c / 0x28 | page 0x28 / page 0x2a (`0x408735`) |
 | 0x25 | 0x1c | the page before (`+0xb8`, `0x408f76`) |
 | 0x26 | 0x1d..0x2b / 3 / 0x1c / else | (the byte tables `0x4094a4`, `0x409458`) the level {0, 2, 4, 6, 7, 9, 11, 13, 14, 1, 3, 5, 8, 10, 12}[action − 0x1d]: RequestLevel(0.5, level, 0, 0x20), but (1, 1) for the Garden, MG_01 and MG_06 (§7.19) / page 2 / page 0x2a / page 1 |
-| 0x27 | 3 | page 0x26 |
+| 0x27 | 3 | page 0x26 (`0x409124`) |
+| 0x00 | every frame | `0x4081cb`: while the input recorder `[App+0xb8]` replays and its frame `+0xc` + 60 is at most its count `+8`, the key `0x484260(0xb)` first; then `[App+0xbc]+0x3d8` = 0 and RequestLevel(0.5, 16, 0, 1). Outside a replay both are 0: at once (§7.20) |
+| 0x1b | every frame | `0x408e01`: `Input::Pressed(0xb)` and the pad back (`[App+0x14]` vtable `+0x20`): page `App+0xdc`, or −1: `0x401d60(1)`, the game |
+| 0x1c | every frame | `0x408e43`: `Input::Pressed(0xb)`: page 0x24, `0x401d60(0)` (`0x4081a6`) |
+| 0x22 | 3 or 0x1c | page 0x1d (`0x408cd5`) |
+| 0x23 | 3 | a new game's progress (`0x45ead0` on `App+0xc0`), RequestLevel(0.5, 16, 0, 1) (`0x408cf5`) |
 | 0x06 | 14 / 15 | Yes: the slot `+0x1c` (`0x47c2d0`, nothing on the PC), then by `+0xc`: page 0xf (`App+0xd4` = 0) when `game.sav` opens, else the four slots cleared (`0x4717f0`) and page 4 (`0x408785`) / No: page 7 |
 | 0x07 | 14 / 15 | "Cancel save?" Yes: as page 9's Continue (`0x4087fd`) / No: page 6 |
 | 0x08, 0x0b | 3 | page 2 (`0x408422`) |
@@ -271,18 +277,18 @@ Found by the vtables whose slot `+0x1c` is `0x44ea90`. English strings from `com
 | 0x05 | `0x4bcf04` | `0x4d1038` × 4 | `0x476dd0` / `0x476ed0` | a saved game's menu: Continue Adventure (44) / Fantasy Garden (45) / Bonus Area (46) / Options (4) (second base, §7.10); **ported** |
 | 0x06 .. 0x19 | `0x4bce5c` .. `0x4bc8c8` | `0x4d0770` .. `0x4d0c40` | `0x472f50` / `0x473050` | the save and load messages (§7.8; most strings are the PS2 memory card's, left in); **ported** |
 | 0x1a | `0x4bd06c` | `0x4d0f38` × 3 | `0x4775d0` / `0x477630` | **pause**: Continue (3), Options (4), Quit (5); its own fade at `+0x38`; **ported**, not checked (§7.7) |
-| 0x1b, 0x1c | `0x4bd018`, `0x4bcfc4` | `0x4d0f68`, `0x4d0f98` × 3 | base / base | "controller not detected" (PS2 strings 65..67) |
+| 0x1b, 0x1c | `0x4bd018`, `0x4bcfc4` | `0x4d0f68`, `0x4d0f98` × 3 | base / base | "controller not detected" (PS2 strings 65..67); top 0.4 (`0x44fca0`), count `0x478bf0`; **ported**, never opened on the PC (§7.20) |
 | 0x1d | `0x4bed10` | `0x4d1180` × 3 | `0x478ba0` / `0x478e80` | **the options**: Sound effects volume, Music volume (sliders), Continue (3); **ported** (§7.6) |
 | 0x1e | `0x4bd180` | `0x4d0d10` × 3 or 4 | `0x4733f0` / `0x473270` | "Are you sure?" Yes (14) / No (15); **ported** (§7.7) |
 | 0x1f | `0x4bebac` | `0x4d10b8` × 1 | `0x478610` / base | the end of the game: the slideshow and the credits; **ported** (§7.15) |
 | 0x20 | `0x4bc5f0` | `0x4d0ea8` × 1 | `0x476160` / `0x476200` | the character, ported (§7.14) |
 | 0x21 | `0x4bc59c` | `0x4d0fe0` × 1 | `0x477c40` / `0x477d30` | the level's seeds, ported (§7.12) |
-| 0x22 | `0x4bd0d8` | `0x4d0fd0` × 1 | `0x477850` / `0x477880` | the panel (0, 0, 1), then quads of `[0x50c570]` |
-| 0x23 | `0x4bd12c` | `0x4d0f28` × 1 | base / `0x477510` | |
+| 0x22 | `0x4bd0d8` | `0x4d0fd0` × 1 | `0x477850` / `0x477880` | the screen to adjust a TV's picture: a red frame and string 0x35; **ported**, never opened on the PC (§7.20) |
+| 0x23 | `0x4bd12c` | `0x4d0f28` × 1 | base / `0x477510` | 5 s of black, then a new game's LvlMenu; **ported**, never opened on the PC (§7.20) |
 | 0x24 | `0x4bc820` | `0x4d0ec8` × 1 | base / `0x476ba0` | **the language page**; **ported** (§7.1) |
 | 0x25 | `0x4bc548` | `0x4d0d50` × 2 | `0x4740e0` / `0x474150` | the music: Sweet Dreams / Sweet Dreams Finale; **ported** (§7.18) |
 | 0x26 | `0x4bc7cc` | `0x4d0d70` × 14 | `0x474970` / `0x4749d0` | the level select: Strawberryland .. Welcome home (actions 29..43); size 22 (`0x44fb40`); **ported** (§7.19) |
-| 0x27 | `0x4bc778` | `0x4d06e0` × 1 | base / `0x472e40` | |
+| 0x27 | `0x4bc778` | `0x4d06e0` × 1 | base / `0x472e40` | a picture for 3 s, then the level select; **ported**, never opened on the PC (§7.20) |
 | 0x28 | `0x4bc70c` | `0x4d0ed8` × 5 | `0x476dd0` / `0x476ed0` | "Choose a recipe" + four recipes (flags 0x401); **ported** (§7.17) |
 | 0x29 | `0x4bc6b4` | none | `0x4773c0` / `0x476f60` | a recipe's pages; **ported** (§7.17) |
 | 0x2a | `0x4bc648` | `0x4d0ff8` × 4 | `0x476dd0` / `0x4782c0` | the bonus area: Recipes, Trailer, Music (0x401), Play a level; **ported** (§7.16) |
@@ -779,6 +785,47 @@ RequestLevel (`0x4079a8`) sets `App+0xec` = 1 when the level asked is not 15 or 
 is 0x26; else 0. With it set, a level's end (`0x4079f0`, §7.11) goes back to the level select: RequestLevel(0.5, 16,
 0, 0x26).
 
+### 7.20 The pages the PC never opens: 0x1b, 0x1c, 0x22, 0x23, 0x27, and page 0's action
+
+No `GoToPage` (`0x44dca0`) with a constant and no RequestLevel page (`App+0x164`, only ever 0x17, 0x19 or a request's)
+names 0x1c, 0x23 or 0x27. The other two are named, but their conditions never hold on the PC:
+
+- **0x1b**: App::Frame (`0x403ffd`), after the pause key's test: when pad 0 (`[App+0x14]`, the object `0x4844a0`
+  makes, vtable `0x4bee94`) is there and its `+0x20` answers false, after frame 70 (`App+0xc8`), `App+0xdc` = the
+  current page (−1 without one; on pages 0x1b, 0x24, 0x17 and 0x19 nothing happens), then with App's state 1 and
+  `0x44bad0` allowing it, `0x401d60(0)` and page 0x1b. The PC's `+0x20` is `0x406600`, which always answers 1. The PS2's
+  "the controller was taken out" page.
+- **0x22**: the options' action 0x1b (`0x408cac`), which none of their three items (`0x4d1180`: two sliders with
+  action 0 and Continue's 3) gives.
+
+They are ported anyway, and compared by making the original's GoToPage(2) open them (`tools/menucmp.py --force`, §8).
+
+**0x1b and 0x1c** are base pages (update `0x44ddc0`, draw `0x44df50`, enter `0x44dd20`, flags 0) with three items:
+strings 0x41, 0x42 (labels) and 0x43 (flags 1, action 0), at the top 0.4 (`0x44fca0`). They only differ by App::
+StateMachine: on 0x1b the pause key goes back (page `App+0xdc`, or the game), on 0x1c it goes to the language page.
+
+**0x22** (enter `0x477840`: the base's; flags 3 `0x478ef0`): update `0x477850`: the action 0, the base update, then
+`0x44eb20(5)`. The draw `0x477880`: the panel (0, 0, 1, 0); `[0x50c570]` (the white texture, uv 0, flag `0x107`) over
+the screen in `0x80000000`, then in `0xff800000` the frame (16, 16) 608 × 8, (16, 16) 8 × 448, (16, 456) 608 × 8 and
+(616, 16) 8 × 448; the action 0; string 0x35 (`0x446ec0(0x20035)`): from size 30 the font's size is set, the string
+measured (`0x428c10`) and the size made one smaller (`0x4bb250`) while the width is above 560 (`0x4beb9c`); it is drawn
+at the last size set, at (W / 2 − w / 2, H / 2 − h / 2), colour `0xfeffffff`. The arrows do nothing (`0x406480`);
+confirm `0x477aa0` returns 3 with sound 0x3f, back `0x477ac0` 0x1c with sound 0x40.
+
+**0x23** (enter `0x4774f0`: the base's, `+0x18` = 5): the draw `0x477510`: `[0x50c570]` over the screen in
+`0xfe000000`; `+0x18` −= `[0x4cb994]` (the update's dt); the action 3 once it is at most 0 (`0x4bb23c`), else 0. Its
+one item is a label. App::StateMachine draws only the fades before it (§1.1).
+
+**0x27** (enter `0x472f00`: the base's, `+0x18` = 0; confirm `0x472f20` returns 0): the draw `0x472e40`: input off
+(`+8` = 0); `+0x18` += the frame's dt (`[0x50d174]+0x28`); the action 3 once it is above 3 (`0x4bb288`), else 0; then
+the HUD's sprite 20 (`0x4cde28`: common image 0x38, texels (0, 255) to (255, 131), upside down) through `0x457b50` at
+(320 − `fistp`(255 × 0.7), 240 + `fistp`(−124 × 0.7)) = (142, 153), scale 1.4 both ways, `0xff808080`, flag `0x107`:
+centred, 357 × 174.
+
+**Page 0's action** (`0x4081cb`) runs every frame (§1.2): the object at `App+0xb8` is an input recorder (`+4` its
+mode: 1 replaying, 2 recording, `0x409ed0`; `+8` the frames recorded, `+0xc` the frame played, `0x40a0a0`). Outside a
+replay `+8` and `+0xc` are 0, so page 0 asks for LvlMenu's page 1 at once. The recomp has no recorder and does that.
+
 ## 8. How it is checked
 
 `tools/menucmp.py --page N` runs the original under `tools/vmtrace.py`. It logs each page `GoToPage` (`0x44dcb0`)
@@ -854,13 +901,22 @@ page 0x28 0.15 s after a recipe is chosen (the flash, state 1) 132 / 132, and pa
 the panel kept) 11 / 11. Unchanged: 0x24 10, 0x01 348, 0x02 134, 0x1d 158, 0x1e 41, page 3 186 and page 5 60 with the
 bonus save; in a game 0x1a 28.
 
+**The pages the PC never opens** (§7.20): `--force P:Q` turns the original's first GoToPage(P) into GoToPage(Q) (the
+manager's page pointer Q written over the argument before the call runs), so `--force 2:Q` opens page Q from page 1
+in place of the main menu. Results (2026-12-06, 1024 × 768, all 0.000 px): page 0x1b 317 / 317 (the backdrop, the
+panel's sparkles, the three lines), 0x1c 317 / 317, 0x22 53 / 53 (the panel, the darkened screen, the red frame, string
+0x35); with `--raw` (the page's clock `+0x18` from the original) 0x27 after 1 s 2 / 2 (the backdrop, the picture) and
+0x23 after 2 s 1 / 1 (the black screen). In a game, `--level Level_02 --page 0x1b --force 0x1a:0x1b` (the pause key's
+page 0x1a made 0x1b) 319 / 319. The original goes from 0x27 to 0x26 by itself (`--page 0x26 --force 2:0x27`, 117 / 117),
+as `--view` does after 3 s, and from 0x23 to RequestLevel(0.5, 16, 0, 1) after 5 s. Unchanged: 0x24 10, 0x02 134,
+0x1d 161; in a game 0x1a 28.
+
 ## 9. Not ported
 
-- Pages 0x1b, 0x1c (the PS2's controller), 0x22, 0x23 and 0x27 (§3).
-- The trailer (`Videos\10.avi`, App's state 2), the music page's particles (`0x49b710`, `0x472d80`).
-- Page 4 after a level and page 0x21 while it counts are not checked against the original; page 0's actions; the end
-  of the game (`0x407dd0`). Page 0x1f's ten particles (`0x49b710`) and the credits' picture entries and other
-  alignments (in no entry).
+- The music page's particles (`0x49b710`, `0x472d80`).
+- Page 4 after a level and page 0x21 while it counts are not checked against the original; the end of the game
+  (`0x407dd0`). The input recorder `[App+0xb8]` that page 0 waits on (§7.20) and its capture mode. Page 0x1f's ten
+  particles (`0x49b710`) and the credits' picture entries and other alignments (in no entry).
 - The tally's burst and the HUD particles (`0x4941c0`, `0x472d80`, `0x472e10`); `0x451ba0`'s model swap;
   the mini-game's countdown of `+0xb84` (`0x47e813`); `App+0x190` bit 0x20's reader.
 - The pad's value in the slots (`[0x559fd8]+4`): the recomp keeps what the file had.

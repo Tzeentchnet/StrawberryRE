@@ -64,8 +64,7 @@ static void page_items_at(MenuPage *p, int i, const MenuItem *it)
 
 int menu_ported(int id)
 {
-    return (id >= 0x00 && id <= 0x1a) || (id >= 0x1d && id <= 0x21) || (id >= 0x24 && id <= 0x26) ||
-           (id >= 0x28 && id <= 0x2b);
+    return id >= 0x00 && id < MENU_PAGES;   /* all 44; 0x1b, 0x1c, 0x22, 0x23 and 0x27 are never opened on the PC */
 }
 
 /* pages 6 .. 0x19: the save and load messages (vtables 0x4bce5c .. 0x4bc8c8, update 0x472f50, draw 0x473050) */
@@ -86,6 +85,7 @@ void menu_init(Menu *m, int lang, int level)
     memset(m, 0, sizeof *m);
     for (int i = 0; i < MENU_PAGES; i++) m->page[i].id = i;
     m->cur = m->prev = -1;
+    m->pad_from = -1;
     m->lang = lang;
     m->level = level;
     memcpy(m->spark, k_spark_0, sizeof m->spark);
@@ -155,6 +155,16 @@ void menu_init(Menu *m, int lang, int level)
     /* page 0x1a (0x4bd06c): pause, Continue / Options / Quit */
     static const MenuItem p1a[] = { { 0x2001c, 1, 3, 0 }, { 0x2002d, 1, 4, 0 }, { 0x2001a, 1, 5, 0 } };
     page_items(&m->page[0x1a], p1a, 3);
+    /* pages 0x1b (0x4bd018, 0x4d0f68) and 0x1c (0x4bcfc4, 0x4d0f98): the PS2's "controller not detected", two labels
+     * and a third line that answers 0; the base page's update and draw */
+    static const MenuItem p1b[] = { { 0x20041, 2, 0, 0 }, { 0x20042, 2, 0, 0 }, { 0x20043, 1, 0, 0 } };
+    page_items(&m->page[0x1b], p1b, 3);
+    page_items(&m->page[0x1c], p1b, 3);
+    /* pages 0x22 (0x4bd0d8, 0x4d0fd0), 0x23 (0x4bd12c, 0x4d0f28) and 0x27 (0x4bc778, 0x4d06e0): one label, not drawn */
+    static const MenuItem p22[] = { { 0x20001, 2, 0, 0 } };
+    page_items(&m->page[0x22], p22, 1);
+    page_items(&m->page[0x23], p22, 1);
+    page_items(&m->page[0x27], p22, 1);
     /* page 0x1d (0x4bed10): the options, two sliders and Continue */
     static const MenuItem p1d[] = { { 0x2002f, 0x10, 0, 0 }, { 0x20030, 0x10, 0, 0 }, { 0x2001c, 1, 3, 0 } };
     page_items(&m->page[0x1d], p1d, 3);
@@ -223,7 +233,7 @@ static float page_top(int id)
     case 0x01: case 0x02: case 0x1d: case 0x24: return 0.6f;        /* 0x44fc20 */
     case 0x04: case 0x06: case 0x07: case 0x08: case 0x09: case 0x0a: case 0x0b: case 0x0c: case 0x0d: case 0x0f:
     case 0x10: case 0x11: case 0x15: case 0x18:
-    case 0x1e: case 0x2b: return 0.4f;                              /* 0x44fca0 */
+    case 0x1b: case 0x1c: case 0x1e: case 0x2b: return 0.4f;                              /* 0x44fca0 */
     case 0x0e: case 0x12: case 0x13: case 0x14: return 0.3f;        /* 0x44f9e0 */
     case 0x16: case 0x17:
     case 0x1a: return 0.05f;                                        /* 0x44fa50 */
@@ -240,7 +250,7 @@ static float page_gap(int id, const TextFont *f) { return id == 0x1d ? -10.0f : 
 static uint32_t page_flags(const Menu *m, int id)
 {
     switch (id) {
-    case 0x03: case 0x04: case 0x05: case 0x18: case 0x25: case 0x26: case 0x28: case 0x2a:
+    case 0x03: case 0x04: case 0x05: case 0x18: case 0x22: case 0x25: case 0x26: case 0x28: case 0x2a:
     case 0x1d: return 3;                               /* 0x478ef0 */
     case 0x1e: return m->prev != -1 ? ~0u : 0;         /* 0x44f710 */
     case 0x06: case 0x07: case 0x08: case 0x09: case 0x0a: case 0x0b: case 0x10: case 0x11: case 0x12: case 0x13:
@@ -1519,6 +1529,61 @@ static void music_draw(Ctx *c, MenuPage *p)
     title(c, cstr(c, 0x20066), 50, 140, 0, 0xff241135u, 0xff7f747eu);
 }
 
+/* 0x477880, page 0x22's draw (a TV's picture to adjust, from the options' action 0x1b, which no item of theirs gives
+ * on the PC): the panel (0, 0, 1, 0); the screen darkened (the white texture in 0x80000000); a red frame 8 wide 16 in
+ * from the edges; string 0x35 at the size from 30 down by 1 that fits in 560, white, in the middle of the screen */
+static void adjust_draw(Ctx *c, MenuPage *p)
+{
+    TextList *l = c->l;
+    const TextBank *w = text_white_bank();
+    uint32_t col[4];
+    panel(c, 0, 0, 1);
+    quad4(col, 0x80000000u);
+    text_quad_int(l, w, 0, 0, 0, 640, 480, 0, 0, 0, 0, col, 0x107);
+    quad4(col, 0xff800000u);
+    text_quad_int(l, w, 0, 16, 16, 608, 8, 0, 0, 0, 0, col, 0x107);
+    text_quad_int(l, w, 0, 16, 16, 8, 448, 0, 0, 0, 0, col, 0x107);
+    text_quad_int(l, w, 0, 16, 456, 608, 8, 0, 0, 0, 0, col, 0x107);
+    text_quad_int(l, w, 0, 616, 16, 8, 448, 0, 0, 0, 0, col, 0x107);
+    p->action = 0;
+    TextFont *f = c->f;
+    if (!f) return;
+    const uint16_t *s = cstr(c, 0x20035);
+    float size = 30, tw, th;
+    do {   /* the size is set, measured, then made one smaller: drawn at the last one measured */
+        text_font_size(f, size);
+        text_font_measure(f, s, &tw, &th);
+        size -= 1;
+    } while (tw > 560);
+    float x = f->vw * 0.5f - tw * 0.5f, y = f->vh * 0.5f - th * 0.5f;
+    f->colour = 0xfeffffffu;
+    text_at(c, x, y, s);
+}
+
+/* 0x477510, page 0x23's draw: a black screen (the white texture in 0xfe000000); the time left goes down by the
+ * update's dt [0x4cb994], and at 0 the page answers 3 (App::StateMachine 0x408cf5: a new game's progress, then
+ * LvlMenu's page 1). Nothing opens it on the PC */
+static void black_draw(Ctx *c, MenuPage *p)
+{
+    uint32_t col[4];
+    quad4(col, 0xfe000000u);
+    text_quad_int(c->l, text_white_bank(), 0, 0, 0, 640, 480, 0, 0, 0, 0, col, 0x107);
+    p->t -= c->m->dt;
+    p->action = p->t > 0 ? 0 : 3;
+}
+
+/* 0x472e40, page 0x27's draw: input off; the time shown goes up by the frame's dt ([0x50d174]+0x28), past 3 s the page
+ * answers 3 (App::StateMachine 0x409124: page 0x26); the HUD's sprite 20 (common image 56, upside down) at 1.4 times
+ * its size, its corner at (320 - fistp(255 x 0.7), 240 + fistp(-124 x 0.7)) = (142, 153). Nothing opens it on the PC */
+static void picture_draw(Ctx *c, MenuPage *p)
+{
+    p->input = 0;
+    p->t += c->m->dt;
+    p->action = p->t > 3 ? 3 : 0;
+    int x = 320 - ftol(255.0f * 0.7f), y = 240 + ftol(-124.0f * 0.7f);
+    hud_sprite_at(c->l, c->cb, x, y, 20, 1.4f, 1.4f, 0xff808080u, 0x107);
+}
+
 static void page_draw(Ctx *c, MenuPage *p)   /* vtable +0x0c */
 {
     Menu *m = c->m;
@@ -1551,6 +1616,9 @@ static void page_draw(Ctx *c, MenuPage *p)   /* vtable +0x0c */
         list2_draw(c, p);
         break;
     case 0x21: tally_draw(c, p); break;
+    case 0x22: adjust_draw(c, p); break;
+    case 0x23: black_draw(c, p); break;
+    case 0x27: picture_draw(c, p); break;
     case 0x1d:   /* 0x478e80: in a game the panel and the frame; on the front end's LvlMenu the main menu's look when
                   * it came from page 2, else the pictures and the frame */
         if (m->level != 16) {
@@ -1637,6 +1705,11 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
             p->action = p->cursor >= 0 && p->cursor <= 3 ? 0x10 + p->cursor : 0;
         }
         if (keys & MENU_KEY(7)) p->action = 0x1c, snd_menu(0x40);   /* 0x44ea60: flags 3 */
+        return p->action;
+    }
+    if (id == 0x22) {   /* the arrows nothing (0x406480); confirm 0x477aa0: 3 (sound 0x3f); back 0x477ac0: 0x1c (0x40) */
+        if ((keys & MENU_KEY(6)) && !p->action) p->action = 3, snd_menu(0x3f);
+        if (keys & MENU_KEY(7)) p->action = 0x1c, snd_menu(0x40);
         return p->action;
     }
     if (id == 0x20) {   /* 0x476af0 / 0x476b20: the slide, unless it goes the other way (sound 0x41); up and down
@@ -1876,6 +1949,10 @@ static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
         clocks(m);
         act = base_update(c, p, dt);
         list_draw(c, p);
+        return act;
+    case 0x22:   /* 0x477850: the base update (the draw), then the clocks */
+        act = base_update(c, p, dt);
+        clocks(m);
         return act;
     case 0x1a:   /* 0x4775d0 */
         if (p->pst == 1 && (c->keys & MENU_KEY(0xb))) {   /* the pause key again: Continue */
@@ -2173,6 +2250,8 @@ static void page_enter(Menu *m, int id)
         base_enter(m, p);
         p->cursor = 3;
         break;
+    case 0x23: base_enter(m, p); p->t = 5; break;   /* 0x4774f0 */
+    case 0x27: base_enter(m, p); p->t = 0; break;   /* 0x472f00 */
     case 0x13: base_enter(m, p); p->cursor = 6; break;   /* 0x472fa0 */
     case 0x17: base_enter(m, p); p->cursor = 9; break;   /* 0x473010 */
     case 0x19: base_enter(m, p); p->cursor = 8; break;   /* 0x472fe0 */
@@ -2223,6 +2302,8 @@ void menu_set_raw(Menu *m, const MenuRaw *r)
         p->name = (uint32_t)ri(b, 0x28), p->ticks = ri(b, 0x2c), p->scale = rf(b, 0x30), p->fast = rf(b, 0x3c);
     } else if (p->id == 0x2b)
         p->ans = ri(b, 0x18);
+    else if (p->id == 0x23 || p->id == 0x27)   /* 0x4774f0's, 0x472f00's */
+        p->t = rf(b, 0x18);
     else if (p->id == 0x26) {   /* 0x474910's */
         p->lr = b[0x18], p->ud = b[0x19], p->t_ud = rf(b, 0x1c), p->t_lr = rf(b, 0x20);
         p->sdiff = ri(b, 0x24), p->slevel = ri(b, 0x28), p->schosen = ri(b, 0x2c), p->smax = ri(b, 0x30);
@@ -2314,6 +2395,7 @@ int32_t menu_frame(Menu *m, TextList *l, TextFont *f, const TextBank *cb, const 
     MenuPage *p = &m->page[m->cur];
     if (!p->ported) return 0;
     Ctx c = { m, l, f, cb, lb, keys };
+    m->keys = keys;
     enter_font(&c, p);
     if (m->dt == 0) m->dt = dt;   /* a page opened first that runs no base update (0x29) has no [0x4cb994] before it */
     int32_t act = page_update(&c, p, dt);
@@ -2434,6 +2516,20 @@ MenuReq menu_action(Menu *m, int32_t act)
         if (m->wait > 0) { m->wait--; return r; }
         menu_goto(m, save_read(&m->save, m->save_path) ? 0x04 : 0x06);
         return r;
+    case 0x00:   /* 0x4081cb: while the input recorder [App+0xb8] replays (its frame +0xc + 60 at most its count +8) a
+                  * key (0x484260(0xb)); else at once: its state [App+0xbc]+0x3d8 = 0, then LvlMenu's page 1. The
+                  * recomp has no recorder: at once */
+        return req_level(0.5f, 16, 0, 1);
+    case 0x1b:   /* 0x408e01: the pause key with the pad back (its vtable +0x20, 0x406600, always 1 on the PC): the
+                  * page App+0xdc, or the game (0x401d60(1)) */
+        if (m->keys & MENU_KEY(0xb)) {
+            if (m->pad_from != -1) menu_goto(m, m->pad_from);
+            else r.kind = MENU_REQ_RESUME;
+        }
+        return r;
+    case 0x1c:   /* 0x408e43: the pause key, page 0x24 and 0x401d60(0) */
+        if (m->keys & MENU_KEY(0xb)) menu_goto(m, 0x24);
+        return r;
     }
     if (!act) return r;
     switch (m->cur) {
@@ -2535,7 +2631,19 @@ MenuReq menu_action(Menu *m, int32_t act)
         break;
     case 0x1d:   /* 0x408c9a */
         if (act == 3 || act == 0x1c) menu_goto(m, m->back);
-        else if (act == 0x1b) menu_goto(m, 0x22);
+        else if (act == 0x1b) menu_goto(m, 0x22);   /* no item of the options gives it on the PC */
+        break;
+    case 0x22:   /* 0x408cd5 */
+        if (act == 3 || act == 0x1c) menu_goto(m, 0x1d);
+        break;
+    case 0x23:   /* 0x408cf5: a new game's progress (0x45ead0), then RequestLevel(0.5, 16, 0, 1) */
+        if (act == 3) {
+            save_progress_clear(&m->game);
+            return req_level(0.5f, 16, 0, 1);
+        }
+        break;
+    case 0x27:   /* 0x409124 */
+        if (act == 3) menu_goto(m, 0x26);
         break;
     case 0x1e:   /* 0x408d1f */
         if (act == 14) {

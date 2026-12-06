@@ -34,6 +34,8 @@
   --raw: in the front end too, the page's object, the frame and the menu's globals of the shot frame go to --view as
     --menu-raw (as with --level), for a page caught moving: e.g. --page 0x28 --keys "..;0x28:6" --wait 0.2, the
     panel's flash after a recipe is chosen.
+  --force P:Q: the original's first GoToPage(P) opens page Q instead (its page pointer from the manager), for the pages
+    nothing opens on the PC: e.g. --page 0x22 --force 2:0x22 (0x1b, 0x1c, 0x22, 0x23, 0x27 from page 1).
   --view-only: use the original's shot already in --out."""
 import argparse
 import os
@@ -99,6 +101,11 @@ def shoot_original(a, png):
 
     def setup(dbg, args):
         def on_goto(ctx):
+            if a.force and not st.get('forced') and page_id(dbg, dbg.u32(ctx.Esp + 4)) == a.force[0]:
+                # --force: the page pointer of page Q in place of page P's, before the GoToPage runs its enter
+                st['forced'] = True
+                dbg.write(ctx.Esp + 4, vmtrace.struct.pack('<I', dbg.u32(dbg.u32(MANAGER) + 4 * a.force[1])))
+                dbg.log('# menucmp: GoToPage(0x%02x) made GoToPage(0x%02x)' % a.force)
             cur = dbg.u32(ctx.Ecx + 0xb0)   # the page it leaves: none after a LoadLevel (0x44dc50)
             st['from'] = page_id(dbg, cur) if cur else -1
             st['page'] = page_id(dbg, dbg.u32(ctx.Esp + 4))
@@ -261,12 +268,14 @@ def main():
     ap.add_argument('--save')
     ap.add_argument('--slot', type=int)
     ap.add_argument('--raw', action='store_true')
+    ap.add_argument('--force')
     a = ap.parse_args()
     keys = {}
     for part in filter(None, a.keys.split(';')):
         pg, acts = part.split(':')
         keys[int(pg, 0)] = [int(x, 0) for x in acts.split(',') if x]
     a.keys = keys
+    a.force = tuple(int(x, 0) for x in a.force.split(':')) if a.force else None
     a.came_from = -1
     a.gamedir = os.path.abspath(a.gamedir)
     a.out = os.path.abspath(a.out)

@@ -8,6 +8,7 @@
  * y1 in texels); the entries this file draws */
 typedef struct { int img, x0, y0, x1, y1; } HudSprite;
 static const HudSprite k_sprite[] = {
+    [20] = { 56, 0, 255, 255, 131 },   /* 0x4cde28: menu page 0x27's picture, upside down */
     [21] = { 78, 0, 0, 127, 127 },     /* the outfit icons 0x457f70 picks: +0xba4 + 1 = 0..5 -> 21..26, else 27 */
     [22] = { 85, 0, 0, 127, 127 },
     [23] = { 78, 0, 128, 127, 255 },
@@ -225,6 +226,12 @@ void hud_sprite(TextList *l, const TextBank *b, float x, float y, int sprite, fl
 {
     if (sprite < 0 || sprite >= (int)(sizeof k_sprite / sizeof k_sprite[0]) || !k_sprite[sprite].img) return;
     sprite_centred(l, b, x, y, &k_sprite[sprite], sx, sy, colour, flag);
+}
+
+void hud_sprite_at(TextList *l, const TextBank *b, int x, int y, int sprite, float sx, float sy, uint32_t colour, int flag)
+{
+    if (sprite < 0 || sprite >= (int)(sizeof k_sprite / sizeof k_sprite[0]) || !k_sprite[sprite].img) return;
+    sprite_int(l, b, x, y, &k_sprite[sprite], sx, sy, colour, flag);
 }
 
 /* 0x457d20(x, y, sprite, angle, sx, sy, colour, flag, tex): the sprite centred on (x, y), turned by angle (512 a
