@@ -1,6 +1,7 @@
 /* menu.c - the menus of Strawberry.exe (ROADMAP Phase 5, docs/MENU.md). See menu.h.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "menu.h"
+#include "sound.h"
 #include "crtrand.h"
 #include "hud.h"
 #include <math.h>
@@ -423,27 +424,31 @@ static void base_enter(Menu *m, MenuPage *p)   /* 0x44dd20 */
     p->arrow_t = 0, p->arrow_dir = 1;
 }
 
-static void base_up(Menu *m, MenuPage *p)   /* 0x44e7f0 (sound 0x41) */
+static void base_up(Menu *m, MenuPage *p)   /* 0x44e7f0 (sound 0x41 for each item it passes) */
 {
     int start = p->cursor, n = page_count(m, p);
     do {
         if (--p->cursor < 0) p->cursor = n - 1;
+        snd_menu(0x41);
     } while ((p->item[p->cursor].flags & 2) && p->cursor != start);
     m->pulse = 0;
 }
 
-static void base_down(Menu *m, MenuPage *p)   /* 0x44e860 (sound 0x41) */
+static void base_down(Menu *m, MenuPage *p)   /* 0x44e860 (sound 0x41 for each item it passes) */
 {
     int start = p->cursor, n = page_count(m, p);
     do {
         if (++p->cursor >= n) p->cursor = 0;
+        snd_menu(0x41);
     } while ((p->item[p->cursor].flags & 2) && p->cursor != start);
     m->pulse = p->cursor == start ? k_half : 0;
 }
 
-static void base_side(Menu *m, MenuPage *p, int right)   /* 0x44e8f0 right, 0x44e9b0 left (sound 0x42) */
+static void base_side(Menu *m, MenuPage *p, int right)   /* 0x44e8f0 right, 0x44e9b0 left (sound 0x42 when it moved
+                                                          * or toggled) */
 {
     MenuItem *it = &p->item[p->cursor];
+    if (((it->flags & 0x10) && (right ? it->value < 100 : it->value > 0)) || (it->flags & 0x300)) snd_menu(0x42);
     if (it->flags & 0x10) {
         it->value += right ? 5 : -5;
         if (it->value > 100) it->value = 100;
@@ -461,7 +466,12 @@ static void base_side(Menu *m, MenuPage *p, int right)   /* 0x44e8f0 right, 0x44
 static int32_t base_confirm(MenuPage *p)   /* 0x44eab0: sound 0x3f, or 0x43 for a locked 0x400 item */
 {
     const MenuItem *it = &p->item[p->cursor];
-    if (!(it->flags & 1) || ((it->flags & 0x400) && it->value == 1)) return 0;
+    if (!(it->flags & 1)) return 0;
+    if ((it->flags & 0x400) && it->value == 1) {
+        snd_menu(0x43);
+        return 0;
+    }
+    snd_menu(0x3f);
     return it->action;
 }
 
@@ -1136,7 +1146,7 @@ static void level_title(Ctx *c, uint32_t name, float bottom)
 /* 0x477d30, page 0x21's draw: a count step every 0.01 s while seeds are left (with confirm held 11 at a time: the last
  * can go below 0, and the total past the progress's); every seventh (fourth when fast) the big seed's pulse starts
  * (+0x1c = 0) with a burst of the HUD's particles (0x4941c0(280, 190, 2000, 230, 350, 0)) and a pickup sound of a
- * rising step (0x20 + +0x38, from the time [0x50d174]+0x20: sounds, not played; the particles, not ported). Then the
+ * rising step (0x20 + +0x38, from the time [0x50d174]+0x20: the sound below; the particles, not ported). Then the
  * HUD's particles (0x472d80, not ported), the small glow and seed with "x" and the count at size 30, the big glow and
  * seed at the scale, the total at size 60 and the level's name */
 static void tally_draw(Ctx *c, MenuPage *p)
@@ -1146,7 +1156,13 @@ static void tally_draw(Ctx *c, MenuPage *p)
     uint32_t col[4];
     if (p->tk > 0.01f && p->left > 0) {
         if (p->ticks >= (p->fast != 0 ? 4 : 7)) p->ticks = 0;
-        if (p->ticks == 1) p->tp = 0;
+        if (p->ticks == 1) {   /* the burst: its sound a step up when the last was less than 1 s ago, else 0 */
+            float now = (float)snd_now();
+            p->tp = 0;
+            p->bstep = now > p->blast && now - p->blast < 1.0f && p->bstep + 1 < 7 ? p->bstep + 1 : 0;
+            p->blast = now;
+            snd_menu(snd_event_sample(0x20 + p->bstep));
+        }
         p->tk = 0;
         if (p->fast != 0) p->left -= 10, p->total += 10;
         p->ticks++, p->left--, p->total++;
@@ -1610,20 +1626,33 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
     if (!p->input) return p->action;
     int id = p->id, lang = id == 0x24;
     if (page_slots(id)) {   /* the slot grid's vtable: confirm 0x482d80 answers 0x10 + the slot (sound 0x3f) */
-        if (keys & MENU_KEY(2)) slots_vert(p);   /* +0x40 */
-        if (keys & MENU_KEY(3)) slots_vert(p);   /* +0x3c */
-        if (keys & MENU_KEY(1)) slots_horiz(p);
-        if (keys & MENU_KEY(0)) slots_horiz(p);
-        if ((keys & MENU_KEY(6)) && !p->action) p->action = p->cursor >= 0 && p->cursor <= 3 ? 0x10 + p->cursor : 0;
-        if (keys & MENU_KEY(7)) p->action = 0x1c;
+        for (int k = 0; k < 4; k++)   /* +0x40, +0x3c, then right and left: sound 0x41 whether it moved or not */
+            if (keys & MENU_KEY(k == 0 ? 2 : k == 1 ? 3 : k == 2 ? 1 : 0)) {
+                if (k < 2) slots_vert(p);
+                else slots_horiz(p);
+                snd_menu(0x41);
+            }
+        if ((keys & MENU_KEY(6)) && !p->action) {
+            snd_menu(0x3f);
+            p->action = p->cursor >= 0 && p->cursor <= 3 ? 0x10 + p->cursor : 0;
+        }
+        if (keys & MENU_KEY(7)) p->action = 0x1c, snd_menu(0x40);   /* 0x44ea60: flags 3 */
         return p->action;
     }
     if (id == 0x20) {   /* 0x476af0 / 0x476b20: the slide, unless it goes the other way (sound 0x41); up and down
                          * nothing (0x47c2d0) */
-        if ((keys & MENU_KEY(1)) && p->slide != 1) p->slide = 2;
-        if ((keys & MENU_KEY(0)) && p->slide != 2) p->slide = 1;
-        if ((keys & MENU_KEY(6)) && !p->action)   /* 0x476b50: 3 when the one shown is open, else sound 0x43 */
+        if (keys & MENU_KEY(1)) {
+            if (p->slide != 1) p->slide = 2;
+            snd_menu(0x41);
+        }
+        if (keys & MENU_KEY(0)) {
+            if (p->slide != 2) p->slide = 1;
+            snd_menu(0x41);
+        }
+        if ((keys & MENU_KEY(6)) && !p->action) {   /* 0x476b50: 3 when the one shown is open, else sound 0x43 */
             p->action = p->ch[p->chr].open ? 3 : 0;
+            if (!p->action) snd_menu(0x43);
+        }
         if (keys & MENU_KEY(7)) p->action = 0x1c;
         return p->action;
     }
@@ -1638,21 +1667,29 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
             else p->mt = 0, p->mdir = 0, base_down(m, p);
         }
         if (sel && (keys & MENU_KEY(1)) && p->schosen < p->smax)   /* 0x4752c0 (sound 0x41) */
-            p->schosen++, p->t_lr = 0, p->lr = 1;
+            p->schosen++, p->t_lr = 0, p->lr = 1, snd_menu(0x41);
         if (sel && (keys & MENU_KEY(0)) && p->schosen > 0)   /* 0x4752f0 */
-            p->schosen--, p->t_lr = 0, p->lr = 0;
+            p->schosen--, p->t_lr = 0, p->lr = 0, snd_menu(0x41);
         if ((keys & MENU_KEY(6)) && !p->action) {
             if (sel) {   /* 0x475320: a level past the progress's at difficulty 0 refused (sound 0x43); else the
                           * difficulty chosen ([0x534cf0]+0x3f4) */
-                if (m->game.level < p->cursor && m->game.difficulty == 0) p->action = 0;
+                if (m->game.level < p->cursor && m->game.difficulty == 0) p->action = 0, snd_menu(0x43);
                 else m->difficulty = p->schosen, p->action = base_confirm(p);
             } else if (p->mopen) {   /* 0x474810: the music (0x12 / 0x13, 0x42d300) played and the particles at (135,
-                                      * 275) the first time (0x49b710): the sound's; 0 returned */
+                                      * 275) the first time (0x49b710, not ported); 0 returned */
                 p->mplay = 1;
                 p->action = 0;
-            }
+                uint32_t str = p->cursor >= 0 && p->cursor < MENU_MAX_ITEMS ? p->item[p->cursor].str : 0;
+                if (str == 0x202e8) snd_music_play(0x12, 1);
+                else if (str == 0x202e9) snd_music_play(0x13, 1);
+            } else if (!sel)
+                snd_menu(0x43);
         }
-        if (keys & MENU_KEY(7)) p->action = 0x1c;   /* 0x4748b0: the menu's music again (0x42d300(0, 1)) after one */
+        if (keys & MENU_KEY(7)) {   /* 0x4748b0: the menu's music again (0x42d300(0, 1)) after one; 0x44ea60 */
+            if (!sel && p->mplay) snd_music_play(0, 1);
+            p->action = 0x1c;
+            snd_menu(0x40);
+        }
         return p->action;
     }
     if (id == 0x2b && p->ans) keys &= ~(MENU_KEY(2) | MENU_KEY(3));   /* 0x478540 / 0x478550: not once answered */
@@ -1706,6 +1743,7 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
             p->keep = 1;
         } else if (!lang && !(id == 0x1e && m->prev == -1))
             p->action = 0x1c;
+        if (p->action == 0x1c && (page_flags(m, id) & 2)) snd_menu(0x40);   /* 0x44ea60 */
     }
     return p->action;
 }
@@ -1930,7 +1968,9 @@ static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
             p->fast = 1;
             return 0;
         }
-        return (c->keys & MENU_KEY(6)) ? 3 : 0;   /* 0x484210; the particles cleared (0x472e10(-1)) */
+        if (!(c->keys & MENU_KEY(6))) return 0;   /* 0x484210; the particles cleared (0x472e10(-1)) */
+        snd_menu(0x3f);   /* 0x477aa0 */
+        return 3;
     case 0x2b:   /* 0x478440: the picture and the base update until answered, then the panel out; the answer once the
                   * clock B passes 1.5 s (the state back to 0) */
         clocks(m);

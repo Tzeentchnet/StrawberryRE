@@ -3,8 +3,9 @@
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This page covers the controller at `App+0x132c`
 (`0x4718b0` .. `0x471ec0`): how Strawberry.exe plays a voice line, times its subtitle box and makes the speaker talk
 while the line plays. The port is in `src/voice.c` (`--view`). It covers the clock, the states, the lengths and the
-talking. The box itself (its clouds and text) is drawn by `src/text.c`, documented in [TEXT.md](TEXT.md). The sound
-is not played yet (Phase 6). Checked against the original with `tools/voicecmp.py` (§5). Written for ROADMAP Phase 5 (2026-12-05).
+talking. The box itself (its clouds and text) is drawn by `src/text.c`, documented in [TEXT.md](TEXT.md). The line
+itself plays on the voice stream since 2026-12-06 ([SOUND.md](SOUND.md) §8). Checked against the original with
+`tools/voicecmp.py` (§5). Written for ROADMAP Phase 5 (2026-12-05).
 
 ## 1. The fields
 
@@ -102,6 +103,5 @@ Results (2026-12-05, ENG, 25 s each):
 
 ## 6. Not ported
 
-- The sound: the stream `[0x50ba54]` and its volumes (Phase 6).
 - The box's portrait (`+0x28`, message 1063). The clouds and the text are drawn since 2026-12-05 (TEXT.md).
 - The other callers of the start: types 321 and 111, `0x4643b0` / `0x4649e0`.

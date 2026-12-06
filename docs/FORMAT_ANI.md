@@ -119,7 +119,7 @@ total, 155 of them in `Mocapfin`/`Mocapint`). Common shapes:
 current clip is sent to slot 0 of the instance's listener interface at `inst+0x30` (virtual base), as
 `{clip, time, type, record*}`. When the clip changed, or when a looping clip wrapped, the old clip's window runs up to
 t = 1000.0 and the new one from 0. What each type does is up to the receiving class: [FACE.md](FACE.md) §3 (type 7 the
-faces, type 1 a footstep's `rand()`; the sounds are open, §7).
+faces, type 1 a footstep's `rand()`; the sounds: [SOUND.md](SOUND.md) §4).
 
 ## 3. Sampling
 
@@ -228,7 +228,9 @@ sides.
 
 1. What each `CSTM` event type does: the listener at `inst+0x30` slot 0, per class. *Partly answered (2026-12-04,
    [FACE.md](FACE.md) §3):* the window `0x435200`, the listeners of the player, the characters and type 200; type 7
-   sets the faces, type 1 is a footstep whose sound `rand()` picks. The sounds themselves (types 0, 1, 6) are open.
+   sets the faces, type 1 is a footstep whose sound `rand()` picks. *Answered (2026-12-06, [SOUND.md](SOUND.md)
+   §4):* type 0 is a sound `{sound, volume, ., ., pitch, min}`, type 1 a footstep `{a, b, volume, pitch, min}` (2D
+   for the player, 3D at a character), type 6 is not a sound.
 2. *Answered (2026-12-04, [DIALOG.md](DIALOG.md) §3):* `inst+0x90` is the pose blender. `0x441f70` cross-fades each
    tracked node from the pose at the blend's start to the new clip's, over the time `0x442390` gives. It is ported for
    type 110's cards; the player's blends are not.

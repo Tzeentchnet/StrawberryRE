@@ -650,7 +650,7 @@ counter resets every 7 (4 when fast) and a pulse starts on tick 1. The quads: co
 scaled by `+0x30` about (232, 342). The text: "x" (0x319), string 0x18's second code and the seeds left at size 30
 (shadow at (302, 187), the text at (300, 185)); the total at size 60 (shadow `0xff8b1828` at (282, 302), text
 `0xff7f676f` at (280, 300)); the level's name between two 0x15 codes, fit to 500 × 50 at size 10 and up, at
-y = 140 − h. Not ported: the burst `0x4941c0` and the tick's sound.
+y = 140 − h. The burst's sound plays ([SOUND.md](SOUND.md) §6). Not ported: the burst `0x4941c0`.
 
 ### 7.13 Page 0x2b, the Garden's question
 
@@ -856,17 +856,15 @@ bonus save; in a game 0x1a 28.
 ## 9. Not ported
 
 - Pages 0x1b, 0x1c (the PS2's controller), 0x22, 0x23 and 0x27 (§3).
-- The trailer (`Videos\10.avi`, App's state 2), the music page's playback and particles (`0x49b710`, `0x472d80`).
+- The trailer (`Videos\10.avi`, App's state 2), the music page's particles (`0x49b710`, `0x472d80`).
 - Page 4 after a level and page 0x21 while it counts are not checked against the original; page 0's actions; the end
   of the game (`0x407dd0`). Page 0x1f's ten particles (`0x49b710`) and the credits' picture entries and other
   alignments (in no entry).
-- The tally's burst and the HUD particles (`0x4941c0`, `0x472d80`, `0x472e10`), its sounds; `0x451ba0`'s model swap;
+- The tally's burst and the HUD particles (`0x4941c0`, `0x472d80`, `0x472e10`); `0x451ba0`'s model swap;
   the mini-game's countdown of `+0xb84` (`0x47e813`); `App+0x190` bit 0x20's reader.
 - The pad's value in the slots (`[0x559fd8]+4`): the recomp keeps what the file had.
-- The pause's sound: the stream's pause, the volume ramp of `0x401d60`, message 1195's music.
 - The Garden's page 6 after Quit's Yes; the other fade starters (`0x45f36f`, `0x45f547`,
   `0x47ef1e`).
-- The sounds (`0x45eec0`: 0x3f confirm, 0x40 back, 0x41 move, 0x42 change, 0x43 refused) and the volumes' effect.
 
 ## 10. The progress and `game.sav`
 

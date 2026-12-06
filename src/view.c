@@ -46,6 +46,8 @@
 #include "menu.h"
 #include "collect.h"
 #include "voice.h"
+#include "sound.h"
+#include "audio.h"
 #include "player.h"
 #include "soft.h"
 #include "way.h"
@@ -279,6 +281,15 @@ static void request_level(World *w, float fade, int level, int mode, int page)
     w->req.level = level, w->req.mode = mode, w->req.page = page;
     w->menu.from_select = (uint8_t)(level != 15 && level != 16 && w->menu.cur == 0x26);
     if (w->have_text) menu_fade_out(&w->menu, fade, 0);
+    snd_music_stop(fade * 0.9f);   /* 0x407910: the music out a little before the black, the voice line at once */
+    snd_voice_stop(0);
+    snd_music_duck(1.0f, 0.5f);
+}
+
+/* App+0xe4 for the music director (0x407e70): the level's index, LvlMenu's 15 (the language page) or 16 */
+static int snd_level(const World *w)
+{
+    return w->level_index != 15 ? w->level_index : w->have_text ? w->menu.level : 16;
 }
 
 static void world_free(RhiDevice *dev, World *w)
@@ -1595,13 +1606,42 @@ typedef struct {
     int32_t anim;            /* the object's +0xd4 */
 } EvCtx;
 
-static void footstep(const AniEvent *e)
+static float rec_f(const AniEvent *e, int k)
+{
+    float f = 0;
+    if (e->rec && e->nrec >= 4u * (k + 1)) memcpy(&f, e->rec + 4 * k, 4);
+    return f;
+}
+
+static void obj_pos(const Obj *o, float p[3])   /* the instance's +0xc */
+{
+    p[0] = o->rows[0][3], p[1] = o->rows[1][3], p[2] = o->rows[2][3];
+}
+
+/* a footstep {a, b, volume, pitch, min}: sound a + rand() % (b - a + 1) (0x41ffc0); the player's 2D (0x45ef00), a
+ * character's 3D at its position with that min distance (0x45ef80) */
+static void footstep(const AniEvent *e, const Obj *o)
 {
     int32_t a, b;
     if (!e->rec || e->nrec < 8) return;
     memcpy(&a, e->rec, 4);
     memcpy(&b, e->rec + 4, 4);
-    if (b - a + 1 != 0) crt_rand();   /* the pick only chooses the sound */
+    int32_t n = b - a + 1, r = n != 0 ? (int32_t)crt_rand() % n : 0;
+    if (e->nrec < (o ? 20u : 16u)) return;
+    float p[3];
+    if (o) obj_pos(o, p);
+    snd_play((uint32_t)(a + r), o ? p : NULL, rec_f(e, 4), rec_f(e, 2), rec_f(e, 3), 0, 0);
+}
+
+/* type 0 {sound, volume, ., ., pitch, min}: the player's 2D, a character's 3D */
+static void ev_sound(const AniEvent *e, const Obj *o)
+{
+    int32_t id;
+    if (!e->rec || e->nrec < (o ? 24u : 20u)) return;
+    memcpy(&id, e->rec, 4);
+    float p[3];
+    if (o) obj_pos(o, p);
+    snd_play((uint32_t)id, o ? p : NULL, rec_f(e, 5), rec_f(e, 1), rec_f(e, 4), 0, 0);
 }
 
 static void on_event(void *user, const AniEvent *e)
@@ -1612,14 +1652,16 @@ static void on_event(void *user, const AniEvent *e)
     if (w->animlog)
         fprintf(w->animlog, "EV %d %u %d %.4f %u\n", g_facetime, (uint32_t)(o - w->obj), e->clip, e->time, e->type);
     if (o->type >= 100 && o->type <= 102) {
-        if (e->type == 1) footstep(e);
+        if (e->type == 1) footstep(e, o);
+        else if (e->type == 0) ev_sound(e, o);
         return;
     }
     if (o->type == 200 && e->type == 7) {
         if (o->face && e->nrec >= 12) face_event(o->face, e->rec, c->anim);
         return;
     }
-    if (e->type == 1) footstep(e);
+    if (e->type == 1) footstep(e, NULL);
+    else if (e->type == 0) ev_sound(e, NULL);
     else if (e->type == 7 && w->player_slot >= 0) {
         Obj *p = &w->obj[w->player_slot];
         if (p->face && p->model >= 0 && e->nrec >= 12)
@@ -2135,6 +2177,7 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
     int taken = 0;
     if (o->type == 20) {
         if ((taken = collect_take(&w->coll, (int32_t)slot, o->pick_clock, now))) {
+            snd_event(0x20 + w->coll.seq, NULL, NULL);   /* 0x4654cc: 2D */
             obj_detach(w, slot);
             if (o->model >= 0) {
                 const InsModel *md = &w->ins.model[o->model];
@@ -2149,6 +2192,7 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
     } else if (o->type == 21 || o->type == 23) {
         float none = 0, *gauge = w->player_slot >= 0 ? &w->player.gauge : &none;
         if ((taken = energy_take(&o->pick_clock, gauge))) {
+            snd_event(5, NULL, NULL);   /* 0x4660a1 */
             o->clear = o->clear_to = 1.0f;   /* +0x78 = 1; +0x174 = 0 */
         }
     }
@@ -2175,6 +2219,15 @@ static void level_end(World *w)
             w->menu.game.level, w->menu.game.seeds, w->menu.game.difficulty);
     } else
         say(L"nothing (a level change is pending)\n");
+}
+
+static const float *snd_inst_pos(void *user, uint32_t arg)   /* 1717: the instance's +0xc */
+{
+    static float p[3];
+    const Obj *o = msg_obj(user, arg);
+    if (!o) return NULL;
+    obj_pos(o, p);
+    return p;
 }
 
 static void script_drain(World *w, Script *sc)
@@ -2210,8 +2263,33 @@ static void script_drain(World *w, Script *sc)
             continue;
         }
         if (hud_msg(&w->hud, m->id)) continue;   /* 1150, 1151, 1172, 1173: the VM's +0x10 and +8 (src/hud.c) */
-        if (m->id >= 1195 && m->id <= 1197) {   /* 0x44ab0a, 0x44ab42, 0x44ab80: a music of its own (not played) */
+        if (m->id >= 1195 && m->id <= 1197) {   /* 0x44ab0a, 0x44ab42, 0x44ab80: a cut-scene's own line on the voice
+                                                  * stream, not the controller's: 1195 [track] stops the line and
+                                                  * queues the track, 1196 plays it with the music at half, 1197 [n]
+                                                  * stops it over n / 100 s with the music back to 1 */
             w->vm11 = m->id == 1195;
+            if (m->id == 1195 && m->nargs >= 1) {
+                snd_voice_stop(0);
+                snd_voice_queue((int32_t)m->args[0]);
+            } else if (m->id == 1196) {
+                snd_voice_play();
+                snd_music_duck(0.5f, 0.5f);
+            } else if (m->id == 1197 && m->nargs >= 1) {
+                snd_voice_stop((float)(int32_t)m->args[0] * 0.01f);
+                snd_music_duck(1.0f, 0.5f);
+            }
+            continue;
+        }
+        if (m->id >= 1120 && m->id <= 1122) {   /* the ambience (0x44b31a, 0x44b361, 0x44b3a3): x / 100 */
+            const uint32_t *g = m->args;
+            if (m->id == 1120 && m->nargs >= 4)
+                snd_amb_add(g[0], (float)(int32_t)g[1] * 0.01f, (float)(int32_t)g[2] * 0.01f, (float)(int32_t)g[3] * 0.01f);
+            else if (m->id == 1121 && m->nargs >= 2) snd_amb_loop(g[0], (float)(int32_t)g[1] * 0.01f);
+            else if (m->id == 1122) snd_amb_volume((float)(int32_t)g[0] * 0.01f);
+            continue;
+        }
+        if (m->id >= 1700 && m->id <= 1756) {   /* the sound's (0x42a750); 1701 is a SENDNOW (script_now) */
+            if (m->id != 1701) snd_script(m->id, m->args, m->nargs, snd_inst_pos, w, NULL);
             continue;
         }
         if (m->id == 1061 && m->nargs >= 4) {   /* [line, text 2, text 3, var] (0x44b275): a voice line, 0x471c80 */
@@ -2498,6 +2576,8 @@ static void script_free(Script *sc)
  *   Level_07's opening waits on it before it makes her run (message 331);
  * - 1175 [var, x] (0x44ad01): var = Input::Pressed(6), the action button; no input here, 0;
  * - 1064 [line, var] (0x44b252 -> 0x471bc0): var = (the voice line's length + 1.5 s) x 100 (src/voice.c) */
+static void snd_set_var(void *vm, uint32_t var, int32_t v) { eko_set_var(vm, var, v); }
+
 static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
 {
     Script *sc = user;
@@ -2507,6 +2587,7 @@ static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
         eko_set_var(vm, m->args[2], 0);
     }
     if (m->id == 1175 && m->nargs >= 1) eko_set_var(vm, m->args[0], 0);
+    if (m->id == 1701) snd_script(m->id, m->args, m->nargs, NULL, vm, snd_set_var);   /* a voice into var */
     if (m->id == 1064 && m->nargs >= 2 && sc->w) {   /* [line, var] (0x44b252 -> 0x471bc0) */
         VoiceHost vh = voice_host(sc->w);
         voice_len(&sc->w->voice, &vh, m->args[0], (int32_t)(m->args[1] & 0xffffff));
@@ -2562,6 +2643,7 @@ static void script_run(World *w, Script *sc, int32_t t)
     while (sc->vm->time < t) {
         sc->vm->time++;
         g_facetime = sc->vm->time;
+        snd_set_time(sc->vm->time);
         eko_tick(sc->vm);
         script_drain(w, sc);
         class_tick(w, sc->vm->time * 0.01f);
@@ -2582,6 +2664,12 @@ static void script_run(World *w, Script *sc, int32_t t)
             if (w->have_text) textbox_tick(&w->box, &w->font, 0.01f, voice_get_var, w);
         }
         soft_tick_all(w, 0.01f);
+        /* 0x402b50: the music director (0x456c30) and the sound events (0x456300) with the game's dt; the manager's
+         * frame runs with the window's (below), or here without one */
+        snd_director_tick(0.01f, snd_level(w));
+        snd_events_tick(0.01f);
+        snd_amb_tick(0.01f);   /* Game::Frame 0x40318b */
+        if (w->animlog) snd_frame(0.01f);
         player_volumes(w, sc->vm, sc->vm->time * 0.01f);   /* for the next tick, as the original's frame */
         if (w->preroll) {   /* no frame drawn: App::Frame's 0x44d1c0 would have moved them by the frames' dt; in the
                              * menus App::StateMachine draws them with dt 0 (0x408079) */
@@ -3450,6 +3538,7 @@ static void cheats(World *w)
             level_end(w);
         } else if (i == 1 && w->have_menu && w->menu.level == 16 && w->menu.cur == 0x05) {
             for (int k = 0; k < 16; k++) w->menu.game.owned[k] = 1;
+            snd_play(0x6e, NULL, 0, 1.0f, 1.0f, 0, 1);   /* 0x404260: 0x45eec0(0x6e, 1, 1) */
             say(L"the key sequence of the bonuses\n");
         }
     }
@@ -3469,7 +3558,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *q2ddump = NULL, *visdump = NULL, *skindump = NULL,
                   *objdump = NULL, *animlog = NULL, *wallrep = NULL;
     float vispos[3];
-    int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG;
+    int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG, mute = 0;
+    const wchar_t *sound_wav = NULL, *sound_log = NULL;
+    FILE *slog = NULL;
     float npc_speed = 0, hud_clock[2] = { -1, -1 };
     const wchar_t *save_opt = NULL;
     int menu_page = 0x24, menu_synced = 0, menu_from = -1, slot_opt = -1;   /* the first page after the logo videos (0x402129) */
@@ -3530,6 +3621,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             }
         }
         else if (!wcscmp(a, L"--debug")) debug = 1;
+        else if (!wcscmp(a, L"--mute")) mute = 1;   /* the sound runs (and logs) without an output */
+        else if (!wcscmp(a, L"--sound-wav") && i + 1 < argc) sound_wav = argv[++i];   /* the mix recorded */
+        else if (!wcscmp(a, L"--sound-log") && i + 1 < argc) sound_log = argv[++i];   /* tools/soundcmp.py's lines */
         else if (!wcscmp(a, L"--shot") && i + 1 < argc) shot = argv[++i];
         else if (!wcscmp(a, L"--cam") && i + 1 < argc) cam = argv[++i];
         else if (!wcscmp(a, L"--px-dump") && i + 1 < argc) pxdump = argv[++i];   /* the packets of frame 3 */
@@ -3584,7 +3678,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
-                L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug]\n"
+                L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug] [--mute] [--sound-wav FILE] [--sound-log FILE]\n"
                 L"                [--menu-page N] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
                 L"                [--menu-raw ORIG.raw] [--press S:KEY[,S:KEY..]] [--shot-at S] [--save GAME.SAV]\n"
                 L"                [--slot 0..3]\n"
@@ -3602,6 +3696,21 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int req_level = -1;    /* the level a request loaded (App+0x15c), -1 the command line's */
     int32_t keep_vol[2] = { 0, 0 };   /* [0x4d5468], [0x4d546c]: they outlive the level */
     int have_vol = 0;
+    {   /* the boot (0x403a80): general.cfg read to 0x4d53e8 after its 4-byte version, so the sound effects' volume is
+         * the file's +0x84 and the music's +0x88 */
+        wchar_t cp[MAX_PATH * 2];
+        _snwprintf(cp, MAX_PATH * 2 - 1, L"%ls\\general.cfg", gamedir);
+        cp[MAX_PATH * 2 - 1] = 0;
+        FILE *cf = _wfopen(cp, L"rb");
+        uint8_t cb[0x8c];
+        if (cf && fread(cb, 1, sizeof cb, cf) == sizeof cb) {
+            memcpy(&keep_vol[0], cb + 0x84, 4);
+            memcpy(&keep_vol[1], cb + 0x88, 4);
+            if (keep_vol[0] >= 0 && keep_vol[0] <= 100 && keep_vol[1] >= 0 && keep_vol[1] <= 100) have_vol = 1;
+            else keep_vol[0] = keep_vol[1] = 0;
+        }
+        if (cf) fclose(cf);
+    }
     /* App+0xc0 and App+0xc4: the progress and the save object outlive the level too */
     SaveProgress keep_game;
     SaveFile keep_save;
@@ -3742,6 +3851,38 @@ next_level:
         say_err(L"%ls: cannot write\n", animlog);
         return 1;
     }
+    if (w.have_text && w.level_index != 15) {   /* 0x406d80: the level's bank, its sounds (bank 1) */
+        char berr[256];
+        wchar_t path0[MAX_PATH * 2];
+        _snwprintf(path0, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.rck", gamedir, level, level);
+        path0[MAX_PATH * 2 - 1] = 0;
+        if (text_bank_load_level(path0, &w.lbank, berr, sizeof berr)) say_err(L"%ls: %hs; no level sounds\n", path0, berr);
+        w.lbank.tex_base = TEXT_TEX_LEVEL;
+    }
+    {   /* the sound manager (App+0x54, docs/SOUND.md): once; the banks are the level's. LoadLevel resets the music
+         * director and asks for the level's music (0x40697f, 0x456ce0(1)); the boot's language page has the title's,
+         * played at the videos' end (0x40206d) */
+        static int snd_started;
+        static const char *const vdir[4] = { "Fra", "Eng", "Dan", "Nor" };
+        if (!snd_started) {
+            wchar_t sd[MAX_PATH * 2];
+            _snwprintf(sd, MAX_PATH * 2 - 1, L"%ls\\StrawData", gamedir);
+            sd[MAX_PATH * 2 - 1] = 0;
+            snd_init(sd, vdir[lang & 3], !mute && !w.animlog);
+            snd_started = 1;
+            if (!w.animlog) say(L"sound: %ls\n", snd_output() ? L"WASAPI, 48 kHz stereo" : L"no output (silent)");
+            if (sound_wav && snd_output() && audio_record(sound_wav)) say_err(L"%ls: cannot write\n", sound_wav);
+            if (sound_log && !w.animlog && !(slog = _wfopen(sound_log, L"w"))) say_err(L"%ls: cannot write\n", sound_log);
+        }
+        snd_set_log(w.animlog ? w.animlog : slog);
+        snd_set_banks(w.have_text ? &w.bank : NULL, w.lbank.data ? &w.lbank : NULL);
+        if (w.have_text) snd_volumes(w.menu.vol[0], w.menu.vol[1]);
+        snd_mode(w.in_game && !w.paused);
+        snd_amb_reset();   /* the level's objects: 0x45b970 */
+        snd_director_reset();
+        snd_director(1);
+        if (req_level < 0 && snd_level(&w) == 15) snd_music_play(0, 1);
+    }
     if (wallrep && !(w.wallrep = _wfopen(wallrep, L"r"))) {
         say_err(L"%ls: cannot read\n", wallrep);
         return 1;
@@ -3872,6 +4013,7 @@ next_level:
         if (w.wallrep) fclose(w.wallrep);
         say(L"%ls written (%.2f s of the level's code)\n", animlog, sc.vm ? sc.vm->time * 0.01f : 0);
         script_free(&sc);
+        snd_shutdown();
         world_free(NULL, &w);
         return 0;
     }
@@ -4009,6 +4151,16 @@ next_level:
             say(L"character %d (0x451ba0)\n", w.outfit);
         }
         double gt = t - pause_acc;
+        {   /* the sound's frame: App+0 (0x401d60), the volumes, the listener (0x42de70) and the manager 0x42b380 */
+            static int game = -1;
+            int g = w.in_game && !w.paused;
+            if (g != game) {
+                if (g && game == 0) snd_resume_voice();   /* App::Frame 0x40222b */
+                snd_mode(g);
+                game = g;
+            }
+            if (w.have_text) snd_volumes(w.menu.vol[0], w.menu.vol[1]);
+        }
         /* free camera: right drag or arrows to look (not in the menus), WASD to move, Q/E down/up, Shift faster, C
          * prints it */
         if (!w.have_menu && !w.paused) {
@@ -4066,6 +4218,12 @@ next_level:
         if (show_world) draw_world(dev, &w, gt, 1);
         cam_object(&w.cam, eye, yaw, pitch, fov);
         script_run(&w, &sc, tick0 + (int32_t)(gt * 100));
+        {
+            float lr[3], lu[3], lf[3];
+            camera_axes(yaw, pitch, lr, lu, lf);
+            snd_listener(eye, lr, lu, lf);
+            snd_frame(dt);
+        }
         obj_list(&w, ve, vfloor);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
         FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
         light_place(&w, eye, yaw, pitch);
@@ -4133,6 +4291,8 @@ next_level:
             difficulty = w.menu.difficulty;   /* [0x534cf0]+0x3f4: a new game's 0, a loaded slot's */
             keep_menu = w.menu, have_keep_menu = 1;   /* the menu code's globals */
         }
+        snd_level_end();   /* 0x407650 */
+        snd_set_banks(NULL, NULL);
         world_free(dev, &w);
         level = k_level_name[lv];
         req_level = lv;
@@ -4160,6 +4320,8 @@ next_level:
         goto next_level;
     }
     free(pixels);
+    snd_shutdown();
+    if (slog) fclose(slog);
     world_free(dev, &w);
     ui.dev = NULL;
     rhi_destroy(dev);

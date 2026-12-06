@@ -3,6 +3,8 @@
 #include "voice.h"
 #include <string.h>
 
+#include "sound.h"
+
 /* 0x4cfed8: 60 lines of 32 bytes, ended by id -1: the line's id (also its subtitle's first text id), its track on
  * the stream (0x42d8d0) and its length in seconds per language column (+8: FRA, ENG, two unused 2.0, DAN, NOR; 0x471c80
  * reads column App+0x18c, with 2 and 3 moved to 4 and 5). Only the four used columns are kept, in language order. */
@@ -119,6 +121,7 @@ static void show(Voice *v, const VoiceHost *h)
         v->clock = 0;
         v->starting = 0;
         v->playing = 1;
+        snd_voice_play();
     }
 }
 
@@ -133,6 +136,9 @@ void voice_start(Voice *v, const VoiceHost *h, uint32_t line, uint32_t text2, ui
                      * its volume 0.5 over 0.5 s (0x42da00) */
         start = 1;
         v->playing = 0;
+        snd_voice_stop(0);
+        snd_voice_queue(lines[i].track);
+        snd_music_duck(0.5f, 0.5f);
         v->clock = 0;
         v->len = line_len(v, i) + 0.5f;
     }
@@ -173,6 +179,8 @@ void voice_end(Voice *v, const VoiceHost *h)
     if (v->playing) {   /* the stream's volume to 1 (0x42da50(1.0)), then 0x42da00(1.0, 0.5) */
         h->face(h->user, 0);
         v->playing = 0;
+        snd_voice_stop(1.0f);
+        snd_music_duck(1.0f, 0.5f);
     }
 }
 
@@ -183,7 +191,11 @@ void voice_tick(Voice *v, const VoiceHost *h, float dt)
     switch (v->state) {
     case 0:   /* the clock runs on; a line still flagged as playing within its length stops (0x42da00(1.0, 0.5)) */
         v->clock += dt;
-        if (v->clock < v->len && v->playing) v->playing = 0;
+        if (v->clock < v->len && v->playing) {
+            v->playing = 0;
+            snd_voice_stop(1.0f);
+            snd_music_duck(1.0f, 0.5f);
+        }
         v->placed = 0;
         return;   /* 0x471941: the box is not placed */
     case 1: {   /* the box comes up over 1 s (0.5 s with no line on the stream), then shows its text */
@@ -205,7 +217,11 @@ void voice_tick(Voice *v, const VoiceHost *h, float dt)
         int before_end = v->clock < v->len;
         v->clock += dt;
         if (v->clock >= v->len - 0.5f && before_talk_end) h->face(h->user, 0);
-        if (v->clock >= v->len && before_end && v->playing) v->playing = 0;   /* volume 1, then 1.0 over 0.5 s */
+        if (v->clock >= v->len && before_end && v->playing) {   /* volume 1, then 1.0 over 0.5 s */
+            v->playing = 0;
+            snd_voice_stop(1.0f);
+            snd_music_duck(1.0f, 0.5f);
+        }
         v->t += dt;
         if (v->var >= 0 && h->get_var(h->user, (uint32_t)v->var)) voice_end(v, h);
         break;

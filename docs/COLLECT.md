@@ -119,4 +119,5 @@ Checked (2026-12-05, ENG, difficulty 0):
   type 20. The viewer's player does not move on them (the mini-games' controls are Phase 7), so it takes none.
 - **Types 21 and 23**: none is taken in the references; ported from the code, not checked against the original.
 
-Not ported: the sparkles, bursts and sounds; the seeds she drops when hurt and their flight (§3.1); the reset list.
+The sounds play since 2026-12-06 ([SOUND.md](SOUND.md) §3). Not ported: the sparkles and bursts; the seeds she drops
+when hurt and their flight (§3.1); the reset list.

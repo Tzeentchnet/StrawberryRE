@@ -51,7 +51,8 @@ static int bank_load(const wchar_t *path, TextBank *b, char *err, size_t errlen,
     for (int t = 0; t < 4; t++) count[t] = rd32(d + 0x20 + 4 * t);
     b->img = calloc(count[1] ? count[1] : 1, sizeof *b->img);
     b->str = calloc(count[2] ? count[2] : 1, sizeof *b->str);
-    if (!b->img || !b->str) {
+    b->snd = calloc(count[0] ? count[0] : 1, sizeof *b->snd);
+    if (!b->img || !b->str || !b->snd) {
         snprintf(err, errlen, "out of memory");
         text_bank_free(b);
         return -1;
@@ -66,7 +67,11 @@ static int bank_load(const wchar_t *path, TextBank *b, char *err, size_t errlen,
             }
             uint32_t size = rd32(d + p);
             const uint8_t *q = d + p + 8;
-            if (t == 1 && size >= 8) {   /* i16 w, i16 h, u16 bpp, u16 alpha, w x h D3DCOLOR */
+            if (t == 0) {   /* u32 nbytes, rate, bits, channels, then the PCM: all 16-bit mono */
+                TextSound *so = &b->snd[b->nsnd++];
+                if (size >= 16 && rd32(q + 8) == 16 && rd32(q + 12) == 1 && 16 + (size_t)rd32(q) <= size)
+                    so->pcm = (const int16_t *)(q + 16), so->frames = rd32(q) / 2, so->rate = rd32(q + 4);
+            } else if (t == 1 && size >= 8) {   /* i16 w, i16 h, u16 bpp, u16 alpha, w x h D3DCOLOR */
                 TextImage *im = &b->img[b->nimg];
                 im->w = (int16_t)rd16(q), im->h = (int16_t)rd16(q + 2), im->alpha = rd16(q + 6);
                 if (im->w > 0 && im->h > 0 && 8 + (size_t)im->w * im->h * 4 <= size) im->px = (const uint32_t *)(q + 8);
@@ -118,6 +123,7 @@ void text_bank_free(TextBank *b)
 {
     free(b->data);
     free(b->img);
+    free(b->snd);
     free((void *)b->str);
     memset(b, 0, sizeof *b);
 }

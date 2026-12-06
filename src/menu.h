@@ -92,6 +92,8 @@ typedef struct {
     int32_t left, total;
     uint32_t name;    /* also page 0x20's +0x70 */
     int32_t ticks;
+    float blast;       /* +0x34: the last burst's time ([0x50d174]+0x20) */
+    int32_t bstep;     /* +0x38: the burst sound's step, 0x20 + step */
     float scale, fast;
     /* page 0x20, the character (enter 0x475f90): six of 12 bytes from +0x18 (the name, the HUD sprite 21..26, open),
      * +0x60 the slide (1 to the left one, 2 to the right one), +0x64 the one shown, +0x6c the slide's offset */

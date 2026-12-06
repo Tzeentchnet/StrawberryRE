@@ -343,7 +343,8 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       HUD quad equals the original's, apart from the count of collectibles taken ([docs/HUD.md](docs/HUD.md)). Since
       2026-12-05 `--view LvlMenu --menu-page N` draws the menus' first pages: the language page and the main menu
       equal the original's quad for quad ([docs/MENU.md](docs/MENU.md)). Not drawn yet: the sound, the other objects
-      the classes move themselves, the HUD's particles, the menus' other pages. The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
+      the classes move themselves, the HUD's particles, the menus' other pages. The sound plays since 2026-12-06
+      ([docs/SOUND.md](SOUND.md)). The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 
 ---
@@ -977,3 +978,29 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       state 2 on 0x2a 11 / 11. Unchanged: 0x24 10, 0x01 348, 0x02 134, 0x1d 158, 0x1e 41, page 3 186, page 5 60; in a
       game 0x1a 28.
     - Not ported: the trailer's video, the music's playback and particles (`0x49b710`, `0x472d80`), page 0x27.
+58. ~~The sound (Phase 6).~~ Done 2026-12-06 ([docs/SOUND.md](SOUND.md)):
+    - `src/sound.c`, the sound manager `[0x50ba54]`: the 256 voices with their end, group and distance; the 115
+      sound events of `0x4ce408` with their chains (`0x456200`, `0x456300`, `0x456240`); `0x45f000` and its helpers;
+      the scripts' 1701..1756 (the voices kept in VM variables, 1717's 3D at an instance, the music's 1755/1756), the
+      cut-scenes' own voice line 1195..1197, the ambience `[0x558600]` (1120..1122 and its tick `0x45b9d0`, with its
+      `rand()`s); App's music director (`0x456ce0`, `0x456c30`, the levels' music by `0x407e70`); the music and
+      voice streams (`0x42d300` .. `0x42da50`) with their ramps, fade-outs and the pause's 1 s wait; the volumes from
+      `general.cfg` (`+0x84`, `+0x88`), the options and the slots, the voices' min(100, music × 1.2).
+    - `src/audio.c`: WASAPI shared mode (float stereo 48 kHz, converted by Windows), event-driven on its own thread,
+      and a mixer of 40 channels (linear interpolation, gains ramped per buffer). `src/text.c` keeps the banks'
+      sounds (type 0: 16-bit mono PCM).
+    - Wired into `--view`: the menus' sounds (0x3f, 0x40, 0x41, 0x42, 0x43 where the original plays them, the bonus
+      key sequence's 0x6e, the tally's rising step, the music page's two pieces and the title after), the animation
+      events (the player's 2D sounds and footsteps, the characters' 3D ones), the seeds' and energy pickups' events,
+      the voice controller's stream calls, RequestLevel's and the unload's, `0x401d60`'s groups and the pause, the
+      listener at the camera; the level's `.rck` loaded for its sounds. `--mute`, `--sound-wav FILE` (the mix as a
+      WAV), `--sound-log FILE`.
+    - `tools/soundcmp.py`: the streams' calls, the submits (the sample id from `0x4282c0`, who asked through
+      `0x45f000`) and the queue, original against `--view`. Level_01, 30 s: 57 of 90 lines the same, among them the
+      script voices, the cut-scene's line (VQUEUE 21, VPLAY, the music ducked), the music; the ambience's sounds are
+      the original's but at other times (`rand()` drawn by parts not ported). Every level runs 40 s with its music
+      and no sample missing; a recording of Level_01 has the music ducked under the line. Unchanged: facecmp
+      Level_02, npccmp Level_07, voicecmp Level_02, menucmp 0x1d 158 / 158.
+    - Not ported: the classes' sounds (the player's moves, the NPCs' loop and chatter, the tools, the mini-games),
+      the director's other modes, `0x44b760`, the type-310 lock on footsteps; the DirectSound 3D pan is approximated
+      (the distance law is DirectSound's); the videos.

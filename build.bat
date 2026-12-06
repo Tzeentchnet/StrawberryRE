@@ -19,7 +19,7 @@ cd /d "%~dp0"
 set "ZIG_VER=0.16.0"
 set "ZIG_SHA=68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e"
 set "ZIG_NAME=zig-x86_64-windows-%ZIG_VER%"
-set "SRC=src\main.c src\setupui.c src\install.c src\gencfg.c src\disc\image.c src\disc\iso9660.c src\disc\cab.c src\disc\lzma.c src\disc\nsis.c src\disc\sha1.c src\view.c src\ekovm.c src\parallax.c src\player.c src\soft.c src\face.c src\dialog.c src\npc.c src\tool.c src\collect.c src\voice.c src\text.c src\hud.c src\menu.c src\save.c src\way.c src\png.c src\level\sts.c src\level\mat.c src\level\ins.c src\level\hsm.c src\level\gel.c src\level\anim.c src\level\ani.c src\render\rhi.c src\render\render_d3d11.c"
+set "SRC=src\main.c src\setupui.c src\install.c src\gencfg.c src\disc\image.c src\disc\iso9660.c src\disc\cab.c src\disc\lzma.c src\disc\nsis.c src\disc\sha1.c src\view.c src\ekovm.c src\parallax.c src\player.c src\soft.c src\face.c src\dialog.c src\npc.c src\tool.c src\collect.c src\voice.c src\text.c src\hud.c src\menu.c src\save.c src\sound.c src\audio.c src\way.c src\png.c src\level\sts.c src\level\mat.c src\level\ins.c src\level\hsm.c src\level\gel.c src\level\anim.c src\level\ani.c src\render\rhi.c src\render\render_d3d11.c"
 set "LIBS=-luser32 -lgdi32 -lshell32 -lkernel32 -lcabinet -lcomctl32 -lole32 -luuid"
 rem zig cc targets the build machine's CPU unless told otherwise; plain x86-64 runs everywhere.
 set "CPU=-target x86_64-windows-gnu -mcpu=baseline"

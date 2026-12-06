@@ -10,7 +10,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* ---- the common bank (bank 0): images, strings and the font; sounds are skipped ---- */
+/* ---- the common bank (bank 0): sounds, images, strings and the font ---- */
+typedef struct {
+    const int16_t *pcm;   /* mono 16-bit (FORMAT_RCK.md section 3: u32 nbytes, rate, bits, channels, then the PCM) */
+    uint32_t frames, rate;
+} TextSound;
+
 typedef struct {
     int w, h;
     const uint32_t *px;   /* w x h D3DCOLOR, the file's row order (bottom row first) */
@@ -19,8 +24,9 @@ typedef struct {
 
 typedef struct {
     uint8_t *data;        /* the whole file */
-    uint32_t nimg, nstr;
+    uint32_t nimg, nstr, nsnd;
     TextImage *img;
+    TextSound *snd;       /* type 0: the sounds (0x42cf50 -> 0x42d060) */
     const uint16_t **str; /* 0-terminated glyph codes */
     /* the font (type 3): docs/FORMAT_RCK.md §3 */
     int have_font;

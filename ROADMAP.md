@@ -5,9 +5,9 @@ Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, 
 [jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
 files go into this repository or its releases.
 
-*Working name: StrawberryRE. Status (2026-12-05): Phases 0, 2, 3 and 4 done; Phase 1 done apart from the small
+*Working name: StrawberryRE. Status (2026-12-06): Phases 0, 2, 3 and 4 done; Phase 1 done apart from the small
 items below; Phase 5 in progress (`StrawberryRE.exe --view LEVEL` draws the levels with their scripts running);
-Phases 6–8 not started. Everything finished, with its findings and the step-by-step log, is in
+Phase 6 in progress (the sound plays; the videos do not yet); Phases 7–8 not started. Everything finished, with its findings and the step-by-step log, is in
 [docs/workdone.md](docs/workdone.md). Assessment date: 2026-12-02.*
 
 ---
@@ -226,8 +226,8 @@ graphics API directly.
       game, the bonus area are done; see workdone.md Phase 5 and steps 23–57).
       Left:
       - the seeds she drops when hurt, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
-      - the menus' other 5 pages (0x1b, 0x1c, 0x22, 0x23, 0x27), page 0's actions, the trailer and the music page's
-        playback (Phase 6) ([docs/MENU.md](docs/MENU.md); the manager, both bases, the frame, the panel, the pause in
+      - the menus' other 5 pages (0x1b, 0x1c, 0x22, 0x23, 0x27), page 0's actions, the trailer (Phase 6's video)
+        ([docs/MENU.md](docs/MENU.md); the manager, both bases, the frame, the panel, the pause in
         a game, the scripts' screen fades, the level requests, `game.sav`, the end of a level, App::NextLevel, the
         level select's `App+0xec` and pages 0x00..0x1a, 0x1d..0x21, 0x24..0x26, 0x28..0x2b are done)
       - the tools in use and type 320's swarm
@@ -235,7 +235,6 @@ graphics API directly.
       - the HUD's particles, the KeyFinder, the mini-games' HUD; the subtitles' button icons and portrait
       - cartoon outlines, the stencil shadow volumes (`0x429b90`), the shader-less paths of the non-skinned meshes
         (`0x444870`, `0x445a40`), particles
-      - the sound (Phase 6)
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
 - [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
       loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
@@ -248,10 +247,15 @@ graphics API directly.
 
 ### Phase 6: Audio and video
 
-- [ ] WAV music/voices (mmio-style chunk reader), `.rck` sound effects, 3D/stereo parameters as in DSound
+- [x] WAV music/voices (mmio-style chunk reader), `.rck` sound effects, 3D/stereo parameters as in DSound. *Done
+      2026-12-06 ([docs/SOUND.md](docs/SOUND.md), `src/sound.c`): the manager's voices, the events, the play helpers,
+      the scripts' 1120..1122 and 1701..1756, the music director, both streams with their ramps, the menus', the
+      animation events', the pickups' and the voice lines' sounds, the pause. Left: the sounds of the classes not
+      ported yet (the player's moves, the NPCs' chatter, the tools, the mini-games), the DirectSound 3D pan (approximated)*
 - [ ] Cinepak + MS-ADPCM AVI player (`Videos\%d.avi`), skippable. Same sequence as the original (`0x401f20`, Phase 1
       item 4): logos 0–3 until one is missing, then the story videos 10 and 20 later on, with an option to skip the logos
-- [ ] Audio backend: WASAPI/XAudio2 (or SDL2 audio on other platforms)
+- [x] Audio backend: WASAPI/XAudio2 (or SDL2 audio on other platforms). *Done 2026-12-06: `src/audio.c`, WASAPI shared
+      mode (float stereo 48 kHz, event-driven, its own thread) and a 40-channel mixer; `--mute`, `--sound-wav`*
 
 ### Phase 7: Game logic (the long one)
 
@@ -301,8 +305,11 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–57 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
+Steps 1–58 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
 
 1. The tools in use and type 320's swarm.
 2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
-3. The sound (Phase 6), which the menus' music page, the trailer and the pause's stream wait on.
+3. The videos (Phase 6): the Cinepak + MS-ADPCM AVI player for the logos, the story videos and the bonus area's
+   trailer.
+4. The NPCs' sounds (`0x462470`'s loop, `0x4630b0`'s chatter with its `rand()`s), which keep the level's `rand()`
+   in step with the original's after the first ambient sound (docs/SOUND.md §10).
