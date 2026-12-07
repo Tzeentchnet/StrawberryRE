@@ -1123,3 +1123,38 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - soundcmp Level_01: 71 of 90 the same (66 before). Level_07: 168 of 197 (165 before).
       - Unchanged: camcmp Level_01 with `--shift 0.1` (eye median 2.0), movecmp Level_01 and Level_02, npccmp
         Level_07, blendcmp Level_02 7 of 8, facecmp Level_02, and voicecmp Level_01 (9 / 9) and Level_02 (8 / 8).
+64. ~~The input (Phase 5/7).~~ Done 2026-12-06 ([docs/INPUT.md](INPUT.md)). The three next steps listed after step 63
+    (the tools in use, the mini-games' player, the camera's stick) all need the player's input, which nothing had
+    ported, so this step comes first:
+    - **Decompiled.**
+      - The action table (`0x483fc0`, four at App`+0x24`): 26 entries (value, held time, wait, state, last state),
+        the frame's start `0x484090` and end `0x4840c0`, the set `0x484130` and the readers `0x484210` (pressed),
+        `0x4841d0` (down), `0x484260` (let go) and `0x4842a0` (value).
+      - App's input frame `0x403e90`: the devices' updates, then each table's start, the pads (`0x4043a0`) and the
+        keyboard (`0x404850`, both key sets into table 0), the pause test, Return let go in the menus as action 6,
+        the key sequences `0x404120`, each table's end.
+      - Settings::Load's keys (`0x44fdf0`): general.cfg's two key tables, slot by slot, into the settings' `+0x108`
+        (action × 2 + set): 0..3 left, right, up, down; 4 use; 6 jump and confirm; 7 back; 9 / 10 the dreams; 11
+        pause; 12 the camera's centre; 14..17 its pan (17 never set: the keyboard's loop stops at 16).
+      - Who reads them (INPUT.md §6): her steering `0x47a260`, her state 0 `0x453370` (the jump), tool 1's use
+        `0x483a50` (Pressed(4) on her `+0x3e4`, which the ctor sets to table 0), the camera feed's second stick, the
+        menus, message 1175 (`0x4841d0(6)`, not Input::Pressed).
+    - **Found.**
+      - The key sequences move on when a code is let go, not pressed; any other code let go or down sends them
+        back to the start.
+      - An arrow key is set twice a frame (Configuration 2's direction slots hold the arrow codes too), so its held
+        time grows by 2 dt.
+      - The waits E`+8` and `+0x20c` are never set: the readers never refuse.
+    - **Ported.**
+      - `src/input.c`: the table, the bindings from general.cfg (Setup's defaults without it) and the keyboard.
+      - `src/view.c`: the window keeps the keys by DirectInput code. Each frame runs App's order on table 0, the
+        menus and the pause read it (so their keys are now the original's: the arrows, Space or Return let go, Z,
+        P), `--press` sets the code for a frame, the key sequences are the original's, and message 1175 answers
+        from the table. The table is reset with each level (`0x4069f5`).
+    - **Checked.** Under `tools/vmtrace.py --keys`, the original's table 0 after its input frame (`0x4040ff`) goes
+      through the states the port gives: Space 1 then 2, its held time growing by dt; Left from both sets, by 2 dt;
+      the frame after a key goes up, 0x80000000 with the held time 0. menucmp 0x24 10 / 10 and 0x02 134 / 134
+      unchanged (0x1d's saved original already differed before the change); `--press` still steers LvlMenu from the
+      language page to the main menu.
+    - **Not ported.** What the game does with them: her walk, turn and jump, the tools, the camera's keys
+      (INPUT.md §8); the pads.

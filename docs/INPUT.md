@@ -1,0 +1,176 @@
+# The input: the action tables, the keyboard and its keys
+
+Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe turns the keyboard and the pads into
+the 26 "actions" that the menus, the scripts and the player read, and which keys it binds to them. Ported in
+`src/input.c` and used by `src/view.c` (`--view`). Written for ROADMAP Phase 5/7 (2026-12-06), as the first part of
+her input: what reads the actions in the game (her walk, her jump, the tools) comes next (§6).
+
+## 1. The objects
+
+App's ctor (`0x403660`) makes, four times, a pad (`0x4844a0`, 0x80 bytes, at App`+0x14` + 4 i) and an **action
+table** (`0x483fc0`, 0x218 bytes, at App`+0x24` + 4 i). Each table is listed at `[0x559f98]` + 4 i (count
+`[0x559fb8]`), so `[0x559f98]` is App`+0x24`'s. Then a device at App`+0x10` (`0x484570`, 0x28 bytes, not
+identified) and the keyboard (`0x484430`, App`+0xc`, also `[0x559fbc]`; vtable `0x4bee6c`, a DirectInput device of
+`IDirectInput8A` `[0x55a024]`, its data format `0x4bfa24`, cooperative level 0x16: `DISCL_NONEXCLUSIVE |
+DISCL_FOREGROUND | DISCL_NOWINKEY`).
+
+The player's ctor (`0x45075d`) gives her `+0x3e4` = `[0x559f98 + 4 × +0x180]` (`0x451800`, which also hands it to her
+steering S, `0x479cd0`): table 0 for player 0.
+
+## 2. The action table (`0x483fc0`)
+
+26 entries of 0x14 bytes from `+0`, then:
+
+| Field | Meaning |
+|---|---|
+| E`+0` | the value the device gave this frame (±1 for a key or button, the axis for a stick) |
+| E`+4` | the seconds it has been held (dt added at each set) |
+| E`+8` | a wait: while > 0 the readers answer no. Nothing sets it: 0 at the reset, then −dt each frame |
+| E`+0xc` | the state: bits 0..30 are 0 (up), 1 (went down this frame) or 2 (held); bit 31: let go this frame |
+| E`+0x10` | the last frame's state (bits 0..30) |
+| `+0x208` | the frame's dt (`0x484090`) |
+| `+0x20c` | a wait for the whole table, like E`+8`: nothing sets it |
+| `+0x210` | the dead zone, 0 (`0x483fc0`) |
+
+- **The reset** `0x484060`: E`+4`, E`+8`, E`+0xc`, E`+0x10` and `+0x20c` to 0 (not the values). App::EnterLevel
+  (`0x4069f5`) resets all four tables.
+- **The frame's start** `0x484090`(dt): `+0x208` = dt, and each state keeps only its bit 31.
+- **A device's value** `0x484130`(a, v). Nothing happens when v > 0 and not past the dead zone, or v < 0 and not past
+  minus it (0 itself passes). Otherwise the state becomes 2 when E`+4` > 0 and the last state ≥ 1, else 1, keeping
+  bit 31 and the other low bit (`and 0x80000002` / `0x80000001`, then `or`). Then E`+4` += dt and E`+0` = v. A second
+  call in the same frame adds dt again.
+- **The frame's end** `0x4840c0`: for each entry E`+8` −= dt and bit 31 is cleared; when the state is then 0 and E`+4`
+  > 0, E`+4` = 0 and bit 31 is set (let go). E`+0x10` = the state's low bits. Then `+0x20c` −= dt.
+- **The readers**, all "no" (0) while `+0x20c` > 0 or E`+8` > 0:
+  - `0x484210` Input::Pressed: the low bits are 1;
+  - `0x4841d0`: the low bits are not 0 (down: pressed or held);
+  - `0x484260`: bit 31 (let go);
+  - `0x4842a0`: the value E`+0` (0.0 when waiting).
+
+The states stay in the table after its end, so what runs after App's input frame (the menus, the game, the scripts)
+sees this frame's presses, and a key let go is seen in the frame nothing set it.
+
+## 3. App's input frame (`0x403e90`)
+
+Every frame, first in App::Frame:
+
+1. `0x41b590` on `[0x4ec378]`; the keyboard's update (vtable `+0x14`, `0x484310`: the last keys kept, the device
+   polled, `+0x204` + k = the keys let go); App`+0x10`'s (`+4`); the four pads' (`+4`).
+2. `0x42de10`, then `0x404ba0` (the developer's free camera keys).
+3. In the capture mode (`[App+0xb8]+4` = 1, ANALYSE.md) the frame dumper's path. Otherwise:
+   - each table's start `0x484090`(dt = `[App+0x68]+0x28`);
+   - `0x404b30`: for each pad i present, `0x4043a0`(pad, table i, set) for sets 0 and 1; then for the keyboard,
+     `0x404850`(keyboard, table 0, set) for sets 0 and 1.
+4. `0x403fd1`: Input::Pressed(0xb) on table 0, in a game (App`+0` = 1) and allowed by `0x44bad0`: the pause
+   (`0x407fa0`, MENU.md).
+5. `0x403ffd`: pad 0 unplugged (its vtable `+0x20`, `0x406600`, always 1 on the PC: never).
+6. `0x4040c1`: the keyboard's Return (DIK 0x1c) let go while App`+0` = 0 (the menus) sets action 6 on table 0 with 1.
+7. `0x404120`: the key sequences (§5).
+8. Each table's end `0x4840c0`.
+
+### 3.1 The keyboard (`0x404850`)
+
+For set s, the actions 1, 0, 3, 2, then 4 to 16 in turn: when the key of (action, s) (`0x4501c0`) is down (vtable
+`+0x18`, `0x484360`), `0x484130`(action, v) with v = −1 for actions 0 and 2, else 1. **Action 17 is never set**: the
+loop stops at 16. Both sets go to table 0, so a key bound in both (the arrows: Configuration 2's direction slots hold
+the arrow codes, §4) is set twice a frame, and its held time grows by 2 dt (seen live: Left's first frame has
+E`+4` = 0.014 at dt 0.0069).
+
+The device keeps its keys under its own codes: the poll stores DirectInput key k at `+4 + [0x4d1d68 + 4k]`, a table
+that is k − 1 (0x90 for k = 0), and the settings' keys pass through the same table (`0x450190` → vtable `+8`,
+`0x484860`), so a binding is a DirectInput code. A code above 0x100 maps to 0x90, which no key reaches (but k = 0x91).
+
+### 3.2 The pads (`0x4043a0`)
+
+For pad p into table i, set s: axis x (vtable `+0xc`) > 0 → action 1 with x, < 0 → action 0 with x; y (`+0x10`) > 0 →
+3, < 0 → 2; the second pair (`+0x14`) → 0x17 / 0x16, (`+0x18`) → 0x19 / 0x18. Then for the actions 0, 1, 3, 2, 4 ..
+16, when the button of (action, s) (`0x4501e0`, the code less 0x200) reads non-zero (vtable `+0x1c`), the action with
+−1 for 0 and 2, else 1. The pads are not ported (Phase 8 maps XInput onto the same actions).
+
+## 4. The keys (Settings::Load `0x44fdf0`)
+
+The settings object (App`+0xbc`) has the keys at `+0x108` + 8 a + 4 s: action a, set s. Settings::Load reads them
+from general.cfg's two tables (read at `0x4d53e8` after the file's 4-byte version: `+0xac`.. and `+0xf4`.. in
+SETUP.md's numbering, the file's `+0xb0` and `+0xf8`), slot by slot in Detect.exe's order, only when the keyboard
+device exists (`[0x559fbc]`; else all 0):
+
+| action | slot (SETUP.md §1.1) | Configuration 1 (set 0) | Configuration 2 (set 1) | used for |
+|---|---|---|---|---|
+| 0 | 2 left | ← | ← (the stick) | left; the menus' left |
+| 1 | 3 right | → | → | right |
+| 2 | 0 up | ↑ | ↑ | up |
+| 3 | 1 down | ↓ | ↓ | down |
+| 4 | 4 use dream | Left Alt | button 0 | the tool in use (`0x483a50`: Pressed(4)) |
+| 5 | 5 | none | none | |
+| 6 | 6 jump | Space | button 2 | the jump; the menus' confirm; message 1175 |
+| 7 | 7 | Z | button 3 | the menus' back |
+| 8 | 8 | X | button 8 | |
+| 9, 10 | 9, 10 next / previous dream | Tab, Left Shift | buttons 5, 4 | |
+| 11 | 11 pause | P | button 9 | §3 step 4 |
+| 12 | 12 centre camera | Numpad 0 | button 11 | |
+| 13 | 13 | none | none | |
+| 14..17 | 14..17 pan camera | Numpad 4, 6, 8, 2 | none | (17 never set, §3.1) |
+
+`+0x104` is the controller mode: 0 when the file's keyboard-only flag (struct `+0x144`) is 1, else 2 for analog
+(`+0x140` = 0) or 1 for digital.
+
+## 5. The key sequences (`0x404120`)
+
+The table `0x4c57a0` (count `[0x4c57f0]` = 2) has entries of 0x28 bytes: the position, eight codes (−1 would end a
+sequence early), and a flag pointer (0 for both). Each frame, for each sequence: if its next code was let go
+(`0x484260`) on table 0, the position moves on, and at the eighth (or a −1) the sequence completes (position 0; with
+a flag, the flag toggles). Otherwise, if any other of the 26 codes was let go or is down (`0x4841d0`), the position
+goes back to 0.
+
+- Sequence 0, left left up up right right down down: `0x4079f0(0.5)`, the level's end, unless App`+0xe4` is 15 or 16
+  (LvlMenu).
+- Sequence 1, down down right right up up left left: on LvlMenu (App`+0xe4` = 16) with page 5 open, sound 0x6e
+  (`0x45eec0`) and the sixteen bonuses of the progress opened (`0x45eb50(i, 1)`).
+
+Until step 64 (workdone.md §7) the viewer moved them on presses; they now move on releases, as above.
+
+## 6. Who reads the actions
+
+On table 0 unless said otherwise:
+
+| reader | what |
+|---|---|
+| `0x403fd9` App::Frame | Pressed(0xb): the pause (§3) |
+| `0x40827c`, `0x408e06`, `0x408e48`, `0x44de41`.. `0x44df04`, `0x4773f3`, `0x477427` | the menus' Pressed (MENU.md) |
+| `0x401f71` App::BootStep | 0x4841d0(0xb) |
+| `0x44ad01` message 1175 | 0x4841d0(6) on `[0x559f98]`: the action button down, 1 or 0 |
+| `0x44bc40` the camera feed | the second stick 0x16..0x19 (values), 0xf and 0x10 (CAMERA.md) |
+| `0x47a260` her steering | 0x4841d0 and the values of 2, 3 (y) then 0, 1 (x), while S`+0x129` (PLAYER_MOVE.md §3) |
+| `0x453370` her state 0 | 0x4841d0(6): the jump button into the jumper's frame `0x44cc50` (PLAYER_MOVE.md §8.2) |
+| `0x454150` | 0x4841d0 of 0, 3, 2, 1, 6, 4: any of her keys down |
+| `0x454fb0`, `0x454bc5`, `0x454d59`, `0x455034`, `0x455088` | her update's other tests |
+| `0x483a50` tool 1's use | Pressed(4) on her `+0x3e4` |
+| `0x46bc50`, `0x477c40`, `0x47e2f0` | the mini-games' movers |
+| `0x40a0c0` | the input recorder (`[App+0xb8]`, its capture mode): 0x4841d0 and the values of actions 0..0x11 |
+
+## 7. In the port
+
+- `src/input.c`: the table (`input_reset`, `input_begin`, `input_set`, `input_end` and the four readers), the
+  bindings (`input_bindings_cfg` reads general.cfg's two tables and its mode, `input_bindings_default` has Setup's)
+  and the keyboard's part (`input_keyboard`).
+- `src/view.c`: the window keeps the keys by DirectInput code (the scan code, | 0x80 when extended). Each frame runs
+  §3's order on one table: the start, the keyboard, Return let go in the menus, `--press` (each code set for one
+  frame, `hold` keeps 6 set for 1.5 s), the pause test, the key sequences, then the end. The menus read the table's
+  Pressed and 0x4841d0 (their `MENU_KEY` bits), and message 1175 reads 0x4841d0(6). The table is reset with each
+  level (the original's `0x4069f5`).
+- **So the viewer's menu keys are the original's**: Space confirms (or Return let go), Z goes back, the arrows move,
+  P pauses. The free camera keeps WASD, Q/E and its arrows when the game camera is off.
+
+**Checked.** Under `tools/vmtrace.py --keys`, App's table 0 after the input frame (`0x4040ff`): Space's first frame
+state 1 with E`+4` = dt, then 2 with E`+4` growing by dt; Left from both sets, E`+4` by 2 dt; the frame after the key
+goes up, state 0x80000000, E`+4` = 0, E`+0x10` = 0, and nothing the frame after. `menucmp` pages 0x24 and 0x02 are
+unchanged (page 0x1d's saved shot already differed before the change), and `--press` still steers LvlMenu from the
+language page to the main menu.
+
+## 8. Open
+
+- What the game does with the actions (§6): her walk and turn from the arrows (`0x47a260`'s input branches, the input
+  ramp S`+0x58` and its states `0x47b460`), the jump button (`0x453370` → `0x44cc50`), the tools (`0x483a50`, the
+  dream switch 9 / 10), the camera's stick and centre key.
+- The pads (§3.2) and the device at App`+0x10`.
+- The input recorder `[App+0xb8]` and the capture mode (`0x40a0c0`).

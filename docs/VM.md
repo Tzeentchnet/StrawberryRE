@@ -255,10 +255,11 @@ Two more SENDNOWs are asked every tick on most levels (the references hold 38,62
 - 482 [obj, n, all], type 22's handler `0x464e80` (the "Collector bonus" list: 480 [obj] adds obj, 481 clears the list
   and the count): n = the bonuses collected (`0x558738`), all = 1 when that equals the list's length (`0x55873c`) and is
   not 0. Level_07's opening waits on it before it makes the player run (message 331).
-- 1175 [var, x], `0x44ad01`: var = `Input::Pressed(6)` (the action button), 1 or 0.
+- 1175 [var, x], `0x44ad01`: var = `0x4841d0(6)` on the first action table (the action button down), 1 or 0
+  ([INPUT.md](INPUT.md) §2).
 
-`--view` answers both with 0: its player collects nothing and nobody presses anything. The player's own messages
-(325, 330, 331, 339, 368) are in [FORMAT_ANI.md](FORMAT_ANI.md) §9, and her volume events in
+`--view` answers 482 with 0 (its player collects nothing) and 1175 from its action table (INPUT.md §7). The
+player's own messages (325, 330, 331, 339, 368) are in [FORMAT_ANI.md](FORMAT_ANI.md) §9, and her volume events in
 [FORMAT_INS.md](FORMAT_INS.md) §10.
 
 ## 7. Engine → VM entry points

@@ -223,9 +223,12 @@ graphics API directly.
 - [ ] **The game drawn in `--view`** (static world, visibility, models, animation, the player, NPCs, faces, dialogue,
       fades, tools, voice timing, subtitles, HUD, the pickups, the menus' front end, the pause in a game and the
       level requests with App::Frame's level change, Continue and the save pages, the end of a level, the end of the
-      game, the bonus area, all 44 menu pages, the game camera and the level's first frame are done; see
-      workdone.md Phase 5 and steps 23–57, 60, 62 and 63).
+      game, the bonus area, all 44 menu pages, the game camera, the level's first frame and the input's action
+      tables with the keyboard ([docs/INPUT.md](docs/INPUT.md)) are done; see workdone.md Phase 5 and steps 23–57,
+      60, 62, 63 and 64).
       Left:
+      - her input in the game: the walk and turn from the arrows, the jump button, the tools' keys
+        ([docs/INPUT.md](docs/INPUT.md) §8)
       - the seeds she drops when hurt, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
       - the tools in use and type 320's swarm
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
@@ -309,9 +312,13 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–63 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next, one of:
+Steps 1–64 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The tools in use and type 320's swarm.
-2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
-3. The camera's other motions (kinds 3–7 and 9, mostly the mini-games') and the stick's part in the follow camera
+1. Her input in the game, which the other three need: the walk and turn from the arrows (the input branches of
+   `0x47a260`, the input's speed ramp S`+0x58` and its states `0x47b460`) and the jump button (`0x453370` →
+   `0x44cc50`). To check it live, the tracer's `--keys` should count from the level's VM time, and `--view` needs
+   keys held over a span (any action, not only `hold`), so both runs get the same input.
+2. The tools in use and type 320's swarm.
+3. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
+4. The camera's other motions (kinds 3–7 and 9, mostly the mini-games') and the stick's part in the follow camera
    ([docs/CAMERA.md](docs/CAMERA.md) §9).

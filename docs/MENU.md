@@ -209,7 +209,8 @@ LvlMenu (RequestLevel(0.5, 16, 0, 1)), or page 6 on the Garden.
 
 **In `--view`** (any level but LvlMenu): P is the pause key, refused under the same two conditions. While paused the
 viewer's game clock stands (the scripts, the classes, the animations and the materials), the HUD is not drawn, the
-text box and the subtitle box stay, and the arrows, Enter and Backspace drive the pages. Continue goes back to the
+text box and the subtitle box stay, and the original's keys drive the pages through the action table
+([INPUT.md](INPUT.md)): the arrows, Space (confirm, or Return when it is let go), Z (back). Continue goes back to the
 game; Quit's Yes requests LvlMenu (§1.2.1); the Garden's page 6 is printed and the game goes on. `--menu-page 0x1a`
 (or 0x1d, 0x1e with `--menu-from`) starts paused. The scripts' 1080..1085 and LoadLevel's fade are drawn, moved by
 the frame's dt (by 0.01 s a tick during `--time`'s run before the first frame; not on LvlMenu, whose fades stand).

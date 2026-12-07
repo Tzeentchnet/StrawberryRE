@@ -41,6 +41,7 @@
 #include "parallax.h"
 #include "npc.h"
 #include "tool.h"
+#include "input.h"
 #include "text.h"
 #include "hud.h"
 #include "menu.h"
@@ -288,6 +289,8 @@ typedef struct {
     float cam_target[3]; /* the player's +0x2d0: her slot 4 sets it, the follow camera adds its lead (0x454bd0) */
     int game_cam;        /* the window draws from the game camera once it has a motion (no --cam; G toggles) */
     int cheat[2];        /* the key sequences' progress (0x4c57a0) */
+    InputTable in;       /* App+0x24: the first action table ([0x559f98]); the player's +0x3e4 (0x451800) */
+    InputBindings keys;  /* Settings+0x104, +0x108 (Settings::Load 0x44fdf0) */
 } World;
 
 /* the level table 0x4c585c (VM.md 9.1): index -> StrawData folder; 15..17 are LvlMenu */
@@ -2739,7 +2742,7 @@ static void script_free(Script *sc)
  * - 482 [obj, n, all] (type 22, the "Collector bonus" list, 0x464e80): n = the bonuses collected (0x558738), all = 1
  *   when that equals the list's count (480 adds, 481 clears) and is not 0. The viewer's player collects nothing: 0, 0.
  *   Level_07's opening waits on it before it makes her run (message 331);
- * - 1175 [var, x] (0x44ad01): var = Input::Pressed(6), the action button; no input here, 0;
+ * - 1175 [var, x] (0x44ad01): var = 0x4841d0(6) on the first table: the action button down, 1 or 0;
  * - 1064 [line, var] (0x44b252 -> 0x471bc0): var = (the voice line's length + 1.5 s) x 100 (src/voice.c) */
 static void snd_set_var(void *vm, uint32_t var, int32_t v) { eko_set_var(vm, var, v); }
 
@@ -2774,7 +2777,8 @@ static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
         eko_set_var(vm, m->args[1], 0);
         eko_set_var(vm, m->args[2], 0);
     }
-    if (m->id == 1175 && m->nargs >= 1) eko_set_var(vm, m->args[0], 0);
+    if (m->id == 1175 && m->nargs >= 1)
+        eko_set_var(vm, m->args[0], sc->w ? input_active(&sc->w->in, ACT_JUMP) : 0);
     if (m->id == 1701) snd_script(m->id, m->args, m->nargs, NULL, vm, snd_set_var);   /* a voice into var */
     if (m->id == 1064 && m->nargs >= 2 && sc->w) {   /* [line, var] (0x44b252 -> 0x471bc0) */
         VoiceHost vh = voice_host(sc->w);
@@ -3547,6 +3551,8 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
 typedef struct {
     RhiDevice *dev;
     int keys[256];
+    uint8_t dik[256];   /* the same keys by DirectInput code: the scan code, | 0x80 when extended (what the
+                         * keyboard device's GetDeviceState gives the original, 0x4847e0) */
     int look;           /* right button held */
     POINT last;
     float dyaw, dpitch;
@@ -3591,14 +3597,16 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (wp == VK_F11 || (wp == VK_RETURN && (lp & (1 << 29)))) toggle_borderless(h);
         else if (wp == VK_F12) ui.shot_key = 1;
         if (wp < 256) ui.keys[wp] = 1;
+        ui.dik[((lp >> 16) & 0x7f) | ((lp >> 17) & 0x80)] = 1;
         if (msg == WM_SYSKEYDOWN && wp != VK_F4) return 0;
         break;
     case WM_KEYUP:
     case WM_SYSKEYUP:
         if (wp < 256) ui.keys[wp] = 0;
+        ui.dik[((lp >> 16) & 0x7f) | ((lp >> 17) & 0x80)] = 0;
         if (wp != VK_ESCAPE && wp != VK_F11 && wp != VK_F12) ui.released++;
         break;
-    case WM_KILLFOCUS: memset(ui.keys, 0, sizeof ui.keys); ui.look = 0; ReleaseCapture(); break;
+    case WM_KILLFOCUS: memset(ui.keys, 0, sizeof ui.keys), memset(ui.dik, 0, sizeof ui.dik); ui.look = 0; ReleaseCapture(); break;
     case WM_RBUTTONDOWN:
         ui.look = 1;
         GetCursorPos(&ui.last);
@@ -3742,26 +3750,29 @@ static int parse_press(const wchar_t *s, Press *out, int *n)
     return 0;
 }
 
-/* 0x404120, App::Frame's key sequences (the table 0x4c57a0, two of eight codes): a code of the sequence pressed moves
- * it on, any other pressed resets it (the original also counts the other codes held, 0x4841d0, and all 26 codes).
- * The first, left left up up right right down down, ends the level (0x4079f0(0.5); not on LvlMenu); the second, down
- * down right right up up left left, on LvlMenu's page 5 opens all sixteen of the progress's bonus bytes at no cost
- * (0x45eb50(i, 1), sound 0x6e) */
+/* 0x404120, App::Frame's key sequences (the table 0x4c57a0: a position, eight codes, a flag): the next code let go
+ * (0x484260) moves a sequence on; else any other of the 26 codes let go or down (0x4841d0) puts it back to the start.
+ * The first, left left up up right right down down, ends the level (0x4079f0(0.5)) unless App+0xe4 is 15 or 16
+ * (LvlMenu); the second, down down right right up up left left, on LvlMenu's (16) page 5 opens all sixteen of the
+ * progress's bonus bytes at no cost (0x45eb50(i, 1), sound 0x6e) */
 static void cheats(World *w)
 {
     static const int seq[2][8] = { { 0, 0, 2, 2, 1, 1, 3, 3 }, { 3, 3, 1, 1, 2, 2, 0, 0 } };
     for (int i = 0; i < 2; i++) {
-        uint32_t want = MENU_KEY(seq[i][w->cheat[i]]);
-        if (!(w->menu_keys & want)) {
-            if ((w->menu_keys | w->menu.held) & ~want & 0xfffu) w->cheat[i] = 0;
+        int want = seq[i][w->cheat[i]], other = 0;
+        for (int k = 0; k < INPUT_NACT; k++)
+            if (k != want) other |= input_released(&w->in, k) | input_active(&w->in, k);
+        if (!input_released(&w->in, want)) {
+            if (other) w->cheat[i] = 0;
             continue;
         }
         if (++w->cheat[i] < 8) continue;
         w->cheat[i] = 0;
-        if (i == 0 && w->level_index != 15) {
+        int lv = snd_level(w);
+        if (i == 0 && lv != 15 && lv != 16) {
             say(L"the key sequence of the level's end\n");
             level_end(w);
-        } else if (i == 1 && w->have_menu && w->menu.level == 16 && w->menu.cur == 0x05) {
+        } else if (i == 1 && lv == 16 && w->have_menu && w->menu.cur == 0x05) {
             for (int k = 0; k < 16; k++) w->menu.game.owned[k] = 1;
             snd_play(0x6e, NULL, 0, 1.0f, 1.0f, 0, 1);   /* 0x404260: 0x45eec0(0x6e, 1, 1) */
             say(L"the key sequence of the bonuses\n");
@@ -4009,6 +4020,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     uint32_t *pixels = NULL;
     int req_level = -1;    /* the level a request loaded (App+0x15c), -1 the command line's */
     int32_t keep_vol[2] = { 0, 0 };   /* [0x4d5468], [0x4d546c]: they outlive the level */
+    InputBindings keep_bind;          /* Settings (App+0xbc): the keys */
     int have_vol = 0;
     {   /* the boot (0x403a80): general.cfg read to 0x4d53e8 after its 4-byte version, so the sound effects' volume is
          * the file's +0x84 and the music's +0x88 */
@@ -4016,8 +4028,11 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         _snwprintf(cp, MAX_PATH * 2 - 1, L"%ls\\general.cfg", gamedir);
         cp[MAX_PATH * 2 - 1] = 0;
         FILE *cf = _wfopen(cp, L"rb");
-        uint8_t cb[0x8c];
-        if (cf && fread(cb, 1, sizeof cb, cf) == sizeof cb) {
+        uint8_t cb[0x150];
+        size_t got = cf ? fread(cb, 1, sizeof cb, cf) : 0;
+        if (input_bindings_cfg(&keep_bind, got >= 0x14c ? cb : NULL, (uint32_t)got))   /* Settings::Load's keys */
+            say(L"general.cfg: no key tables, Setup's default keys\n");
+        if (got >= 0x8c) {
             memcpy(&keep_vol[0], cb + 0x84, 4);
             memcpy(&keep_vol[1], cb + 0x88, 4);
             if (keep_vol[0] >= 0 && keep_vol[0] <= 100 && keep_vol[1] >= 0 && keep_vol[1] <= 100) have_vol = 1;
@@ -4051,6 +4066,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     World w;
 next_level:
     memset(&w, 0, sizeof w);
+    w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */
     w.cam.fov = 70;   /* until the window's camera sets it: --anim-log has none */
     w.cam.c[0][0] = w.cam.c[1][1] = w.cam.c[2][2] = 1;
     w.sky = -1;
@@ -4458,27 +4474,31 @@ next_level:
             continue;
         }
 
-        /* the menus take the arrows, Enter (confirm) and Backspace (back): Input::Pressed's 0..3, 6, 7 */
+        /* App's input frame 0x403e90 (docs/INPUT.md): each table's 0x484090 with the frame's dt, the keyboard's keys
+         * through the settings' two key tables (0x404b30 -> 0x404850), Return let go in the menus (App+0 = 0:
+         * 0x4040c1) as the confirm 6, the pause key (below), the key sequences 0x404120, then 0x4840c0. The menus
+         * and the game read the table after it: Input::Pressed (0x484210) and 0x4841d0 as MENU_KEY bits */
         w.frame_dt = dt;
         w.menu_keys = 0;
-        if (w.have_menu || w.in_game) {
-            /* and P the pause key (0xb: page 1's confirm, the pause page's Continue) */
-            static const int vk[12] = { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, 0, 0, VK_RETURN, VK_BACK, 0, 0, 0, 'P' };
-            static int held[12];
-            w.menu.held = 0;
-            for (int k = 0; k < 12; k++) {
-                int on = vk[k] && ui.keys[vk[k]];
-                if (on && !held[k]) w.menu_keys |= MENU_KEY(k);
-                if (on) w.menu.held |= MENU_KEY(k);
-                held[k] = on;
-            }
+        w.menu.held = 0;
+        {
+            static uint8_t was[256];
+            input_begin(&w.in, dt);
+            input_keyboard(&w.in, &w.keys, ui.dik);
+            if (!(w.in_game && !w.paused) && was[0x1c] && !ui.dik[0x1c]) input_set(&w.in, ACT_JUMP, 1.0f);
+            memcpy(was, ui.dik, sizeof was);
             for (; next_press < npress && press[next_press].at <= run_t; next_press++) {
-                w.menu_keys |= MENU_KEY(press[next_press].code);
+                input_set(&w.in, press[next_press].code, 1.0f);
                 if (press[next_press].hold > 0) hold_until = run_t + press[next_press].hold;
                 say(L"--press: key %d at %.2f s\n", press[next_press].code, run_t);
             }
-            if (run_t < hold_until) w.menu.held |= MENU_KEY(6);
-            cheats(&w);
+            if (run_t < hold_until) input_set(&w.in, ACT_JUMP, 1.0f);
+            for (int k = 0; k < 12; k++) {
+                if (input_pressed(&w.in, k)) w.menu_keys |= MENU_KEY(k);
+                if (input_active(&w.in, k)) w.menu.held |= MENU_KEY(k);
+            }
+        }
+        if (w.have_menu || w.in_game) {
             if (frame == 2 && menu_synced) {   /* the original's values, with the dt of its frame */
                 w.menu.sync = 3 | (w.menu.sync_st >= 0 && w.menu.sync_page == 1 ? 4 : 0) |
                               (w.menu.sync_st >= 0 && (w.menu.sync_page == 0x25 || w.menu.sync_page == 0x29) ? 8 : 0);
@@ -4496,6 +4516,8 @@ next_level:
             w.paused = 1;
             say(L"pause (page 0x1a) at %.2f s of the level's code\n", sc.vm ? sc.vm->time * 0.01f : 0);
         }
+        cheats(&w);          /* 0x4040e6 */
+        input_end(&w.in);    /* 0x4040f4 */
         /* App+0x190 bit 8 while paused: the game's clock (+0x10) stands, the VM does not tick, the frame's dt is 0 */
         if (w.paused && menu_stops_world(&w.menu)) pause_acc += t - t_prev;
         t_prev = t;
