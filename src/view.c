@@ -195,6 +195,11 @@ typedef struct Boot {
     int tw, th, serial;
 } Boot;
 
+/* a key of --press: action code from at seconds, one frame or hold seconds (src/view.c's parse_press) */
+typedef struct { double at; int code; double hold; int fired; } Press;
+/* the value a key gives its action: -1 for left and up, as the keyboard's 0x404850 does */
+static float press_value(int code) { return code == ACT_LEFT || code == ACT_UP ? -1.0f : 1.0f; }
+
 typedef struct {
     Sts sts;
     Mat mat;
@@ -291,6 +296,8 @@ typedef struct {
     int cheat[2];        /* the key sequences' progress (0x4c57a0) */
     InputTable in;       /* App+0x24: the first action table ([0x559f98]); the player's +0x3e4 (0x451800) */
     InputBindings keys;  /* Settings+0x104, +0x108 (Settings::Load 0x44fdf0) */
+    Press *press;        /* --press, which the preroll (--time) runs tick by tick on the VM's time */
+    int npress;
 } World;
 
 /* the level table 0x4c585c (VM.md 9.1): index -> StrawData folder; 15..17 are LvlMenu */
@@ -1821,17 +1828,42 @@ static void class_tick(World *w, float now, int npc_only)
                         "on=%d steep=%d air=%d\n", t, pl->slide.speed, pl->slide.mode, pl->slide.up, pl->slide.down,
                         pl->slide.dir[0], pl->slide.dir[1], pl->slide.dir[2], pl->slope[0], pl->slope[1], pl->slope[2],
                         pl->sliding, pl->steep, pl->slide_air);
+                const Ramp *mr = &pl->move;   /* her input (docs/PLAYER_MOVE.md §12), as tools/movecmp.py logs it */
+                fprintf(w->animlog, "INPUT %d sub=%d sp=%.4f tg=%.4f full=%g mode=%d up=%.5f down=%.5f dir=%.4f,%.4f,%.4f "
+                        "in=%d mv=%d,%d half=%.4f wait=%.4f mag=%.4f pace=%.4f gait=%d anim=%d\n", t, pl->sub, mr->speed,
+                        mr->target, mr->full, mr->mode, mr->up, mr->down, mr->dir[0], mr->dir[1], mr->dir[2], pl->in_on,
+                        pl->moving, pl->no_input, pl->half_turn, pl->turn_wait, pl->mag, pl->pace, pl->gait, st->slot[0]);
             }
-            float y0 = w->player.pos[1];
+            float y0 = w->player.pos[1], p0[3];
+            memcpy(p0, w->player.pos, sizeof p0);
+            const InputTable *it = &w->in;   /* her +0x3e4: App's table 0 (0x451800) */
+            w->player.keys_down = input_active(it, ACT_LEFT) || input_active(it, ACT_RIGHT) ||
+                                  input_active(it, ACT_UP) || input_active(it, ACT_DOWN) ||
+                                  input_active(it, ACT_JUMP) || input_active(it, ACT_USE);
             if (w->player.state == 3) {
                 player_fly(&w->player, &w->ways, o->ctl, 0.01f);   /* 0x47d500 */
                 if (w->player.state != 3) ani_blend_start(st->blend, 0.3f, now);   /* 0x47d8b8: the landing's */
             } else {
-                player_steer(&w->player, &w->ways, 0.01f);
+                PlayerIn pin = { 0 };   /* 0x47a29c: the value of the first of each pair that is down */
+                pin.y = input_active(it, ACT_UP) ? input_value(it, ACT_UP) :
+                        input_active(it, ACT_DOWN) ? input_value(it, ACT_DOWN) : 0;
+                pin.x = input_active(it, ACT_LEFT) ? input_value(it, ACT_LEFT) :
+                        input_active(it, ACT_RIGHT) ? input_value(it, ACT_RIGHT) : 0;
+                pin.jump = input_active(it, ACT_JUMP) && w->level_index != 3 && w->level_index != 8;   /* 0x4534b5 */
+                pin.turn_len = (float)anim_ctl_len(o->ctl, st, md, 16, 0);   /* 0x435bf0(16), kept as a double */
+                pin.cam_at = w->camera.h[1].at;           /* 0x40c030: holder B's +0x15e0 */
+                pin.cam_eye = cam_cur(&w->camera)->eye;   /* 0x40c070: the selected holder's eye */
+                pin.ctl = o->ctl;
+                pin.cur_anim = st->slot[0];
+                player_steer(&w->player, &w->ways, &pin, 0.01f);
                 player_move(w, now);
+                /* 0x479645, the end of her physics: +0x298 = the distance moved / dt / +0x198 */
+                double dx = (double)w->player.pos[0] - p0[0], dy = (double)w->player.pos[1] - p0[1],
+                       dz = (double)w->player.pos[2] - p0[2];
+                w->player.pace = (float)(sqrt(dz * dz + dy * dy + dx * dx) / 0.01f / w->player.speed_ref);
             }
             player_moved(&w->player, y0);
-            player_update(&w->player, o->ctl, st, md, 0.01f, t);
+            player_update(&w->player, o->ctl, st, md, 0.01f, t, now);
             if (w->wallrep && w->animlog) wall_replay(w, t, now);
         }
         else {
@@ -2850,6 +2882,17 @@ static void script_run(World *w, Script *sc, int32_t t)
         script_drain(w, sc);
     }
     while (sc->vm->time < t) {
+        if (w->preroll && w->npress) {   /* --press in --time's ticks: an input frame (0x403e90) before each tick */
+            double pt = (sc->vm->time + 1) * 0.01;   /* the tick about to run: the original's update at VM time
+                                                      * t sees the keys vmtrace.py --keys-vm holds from t */
+            input_begin(&w->in, 0.01f);
+            for (int k = 0; k < w->npress; k++) {
+                Press *q = &w->press[k];
+                if (q->at <= pt + 1e-9 && (q->hold > 0 ? pt < q->at + q->hold - 1e-9 : !q->fired))
+                    input_set(&w->in, q->code, press_value(q->code)), q->fired = 1;
+            }
+            input_end(&w->in);
+        }
         sc->vm->time++;
         g_facetime = sc->vm->time;
         snd_set_time(sc->vm->time);
@@ -2860,7 +2903,7 @@ static void script_run(World *w, Script *sc, int32_t t)
              * 0x40c300 runs the cameras; her slot 4 (below) sets the +0x2d0 they read next frame */
             CamHost ch = cam_host(w);
             if (w->player_slot >= 0)
-                cam_feed(&w->camera, 0.01f, w->player.face, w->player.reverse, 0);   /* +0x134: the stick's */
+                cam_feed(&w->camera, 0.01f, w->player.face, w->player.reverse, w->player.half_turn);   /* +0x134 */
             if (!w->cam_target_ok)   /* the original's objects have run once before its camera's first frame */
                 player_cam_target(w, sc->vm->time * 0.01f);
             cam_refresh(w, &w->camera);
@@ -3721,11 +3764,11 @@ static int menu_read_raw(MenuRaw *r, int *page, float *dt, const wchar_t *path)
     return rc;
 }
 
-/* --press S:KEY[,S:KEY..]: the menu keys pressed at S seconds of the run (all levels), for tests without a hand on
- * the keyboard. KEY: left, right, up, down, enter, back, p (Input::Pressed 0..3, 6, 7, 0xb); hold: enter pressed and
- * kept down 1.5 s (0x4841d0, page 0x21's fast count) */
+/* --press S:KEY[:D][,S:KEY[:D]..]: the keys pressed at S seconds of the run (all levels; with --press-vm, of the
+ * level's VM time), for tests without a hand on the keyboard. KEY: left, right, up, down, enter, back, p (actions
+ * 0..3, 6, 7, 0xb); hold: enter pressed and kept down 1.5 s (0x4841d0, page 0x21's fast count). D: the key is held D
+ * seconds (her walk, tools/movecmp.py --keys); without it the key is down for one frame */
 #define MAX_PRESS 64
-typedef struct { double at; int code; double hold; } Press;
 
 static int parse_press(const wchar_t *s, Press *out, int *n)
 {
@@ -3737,14 +3780,19 @@ static int parse_press(const wchar_t *s, Press *out, int *n)
         double at = wcstod(s, &e);
         if (e == s || *e != L':' || *n >= MAX_PRESS) return -1;
         s = e + 1;
-        size_t len = wcscspn(s, L",");
+        size_t len = wcscspn(s, L",:");
         int code = -1;
         double hold = 0;
         for (size_t i = 0; i < sizeof k / sizeof k[0]; i++)
             if (wcslen(k[i].name) == len && !_wcsnicmp(s, k[i].name, len)) code = k[i].code, hold = k[i].hold;
         if (code < 0) return -1;
-        out[*n].at = at, out[*n].code = code, out[*n].hold = hold, (*n)++;
         s += len;
+        if (*s == L':') {
+            hold = wcstod(s + 1, &e);
+            if (e == s + 1 || !(hold > 0)) return -1;
+            s = e;
+        }
+        out[*n].at = at, out[*n].code = code, out[*n].hold = hold, out[*n].fired = 0, (*n)++;
         if (*s == L',') s++;
     }
     return 0;
@@ -3885,7 +3933,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     const wchar_t *save_opt = NULL;
     int menu_page = 0x24, menu_synced = 0, menu_from = -1, slot_opt = -1;   /* the first page after the logo videos (0x402129) */
     int menu_page_set = 0, raw_page = -1, npress = 0, next_press = 0;
-    double hold_until = 0;   /* --press's hold: enter kept down until then */
+    int press_vm = 0;        /* --press-vm: --press counts the level's VM time */
     Press press[MAX_PRESS];
     double run_t = 0;   /* seconds of the run, over every level: --press's clock */
     double shot_at = 0;  /* --shot-at: --shot and --q2d-dump at the first frame from these seconds of the run, not frame 2 */
@@ -3921,9 +3969,11 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--save") && i + 1 < argc) save_opt = argv[++i];   /* game.sav's path */
         else if (!wcscmp(a, L"--slot") && i + 1 < argc) slot_opt = _wtoi(argv[++i]);   /* the progress of a slot */
         else if (!wcscmp(a, L"--shot-at") && i + 1 < argc) shot_at = _wtof(argv[++i]);   /* with --press: the run's s */
+        else if (!wcscmp(a, L"--press-vm")) press_vm = 1;
         else if (!wcscmp(a, L"--press") && i + 1 < argc) {   /* a test: keys at seconds of the run */
             if (parse_press(argv[++i], press, &npress)) {
-                say_err(L"--press %ls: use S:KEY[,S:KEY..], KEY left, right, up, down, enter, back or p\n", argv[i]);
+                say_err(L"--press %ls: use S:KEY[:D][,S:KEY[:D]..], KEY left, right, up, down, enter, back, p or "
+                        L"hold\n", argv[i]);
                 return 1;
             }
         }
@@ -4003,7 +4053,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
                 L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug] [--mute] [--sound-wav FILE] [--sound-log FILE]\n"
                 L"                [--menu-page N] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
-                L"                [--menu-raw ORIG.raw] [--press S:KEY[,S:KEY..]] [--shot-at S] [--save GAME.SAV]\n"
+                L"                [--menu-raw ORIG.raw] [--press S:KEY[:D][,S:KEY[:D]..]] [--press-vm]\n"
+                L"                [--shot-at S] [--save GAME.SAV]\n"
                 L"                [--slot 0..3]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
                 L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key).\n"
@@ -4343,6 +4394,7 @@ next_level:
                     w.have_vis ? L", each group is seen from itself only" : L"");
         else {
             w.preroll = 1;
+            w.press = press, w.npress = npress;   /* --press in the ticks of --time */
             script_run(&w, &sc, 3);   /* the first three ticks open the visibility pairs */
             if (w.have_vis)
                 say(L"%ls: %u .gel groups, %u sectors; the level's code opens %d group pairs\n", level, w.gel.ngroup,
@@ -4487,12 +4539,13 @@ next_level:
             input_keyboard(&w.in, &w.keys, ui.dik);
             if (!(w.in_game && !w.paused) && was[0x1c] && !ui.dik[0x1c]) input_set(&w.in, ACT_JUMP, 1.0f);
             memcpy(was, ui.dik, sizeof was);
-            for (; next_press < npress && press[next_press].at <= run_t; next_press++) {
-                input_set(&w.in, press[next_press].code, 1.0f);
-                if (press[next_press].hold > 0) hold_until = run_t + press[next_press].hold;
-                say(L"--press: key %d at %.2f s\n", press[next_press].code, run_t);
-            }
-            if (run_t < hold_until) input_set(&w.in, ACT_JUMP, 1.0f);
+            /* --press-vm: the level's VM time, as tools/vmtrace.py --keys-vm reads it (before this frame's ticks) */
+            double pt = !press_vm ? run_t : w.in_game && sc.vm ? sc.vm->time * 0.01 : -1;
+            for (; next_press < npress && press[next_press].at <= pt; next_press++)
+                say(L"--press: key %d at %.2f s\n", press[next_press].code, pt);
+            for (int k = 0; k < next_press; k++)   /* down the frame it comes, or from S to S + D */
+                if (press[k].hold > 0 ? pt < press[k].at + press[k].hold : !press[k].fired)
+                    input_set(&w.in, press[k].code, press_value(press[k].code)), press[k].fired = 1;
             for (int k = 0; k < 12; k++) {
                 if (input_pressed(&w.in, k)) w.menu_keys |= MENU_KEY(k);
                 if (input_active(&w.in, k)) w.menu.held |= MENU_KEY(k);

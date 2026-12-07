@@ -348,7 +348,9 @@ the end of each update clears `+0x2a0`, `+0x2a4`, `+0x29e` and `+0x29d` (`0x452d
 tick of a DURING (98–1,385 times a level in the references). With `+0x2a4`: request 52 with `+0xd18`, 8 with
 `+0xd30` > 0, 6 with `+0x29e` (message 339), else 4 when |speed| / `+0x198` < 0.4 and 10 above. `+0x198` is 400 live
 (its writer is not traced), so the scripts' 150 walks and their 400 and 600 run. Without `+0x2a4`, the sub-state
-`+0x658` decides; 0 (on the ground, nothing in hand) means standing. Message 330 [player, speed] sets the speed alone
+`+0x658` decides; 0 (on the ground, nothing in hand) means standing. It is the input ramp's state S`+0xc`: 2 (moving)
+chooses the walk's start (3), walk (4) and run (10, from a pace of 0.6) by the pace `+0x298` and rescales their clips
+to it ([PLAYER_MOVE.md](PLAYER_MOVE.md) §12.4). Message 330 [player, speed] sets the speed alone
 (on the ground, not carrying); 325 and 339 set `+0x29d` and `+0x29e`; 368 [player, k] selects her tool:
 `+0xba8` = k + 1 for k ≤ 3, else 0.
 

@@ -169,8 +169,8 @@ language page to the main menu.
 
 ## 8. Open
 
-- What the game does with the actions (§6): her walk and turn from the arrows (`0x47a260`'s input branches, the input
-  ramp S`+0x58` and its states `0x47b460`), the jump button (`0x453370` → `0x44cc50`), the tools (`0x483a50`, the
-  dream switch 9 / 10), the camera's stick and centre key.
+- What the game does with the actions (§6), apart from her walk, half turn and jump (ported 2026-12-06,
+  [PLAYER_MOVE.md](PLAYER_MOVE.md) §12): the tools (`0x483a50`, the dream switch 9 / 10), the camera's stick and centre
+  key, the mini-games' movers.
 - The pads (§3.2) and the device at App`+0x10`.
 - The input recorder `[App+0xb8]` and the capture mode (`0x40a0c0`).

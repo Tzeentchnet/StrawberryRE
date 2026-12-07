@@ -7,7 +7,8 @@ walk into a step, and the floor query that puts her feet down. Ported in `src/wa
 (2026-12-04). The bumper flight (message 410) is ported since the same day (§7), and so are the jumper `+0x5f8` (the
 scripts' jumps, message 338, and her falls) and the vertical half of the sweep with the ground test (§8). So are the
 soft presses that sink under her, such as Level_03's mushrooms ([SOFT_PRESS.md](SOFT_PRESS.md)), the sweep's
-walls (§9) and the slide down slopes that are too steep (§10). What is left is in §11.
+walls (§9) and the slide down slopes that are too steep (§10). Her input since 2026-12-06 (§12): the walk and the half
+turn from the arrows, the jump button, and the clip choice's walk and run. What is left is in §11.
 
 The x87 code runs at 53-bit precision: the port keeps in `double` what stays on the FPU stack and rounds to `float`
 where the original stores.
@@ -579,17 +580,117 @@ The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, M
 
 ## 11. Not ported
 
-- Her input: the jump button, the cut jump, the coyote and late jumps (§8.2 has them, with pressed always 0).
 - The sweep's head check (two rays `0x416410` up to 11 above her head), the platform motion (`0x4b6ac0`); the real
-  ray `0x416410` (§8.3, §10.6); the walls' dynamic list and the frame `+0x2a8` (§9).
-- The slide's input part: the input's ramp S`+0x58`, its states (`0x47b460`), and its reset at a slide's end (§10).
+  ray `0x416410` (§8.3, §10.6); the walls' dynamic list and the frame `+0x2a8` (§9). Two places where the walls differ
+  showed up with her input (§12.6): an object's walls (Level_07's instance 12) at the foot of a fall, and her landing
+  at the foot of the wall she ran against.
 - The behaviours of message 122 other than the soft press (kinds 1 and other, [SOFT_PRESS.md](SOFT_PRESS.md) §1), and
   the soft press's world collision and sounds (§7 there).
 - A long fall's hurt (`+0x2fc`, `0x4523c4`: request 25, `0x454b80`, sounds).
 - The dynamic floor list.
-- Her input, and the push S`+0xc0` (`0x479d10`, `0x47b350`) in the steering velocity.
-- The branches of `0x47a260` that read the input (S`+0x134`, S`+0x138`, S`+0x110`).
+- The push S`+0xc0` (`0x479d10`, `0x47b350`, the timer S`+0x110`) in the steering velocity and in `0x47a260`.
+- The input's other modes (§12.5): S`+0x12d` (`0x479e40`), S`+0x12f` (`+0xbfc` = 2 or `+0xd24`), S`+0x13c`, the
+  states 4..6 of `0x47b460` (S`+0x12c`), S`+0x180`/S`+0x188` (`0x47acf0`'s second half), `+0x3c4` in `0x47b590`, and
+  the requests of `+0xd18`, `+0xd24`, `+0xd30` in the clip choice.
 - The objects the scripts move: the friends, the carts.
-- The bumper's camera, sounds and blend time (§7.1); the physics `0x478f50` during the flight (§7.2).
+- The bumper's camera, sounds and blend time (§7.1); the physics `0x478f50` during the flight (§7.2), where the
+  original runs the whole steering `0x47b9a0`(0, 0, 0, 0) and the port only its facing turn.
 - After a bumper's landing the original's first fidget comes later than the viewer's (Level_02 by 2.75 s, Level_04
   by 6.2 s): something holds her idle count longer; not traced.
+
+## 12. Her input (`0x453370`, `0x47b9a0`, `0x47a260`)
+
+### 12.1 The gate and the button (`0x453370`)
+
+State 0 lets the input steer her (S`+0x129`, the first argument of `0x47b9a0`) unless the push S`+0x110` runs, the
+hold `+0x278` (message 310, and 0.5 s at her start) is above 0 or a scripted walk (`+0x2a4`) runs; `+0xd18` with
+`+0xd1c` > 0, `+0xd30` > 0 and `+0x27c` > 0 also stop it. Off, `0x479e20` clears S`+0x12a`..S`+0x12c` and (with
+S`+0x180` ≤ 0) the state S`+0xc` = 0. The jumper `0x44cc50` (§8.2) gets pressed = `0x4841d0(6)` on her table `+0x3e4`
+(App's table 0), but never on the levels of index 3 or 8 (MG_02 and MG_04), and allowed = the same gate. Its second
+argument S`+0x12f` is `+0xbfc` = 2 or `+0xd24` > 0.
+
+The steering reads its parameters each frame (`0x47b8c0`, from her table `+0x184`): the input ramp S`+0x58`'s full
+speed S`+0x6c` = `+0x198` (400; × 1.5 with `+0xd24` > 0, × 0.5 with `+0xd18`, `+0xd30` > 0 or `+0x29e`), its rise
+S`+0x74` = `+0x1a8` (0.25 s) and fall S`+0x78` = `+0x1ac` (0.1 s).
+
+### 12.2 The stick (`0x47a260`)
+
+x is the value of action 0 (left, −1) if it is down, else of 1 (right, +1); y of 2 (up, −1), else 3 (down, +1). Both
+are 0 with the gate off.
+
+- **The half turn.** S`+0x138` counts down. While S`+0x134` > 0 it counts down too, and her facing S`+0x1c` = S`+0x10`
+  = S`+0x34` turned about y by (1 − t / L) π, L = the length of request 16 (clip 1012 at 1.5, 0.187 s); the rest of the
+  function is skipped. At its end the turn is π (the quaternion (0, sin 1.5708, 0, cos 1.5708)), `+0x29f` flips,
+  S`+0x34` = the facing, the controller is reset unless her animation is 1015, and S`+0x138` = 1.25 L.
+- **On a Way** (the query of §3 at her feet, ahead unless `+0x29f`): S`+0x28` and S`+0x34` = its tangent, y = 0. x
+  > 0.1 is forward along the Way: when she faces back (`+0x29f`) it starts the half turn (S`+0x134` = L), or with
+  S`+0x138` > 0 stops her. x < −0.1 likewise when she faces ahead. |x| ≤ 0.1 stops her: x = 0 and S`+0x10` = 0. A move
+  that is not turning sets S`+0x1c` = the tangent. S`+0x130` = 1.
+- **No input** (x = y = 0): the ramp's target S`+0x68` = 0 and S`+0x12b` = 1 (with S`+0x12f`: full and S`+0x12a`).
+- **A move.** The angle a = 3.14116 − atan2(x, y). Off a Way her facing S`+0x10` is the camera's look turned by a
+  about y: S`+0x118` = holder B's look-at minus the selected camera's eye, flat and normalized (kept while S`+0x13c`).
+  On a Way it is the query's direction to the point ahead (§2.1), or S`+0x1c` during the half turn. S`+0x114` =
+  min(1, √(x² + y²)). The target S`+0x68` = full × S`+0x114` × (1 + cos)/2, the cosine between the new S`+0x10` and the
+  last; full with S`+0x12f`, 0 when the first argument is set. Off a Way the facing then turns from the last toward
+  the new by `0x47a020`: within 0.9999 of it, the lerp by S`+0x114`; else about new × old (unnormalized; (0, 1, 0)
+  when they are opposite) by min(angle, angle × dt × S`+0x114` × 15). y = 0, normalized, S`+0x12a` = 1.
+
+The quaternions go through `0x40f660`, which builds the matrix of the conjugate with k = 2 / |q|²; vectors are rows
+times it.
+
+### 12.3 The ramp (`0x47b070`, `0x47b460`, `0x47b590`, `0x47b5c0`)
+
+- `0x47b070`: on a Way the ramp is reset during the half turn, else its direction = S`+0x10` and S`+0x10` = S`+0x1c`
+  (so her facing follows S`+0x1c` on a Way). Off a Way, with no facing turn (S`+0x140`, S`+0x180`, S`+0x188`), the
+  direction = S`+0x10`. The facing turn `0x47acf0` resets the ramp while it runs.
+- `0x47b460`, the state S`+0xc` (`+0x658`): 0 → 1 with S`+0x12a` (the ramp starts); 1 → 2 with it, else 3 (it
+  stops); 2 → 3 without it; 3 → 2 with it (it starts), else 0. States 4..6 need S`+0x12c`.
+- `0x47b590`: the ramp's step (dt, from full). After the half turn the ramp is in mode 0, so the speed is the target
+  at once.
+- `0x47b5c0` (§10.4): the input's part counts while S`+0x129` (or S`+0x140`, S`+0x180` > 0, S`+0x188`).
+- The slide's end on the ground (§10.3) resets the ramp along S`+0x10`.
+
+### 12.4 The clip choice (`0x47c710`, `0x47d320`)
+
+Without a scripted walk the state S`+0xc` chooses: 0 standing (`+0x7f4` = −1); 1 and 3 post nothing (−1); 4..6
+nothing. In state 2 the pace p is `+0x298` (her physics' distance this frame / dt / 400, `0x4796df`), or S`+0x114`
+when `+0x2a0` is set, clamped to 0.1..1; the threshold is 0.6 (2 hurried).
+
+- During the half turn: from −1 request 15, then 15 (18 hurried) from −1 or 4; 16 from 10.
+- `+0x7f4` = −1: 3 (5 hurried) and 4, or 9 and 10 when p reaches the threshold.
+- 4 (walking): above the threshold, once her clip is not 1001 (the walk's start), the controller is reset and 10
+  posted. Else 4 (6) at the speed of p + 0.5 (at most 1) through `0x435c50` (the clip's speed = its length / (the
+  request's length / p), keeping its phase); clips 1011, 1024, 1039, 1041 and 1002 hurried reset the controller first.
+- 10 (running): below 0.4 (once her clip is not 1003) or hurried, back to 4 (6) with a reset; else 10 at the speed of p.
+
+The air choice `0x47cf10` sets `+0x7f4` = −1. After the choice, any of actions 0..3, 6, 4 down (`0x454150`) restarts
+the idle count.
+
+### 12.5 The port
+
+`player_steer` (src/player.c) takes a `PlayerIn` with x, y, the button, L, the camera's look-at and eye, the controller
+and her animation; `src/view.c` fills it from App's table each tick and measures `+0x298` after `player_move`. The
+modes not ported are in §11. `--view`'s `--press S:KEY:D` holds a key D seconds, `--press-vm` counts S in the level's
+VM time (the update of tick t sees a key from t), and the headless `--time` runs an input frame before each tick.
+
+### 12.6 Check
+
+`python tools/movecmp.py LEVEL --keys "T:KEY[:D] ..." --tag NAME` holds the same keys in both games
+(`tools/vmtrace.py --keys-vm`, from the level's VM time; `--press-vm` in the viewer) and logs an INPUT line per update:
+the ramp, S`+0xc`, S`+0x12a`/S`+0x12b`, S`+0x134`, S`+0x138`, S`+0x114`, `+0x298`, `+0x7f4` and her animation.
+
+Level_07 (she is free from 1.42 s), right 3–6 s, left 7–9 s, Space at 10 s, 13 s: 1,025 of 1,251 ticks on the path
+(622 before the keys' values and timing were right).
+
+- The ramp's states, speed and target agree tick for tick (target 399.55 against 399.66, the direction within 0.004;
+  the original's frame dt of 0.0093..0.0117 against 0.01). The start (3 → clip 1001, gait 4), the run (10, clip 1004
+  at 3.30 s), the stop (state 3, then 0 the next frame, the ramp falling for 0.1 s) are the original's.
+- The half turn starts at the same tick with S`+0x134` = 0.1778, plays clip 1012, ends with `+0x29f` set and S`+0x138`
+  = 0.2222, and she runs back to the same wall (x 1893.9).
+- The jump at 10 s rises and lands within 1.4 of the original's heights.
+- What differs comes from the walls (§11): at the foot of her fall at 6.4 s the original's sweep meets instance 12's
+  walls (type 3) and ends 4.9 further in z; at the jump's landing against the wall the viewer's sweep pushes her 3.2
+  out, the original's not.
+
+Without keys nothing changes: movecmp Level_01, Level_02 and Garden give the same POS lines, MG_02 the same except the
+teleport's S`+0x130` (`0x479b70` clears it); animcmp Level_02 14 of 15 and blendcmp Level_02 7 of 8 as before.

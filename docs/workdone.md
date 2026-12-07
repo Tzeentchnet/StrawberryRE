@@ -1158,3 +1158,29 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       language page to the main menu.
     - **Not ported.** What the game does with them: her walk, turn and jump, the tools, the camera's keys
       (INPUT.md §8); the pads.
+65. ~~Her input in the game (Phase 5).~~ Done 2026-12-06 ([docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §12):
+    - **Decompiled.**
+      - The gate (`0x47b9a0`): her steering reads the input only on the ground, not landing and not on a scripted
+        walk; off, the flags and the state S`+0xc` are cleared.
+      - The stick (`0x47a260`'s input branches): the half turn (S`+0x134`, then a wait of 1.25 × its clip's
+        length), the Way's forward and back from the camera's direction, the stop, the facing to turn to S`+0x1c`,
+        the angle π − atan2(x, y) about the camera's direction (`0x40f660`'s quaternion), the magnitude S`+0x114`,
+        and off a Way the turn rate `0x47a020`.
+      - The input ramp S`+0x58` (full 400, halved when hurried; up 0.25 s, down 0.1 s) and its states `0x47b460`
+        (0 standing, 1 starting, 2 moving, 3 stopping), `0x47b070`'s facing hand-over, the velocity's input part.
+      - The clip choice `0x47c710` in state 2: walk start 3 / 5, walk 4 / 6, run start 9, run 10 from a pace
+        `+0x298` of 0.6, the half turn 15 / 16 / 18; `0x435c50` rescales a clip's speed keeping its phase; the
+        gait `+0x7f4`.
+      - The jump: state 0 `0x453370` presses action 6 into `0x44cc50`, not on levels 3 and 8; `0x454150` restarts
+        the idle count on actions 0..3, 4 and 6.
+    - **Ported.** `src/player.c` (`steer_input`, `move_states`, `quat_rotate`, `turn_rate`, `anim_rescale`, the
+      ground's sub-state switch), `src/view.c` (the window's arrows and Space into `PlayerIn`, `--press S:KEY:D`
+      held over a span, `--press-vm` counting from the level's VM time, the preroll's input frame before each tick).
+    - **Tools.** `tools/vmtrace.py --keys-vm` counts the keys from the level's VM time; `tools/movecmp.py --keys`
+      sends the same keys to both and logs the input's fields (INPUT lines).
+    - **Checked.** Level_07 with right 3 s, left 2 s, Space: 1025 of 1251 ticks on the path; the ramp, the states,
+      the half turn (0.1778 s, clip 1012, then 0.2222 s), the run and the jump as the original's. The rest come from
+      the walls (instance 12's object walls at the foot of the fall, the landing pushed out). Without keys movecmp
+      Level_01, Level_02 and Garden unchanged, MG_02 except S`+0x130` (`0x479b70` clears it), animcmp Level_02 14 / 15
+      and blendcmp 7 / 8 unchanged.
+    - **Not ported.** The pads' stick, the hurried walk's source, the tools' actions, the camera's keys.

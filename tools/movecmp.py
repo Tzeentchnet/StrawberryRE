@@ -6,10 +6,16 @@
 # line per tick with the same position. Written for ROADMAP Phase 5 (docs/PLAYER_MOVE.md).
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/movecmp.py LEVEL [GAME_DIR] [--seconds N] [--out DIR] [--exe PATH] [--view-only] [--every T]
+                          [--keys "T:KEY[:D] ..."] [--tag NAME]
   LEVEL: Garden, Level_01..08, MG_01..06. N: seconds of level time to compare (default 20).
   Writes DIR/move_orig_LEVEL.txt and DIR/move_view_LEVEL.txt (default out/shots), then compares them.
   --view-only: keep the original's log from an earlier run. --every T: print every T ticks (default 25) and every
   tick where the gap grows past 1 unit.
+  --keys: her input, the same in both: KEY (LEFT, RIGHT, UP, DOWN, SPACE) held from T to T+D s (default 0.15) of the
+  level's VM time (vmtrace.py --keys-vm, StrawberryRE.exe --press-vm). --tag NAME: the logs are move_*_LEVEL_NAME.txt,
+  so runs with keys keep the plain ones. Both logs get an INPUT line per update: the steering's input ramp S+0x58, its
+  state S+0xc, S+0x12a/S+0x12b, the half turn S+0x134/S+0x138, the stick S+0x114, the pace +0x298, the gait +0x7f4,
+  her animation +0xd4 (docs/PLAYER_MOVE.md §12).
 
 The original updates her once a rendered frame (dt about 0.007 s), the viewer once a tick (0.01 s). For each VM time
 the original's last frame of that tick is compared with the viewer's position at the start of the next tick."""
@@ -90,6 +96,15 @@ def run_original(a, path):
                 out.write('SOFT %d %u %s p0=%.3f,%.3f,%.3f beh=%08x\n' % (
                     t, slot, ' '.join('%.5f' % v if i >= 3 else '%.3f' % v for i, v in enumerate(m)), p0[0], p0[1],
                     p0[2], dbg.u32(beh) if beh else 0))
+            # her input (docs/PLAYER_MOVE.md §12): the ramp S+0x58 (+0x6a4: dir, speed +0x6b0, target +0x6b4, full
+            # +0x6b8, the times into it +0x6c8/+0x6cc, mode +0x6d0), its state S+0xc (+0x658), S+0x129..S+0x12b
+            # (+0x775..+0x777), the half turn S+0x134 (+0x780) and its wait S+0x138 (+0x784), S+0x114 (+0x760), the
+            # pace +0x298, the gait +0x7f4 and her animation +0xd4
+            out.write('INPUT %d sub=%d sp=%.4f tg=%.4f full=%g mode=%d up=%.5f down=%.5f dir=%.4f,%.4f,%.4f in=%d '
+                      'mv=%d,%d half=%.4f wait=%.4f mag=%.4f pace=%.4f gait=%d anim=%d\n' % (
+                          t, u(0x658), f(0x6b0), f(0x6b4), f(0x6b8), u(0x6d0), f(0x6c8), f(0x6cc), f(0x6a4),
+                          f(0x6a8), f(0x6ac), b[0x775], b[0x776], b[0x777], f(0x780), f(0x784), f(0x760), f(0x298),
+                          struct.unpack_from('<i', b, 0x7f4)[0], struct.unpack_from('<i', b, 0xd4)[0]))
             if not st.get('par'):
                 st['par'] = True
                 out.write('PAR %s\n' % ' '.join('%g' % f(0x184 + 4 * i) for i in range(0x2f)))
@@ -138,12 +153,30 @@ def run_original(a, path):
         dbg.pre_bps[BP_WALL2] = on_wall2
 
     argv = [a.gamedir, '--level', a.level, '--seconds', str(a.seconds + 90), '--quiet-ticks',
-            '--out', os.path.join(a.out, 'trace_move_%s.txt' % a.level)]
+            '--out', os.path.join(a.out, 'trace_move_%s.txt' % name(a))]
+    if a.keys:
+        argv += ['--keys', a.keys, '--keys-vm']
     vmtrace.main(argv, setup)
     out.write('WALLS %d tests\n' % st.get('walls', 0))
     out.close()
     if not st['done']:
         sys.exit('the original did not reach %g s of %s (see %s)' % (a.seconds, a.level, path))
+
+
+def name(a):
+    return a.level + ('_' + a.tag if a.tag else '')
+
+
+VIEW_KEYS = {'LEFT': 'left', 'RIGHT': 'right', 'UP': 'up', 'DOWN': 'down', 'SPACE': 'enter', 'RETURN': 'enter'}
+
+
+def view_press(keys):
+    """vmtrace's --keys 'T:KEY[:D] ...' as StrawberryRE.exe's --press 'T:key:D,...'"""
+    out = []
+    for item in keys.split():
+        p = item.split(':')
+        out.append('%s:%s:%s' % (p[0], VIEW_KEYS[p[1].upper()], p[2] if len(p) > 2 else '0.15'))
+    return ','.join(out)
 
 
 def load(path):
@@ -169,10 +202,12 @@ def main():
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
     ap.add_argument('--every', type=int, default=25)
+    ap.add_argument('--keys', default='')
+    ap.add_argument('--tag', default='')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    orig = os.path.join(a.out, 'move_orig_%s.txt' % a.level)
-    view = os.path.join(a.out, 'move_view_%s.txt' % a.level)
+    orig = os.path.join(a.out, 'move_orig_%s.txt' % name(a))
+    view = os.path.join(a.out, 'move_view_%s.txt' % name(a))
     if not a.view_only:
         run_original(a, orig)
     exe = a.exe or next((p for p in (os.path.join(root, 'out', 'strawberryre.exe'),
@@ -180,6 +215,8 @@ def main():
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
     cmd = [exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
+    if a.keys:
+        cmd += ['--press-vm', '--press', view_press(a.keys)]
     rc = subprocess.call(cmd)
     if rc:
         sys.exit('%s exited with %d' % (exe, rc))

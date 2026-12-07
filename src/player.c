@@ -30,6 +30,10 @@ enum {
 #define SLIDE_DOWN   0.25f     /* +0x1cc -> S+0xac */
 #define SLIDE_LIMIT  0.71f     /* +0x204 (P+0x80, 0x47bdf0): a floor with n.y below it is too steep */
 
+#define MOVE_FULL    400.0f    /* +0x198 (P+0x14): the input ramp's full speed, S+0x6c (0x47b8c0) */
+#define MOVE_UP      0.25f     /* +0x1a8 (P+0x24) -> S+0x74 */
+#define MOVE_DOWN    0.1f      /* +0x1ac (P+0x28) -> S+0x78 */
+
 /* ---- the steering's speed ramps (0x482fa0 .. 0x483060) ---- */
 
 static void ramp_reset(Ramp *r)   /* 0x482fa0: the direction, speed, target, times and mode to 0 */
@@ -132,6 +136,9 @@ static void slide_steer(Player *p, float dt)
             r->target = 0;
             ramp_stop(r);
             p->sliding = 0;
+            ramp_reset(&p->move);   /* 0x47b26b: the input's ramp, along her facing */
+            memcpy(p->move.dir, p->face, sizeof p->move.dir);
+            normalize3(p->move.dir);
         } else {
             p->sliding = 0;
             p->slide_air = 10;
@@ -141,21 +148,31 @@ static void slide_steer(Player *p, float dt)
     normalize3(r->dir);
 }
 
-/* 0x47b5c0 with no input: the velocity V is the slide's ramp (the input's S+0x58 and the push S+0xc0 are 0). For
- * S+0x124 frames after a slide ended in the air, V is the input's part scaled by its cosine with the slide's, 0 here,
- * and the slide's ramp is reset when they run out. S+0x40 = V normalized, S+0x108 = |V| dt; 0x454f00 gives their
- * product to state 0 */
+/* 0x47b5c0: the velocity V. The input's part (the ramp S+0x58, its direction times its speed) counts while the input
+ * steers her (S+0x129; or S+0x180, S+0x140 > 0, S+0x188, of which the port has the facing turn S+0x140); the push
+ * S+0xc0 is 0 here. For S+0x124 frames after a slide ended in the air, while the slide's part is longer than 0.01, V
+ * is the input's part times its cosine with the slide's (0 when that is negative or undefined), and the slide's ramp
+ * is reset when they run out. Otherwise V = (push + slide) + input. S+0x40 = V normalized, S+0x108 = |V| dt;
+ * 0x454f00 gives their product to state 0 */
 static void steer_velocity(Player *p, float dt, float v[3])
 {
     Ramp *r = &p->slide;
-    float s[3];
+    float in[3], s[3];
+    for (int i = 0; i < 3; i++) in[i] = p->move.dir[i];
+    if (!p->in_on && !(p->turn_left > 0)) in[0] = in[1] = in[2] = 0;   /* 0x47b679 */
+    for (int i = 0; i < 3; i++) in[i] = (float)((double)p->move.speed * in[i]);
     for (int i = 0; i < 3; i++) s[i] = (float)((double)r->speed * r->dir[i]);
-    float dir[3] = { 0, 0, 0 };
+    float dir[3];
     double sl = sqrt(((double)s[2] * s[2] + (double)s[1] * s[1]) + (double)s[0] * s[0]);
     if (p->slide_air > 0 && sl > 0.01f) {
+        double ls = sl;   /* 0x4476b0 (slide, input) */
+        double li = sqrt(((double)in[0] * in[0] + (double)in[1] * in[1]) + (double)in[2] * in[2]);
+        double c = (((double)s[2] * in[2] + (double)in[1] * s[1]) + (double)in[0] * s[0]) / (ls * li);
+        if (!(c >= 0)) c = 0;
+        for (int i = 0; i < 3; i++) dir[i] = (float)(in[i] * c);
         if (--p->slide_air <= 0) ramp_reset(r);
     } else
-        for (int i = 0; i < 3; i++) dir[i] = s[i];
+        for (int i = 0; i < 3; i++) dir[i] = (float)((double)(float)(0.0 + s[i]) + in[i]);
     double len = sqrt(((double)dir[0] * dir[0] + (double)dir[1] * dir[1]) + (double)dir[2] * dir[2]);
     float per = (float)((double)(float)len * dt);   /* S+0x104, then S+0x108 */
     normalize3(dir);
@@ -357,7 +374,10 @@ void player_init(Player *p, int early_save)
     p->on_ground = 1;
     player_jump_reset(p);   /* 0x44cb20 from 0x4506d0 */
     p->slide.full = SLIDE_FULL, p->slide.t_up = SLIDE_UP, p->slide.t_down = SLIDE_DOWN;   /* 0x47b8c0 */
+    p->move.full = MOVE_FULL, p->move.t_up = MOVE_UP, p->move.t_down = MOVE_DOWN;
     p->slope[1] = 1;
+    p->face[2] = p->face_to[2] = 1;
+    p->gait = -1;
 }
 
 void player_owned_init(Player *p, int level_index, int difficulty)
@@ -439,8 +459,14 @@ void player_face(Player *p, const float dir[3])
     }
     if (sqrt((double)v[0] * v[0] + (double)v[2] * v[2]) < 0.01f) v[0] = 1, v[2] = 0;   /* 0x4bb28c */
     memcpy(p->face, v, sizeof v);
+    memcpy(p->face_to, v, sizeof v);   /* 0x479c4f */
     p->turn_left = 0;   /* 0x479c94 */
     ramp_reset(&p->slide);   /* 0x479b7b; and the ramps S+0xc0 and S+0x58 */
+    ramp_reset(&p->move);
+    p->sub = 0;         /* 0x479c6e */
+    p->moving = p->no_input = 0;   /* 0x479e20 */
+    p->half_turn = p->turn_wait = 0;   /* 0x479cb8, 0x479cbe */
+    p->on_way = 0;      /* 0x479cb2 */
     p->slope[0] = 0, p->slope[1] = 1, p->slope[2] = 0;   /* 0x479c67 */
     p->sliding = 0;     /* 0x479c71 */
     p->slide_air = 0;   /* 0x479cac */
@@ -467,6 +493,7 @@ static void player_turn_tick(Player *p, float dt)
     double s = p->turn_len > 0 ? (double)(float)((double)p->turn_left / p->turn_len) : 0;
     double a = p->turn_from + (1 - s) * p->turn_delta;
     p->face[0] = (float)sin(a), p->face[1] = 0, p->face[2] = (float)cos(a);
+    ramp_reset(&p->move);   /* 0x47af58 */
 }
 
 void player_bumper(Player *p, const float end[3], const float mid[3], const float dir[3], float len)
@@ -516,6 +543,7 @@ void player_fly(Player *p, const Ways *w, AnimCtl *c, float dt)
         /* S+0x1c = S+0x10: what she faces now is what she wants. In state 0 her facing follows S+0x1c (the port's
          * walk sets it directly), so a turn still running stops here; live, the facing holds from the landing on */
         p->turn_left = 0;
+        memcpy(p->face_to, p->face, sizeof p->face_to);
         c->nreq = 0, c->hold = 0, c->cur = -1;   /* slot 6, 0x4359d0 */
         anim_ctl_post(c, 27);
         return;
@@ -550,27 +578,205 @@ void player_fly(Player *p, const Ways *w, AnimCtl *c, float dt)
     player_turn_tick(p, dt);   /* 0x47b9a0(S, 0, 0, 0, 0) */
 }
 
-void player_steer(Player *p, const Ways *w, float dt)
+/* 0x40f660, then v . M: v turned by the quaternion (x, y, z, w), which need not be a unit one. The matrix is built
+ * from the conjugate, with k = 2 / |q|²; out = v as a row times it */
+static void quat_rotate(float qx, float qy, float qz, float qw, const float v[3], float out[3])
 {
-    /* 0x47a48c: S+0x130 cleared, then the Way at her render position (+0xc, the feet at this point), ahead unless
-     * +0x29f; the query also moves that position's y onto the Way, which the physics overwrites */
+    float X = -qx, Y = -qy, Z = -qz;
+    double n = (((double)qw * qw + (double)Z * Z) + (double)Y * Y) + (double)X * X;
+    double k = n == 0 ? 1.0 : 2.0 / n;
+    float kx = (float)(k * X), ky = (float)(k * Y);
+    double kz = k * Z;
+    float wx = (float)((double)kx * qw), wy = (float)((double)ky * qw), wz = (float)(kz * qw);
+    float xx = (float)((double)kx * X), xy = (float)((double)ky * X), xz = (float)(kz * X);
+    float yy = (float)((double)ky * Y), yz = (float)(kz * Y), zz = (float)(kz * Z);
+    float M[3][3] = {
+        { (float)(1.0 - ((double)zz + yy)), (float)((double)xy + wz), (float)((double)xz - wy) },
+        { (float)((double)xy - wz), (float)(1.0 - ((double)zz + xx)), (float)((double)yz + wx) },
+        { (float)((double)xz + wy), (float)((double)yz - wx), (float)(1.0 - ((double)xx + yy)) } };
+    float r[3];
+    for (int c = 0; c < 3; c++)
+        r[c] = (float)(((double)M[0][c] * v[0] + (double)M[2][c] * v[2]) + (double)M[1][c] * v[1]);
+    memcpy(out, r, sizeof r);
+}
+
+/* 0x47a020 (old, new, k, out), off a Way: the facing turns from old toward new. Nearly the same (cos > 0.9999): the
+ * lerp by k, normalized. Else about new x old ((0, 1, 0) when they are opposite) by the angle times dt k 15, at most
+ * the angle: the quaternion takes the unnormalized axis times sin of half that */
+static void turn_rate(const float old[3], const float nw[3], float k, float dt, float out[3])
+{
+    float d = (float)(((double)old[0] * nw[0] + (double)nw[2] * old[2]) + (double)nw[1] * old[1]);
+    if (d > 0.9998999834060669f) {
+        double a = 1.0 - k;
+        float r[3];
+        for (int i = 0; i < 3; i++) r[i] = (float)(a * old[i] + (double)k * nw[i]);
+        normalize3(r);
+        memcpy(out, r, sizeof r);
+        return;
+    }
+    float ax[3] = { 0, 1, 0 };
+    if (!(d < -0.9998999834060669f)) {   /* 0x4103d0: new x old */
+        ax[0] = (float)((double)nw[1] * old[2] - (double)nw[2] * old[1]);
+        ax[1] = (float)((double)nw[2] * old[0] - (double)nw[0] * old[2]);
+        ax[2] = (float)((double)nw[0] * old[1] - (double)nw[1] * old[0]);
+    }
+    double a = atan2(sqrt(fabs(1.0 - (double)d * d)), d);
+    float af = (float)a;
+    double step = a * dt * k * 15.0;   /* 0x4bbdf0 */
+    if (!(step <= af)) step = af;
+    double h = step * 0.5, sh = sin(h);
+    float q[3] = { (float)(sh * ax[0]), (float)(sh * ax[1]), (float)(sh * ax[2]) };
+    quat_rotate(q[0], q[1], q[2], (float)cos(h), old, out);
+}
+
+/* 0x47a260 (flag 0, dir NULL, from state 0 by 0x47b9a0): the input into her facing, the ramp's target and the
+ * flags S+0x12a / S+0x12b. Returns early during the half turn */
+static void steer_input(Player *p, const Ways *w, const PlayerIn *in, float dt)
+{
+    float x = 0, y = 0;
+    if (p->in_on && in) y = in->y, x = in->x;   /* 0x47a29c: 2 or 3, then 0 or 1 */
+    double turn_len = in ? in->turn_len : 0;
+    if (p->turn_wait > 0) p->turn_wait = (float)((double)p->turn_wait - dt);
+    if (p->half_turn > 0) {
+        float t = (float)((double)p->half_turn - dt);
+        p->half_turn = t;
+        double h;
+        if (t > 0) {   /* 0x47a576: the turn so far, (1 - t / len) pi about y */
+            h = (1.0 - t / turn_len) * 3.1415998935699463 * 0.5;
+            quat_rotate(0, (float)sin(h), 0, (float)cos(h), p->base_dir, p->face_to);
+            memcpy(p->face, p->face_to, sizeof p->face);
+            return;
+        }
+        /* 0x47a353: the end, half a turn from where it began; she faces the other way along the Way */
+        h = 1.5707999467849731;
+        quat_rotate(0, (float)sin(h), 0, (float)cos(h), p->base_dir, p->face_to);
+        memcpy(p->face, p->face_to, sizeof p->face);
+        p->reverse = !p->reverse;
+        memcpy(p->base_dir, p->face_to, sizeof p->base_dir);
+        if (in && in->ctl && in->cur_anim != 0x3f7) in->ctl->nreq = 0, in->ctl->hold = 0, in->ctl->cur = -1;
+        p->turn_wait = (float)(turn_len * 1.25f);
+    }
+    /* 0x47a48c: the Way at her drawn position (+0xc, the feet here), ahead unless +0x29f; the query also moves that
+     * position's y onto the Way, which the physics overwrites */
     p->on_way = 0;
+    float dir[3] = { 0, 0, 0 }, tan[3];
     if (p->way_mode && w) {
-        float pos[3] = { p->pos[0], p->pos[1], p->pos[2] }, dir[3], tan[3];
+        float pos[3] = { p->pos[0], p->pos[1], p->pos[2] };
         if (way_query(w, pos, dir, !p->reverse, NULL, tan)) {
+            if (p->f29d) memcpy(dir, tan, sizeof dir);   /* 0x47a4d7 */
             for (int i = 0; i < 3; i++) p->walk_dir[i] = p->reverse ? -tan[i] : tan[i];   /* 0x47a4fb, 0x47a50f */
+            if (p->auto_run) {   /* 0x47a53f: always on, the way she faces in the dead zone */
+                if (x > 0.2f) x = 1;
+                else if (x < -0.2f) x = -1;
+                else x = p->reverse ? -1.0f : 1.0f;
+            }
+            memcpy(p->base_dir, tan, sizeof p->base_dir);   /* 0x47a661 */
+            int stop = 0;
+            if (x > 0.1f) {   /* forward along the Way: turns her round when she faces back */
+                if (p->turn_wait > 0 && p->reverse) stop = 1;
+                else if (p->reverse && !(p->half_turn > 0)) p->half_turn = (float)turn_len;   /* 0x47a6b8 */
+            } else if (x < -0.1f) {
+                if (p->turn_wait > 0 && !p->reverse) stop = 1;
+                else if (!p->reverse && !(p->half_turn > 0)) p->half_turn = (float)turn_len;
+            } else stop = 1;
+            if (stop) {   /* 0x47a85b */
+                x = 0;
+                p->face[0] = p->face[1] = p->face[2] = 0;
+            }
+            if (x != 0 && !(p->half_turn > 0)) memcpy(p->face_to, tan, sizeof p->face_to);   /* 0x47a6df, 0x47a716 */
             if (p->walk)   /* 0x47a73a: a walk faces her the way she goes, the tangent turned by the speed's sign */
                 for (int i = 0; i < 3; i++)
-                    p->face[i] = (p->speed > 0 && p->reverse) || (p->speed < 0 && !p->reverse) ? -tan[i] : tan[i];
+                    p->face_to[i] = (p->speed > 0 && p->reverse) || (p->speed < 0 && !p->reverse) ? -tan[i] : tan[i];
             p->on_way = 1;   /* 0x47a7d3 */
+            y = 0;
         }
     }
-    player_turn_tick(p, dt);   /* 0x47acf0, after 0x47a260 */
-    slide_steer(p, dt);        /* 0x47b140 */
+    p->moving = 0, p->no_input = 0;   /* 0x47a7e2 */
+    if (y == 0 && x == 0) {   /* 0x47a895 */
+        if (p->auto_run) p->move.target = p->move.full, p->moving = 1;
+        else p->move.target = 0, p->no_input = 1;
+        return;
+    }
+    float ang = (float)(3.141160011291504 - atan2(x, y));   /* 0x47a8ca: fpatan(x, y) */
+    if (in && in->cam_at && in->cam_eye) {   /* 0x47a91e: S+0x13c (the look kept) is never set here */
+        p->cam_dir[0] = (float)((double)in->cam_at[0] - in->cam_eye[0]);
+        p->cam_dir[1] = 0;
+        p->cam_dir[2] = (float)((double)in->cam_at[2] - in->cam_eye[2]);
+        normalize3(p->cam_dir);
+    }
+    float old[3] = { p->face[0], p->face[1], p->face[2] };
+    if (p->cam_dir[0] != 0 || p->cam_dir[2] != 0) {   /* 0x47aa14: the camera's look turned by the stick's angle */
+        double h = ang * 0.5;
+        quat_rotate(0, (float)sin(h), 0, (float)cos(h), p->cam_dir, p->face);
+    }
+    if (p->on_way)   /* 0x47ab61: toward the Way's point ahead, or the facing during the half turn */
+        memcpy(p->face, p->half_turn > 0 ? p->face_to : dir, sizeof p->face);
+    double m = sqrt((double)y * y + (double)x * x);
+    p->mag = (float)m;
+    if (m > 1.0f) p->mag = 1;
+    double la = sqrt(((double)p->face[2] * p->face[2] + (double)p->face[1] * p->face[1]) + (double)p->face[0] * p->face[0]);
+    double lb = sqrt(((double)old[0] * old[0] + (double)old[1] * old[1]) + (double)old[2] * old[2]);
+    double c = (((double)p->face[2] * old[2] + (double)old[1] * p->face[1]) + (double)old[0] * p->face[0]) / (lb * la);
+    float half = (float)((c + 1.0) * 0.5);   /* 0x47ac2e */
+    if (p->auto_run) p->move.target = p->move.full;
+    else p->move.target = (float)((double)p->move.full * p->mag * half);
+    if (!p->on_way) turn_rate(old, p->face, p->mag, dt, p->face);
+    p->face[1] = 0;
+    normalize3(p->face);
+    p->moving = 1;   /* 0x47acc4 */
+}
+
+/* 0x47b460: the input ramp's states S+0xc. 0 standing: a move starts the ramp (1); 1: held, 2, else it stops (3);
+ * 2 moving: let go stops it (3); 3 stopping: a move starts it again (2), else 0. 4..6 need S+0x12c, which nothing
+ * the port runs sets */
+static void move_states(Player *p)
+{
+    switch (p->sub) {
+    case 0:
+        if (p->moving) ramp_start(&p->move), p->sub = 1;
+        break;
+    case 1:
+        if (p->moving) p->sub = 2;
+        else p->sub = 3, ramp_stop(&p->move);
+        break;
+    case 2:
+        if (!p->moving) p->sub = 3, ramp_stop(&p->move);
+        break;
+    case 3:
+        if (p->moving) ramp_start(&p->move), p->sub = 2;
+        else p->sub = 0;
+        break;
+    }
+}
+
+void player_steer(Player *p, const Ways *w, const PlayerIn *in, float dt)
+{
+    /* 0x453370: the input steers her unless the push S+0x110 runs (not ported), the hold +0x278 or a scripted walk;
+     * +0xd18, +0xd30 and +0x27c (not ported) would stop it too */
+    p->in_on = in && !(p->land > 0) && !p->walk;
+    /* 0x47b9a0: 0x47b8c0's parameters (the input ramp's full speed halved by +0x29e, message 339) */
+    p->move.full = p->hurry ? (float)((double)MOVE_FULL * 0.5f) : MOVE_FULL;
+    if (!p->in_on) {   /* 0x479e20; S+0x180 is 0 here */
+        p->moving = p->no_input = 0;
+        p->sub = 0;
+    }
+    steer_input(p, w, in, dt);   /* 0x47a260 */
+    player_turn_tick(p, dt);     /* 0x47acf0 */
+    if (p->on_way) {             /* 0x47b070 */
+        if (p->half_turn > 0) ramp_reset(&p->move);
+        else {
+            memcpy(p->move.dir, p->face, sizeof p->move.dir);
+            memcpy(p->face, p->face_to, sizeof p->face);
+        }
+    } else if (!(p->turn_left > 0))
+        memcpy(p->move.dir, p->face, sizeof p->move.dir);
+    slide_steer(p, dt);          /* 0x47b140 */
+    move_states(p);              /* 0x47b460 */
+    ramp_update(&p->move, dt, 1);   /* 0x47b590; +0x3c4 (0x483160(0.25)) is not ported */
     float v[3];
-    steer_velocity(p, dt, v);  /* 0x47b5c0, then 0x454f00 */
-    /* 0x453491: the jumper, unless +0x280 holds it (0 here); with no input nothing is pressed or allowed */
-    jump_update(p, 0, 0, dt);
+    steer_velocity(p, dt, v);    /* 0x47b5c0, then 0x454f00 */
+    /* 0x453491: the jumper, unless +0x280 holds it (0 here): the button counts while the input steers her */
+    jump_update(p, p->in_on && in && in->jump, p->in_on, dt);
     /* 0x453585: the jumper's vector (0, rise, 0) plus the steering velocity, then along the Way */
     p->step[0] = (float)(0.0 + v[0]), p->step[1] = (float)((double)p->jump.dy + v[1]), p->step[2] = (float)(0.0 + v[2]);
     if (p->on_way)
@@ -608,13 +814,82 @@ static void player_idle(Player *p, AnimCtl *c, const InsAnimState *s, const InsM
     if (!(len + len + 3.0 > p->idle)) p->idle = 0;   /* 0x47d274 */
 }
 
-/* 0x47c710 for the free state (+0x5f8 state 2, +0x6e4 = 0): a scripted walk posts its pace and is not standing; with
- * no walk the sub-state +0x658 (0 here: on the ground, nothing in hand) makes her a standing candidate */
-static int player_ground(Player *p, AnimCtl *c)
+/* 0x435c50 (r, v): when her animation is request r's, its speed becomes its length / v, keeping the phase */
+static void anim_rescale(const AnimCtl *c, InsAnimState *s, const InsModel *m, int32_t r, float v, float now)
 {
-    if (!p->walk) return 1;
-    float pace = fabsf(p->speed) / p->speed_ref;
-    anim_ctl_post(c, p->hurry ? REQ_HURRY_WALK : pace < 0.4f ? REQ_WALK : REQ_RUN);   /* 0x47c7b8 .. 0x47c7f5 */
+    if (r < 0 || (uint32_t)r >= c->ntable) return;
+    int32_t a = c->table[r].anim[0];
+    if (!anim_valid(s, m, a) || s->slot[0] != a) return;
+    double L = anim_len(s, m, a);
+    double ph = ((double)now - s->start) / (L / s->speed);
+    s->speed = (float)(L / v);
+    s->start = (float)((double)now - L / s->speed * ph);
+}
+
+static void ctl_reset(AnimCtl *c) { c->nreq = 0, c->hold = 0, c->cur = -1; }   /* slot 6, 0x4359d0 */
+
+/* 0x47c710 for the free state (+0x5f8 state 2, +0x6e4 = 0). A scripted walk posts its pace and is not standing.
+ * Otherwise the input's state S+0xc (+0x658) decides: 0 standing (+0x7f4 = -1); 1 and 3 nothing posted (-1); 2 the
+ * walk by the pace p (+0x298, or the stick's +0x760 when +0x2a0 is set) in 0.1..1, against 0.6 (2 with +0x29e):
+ * from -1 the start, 3 (5 hurried) or 9 above, to 4 or 10; walking (4), 10 once above and the start's clip (1001)
+ * is over, else the walk 4 (6) at the speed of p + 0.5; running (10), back to the walk below 0.4 (once the clip is
+ * not 1003), else 10 at the speed of p. During the half turn 15 (18) or 16 first. +0xd18, +0xd24 and +0xd30's
+ * requests (52, 8, 13, 14, 17, 19, 51, 53) are left out: nothing the port runs sets them */
+static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel *m, float now)
+{
+    if (p->walk) {
+        float pace = fabsf(p->speed) / p->speed_ref;
+        anim_ctl_post(c, p->hurry ? REQ_HURRY_WALK : pace < 0.4f ? REQ_WALK : REQ_RUN);   /* 0x47c7b8 .. 0x47c7f5 */
+        return 0;
+    }
+    switch (p->sub) {
+    case 0: p->gait = -1; return 1;
+    case 1: case 3: p->gait = -1; return 0;
+    case 2: break;
+    default: return p->sub > 6;
+    }
+    float thr = p->hurry ? 2.0f : 0.6f;
+    float pace = p->speed == 0 ? p->pace : p->mag;
+    if (pace < 0.1f) pace = 0.1f;
+    else if (pace > 1.0f) pace = 1;
+    int32_t cur = s->slot[0];
+    if (p->half_turn > 0) {   /* 0x47c89e */
+        if (p->gait == -1) anim_ctl_post(c, 15);
+        if (p->gait == -1 || p->gait == 4) anim_ctl_post(c, p->hurry ? 18 : 15);
+        else if (p->gait == 10) anim_ctl_post(c, 16);
+    }
+    if (p->gait == -1) {   /* 0x47cdec */
+        if (!(pace < thr)) anim_ctl_post(c, 9), p->gait = 10;
+        else anim_ctl_post(c, p->hurry ? 5 : 3), p->gait = 4;
+        return 0;
+    }
+    if (p->gait == 4) {   /* 0x47cabc */
+        if (pace > thr && cur != 0x3e9) {
+            ctl_reset(c);
+            anim_ctl_post(c, REQ_RUN);
+            p->gait = 10;
+            return 0;
+        }
+        if (cur == 0x3f3) ctl_reset(c), anim_ctl_post(c, p->hurry ? REQ_HURRY_WALK : REQ_WALK);
+        float k = (float)((double)pace + 0.5f);
+        if (k > 1.0f) k = 1;
+        if ((cur == 0x400 && !p->hurry) || cur == 0x40f || cur == 0x411) ctl_reset(c), anim_ctl_post(c, REQ_WALK);
+        else if (cur == 0x3ea && p->hurry) ctl_reset(c), anim_ctl_post(c, REQ_HURRY_WALK);
+        int32_t r = p->hurry ? REQ_HURRY_WALK : REQ_WALK;
+        anim_ctl_post(c, r);
+        anim_rescale(c, s, m, r, (float)(anim_ctl_len(c, s, m, r, 0) / k), now);   /* +0x7e8, +0x7e4 */
+        return 0;
+    }
+    if (p->gait == 10) {   /* 0x47c981 */
+        if ((pace < 0.4f && cur != 0x3eb) || p->hurry) {
+            ctl_reset(c);
+            anim_ctl_post(c, p->hurry ? REQ_HURRY_WALK : REQ_WALK);
+            p->gait = 4;
+            return 0;
+        }
+        anim_ctl_post(c, REQ_RUN);
+        anim_rescale(c, s, m, REQ_RUN, (float)(anim_ctl_len(c, s, m, REQ_RUN, 0) / pace), now);   /* +0x7e0 */
+    }
     return 0;
 }
 
@@ -626,6 +901,7 @@ static int player_air(Player *p, AnimCtl *c)
 {
     int32_t st = p->jump.state;
     if (p->slide.speed != 0 && p->on_ground) st = 3;   /* 0x47cf42 */
+    p->gait = -1;   /* +0x7f4 */
     uint8_t steep = p->steep;
     p->steep = 0;   /* 0x47cf75, 0x47d05c */
     switch (st) {
@@ -642,15 +918,16 @@ static int player_air(Player *p, AnimCtl *c)
     return 0;
 }
 
-void player_update(Player *p, AnimCtl *c, const InsAnimState *s, const InsModel *m, float dt, int32_t vm_time)
+void player_update(Player *p, AnimCtl *c, InsAnimState *s, const InsModel *m, float dt, int32_t vm_time, float now)
 {
     if (p->land > 0) p->land -= dt;   /* 0x452019, while the game is not paused */
     /* 0x47c6c0 -> 0x47d320: 0x47c710 with the jumper on the ground, else 0x47cf10. Standing when the choice says so,
      * she is on the ground (+0x26c), +0x25c = 0 and no tool is in use (0x454150); otherwise the count starts over
      * (0x47d310). In the bumper flight (+0x25c = 3) 0x47d320 still runs: the jumper stays on the ground there */
-    int stand = p->jump.state == 2 && p->slide.speed == 0 ? player_ground(p, c) : player_air(p, c);   /* 0x47d320 */
+    int stand = p->jump.state == 2 && p->slide.speed == 0 ? player_ground(p, c, s, m, now) : player_air(p, c);   /* 0x47d320 */
     if (stand && p->on_ground && p->state == 0) player_idle(p, c, s, m, dt, vm_time);
     else p->idle = 0;
+    if (p->keys_down) p->idle = 0;   /* 0x47d382: 0x454150, any of her actions 0..3, 6, 4 down */
     p->speed = 0;   /* 0x452ded */
     p->walk = p->hurry = p->f29d = 0;
 }

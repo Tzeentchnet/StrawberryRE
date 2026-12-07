@@ -6,7 +6,7 @@
 # plus the immediate SENDNOW path, a level warp through App::RequestLevel, the fatal-error logger.
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/vmtrace.py [GAME_DIR] [--seconds N] [--out FILE] [--level NAME] [--quiet-ticks]
-                              [--keys "T:KEY[:D] ..."] [--goto LEVEL] [--allow-pause] [--debug-heap]
+                              [--keys "T:KEY[:D] ..."] [--keys-vm] [--goto LEVEL] [--allow-pause] [--debug-heap]
   GAME_DIR defaults to game/. Starts GAME_DIR/Strawberry.exe with GAME_DIR as the working directory (it needs that,
   ROADMAP Q3), so the windowed d3d9 shim and StrawberryRE.ini there apply (SkipIntro=1 saves ~30 s).
   --level MG_03 (or Level_05, Garden, ...): warp. The first time the game asks for a playable level
@@ -30,6 +30,9 @@
   GetDeviceState buffer gets the key, so the window needs no focus (the device is DISCL_FOREGROUND) and the real
   keyboard is ignored while the tracer runs. The game pauses the VM while a menu is up (the language screen at every
   start, docs/VM.md §5): "--keys 3:RETURN" picks the highlighted language.
+  --keys-vm: T counts in seconds of the level's VM time ([0x51f5d4] / 100) instead, and only once --goto (or
+  --level) has seen the level running, so a run of StrawberryRE.exe --view --press-vm gets the same input (her walk,
+  tools/movecmp.py --keys).
 
 Lines:
   LOAD <path>                  VM::LoadCode 0x447b20 (the level's code file)
@@ -148,6 +151,7 @@ def main(argv=None, setup=None):
     ap.add_argument('--level')
     ap.add_argument('--quiet-ticks', action='store_true')
     ap.add_argument('--keys', default='')
+    ap.add_argument('--keys-vm', action='store_true')
     ap.add_argument('--allow-pause', action='store_true')
     ap.add_argument('--goto')
     ap.add_argument('--debug-heap', action='store_true')
@@ -222,7 +226,12 @@ def main(argv=None, setup=None):
     def on_keypoll(ctx):
         if st['init'] is None:
             return
-        t = time.perf_counter() - st['init']
+        if a.keys_vm:
+            if st['arrived'] is None or st['goto']:
+                return
+            t = dbg.u32(VAR_TIME) / 100.0
+        else:
+            t = time.perf_counter() - st['init']
         held = tuple(k for t0, d, k in keys if t0 <= t < t0 + d)
         if held != st['held']:
             dbg.log('# keys %s at %.2f s' % (' '.join('%02x' % k for k in held) or '-', t))

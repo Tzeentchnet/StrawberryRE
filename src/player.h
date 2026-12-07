@@ -3,8 +3,8 @@
  * Her frame update 0x451e10 ends in 0x47c6c0, which posts one request to her animation controller (+0x7dc, the
  * descriptor table 0x4d1358) and runs it. Ported is what a player nobody steers does: the scripts' walks (message
  * 331), standing, and the idle fidgets of 0x47d080; her walk along the Ways and the bumper flight
- * (docs/PLAYER_MOVE.md), the scripts' jumps and her falls (§8). The input, the vehicles and the tools' actions are not
- * (FORMAT_ANI.md §9).
+ * (docs/PLAYER_MOVE.md), the scripts' jumps and her falls (§8), her input: the walk, the half turn and the jump (§12).
+ * The vehicles and the tools' actions are not (FORMAT_ANI.md §9).
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #ifndef PLAYER_H
@@ -70,7 +70,10 @@ typedef struct {
     float step[3];      /* +0x250: this frame's displacement */
     float walk_dir[3];  /* +0x674 (steering S+0x28): the Way's tangent at her, negated when +0x29f */
     float ground[4];    /* the plane of the floor she stands on (the floor query's 0x4ec1e0), 0 = none yet */
-    float face[3];      /* S+0x10 (+0x65c, and S+0x1c): her facing, flat; a walk turns it along the Way */
+    float face[3];      /* S+0x10 (+0x65c): her facing, flat, what the others read (0x44caf0): the camera, her
+                         * drawing; the steering's move direction until 0x47b070 */
+    float face_to[3];   /* S+0x1c (+0x668): the facing she turns to; on a Way 0x47b070 copies it to S+0x10 each frame */
+    float base_dir[3];  /* S+0x34: the Way's tangent at her, the way she faces; the half turn turns it round */
     uint8_t way_mode;   /* +0x29c: she follows the Ways; 1 from the ctor (0x45094f), message 316 */
     uint8_t reverse;    /* +0x29f: she faces backwards along the Way */
     uint8_t on_way;     /* S+0x130 (+0x77c): the Way query found one this frame */
@@ -86,6 +89,21 @@ typedef struct {
     uint8_t sliding;    /* S+0x100: the slide started on the slope and has not been ended */
     uint8_t steep;      /* +0x28c: this frame's floor was steeper than +0x204; cleared by the air choice */
     int32_t slide_air;  /* S+0x124: frames without the steering's velocity after a slide ended in the air */
+    /* her input (docs/PLAYER_MOVE.md §12): the steering's ramp S+0x58 rises to the target S+0x68 = full speed (her
+     * table +0x198, 400) x the stick x (1 + the cosine of the turn) / 2, in 0.25 s, and falls in 0.1 s */
+    Ramp move;          /* S+0x58 (+0x6a4); its speed S+0x64 */
+    int32_t sub;        /* S+0xc (+0x658): 0 standing, 1 starting, 2 moving, 3 stopping (0x47b460); 4..6 need +0x12c */
+    uint8_t in_on;      /* S+0x129: the input steers her this frame (0x453370's gate) */
+    uint8_t moving;     /* S+0x12a: the input asked for a move this frame */
+    uint8_t no_input;   /* S+0x12b: no input this frame */
+    uint8_t auto_run;   /* S+0x12f: 0x453370's +0xbfc == 2 or +0xd24 > 0 (a vehicle, the boost): always forward; 0 */
+    float half_turn;    /* S+0x134 (+0x780): the half turn on the Way (left with the Way ahead), seconds left */
+    float turn_wait;    /* S+0x138: after a half turn, 1.25 x its length during which she cannot turn back */
+    float mag;          /* S+0x114 (+0x760): the stick's length, at most 1 */
+    float cam_dir[3];   /* S+0x118: off a Way, the camera's look (holder B's look-at minus the eye), flat */
+    float pace;         /* +0x298: the distance her physics moved her this frame / dt / +0x198 (0x4796df) */
+    int32_t gait;       /* +0x7f4: the clip choice's pace, -1 none, 4 walking, 10 running */
+    uint8_t keys_down;  /* 0x454150: any of actions 0..3, 6, 4 is down on her table (set by the caller each frame) */
     /* the facing turn of 0x47ba50 (S+0x140 the time left, S+0x144 its length), run by 0x47acf0: a slerp from the
      * facing at the call to the direction asked, kept here as the yaw angles */
     float turn_left, turn_len;
@@ -109,6 +127,16 @@ typedef struct {
     int32_t picked;     /* the time (1/100 s) of the last pick, -1 = none yet */
 } Player;
 
+/* What her frame reads of the input and the world (0x453370 -> 0x47b9a0 -> 0x47a260) */
+typedef struct {
+    float x, y;         /* the stick: 0x4842a0 of action 0 if it is down (0x4841d0), else 1; y of 2, else 3 */
+    uint8_t jump;       /* 0x4841d0(6) on her table +0x3e4, and the level index App+0x3f0 is not 3 or 8 */
+    float turn_len;     /* 0x435bf0(16): the half turn's clip at its request's speed */
+    const float *cam_at, *cam_eye;   /* holder B's look-at (0x40c030 +0x15e0), the selected camera's eye (0x40c070) */
+    AnimCtl *ctl;       /* reset (slot 6) at the end of a half turn unless her animation is 1015 */
+    int32_t cur_anim;   /* her instance's +0xd4 */
+} PlayerIn;
+
 void player_init(Player *p, int early_save);
 /* the ctor 0x4506d0 (0x450987): the tools she has at the level's start, by the difficulty App+0x3f4 and the level index
  * App+0x3f0 */
@@ -116,12 +144,12 @@ void player_owned_init(Player *p, int level_index, int difficulty);   /* ctor 0x
 void player_start(Player *p);                  /* start 0x4513c0 (slot 2), the timers */
 /* her handler 0x454230 for the ids that change the choice: 331, 330, 325, 339, 368; 1 = handled */
 int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs);   /* also 316 */
-/* her steering and state 0 (0x47b9a0 -> 0x47a260, then 0x453370): the Way at her feet gives walk_dir, the jumper
- * (0x44cc50) its rise, and a walk (message 331, or the speed of 330) moves her dt * speed along the Way: step
- * (+0x250) = (0, rise, 0) + the steering velocity (0x454f00: the slide, docs/PLAYER_MOVE.md §10) + the walk. Her
- * input is not modelled */
+/* her state 0 (0x453370): the steering 0x47b9a0 (the Way at her feet gives walk_dir, the input the ramp S+0x58),
+ * the jumper (0x44cc50) its rise, and a walk (message 331, or the speed of 330) moves her dt * speed along the Way:
+ * step (+0x250) = (0, rise, 0) + the steering velocity (0x454f00: the input, the slide, docs/PLAYER_MOVE.md §10, §12)
+ * + the walk. in may be NULL (no input) */
 struct Ways;
-void player_steer(Player *p, const struct Ways *w, float dt);
+void player_steer(Player *p, const struct Ways *w, const PlayerIn *in, float dt);
 /* 0x44cb40: the jumper on the ground (state 2, set 0, ready); the ctor (0x4506d0) and the drop 0x479910 */
 void player_jump_reset(Player *p);
 /* message 338 [player, kind] (0x4542c0): kind 0 the big jump (set 1, the hold +0x278 released), kind 1 the jump
@@ -154,6 +182,6 @@ void player_fly(Player *p, const struct Ways *w, AnimCtl *c, float dt);
 /* one update of dt seconds (0x451e10 from 0x452019 to 0x452e00): the landing countdown, the request of 0x47c6c0
  * (0x47c710 on the ground, 0x47cf10 in a jump or fall), then the frame's flags cleared. The caller runs the
  * controller after it. vm_time (1/100 s) is only logged */
-void player_update(Player *p, AnimCtl *c, const InsAnimState *s, const InsModel *m, float dt, int32_t vm_time);
+void player_update(Player *p, AnimCtl *c, InsAnimState *s, const InsModel *m, float dt, int32_t vm_time, float now);
 
 #endif
