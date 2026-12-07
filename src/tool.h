@@ -43,6 +43,7 @@ typedef struct {
     int level;               /* App+0xe4 (VM.md §9.1) */
     int hud_busy;            /* 0x4590e0: the HUD's tool change +0x1c runs */
     uint8_t use, next, prev; /* Input::Pressed (0x484210) of actions 4, 9 and 10 on her table +0x3e4 */
+    uint8_t vm8;             /* [0x5349b4]+8 (messages 1172/1173): the flight's gauge does not drain */
 } ToolIn;
 
 /* what tool 1's use asks of the world */
@@ -75,6 +76,22 @@ typedef struct {
     double (*box_len)(void *ctx);           /* 0x435bf0(32, 0): clip 32's length */
 } ToolHost;
 
+/* tool 4, the butterfly (+0xc00, message 334; docs/TOOLS.md §10) */
+typedef struct {
+    void *ctx;
+    int (*have)(void *ctx);                 /* +0xc00 set */
+    double (*len)(void *ctx, int32_t req);  /* 0x435bf0(req, 0): request req's clip length at its speed */
+    void (*post)(void *ctx, int32_t req);   /* her controller +0x7dc, slot 4 */
+    void (*sound)(void *ctx, int32_t id);   /* 0x456200(id, 0) */
+    void (*sound_stop)(void *ctx, int32_t id);   /* 0x456240(id, 0) */
+    /* 0x48017e: the butterfly plays its clip 1000 looped at speed 1 (0x435d70), her instance blends in 0.2 s
+     * (0x442390), and the butterfly fades in: slot 29 (0.95, snap), slot 28 (0.5 per s), slot 29 (0.75) */
+    void (*mount)(void *ctx);
+    void (*leave)(void *ctx);   /* 0x48009d: slot 28 (0.5 per s), slot 29 (1): it fades out */
+    void (*gone)(void *ctx);    /* 0x47ff01: detached (0x413b10) */
+    void (*tex)(void *ctx);     /* 0x47fe84: its first texture entry (inst+0x124) in mode 7 at frame +0xc0c (0) */
+} RideHost;
+
 /* 0x47dc90 to its call of 0x483a50: on MG_02 and MG_04 (3, 8) the tool is 3 and nothing else runs. Otherwise, with
  * at least two tools, no use running (+0xbb0 <= 0) and the HUD's change over, action 10 picks the tool before hers in
  * the order 1, 3, 2, 4 that she has (+0xbe1 = 0) and action 9 the one after (+0xbe1 = 1); both restart her idle
@@ -93,5 +110,15 @@ void tool_use(Player *p, const ToolHost *h, const ToolIn *in, float dt);
  * 0x65 and the box comes back (box_take). While +0xbd8 runs (counted down by dt): from 5 to 2 s the box out before
  * fades (box_fade), under 2 it grows ahead of her (box_grow), at 0 it is left there and falls (box_end) */
 void tool_box(Player *p, const ToolHost *h, const ToolIn *in, float dt);
+
+/* 0x47fd30, tool 4 (the butterfly), from 0x47dc90 after tool 3's use. With tool 4 picked: on the ground she may take
+ * off again (+0xc09). Action 4 with the gauge x 6 above 1 (else sound 0x65), no ride, +0xc09, no half turn and no
+ * hold: the take-off, +0xbfc = 1, request 33, the hold +0x278, the jumper's +0x280 and +0xc04 its clip's length,
+ * sound 2. At its end (state 2) the butterfly comes (mount), she hovers (0x44cb40, 0x44d080) and flies on as long as
+ * +0xc04 = the gauge x 6, the gauge draining at 1/6 per s (not while [0x5349b4]+8 or the hold): request 46, sound 1.
+ * Action 4 cuts it to a quarter of clip 34; below that the countdown runs (+0xc08), and at 0 the landing (state 3):
+ * request 34 for its length, the butterfly fades out (leave), sound 1 stopped, sound 3. At the landing's end the
+ * butterfly is detached and she drops from where she is (0x44cb40, 0x44d030(0)) */
+void tool_ride(Player *p, const RideHost *h, const ToolIn *in, float dt);
 
 #endif

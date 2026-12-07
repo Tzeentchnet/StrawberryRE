@@ -247,6 +247,7 @@ typedef struct {
     /* tool 2 (docs/TOOLS.md §8): her StrawberryBox (message 333, +0xc10) and its fall (type 350's tick), the locks
      * (type 150, the list 0x559858) */
     int32_t sbox;            /* +0xc10: the box's slot, -1 = none */
+    int32_t bfly;            /* +0xc00: tool 4's butterfly (message 334, docs/TOOLS.md §10), -1 = none */
     float box_vy, box_slide; /* the box's +0x170 (its fall's speed), +0x174 (message 330: along the Way) */
     uint8_t box_fall, box_ground; /* +0x178 (0x45fd50 at the use's end), +0x179 (0x4b7210 found the ground) */
     int32_t lock[16];        /* type 150 in the order messages 1200 made them ("Trop de StrawberryBox Lock !!!") */
@@ -729,6 +730,7 @@ static int obj_setup(World *w)
     w->contact = w->soft_last = -1;
     w->col_contact = -1;
     w->sbox = -1;
+    w->bfly = -1;
     wand_reset(&w->wand);   /* 0x455b10 from LoadLevel (0x406aa8) */
     for (uint32_t m = 0; m < w->ins.nmodel; m++)
         for (uint32_t k = 0; k < w->ins.model[m].ninst && k < 0x10000; k++) {
@@ -2724,6 +2726,71 @@ static void wand_register(World *w, int32_t obj, int32_t a, int32_t other)
         fprintf(w->animlog, "WANDADD %d %d %d %d %d\n", w->wand.n - 1, obj, other, a, w->wand.e[w->wand.n - 1].simple);
 }
 
+/* ---- tool 4, the butterfly (src/tool.c tool_ride, docs/TOOLS.md §10): +0xc00, message 334 ---- */
+
+static int rh_have(void *c)
+{
+    World *w = ((ToolCtx *)c)->w;
+    return w->bfly >= 0 && w->obj[w->bfly].model >= 0;
+}
+static double rh_len(void *c, int32_t r)
+{
+    ToolCtx *t = c;
+    return anim_ctl_len(t->me->ctl, t->st, t->md, r, 0);
+}
+static void rh_sound_stop(void *c, int32_t id) { (void)c; snd_event_stop(id, NULL); }
+static void rh_mount(void *c)   /* 0x48017e */
+{
+    ToolCtx *t = c;
+    World *w = t->w;
+    Obj *o = &w->obj[w->bfly];
+    if (w->astate)   /* 0x435d70(obj, 1, 1000, 1000, 1000, 1000): clip 1000 of MocapChb, looped */
+        anim_play(&w->astate[o->model][o->inst], &w->ins.model[o->model], t->now, 1.0f, 1000, 1000, 1000, 1000);
+    if (t->st->blend) ani_blend_start(t->st->blend, 0.2f, t->now);   /* 0x442390 on her instance's +0x90 */
+    o->clear = o->clear_to = 0.95f;   /* slot 29 (0.95, 1): at once */
+    o->clear_rate = 0.5f;             /* slot 28 */
+    o->clear_to = 0.75f;              /* slot 29 (0.75, 0) */
+}
+static void rh_leave(void *c)   /* 0x48009d */
+{
+    World *w = ((ToolCtx *)c)->w;
+    Obj *o = &w->obj[w->bfly];
+    o->clear_rate = 0.5f;
+    o->clear_to = 1.0f;
+}
+static void rh_gone(void *c)   /* 0x47ff01 */
+{
+    World *w = ((ToolCtx *)c)->w;
+    obj_detach(w, (uint32_t)w->bfly);
+}
+static void rh_tex(void *c)   /* 0x47fe84: inst+0x120 > 0: entry 0 in mode 7 at frame +0xc0c (0 from the ctor) */
+{
+    World *w = ((ToolCtx *)c)->w;
+    Obj *o = &w->obj[w->bfly];
+    if (o->tex.n) o->tex.e[0].mode = 7, o->tex.e[0].frame = 0;
+}
+
+/* 0x452e13, the end of her update 0x451e10 in the flight (+0xbfc = 2): the butterfly at her +0xc with her axes +0x34,
+ * +0x40, +0x4c (its own scale +0x58 kept), +0x134 = 0xff808080, and attached there (0x413ab0) */
+static void ride_place(World *w)
+{
+    if (w->player.ride != 2 || w->bfly < 0 || w->player_slot < 0 || !w->player_started) return;
+    Obj *o = &w->obj[w->bfly];
+    if (o->model < 0) return;
+    float s[3];
+    wand_scale_of(w, w->bfly, s);
+    const float *f = w->player.face;
+    const float ax[3][3] = { { f[2], 0, -f[0] }, { -f[0], 0, -f[2] }, { 0, 1, 0 } };
+    obj_detach(w, (uint32_t)w->bfly);
+    for (int r = 0; r < 3; r++) {
+        for (int k = 0; k < 3; k++) o->rows[r][k] = (float)((double)ax[k][r] * s[k]);
+        o->rows[r][3] = w->player.pos[r];
+    }
+    o->placed = 1;
+    o->color = 0x808080;
+    obj_attach(w, (uint32_t)w->bfly);
+}
+
 /* 0x4b7210(-1, p, r, obj, n) with n = (0, -1, 0), as the box asks it: the ray from p to p - (r + 2.2) n (up), a hit
  * before its end counts (frac in *f4); else the floor under p, on the ground when p is less than r + 0.2 above it
  * (its distance in *f4). The contact's plane and volumes (0x4b6ef0, 0x449b70) are not modelled */
@@ -2848,7 +2915,8 @@ static void class_tick(World *w, float now, int npc_only)
             if (w->player.land > 0) w->player.land -= 0.01f;   /* 0x452019, before the tools and her state's frame */
             {   /* 0x4520f6: 0x47dc90, the tools: the switch, then tool 1's use (src/tool.c, src/plant.c) */
                 ToolIn ti = { w->level_index, w->hud.state != 0, (uint8_t)input_pressed(it, ACT_USE),
-                              (uint8_t)input_pressed(it, ACT_NEXT), (uint8_t)input_pressed(it, ACT_PREV) };
+                              (uint8_t)input_pressed(it, ACT_NEXT), (uint8_t)input_pressed(it, ACT_PREV),
+                              w->hud.vm8 };
                 if (tool_switch(&w->player, &ti)) {
                     ToolCtx tc = { w, o, st, md, now };
                     ToolHost th = { &tc, tc_probe, tc_have, tc_plant, tc_len, tc_post, tc_sound, tc_box_have,
@@ -2863,6 +2931,11 @@ static void class_tick(World *w, float now, int npc_only)
                         WandHost wh = wand_host(w);
                         w->wand_now = now;
                         tool_wand(&w->player, &w->wand, &wh, &wi, 0.01f);
+                    }
+                    {   /* 0x47de5b: tool 4, the butterfly (src/tool.c tool_ride) */
+                        RideHost rh = { &tc, rh_have, rh_len, tc_post, tc_sound, rh_sound_stop, rh_mount, rh_leave,
+                                        rh_gone, rh_tex };
+                        tool_ride(&w->player, &rh, &ti, 0.01f);
                     }
                     tool_box(&w->player, &th, &ti, 0.01f);   /* 0x47de62, after 0x454fb0 and 0x47fd30 */
                 }
@@ -2906,6 +2979,20 @@ static void class_tick(World *w, float now, int npc_only)
                             "scale=%.4f fall=%d vy=%.3f gr=%d\n", t, w->player.tool, w->player.box_t, w->player.gauge, w->player.land,
                             bo->clear, bo->sector, bp[0], bp[1], bp[2], sc, w->box_fall, w->box_vy, w->box_ground);
                 }
+                if (w->animlog && (w->player.tool == 4 || w->player.ride)) {   /* tools/ridecmp.py */
+                    const Player *pl = &w->player;
+                    const Jumper *j = &pl->jump;
+                    const Obj *bo = w->bfly >= 0 ? &w->obj[w->bfly] : NULL;
+                    float bp[3] = { 0, 0, 0 };
+                    if (bo && bo->model >= 0)
+                        for (int r = 0; r < 3; r++)
+                            bp[r] = bo->placed ? bo->rows[r][3] : w->ins.model[bo->model].inst[bo->inst].pos[r];
+                    fprintf(w->animlog, "RIDE %d tool=%d st=%d rt=%.4f last=%d ok=%d g=%.4f hold=%.4f jh=%.4f js=%d "
+                            "jt=%.4f gr=%d pos=%.3f,%.3f,%.3f bclear=%.4f bcell=%d bpos=%.3f,%.3f,%.3f\n", t, pl->tool,
+                            pl->ride, pl->ride_t, pl->ride_last, pl->ride_ok, pl->gauge, pl->land, pl->jump_hold,
+                            j->state, j->t, pl->on_ground, pl->pos[0], pl->pos[1], pl->pos[2], bo ? bo->clear : 0,
+                            bo ? bo->sector : -1, bp[0], bp[1], bp[2]);
+                }
                 if (w->animlog) {   /* tools/plantcmp.py: tool index, +0xbb0, gauge +0xbac, hold +0x278, the target */
                     const Player *pl = &w->player;
                     fprintf(w->animlog, "USE %d tool=%d t=%.4f g=%.4f hold=%.4f at=%.3f,%.3f,%.3f dir=%.4f,%.4f,%.4f "
@@ -2944,6 +3031,7 @@ static void class_tick(World *w, float now, int npc_only)
             }
             player_moved(&w->player, y0);
             player_update(&w->player, o->ctl, st, md, 0.01f, t, now);
+            ride_place(w);   /* 0x452e13 */
             if (w->wallrep && w->animlog) wall_replay(w, t, now);
             if (w->rayrep && w->animlog) ray_replay(w, t, now);
         }
@@ -3622,6 +3710,14 @@ static void script_drain(World *w, Script *sc)
                 if (m->id == 333) {   /* the StrawberryBox of tool 2 (docs/TOOLS.md §8); +8 bit 0x20 */
                     w->sbox = (int32_t)(m->args[1] & 0xffffff);
                     b->moves = 1;
+                }
+                if (m->id == 334) {   /* tool 4's butterfly (docs/TOOLS.md §10): MocapChb (App+0x3c, 0x435900), +8
+                                       * bit 0x20; its class word's kind 1 (0x4543bc, "Butterfly for dream must be
+                                       * Instance_Game" without one) */
+                    w->bfly = (int32_t)(m->args[1] & 0xffffff);
+                    b->moves = 1;
+                    const char *f = app_ani(w->level, 0x3c);
+                    if (f) obj_set_ani(w, b, ani_get(w, f));
                 }
                 obj_detach(w, m->args[1] & 0xffffff);
             }

@@ -2,9 +2,9 @@
  * controllers her slot 4 0x451a60 runs (0x48a2f0, 0x48aa70, 0x489880), her switch between the tools (0x47dc90) and
  * tool 1's use, the dream plant (0x483a50). The placement at her hand and the plant itself are done by the caller
  * (src/view.c, src/plant.c). Not ported: what the controllers do while she uses one (the particles 0x48ddc0, the seed
- * throw of +0xcb8+0x28, the sound 0x48b5a0), tool 4's controller +0xc78 (0x48b450), which has no object, and the
- * uses of tools 3 and 4 (0x454fb0, 0x47fd30). Tool 2's use, the StrawberryBox (0x483180), is tool_box; the box
- * itself is the caller's (src/view.c).
+ * throw of +0xcb8+0x28, the sound 0x48b5a0) and tool 4's controller +0xc78 (0x48b450), which has no object. Tool
+ * 2's use, the StrawberryBox (0x483180), is tool_box; tool 3's (0x454fb0) is src/wand.c; tool 4's, the butterfly
+ * (0x47fd30), is tool_ride. The box and the butterfly themselves are the caller's (src/view.c).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "tool.h"
 
@@ -72,11 +72,11 @@ int tool_switch(Player *p, const ToolIn *in)
         p->tool = 3;
         return 0;
     }
-    /* 0x47dcb4: +0xbfc (a vehicle), +0xd18 and +0x800 are not modelled (0); tool 3's state +0xcf0 blocks it
-     * (0x47dcf4) */
+    /* 0x47dcb4: a ride +0xbfc (tool 4) and tool 3's state +0xcf0 (0x47dcf4) block it; +0xd18 and +0x800 are not
+     * modelled (0) */
     int n = 0;
     for (int k = 1; k <= 4; k++) n += p->owned[k] != 0;   /* 0x47de80 */
-    if (!(p->use_t <= 0) || !(p->box_t <= 0) || (p->tool == 3 && p->wand_state) || in->level == 14 ||
+    if (p->ride || !(p->use_t <= 0) || !(p->box_t <= 0) || (p->tool == 3 && p->wand_state) || in->level == 14 ||
         in->hud_busy || n < 2) return 1;
     static const int order[4] = { 1, 3, 2, 4 };
     int i = 0;
@@ -193,5 +193,82 @@ void tool_box(Player *p, const ToolHost *h, const ToolIn *in, float dt)
             return;
         }
         h->box_end(h->ctx);
+    }
+}
+
+/* the flight's +0xbfc, which the jumper reads through J+0 (0x44cb90, 0x44cc50, 0x44cf00) */
+static void ride_set(Player *p, int32_t s)
+{
+    p->ride = s;
+    p->jump.fly = s == 2;
+}
+
+void tool_ride(Player *p, const RideHost *h, const ToolIn *in, float dt)
+{
+    if (p->tool == 4) {   /* 0x47fd36: +0x800 is not modelled (0) */
+        if (p->on_ground) p->ride_ok = 1;   /* slot 41 (0xa4): +0x26c */
+        int enough = (double)p->gauge * 6.0f > 1.0f;   /* 0x47fd64 */
+        if (in->use && !enough && !p->ride) h->sound(h->ctx, 0x65);
+        /* 0x47fdb1: +0xd18 is not modelled (0); +0x780 is the half turn */
+        if (in->use && !p->ride && enough && p->ride_ok && !(p->half_turn > 0) && !(p->land > 0)) {
+            p->ride_ok = 0;
+            h->post(h->ctx, 33);
+            float l = (float)h->len(h->ctx, 33);
+            p->land = p->jump_hold = p->ride_t = l;
+            ride_set(p, 1);
+            /* 0x47fe6d: the particles 0x49ba20(her +0xc, 100, 250, 1), not ported */
+            h->sound(h->ctx, 2);
+        }
+        if (h->have(h->ctx)) h->tex(h->ctx);   /* 0x47fe84, when it has texture entries */
+    }
+    switch (p->ride) {
+    case 1:   /* 0x4800e0 */
+        h->post(h->ctx, 33);
+        p->ride_t = (float)((double)p->ride_t - dt);
+        if (p->ride_t > 0) return;
+        if (!h->have(h->ctx)) {
+            fprintf(stderr, "No Butterfly set for the dream...\n");
+            ride_set(p, 0);
+            return;
+        }
+        p->ride_t = (float)((double)p->gauge * 6.0f);
+        ride_set(p, 2);
+        p->ride_last = 0;
+        player_jump_reset(p);   /* 0x44cb40 */
+        player_jump_fly(p);     /* 0x44d080 */
+        h->mount(h->ctx);
+        h->post(h->ctx, 46);
+        h->sound(h->ctx, 1);
+        return;
+    case 2: {   /* 0x47ff34 */
+        h->post(h->ctx, 46);
+        float lim = (float)(h->len(h->ctx, 34) * 0.25f);
+        int above = p->ride_t > lim;
+        p->ride_t = p->ride_last ? (float)((double)p->ride_t - dt) : (float)((double)p->gauge * 6.0f);
+        if (in->use && above && !p->ride_last) p->ride_t = lim;   /* the use ends the flight */
+        if (!in->vm8 && !(p->land > 0))   /* 0x47ffce */
+            p->gauge = (float)((double)p->gauge - (double)dt * 0.1666666716337204);
+        if (above && !(p->ride_t > lim) && !p->ride_last) p->ride_last = 1;   /* 0x480010 */
+        if (p->ride_t > 0) return;
+        ride_set(p, 3);   /* 0x48004d */
+        /* the particles 0x49ba20(her +0xc, 100, 250, 0), not ported */
+        h->post(h->ctx, 34);
+        float l = (float)h->len(h->ctx, 34);
+        p->land = p->ride_t = p->jump_hold = l;
+        h->leave(h->ctx);
+        h->sound_stop(h->ctx, 1);
+        h->sound(h->ctx, 3);
+        return;
+    }
+    case 3:   /* 0x47fed1 */
+        h->post(h->ctx, 34);
+        p->ride_t = (float)((double)p->ride_t - dt);
+        if (p->ride_t > 0) return;
+        h->gone(h->ctx);
+        p->jump_hold = 0;
+        player_jump_reset(p);    /* 0x44cb40 */
+        player_jump_drop(p, 0);  /* 0x44d030(0) */
+        ride_set(p, 0);
+        return;
     }
 }

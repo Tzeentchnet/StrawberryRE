@@ -186,13 +186,13 @@ void player_slope(Player *p, const float n[3])
     if (p->slope[1] < SLIDE_LIMIT) p->steep = 1;   /* 0x4798ff, against +0x204 */
 }
 
-/* 0x44cb90: the parameter set; +0xbfc = 2 (not modelled) would make vmax 0 */
+/* 0x44cb90: the parameter set; in tool 4's flight (+0xbfc = 2) vmax is 0 */
 static void jump_params(Jumper *j, int32_t set)
 {
     j->set = set;
     if (set == 0) j->time = JUMP_TIME, j->c38 = JUMP_SPAN0, j->height = JUMP_HEIGHT0;
     else if (set == 1) j->time = JUMP_TIME, j->c38 = JUMP_SPAN1, j->height = JUMP_HEIGHT1;
-    j->vmax = JUMP_VMAX;
+    j->vmax = j->fly ? 0 : JUMP_VMAX;
 }
 
 /* 0x44cbf0: the rise from the start of the parabola, at t = -span / time / 2 (span = 0.75 of J+0x38) */
@@ -235,6 +235,7 @@ static void jump_step(Jumper *j, float dt)
         double v = (double)x - 1.0f;
         if (v > 0.5f) v = 0.5f;
         double sp = ((double)j->vmax - j->vy) * (v + v) + j->vy;
+        if (j->fly) sp = 0;   /* 0x44cfa6: she hovers */
         j->dy = (float)-(sp * dt);
         j->below = 1;
     } else {
@@ -256,6 +257,35 @@ void player_jump_reset(Player *p)
     jump_params(j, 0);
     jump_rise_start(j);
     j->forced = 0;
+}
+
+/* 0x44d080, the flight's start (after the reset): set 0 (vmax 0), falling at the end of the parabola, t = the rise's
+ * span / time / 2, so she hovers where she is until a flap */
+void player_jump_fly(Player *p)
+{
+    Jumper *j = &p->jump;
+    jump_params(j, 0);
+    j->ready = 0;
+    j->coyote = 0;
+    j->vy = 0;
+    j->state = 3;
+    j->below = 1;
+    j->t = (float)((double)j->span / j->time * 0.5f);
+}
+
+/* 0x44d030(force): unless she is already falling (states 3 and 4) and not forced, a fall from where she is, as from a
+ * ledge (0x44cc20(1)), at speed 0 */
+void player_jump_drop(Player *p, int force)
+{
+    Jumper *j = &p->jump;
+    if ((j->state == 3 || j->state == 4) && !force) return;
+    jump_params(j, 0);
+    j->ready = 0;
+    j->coyote = 0;
+    jump_fall_start(j, 1);
+    j->vy = 0;
+    j->state = 3;
+    j->fall = 0, j->long_fall = 0, j->rise = 0;
 }
 
 /* 0x44d0d0: a jump starts now: one step of the frame's dt, the voice (0x48 + rand() % 6, not played) */
@@ -322,13 +352,18 @@ static void jump_update(Player *p, int pressed, int allowed, float dt)
             j->y = (float)(-(x * x) * j->height + j->height);
         }
         jump_step(j, dt);
-        if (p->on_ground && j->t > -0.1f) {
+        if (p->on_ground && j->t > -0.1f && !j->fly) {   /* 0x44cddd: not in the flight */
             j->forced = 0;
             j->state = 5;
         }
         return;
     case 3:
         j->forced = 0;
+        if (j->fly) {   /* 0x44ce04: in the flight no fall counts, and the button flaps past t = 0.5 */
+            j->fall = 0;
+            j->long_fall = 0;
+            if (pressed && j->t > 0.5f) jump_start(j, 0, dt);   /* then on as below, a second step */
+        }
         if (j->fall > JUMP_LONG) {
             j->long_fall = 1;
             j->state = 4;
@@ -343,7 +378,7 @@ static void jump_update(Player *p, int pressed, int allowed, float dt)
         /* fall through */
     case 4:
         jump_step(j, dt);
-        if (p->on_ground) {
+        if (p->on_ground && !j->fly) {   /* 0x44cea4 */
             j->state = 5;
             j->dy = 0;
             j->fall = 0, j->long_fall = 0, j->rise = 0;
@@ -405,6 +440,9 @@ void player_start(Player *p)
     p->land = 0.5f;     /* 0x4514a7 */
     p->speed = 0;       /* 0x4514bd */
     p->walk = 0;        /* 0x4514c3 */
+    p->ride = 0;        /* 0x4515d7; sound 1 stopped */
+    p->jump.fly = 0;
+    p->jump_hold = 0;   /* 0x4514b7 */
 }
 
 int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs)
@@ -428,7 +466,7 @@ int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs)
         p->f29d = 1;
         return 1;
     case 339:   /* 0x4542a4, unless +0xbfc */
-        p->hurry = 1;
+        if (!p->ride) p->hurry = 1;
         return 1;
     case 316:   /* 0x454638: [player, on] she follows the Ways when on == 1 */
         if (nargs < 2) return 0;
@@ -758,6 +796,7 @@ void player_steer(Player *p, const Ways *w, const PlayerIn *in, float dt)
     /* 0x453370: the input steers her unless the push S+0x110 runs (not ported), the hold +0x278 or a scripted walk;
      * +0xd18, +0xd30 and +0x27c (not ported) would stop it too */
     p->in_on = in && !(p->land > 0) && !p->walk;
+    p->auto_run = p->ride == 2;   /* 0x45342b: S+0x12f, for 0x47b9a0; +0xd24 (the boost) is not ported */
     /* 0x47b9a0: 0x47b8c0's parameters (the input ramp's full speed halved by +0x29e, message 339) */
     p->move.full = p->hurry ? (float)((double)MOVE_FULL * 0.5f) : MOVE_FULL;
     if (!p->in_on) {   /* 0x479e20; S+0x180 is 0 here */
@@ -780,9 +819,18 @@ void player_steer(Player *p, const Ways *w, const PlayerIn *in, float dt)
     float v[3];
     steer_velocity(p, dt, v);    /* 0x47b5c0, then 0x454f00 */
     /* 0x453491: the jumper, unless +0x280 holds it (0 here): the button counts while the input steers her */
-    jump_update(p, p->in_on && in && in->jump, p->in_on, dt);
+    /* 0x45350b: in the flight (+0xbfc = 2) it counts unless the hold +0x278 runs (+0xd18 is not ported). While
+     * +0x280 holds it (tool 4's take-off and landing) the jumper waits and adds nothing */
+    float jdy = 0;
+    if (p->jump_hold > 0)
+        p->jump_hold = (float)((double)p->jump_hold - dt);   /* 0x453573 */
+    else {
+        int allowed = p->in_on || (p->ride == 2 && !(p->land > 0));
+        jump_update(p, allowed && in && in->jump, allowed, dt);
+        jdy = p->jump.dy;
+    }
     /* 0x453585: the jumper's vector (0, rise, 0) plus the steering velocity, then along the Way */
-    p->step[0] = (float)(0.0 + v[0]), p->step[1] = (float)((double)p->jump.dy + v[1]), p->step[2] = (float)(0.0 + v[2]);
+    p->step[0] = (float)(0.0 + v[0]), p->step[1] = (float)((double)jdy + v[1]), p->step[2] = (float)(0.0 + v[2]);
     if (p->on_way)
         for (int i = 0; i < 3; i++) p->step[i] = (float)((double)p->step[i] + (double)dt * p->speed * p->walk_dir[i]);
 }

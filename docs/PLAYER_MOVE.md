@@ -328,12 +328,14 @@ Without input both are 0 in the port. In state 2 it clears J`+8`, J`+0x2c`, J`+0
 |---|---|
 | 2 | pressed, on the ground and ready: a jump (`0x44d0d0`(0)). Not on the ground: she walked off a ledge: set 0, the coyote time when ready, state 3, `0x44cc20`(1), a step, J`+0x4c` = 0 |
 | 0 → 1 | not pressed, not scripted and t < −0.1: the rise is cut at t = −0.1. A step; on the ground with t > −0.1 (and `+0xbfc` ≠ 2): state 5 |
-| 3 | J`+0x34` = 0; past 1000 of fall: state 4. Pressed in the coyote time: a late jump (`0x44ce4c`). Then as 4 |
-| 4 | a step; on the ground: state 5, J`+8` = 0, J`+0x2c` = J`+0x4e` = J`+0x30` = 0 |
+| 3 | J`+0x34` = 0. In tool 4's flight (`+0xbfc` = 2): J`+0x2c` = J`+0x4e` = 0, and pressed with t > 0.5 a flap (`0x44d0d0`(0)). Past 1000 of fall: state 4. Pressed in the coyote time: a late jump (`0x44ce4c`). Then as 4 |
+| 4 | a step; on the ground (and `+0xbfc` ≠ 2): state 5, J`+8` = 0, J`+0x2c` = J`+0x4e` = J`+0x30` = 0 |
 | 5 | state 2, set 0 |
 
 On the ground is `+0x26c`, from the last physics. State 0 (`0x453370`) then makes her step: J`+8` + the steering
-velocity (`0x454f00`, none without input) + dt · speed · S`+0x28` along the Way, and y + dt · `+0x284` (0).
+velocity (`0x454f00`, none without input) + dt · speed · S`+0x28` along the Way, and y + dt · `+0x284` (0). While
+`+0x280` > 0 (tool 4's take-off and landing clips) the jumper does not run and adds nothing. With `+0xbfc` = 2 the
+step `0x44cf00` uses 0 for the speed down past the parabola: she hovers ([TOOLS.md](TOOLS.md) §10.3).
 
 ### 8.3 The sweep and the ground test
 
@@ -593,7 +595,7 @@ The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, M
 - A long fall's hurt (`+0x2fc`, `0x4523c4`: request 25, `0x454b80`, sounds).
 - The dynamic floor list, but for the dream plant (TOOLS.md §7.4).
 - The push S`+0xc0` (`0x479d10`, `0x47b350`, the timer S`+0x110`) in the steering velocity and in `0x47a260`.
-- The input's other modes (§12.5): S`+0x12d` (`0x479e40`), S`+0x12f` (`+0xbfc` = 2 or `+0xd24`), S`+0x13c`, the
+- The input's other modes (§12.5): S`+0x12d` (`0x479e40`), S`+0x12f` (`+0xd24`; `+0xbfc` = 2 is ported), S`+0x13c`, the
   states 4..6 of `0x47b460` (S`+0x12c`), S`+0x180`/S`+0x188` (`0x47acf0`'s second half), `+0x3c4` in `0x47b590`, and
   the requests of `+0xd18`, `+0xd24`, `+0xd30` in the clip choice.
 - The objects the scripts move: the friends, the carts.
@@ -610,8 +612,9 @@ State 0 lets the input steer her (S`+0x129`, the first argument of `0x47b9a0`) u
 hold `+0x278` (message 310, and 0.5 s at her start) is above 0 or a scripted walk (`+0x2a4`) runs; `+0xd18` with
 `+0xd1c` > 0, `+0xd30` > 0 and `+0x27c` > 0 also stop it. Off, `0x479e20` clears S`+0x12a`..S`+0x12c` and (with
 S`+0x180` ≤ 0) the state S`+0xc` = 0. The jumper `0x44cc50` (§8.2) gets pressed = `0x4841d0(6)` on her table `+0x3e4`
-(App's table 0), but never on the levels of index 3 or 8 (MG_02 and MG_04), and allowed = the same gate. Its second
-argument S`+0x12f` is `+0xbfc` = 2 or `+0xd24` > 0.
+(App's table 0), but never on the levels of index 3 or 8 (MG_02 and MG_04), and allowed = the same gate, or in tool
+4's flight (`+0xbfc` = 2, `+0xd18` clear) the hold `+0x278` at 0 (`0x45350f`). Its second argument S`+0x12f` is
+`+0xbfc` = 2 or `+0xd24` > 0: always forward (the flight is ported, the boost `+0xd24` not).
 
 The steering reads its parameters each frame (`0x47b8c0`, from her table `+0x184`): the input ramp S`+0x58`'s full
 speed S`+0x6c` = `+0x198` (400; × 1.5 with `+0xd24` > 0, × 0.5 with `+0xd18`, `+0xd30` > 0 or `+0x29e`), its rise

@@ -1,10 +1,11 @@
-# The tools the player holds, her matrix, tool 1's dream plant, and type 320's swarm
+# The tools the player holds, her matrix, the four tools in use, and type 320's swarm
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe keeps the player's tools at her
 hand, how it turns her model with her facing, and what type 320 does with the objects messages 415 and 416 give it.
 The tools and her matrix are ported in `src/tool.c` and `src/view.c` (`--view`), and checked against the original
 with `tools/toolcmp.py` (§5). Tool 1 in use and type 60, the dream plant, are §7; tool 2 in use, the StrawberryBox,
-is §8; tool 3 in use, the dream wand, is §9. Type 320 is documented only (§6). Written for ROADMAP Phase 5 (2026-12-05).
+is §8; tool 3 in use, the dream wand, is §9; tool 4 in use, the butterfly, is §10. Type 320 is documented only (§6).
+Written for ROADMAP Phase 5 (2026-12-05).
 
 ## 1. The four tools
 
@@ -20,6 +21,7 @@ goes to one of her controllers:
 | 3 | `+0xcb8` + 4 | `0x489860` | (with kind 2) | | the seeds, put at node `0x8000000` while the throw (`+0x28`) runs |
 
 Tool 4 has its own controller `+0xc78` (`0x48b1a0`, `0x48b450`), with no object; it starts when tool 4 is picked.
+Tool 4's butterfly comes from message 334 instead (§10).
 
 The **tool index** `+0xba8` picks which one she holds. The ctor `0x4506d0` sets 1, then 0 when the difficulty
 `App+0x3f4` is 0 and the level index `App+0x3f0` is at most 2 (Level_01, MG_01, Level_02: VM.md §9.1; `0x4509c9`).
@@ -53,7 +55,7 @@ and position `+0xc` become that matrix's; it is detached and attached there (`0x
 `0x48a4b5`), `+0xac` = 0, and posed (slot 3 with 1). Kinds 0 and 2 then set their first texture entry to mode 7 with
 frame `+0xba4` + 1 (0 for −1).
 
-What tool 4 does in use is not ported (tool 1's is §7, tool 2's §8, tool 3's §9), nor kind 0's timer (`+0`, a table of 4 waits at `0x4d21d4`, or 0.05 s while
+The uses are §7 (tool 1), §8 (tool 2), §9 (tool 3) and §10 (tool 4). Not ported: kind 0's timer (`+0`, a table of 4 waits at `0x4d21d4`, or 0.05 s while
 `0x483f50`) and its particles, kind 2's throw `+0x28`..`+0x30`, the sound `0x48b5a0` when one is shown.
 
 ## 3. The objects 415 and 416 give type 320
@@ -69,7 +71,8 @@ Her `+0x34`, `+0x40`, `+0x4c` follow her facing f = S`+0x1c` (`+0x668`, flat and
 `+0x34` = (fz, 0, −fx), `+0x40` = −f, `+0x4c` = (0, 1, 0), at scale 1 (read from the original on Garden at every
 frame of 3 s of her walk; which function writes it is not traced). The viewer drew her with her `.ins` rotation until
 now; it now builds her matrix this way once her start has given her a facing (`obj_base`), so she turns as she walks,
-and the tools at her hand with her.
+and the tools at her hand with her. Her update `0x451e10` writes `+0x34..+0x54` from a quaternion at `0x452b6c`..`0x452cb6`
+(found 2026-12-07 while porting §10; where the quaternion comes from is not traced).
 
 ## 5. Checked
 
@@ -139,8 +142,8 @@ it sets the tool index to 3 and returns. Otherwise, unless a use runs (`+0xbb0` 
 the HUD's tool picture is changing (`+0x1c`) or she owns fewer than two tools (`+0xbdc..+0xbdf`), action 10 (the
 previous one, default DIK `0x2a`) or else 9 (the next, `0x0f`) walks the order **1, 3, 2, 4** to the next owned one,
 zeroes her idle time and sets `+0xbe1` (0 back, 1 on). Then the uses run: tool 3's `0x454fb0` (§9), tool 4's
-`0x47fd30` (not ported), tool 1's `0x483a50` (`0x47de4d`) and tool 2's `0x483180` (§8). `+0xbfc` (a vehicle), `+0xd18`
-and `+0x800` are taken as 0; `+0xbd8` > 0 (tool 2's box running, §8) and, with tool 3, its state `+0xcf0` ≠ 0
+`0x47fd30` (§10), tool 1's `0x483a50` (`0x47de4d`) and tool 2's `0x483180` (§8). `+0xd18` and `+0x800` are taken
+as 0; a ride `+0xbfc` ≠ 0 (§10), `+0xbd8` > 0 (tool 2's box running, §8) and, with tool 3, its state `+0xcf0` ≠ 0
 (`0x47dcf4`, §9) block the switch too.
 
 ### 7.2 The use `0x483a50`
@@ -230,8 +233,8 @@ animcmp and blendcmp Level_02 give the same numbers as before.
 Ported in `src/tool.c` (`tool_box`) and `src/view.c` (the box, the locks, its fall); checked with `tools/boxcmp.py`
 (§8.5). Written 2026-12-06. The use `0x483180` is the last of the four `0x47dc90` calls (after `0x483a50`, `0x454fb0`
 and `0x47fd30`), every frame whatever the tool index. The other two are tool 3's (`0x454fb0`: a list `+0xbe4` of
-targets, a four-key sequence `+0xcfc` shown by the HUD `0x48c3c0`..`0x48d5d0`, states `+0xcf0` 0..8) and tool 4's
-(`0x47fd30`: the butterfly `+0xc00` of message 334, a ride `+0xbfc` 1..3 through her jumper `+0x5f8`), not ported.
+targets, a four-key sequence `+0xcfc` shown by the HUD `0x48c3c0`..`0x48d5d0`, states `+0xcf0` 0..8; §9) and tool 4's
+(`0x47fd30`: the butterfly `+0xc00` of message 334, a ride `+0xbfc` 1..3 through her jumper `+0x5f8`; §10).
 
 ### 8.1 The box and the locks
 
@@ -413,10 +416,88 @@ move her feet (`+0xc`, `+0x240`) beside one at 5 s with `--set-pos` and she fall
   the scale within 0.025, the fade within 0.03. The keys drawn differ (1 0 1 0 / 0 0 1 1, both set B): the shuffle's
   rand() state is not the original's at that point.
 
-## 10. Open
+## 10. Tool 4 in use: the butterfly
 
-- Tool 4 in use (`0x47fd30`), the seeds' flight (kind 2's `+0x28`), kind 0's particles; the outfits (`+0xba4`,
-  `+0xbfc`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's HUD and glows (§9.4).
+Ported in `src/tool.c` (`tool_ride`), `src/player.c` (the jumper's flight) and `src/view.c` (the butterfly); checked
+with `tools/ridecmp.py` (§10.5). Written 2026-12-07.
+
+### 10.1 The butterfly, message 334
+
+Every story level's script gives her one at its start: **334 [player, obj]** (`0x454369`; Level_01 1119, Level_02 493,
+Level_03 42, Level_04 70, Level_05 84, Level_06 184, Level_07 579, Level_08 979). obj becomes `+0xc00`, gets MocapChb
+(`App+0x3c`, `0x435900`) and `+8` bit `0x20`, and is detached; its class word (slot 8) gets kind 1 (`(w & ~0x1e) | 1`;
+"Butterfly for dream must be Instance_Game" when it has none). The scripts make it a type 0 (Level_07: `1200 [579, 0]`),
+so the base tick `0x456920` moves its fade `+0x78`. Its texture entry 0 is put in mode 7 at frame `+0xc0c` (0, from the
+ctor) every frame tool 4 is picked (`0x47fe84`).
+
+### 10.2 The use `0x47fd30` and its states `+0xbfc`
+
+With tool 4 picked (`+0x800` taken as 0): on the ground (slot 41, `+0x26c`) she may take off again, `+0xc09` = 1.
+Action 4 with the gauge × 6 not above 1: sound `0x65` (no ride running). Action 4 with the gauge × 6 above 1, no ride,
+`+0xc09`, no half turn (`+0x780`) and no hold `+0x278` (`+0xd18` taken as 0): **the take-off**: `+0xc09` = 0, request
+33, `+0x278` = `+0x280` = `+0xc04` = clip 33's length (1.5 s), `+0xbfc` = 1, the particles `0x49ba20`(her `+0xc`, 100,
+250, 1) and sound 2.
+
+| state | each frame | at `+0xc04` ≤ 0 |
+|---|---|---|
+| 1 the take-off | request 33, `+0xc04` −= dt | no butterfly: "No Butterfly set for the dream...", state 0. Else `+0xc04` = gauge × 6, state 2, `+0xc08` = 0, the jumper reset (`0x44cb40`) and hovering (`0x44d080`, §10.3); the butterfly plays clip 1000 looped at speed 1 (`0x435d70`), request 46, her blend 0.2 s (`0x442390`), the butterfly's fade 0.95 at once, then toward 0.75 at 0.5 per s (slots 29, 28, 29); sound 1 |
+| 2 the flight | request 46; lim = clip 34's length × 0.25; `+0xc04` = gauge × 6, or −= dt once `+0xc08`; action 4 above lim: `+0xc04` = lim; the gauge −= dt / 6 unless `[0x5349b4]+8` or the hold; from above lim to lim or below: `+0xc08` = 1 | state 3, the particles (…, 0), request 34, `+0x278` = `+0x280` = `+0xc04` = clip 34's length, the butterfly fades toward 1 at 0.5 per s, sound 1 stopped, sound 3 |
+| 3 the landing | request 34, `+0xc04` −= dt | the butterfly detached, `+0x280` = 0, the jumper reset and dropped (`0x44d030(0)`): she falls from where she is; state 0 |
+
+So the flight lasts as long as the gauge (6 s for a full one), and the use or a low gauge leaves a quarter of clip 34
+(0.375 s) before the landing. The landing clip plays where she is, in the air; she falls only after it. A frame
+in states 2 and 3 makes `0x452ee0(1)` (her second instance) the butterfly, which the frame then poses with her
+(`0x4028b0`).
+
+**In her update** (`0x451e10`, at `0x452e13`), in state 2 the butterfly takes her `+0xc` and her axes `+0x34`, `+0x40`,
+`+0x4c`, `+0x134` = `0xff808080`, and is attached there (`0x413ab0`). In state 3 it stays where she left it and fades.
+
+**Elsewhere**: the switch `0x47dc90` waits for state 0; message 339 (her hurry) is ignored during a ride (`0x4542a4`);
+her start `0x4513c0` sets state 0, `+0x280` = 0 and stops sound 1; `0x480210`, the ride's end when she is hurt
+(`0x453c70`), is not ported with the hurt itself.
+
+### 10.3 Her jumper in the flight
+
+The jumper (PLAYER_MOVE.md §8.2) reads `+0xbfc` = 2 through J`+0`:
+
+- `0x44cb90` sets J`+0x44` (the fall's final speed) to 0, and `0x44cf00` uses 0 past the end of the parabola: below
+  where a fall started she does not sink, she **hovers**.
+- `0x44d080` starts the flight: set 0, state 3, J`+0x50` = 1, t = the rise's span / time / 2 (the parabola's end).
+- In state 3 the fall (J`+0x2c`) and J`+0x4e` stay 0, and the jump button **flaps** once t > 0.5 (`0x44d0d0`(0), then
+  the state-4 step as well): a new rise of 260 and its fall back to about where it began, where she hovers again.
+  Held, the next flap comes at t = 0.5, just before the fall's end (Level_07: 12 higher).
+- States 1 and 4 do not land while she flies.
+- State 0 (`0x453370`) lets the button count in the flight even when the input does not steer her (unless the hold),
+  and runs her always forward (S`+0x12f`, PLAYER_MOVE.md §12). While `+0x280` > 0 (the take-off's and the landing's
+  clips) it counts `+0x280` down instead of running the jumper, and her step gets no rise.
+
+### 10.4 Not ported
+
+The particles of the take-off and the landing (`0x49ba20`), tool 4's controller `+0xc78` (`0x48b450`, its sound
+`0x48b5a0`), the hurt's end of the ride (`0x480210`), `+0x800` and `+0xd18`.
+
+### 10.5 Checked
+
+`tools/ridecmp.py LEVEL --keys ...` breaks after the tools (`0x47de67`) and logs the ride, the gauge, the hold, the
+jumper's state and t, her feet and the butterfly (fade, cell, position); `--view --anim-log` writes the same RIDE lines.
+Level_07, difficulty 0 (2026-12-07):
+
+- "3:NEXT 3.5:NEXT 4:NEXT 5:USE", 17 s: the take-off at 5.00 in both, the flight 6.49 / 6.50, the butterfly attached
+  6.50 / 6.51, the countdown 13.70 / 13.71, the landing 14.07 / 14.09, its end and the butterfly detached 15.58 /
+  15.60. Her feet within 27 in the flight (median 7.5), the fade within 0.013, the gauge within 0.002 but for a
+  pickup she crosses 2 ticks later (+0.26).
+- "… 7:SPACE:1.2 9:SPACE:0.3 10.5:USE", 14 s: flaps at 7.01, 7.82 and 9.01 in both, the use's countdown at 10.50 in
+  both, the landing 10.87 / 10.88, its end 12.38 / 12.39; her feet within 11, the gauge within 0.0021, `+0xc04`
+  within 0.014, the fade within 0.006.
+
+The viewer's other lines are byte-equal to the last build's on Level_01–04, 08, MG_02, Garden and Level_07 (with the
+box's, the wand's and the plant's keys).
+
+## 11. Open
+
+- The seeds' flight (kind 2's `+0x28`), kind 0's particles; the outfits (`+0xba4`) beyond the plant's mask
+  and the wand's key set; outfit 4's ray (§7.3); tool 3's HUD and glows (§9.4); tool 4's particles and the ride's end
+  when she is hurt (§10.4).
 - The rest of the dynamic list (§7.4).
 - Type 320's swarm (§6), with the player's catch.
-- Which function writes her matrix (§4), and whether a slope or a vehicle tilts it.
+- Where her matrix's quaternion comes from (§4), and whether a slope tilts it.

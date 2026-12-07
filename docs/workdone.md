@@ -1323,3 +1323,23 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       Garden and plantcmp Level_07 as before; boxcmp Level_07 events within a tick, the box within 2.4 (her feet).
     - **Not done.** The wand's HUD and glows, her blend layer in a direct use (the spark's flight 0.022 s longer from
       the wand's tip), the key order (the shared rand() state), class words of other replacement types; tool 4.
+71. ~~Tool 4 in use, the butterfly ride (Phase 5).~~ Done 2026-12-07 ([docs/TOOLS.md](TOOLS.md) §10):
+    - **The ride.** `src/tool.c` `tool_ride` = `0x47fd30`: with tool 4, action 4 and the gauge × 6 above 1, the
+      take-off (`+0xbfc` = 1, request 33 for 1.5 s, the hold and `+0x280`), the flight (2: request 46, `+0xc04` = the
+      gauge × 6 as the gauge drains at 1/6 per s; action 4 or a low gauge leaves a quarter of clip 34), the landing
+      (3: request 34, the butterfly fades out), then she drops from where she is. Message 334 gives the butterfly
+      (every story level), MocapChb bound; it plays clip 1000 and follows her matrix in the flight (`0x452e13`),
+      fading in to 0.75 and out at 0.5 per s.
+    - **Her jumper in the flight** (`src/player.c`, PLAYER_MOVE.md §8.2): `+0xbfc` = 2 makes J`+0x44` 0 and the
+      speed past the parabola 0 (she hovers), keeps her from landing, zeroes the fall and lets the jump button flap
+      once t > 0.5; `0x44d080` starts it hovering, `0x44d030` drops her at the end; state 0 counts the button in the
+      flight, runs her always forward (S`+0x12f`) and waits while `+0x280` runs. The switch waits for the ride;
+      message 339 is ignored during it.
+    - **Found.** Her update `0x451e10` writes her matrix `+0x34..+0x54` from a quaternion (`0x452b6c`..`0x452cb6`).
+    - **Tools.** `tools/ridecmp.py` (RIDE lines; break at `0x47de67`).
+    - **Checked.** Level_07: the take-off, flight, countdown, landing, its end and the butterfly attached/detached
+      within 1–2 ticks (the original's frame dt); flaps at 7.01, 7.82, 9.01 and the use's cut at 10.50 in both; her
+      feet within 27 in the flight (11 with flaps), the gauge within 0.002, the fade within 0.013. The viewer's other
+      lines byte-equal to the last build's on Level_01–04, 08, MG_02, Garden and Level_07 (box, wand, plant keys).
+    - **Not done.** The take-off's and the landing's particles (`0x49ba20`), tool 4's controller `+0xc78`, the ride's
+      end when she is hurt (`0x480210` from `0x453c70`).

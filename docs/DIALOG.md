@@ -128,7 +128,7 @@ player's own calls, on the instance `0x452ee0` returns (her own, or the one she 
 | `0x451e10` (`0x452301`) | 0.2 s | the end of state 1 (`0x479a90`), after `0x479b70` and the jumper's reset `0x44cb40`; not ported |
 | `0x454fb0` (`0x4552b6`) | 0.2 s | a branch of `0x47dc90`'s that otherwise sets the layers (`0x4423c0`); not ported |
 | `0x47f750` | 0.2 s | from 0x454230's message handler, with `+0xb7c` = 1; not ported |
-| `0x480020` | 0.2 s | the dream's start ("No Butterfly set for the dream..."): clip 1000 at speed 1, request 46; not ported |
+| `0x480020` | 0.2 s | the flight's start, tool 4 ("No Butterfly set for the dream..."): the butterfly's clip 1000 at speed 1, request 46; ported (TOOLS.md §10) |
 
 ### 3.1 The automatic blends (`0x441e70`, `0x441e90`)
 

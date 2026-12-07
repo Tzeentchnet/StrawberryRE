@@ -39,6 +39,8 @@ typedef struct {
     uint8_t long_fall;  /* J+0x4e: the fall went past +0x208 (1000) */
     uint8_t coyote;     /* J+0x4f: walked off a ledge while ready: a jump may still start for 0.15 s */
     uint8_t below;      /* J+0x50: past the end of the parabola, falling at the blended speed */
+    uint8_t fly;        /* the player's +0xbfc = 2 (tool 4's flight), which 0x44cb90, 0x44cc50 and 0x44cf00 read
+                         * through J+0: no speed down past the parabola (she hovers), no landing, a flap from a fall */
 } Jumper;
 
 /* A speed ramp of the steering (0x482fa0 .. 0x483160; S+0x58 the input's, S+0x8c the slide's, S+0xc0 the push's):
@@ -78,6 +80,12 @@ typedef struct {
     int32_t wand_n;     /* +0xd0c: how many were given */
     float wand_fov;     /* +0xd10: the camera's fov at the use */
     int32_t wand_spark; /* +0xd14: the entry the spark of a direct use goes to, at 1.1 s left; -1 = none */
+    /* tool 4, the butterfly (0x47fd30, docs/TOOLS.md §10) */
+    int32_t ride;       /* +0xbfc: 0 none, 1 the take-off (request 33), 2 the flight (46), 3 the landing (34) */
+    float ride_t;       /* +0xc04: the state's time left; in the flight the gauge x 6 until the countdown */
+    uint8_t ride_last;  /* +0xc08: the flight's countdown runs (the use cut it, or the gauge ran low) */
+    uint8_t ride_ok;    /* +0xc09: set while she is on the ground with tool 4; a take-off clears it */
+    float jump_hold;    /* +0x280: the jumper waits (the take-off's and the landing's clips), counted down by state 0 */
     int32_t fidget;     /* +0x7f8: 0..4, the idle request 41 + fidget; 0 from the ctor (0x45086a) */
     float idle;         /* +0x270: seconds standing (0x47d080), 0 at the start (0x45148d) */
     float land;         /* +0x278, the hold: 0.5 at the start (0x4514a7), message 310 (cs / 100), counted down
@@ -114,7 +122,7 @@ typedef struct {
     uint8_t in_on;      /* S+0x129: the input steers her this frame (0x453370's gate) */
     uint8_t moving;     /* S+0x12a: the input asked for a move this frame */
     uint8_t no_input;   /* S+0x12b: no input this frame */
-    uint8_t auto_run;   /* S+0x12f: 0x453370's +0xbfc == 2 or +0xd24 > 0 (a vehicle, the boost): always forward; 0 */
+    uint8_t auto_run;   /* S+0x12f: 0x453370's +0xbfc == 2 or +0xd24 > 0 (tool 4's flight, the boost): always forward */
     float half_turn;    /* S+0x134 (+0x780): the half turn on the Way (left with the Way ahead), seconds left */
     float turn_wait;    /* S+0x138: after a half turn, 1.25 x its length during which she cannot turn back */
     float mag;          /* S+0x114 (+0x760): the stick's length, at most 1 */
@@ -170,6 +178,9 @@ struct Ways;
 void player_steer(Player *p, const struct Ways *w, const PlayerIn *in, float dt);
 /* 0x44cb40: the jumper on the ground (state 2, set 0, ready); the ctor (0x4506d0) and the drop 0x479910 */
 void player_jump_reset(Player *p);
+/* 0x44d080: tool 4's flight starts, hovering where she is; 0x44d030(force): a fall from where she is (the landing's end) */
+void player_jump_fly(Player *p);
+void player_jump_drop(Player *p, int force);
 /* message 338 [player, kind] (0x4542c0): kind 0 the big jump (set 1, the hold +0x278 released), kind 1 the jump
  * (set 0); both start at once (0x44d150, one step of dt) and cannot be cut. The controller is reset (slot 6) first.
  * 0 = an unknown kind ("START_JUMPER : Type de saut inconnu !!!") */
