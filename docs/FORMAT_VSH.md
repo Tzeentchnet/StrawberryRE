@@ -249,10 +249,13 @@ shaders, `0x427220` first creates the two programs and the buffer once. Then, pe
 1. upload `c0..c11` (§3), then `c12..c13`: `c12.xyz` = a position kept in the node (`node+0x3c` → `+4..+0xc`), `c13` =
    (1, 0) when that block's count is non-zero, else (0, 1);
 2. copy the vertices into `[0x50af00]` and draw with the **toon** program. Stage 0 is `MODULATE2X(TEXTURE, CURRENT)`.
-   Stage 1 is the ramp `[0x50c580]`, with `MODULATE` in `0x426bc0` and `MODULATE2X` in `0x4274b0`;
-3. draw again with the **outline** program, texture stage 1 off and `CULLMODE CCW` (front faces culled, so only the
-   back faces of the enlarged mesh show: an inverted hull). Then they restore `CULLMODE CW`, FVF `0x142` and fixed
-   function.
+   Stage 1 is the ramp `[0x50c580]`, with `MODULATE` in `0x426bc0` (draw `0x42713f`) and `MODULATE2X` in `0x4274b0`
+   (draw `0x427a75`);
+3. **`0x426bc0` only**: draw again with the **outline** program (`0x42718f`), texture stage 1 off and `CULLMODE CCW`
+   (front faces culled, so only the back faces of the enlarged mesh show: an inverted hull), then `CULLMODE CW`.
+   `0x4274b0` binds only `[0x50aefc]`, the toon, and draws once: it uploads an outline colour and width (`c10`, `c11`)
+   that nothing reads. *Corrected 2026-12-06 from the disassembly: this file said both functions drew the outline.*
+   Both then restore FVF `0x142` and fixed function.
 
 ```
 toon:     oPos = m4x4(v0, c0);  oD0 = v2;  oT0 = v3
@@ -263,8 +266,8 @@ outline:  d = |v0 − c8|  (distance to the camera)
           oPos = m4x4(P, c0);  oD0 = v2 · c10;  oT0.xyz = v3
 ```
 
-The outline therefore grows with distance, 0.0025 units per unit, up to 0.5 (`0x426bc0`) or 1.5 (`0x4274b0`). That
-keeps its screen width about constant. Its colour is the vertex colour × `c10` (dark grey, or a dark blue),
+The outline therefore grows with distance, 0.0025 units per unit, up to 0.5 (`0x426bc0`; `0x4274b0` uploads 1.5 but
+draws no outline). That keeps its screen width about constant. Its colour is the vertex colour × `c10` (dark grey, or a dark blue),
 still × the texture through stage 0. `c11.z` = 5 is not read.
 
 **Live, the setup of `0x4274b0` (site `0x427897`) ran in every scene, but its per-node upload (`0x4279b4`) never did,
@@ -312,3 +315,29 @@ Open:
    renderer's ambient × 0.5, with the alpha in `c6.w` ([FADE.md](FADE.md)).
 4. The contents of the bone matrices (FORMAT_ANI.md §7 item 3): the upload side is §4.1, and the pose maths is not
    traced.
+
+## 10. The HLSL rewrite and its check (Phase 5, 2026-12-06)
+
+All six programs are in `src/shaders/game.hlsl`, compiled for SM 4.0 (D3D11) and SM 2.0 (the D3D9 fallback):
+`vs_skin2`, `vs_cartoon` (§4) and, for the node paths, `vs_straight`, `vs_lightsource` (§5), `vs_toon`, `vs_outline`
+(§6). The node programs read their own constant block, slot 2 of `rhi_set_constants`: `c0..c20` as `0x424810`,
+`0x4250d0` and `0x426bc0` upload them, VP as columns. The pixel side adds `ps_toon` (stage 1 `MODULATE`, for
+`0x426bc0`); `0x4274b0`'s toon uses `ps_cartoon` (`MODULATE2X`). Their pipelines are the five `NODE_*` entries of
+`rhi_pipelines.h` (RENDER_STATES.md §4.3).
+
+**`tools/shadercmp.py`** checks every program against the original's assembly, which is the only reference while no
+node draws: it runs the `.vsh` files and the exe's two strings in a vs.1.1 interpreter (the instructions these six
+use, `a0` relative addressing, D3D9's legacy rule that 0 × anything is 0), and runs the compiled HLSL on the D3D11
+WARP device through `build/vsout.exe` (`build.bat vsout`, stream output). Same vertices, same constants as the
+original lays them out (Garden's VP, 4/1/3 lights, absent lights as the exe fills them, random bone palettes). The
+interpreter tracks each value's magnitude (the sum of the absolute values of its terms), and differences are
+measured in float32 ulps of that magnitude, so `oPos`'s cancellation against VP's translation (~3300) does not count.
+
+```
+python tools/shadercmp.py [GAME_DIR] [--programs ...] [--n N] [--seed S] [--tol ULPS] [-v]
+```
+
+Result: 6 programs × 3 constant sets × 2000 vertices, every output the original writes (`oPos`, `oD0` clamped,
+`oT0`, `oT1`) within 1.2 ulps (tolerance 64). That includes `SkinnedCartoon` with no light (the original's
+`rcp(0)` then 0 × inf = 0 gives `t` · 0 + 1, the lit band, as the HLSL's guard does). Swapping the toon source for the
+outline's makes it fail (exit 1).

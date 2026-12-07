@@ -213,13 +213,16 @@ Backend priority: **D3D11 first**, then **Vulkan**, with **D3D9 only as a fallba
 graphics API directly.
 
 - [x] **Render interface** (`src/render/rhi.h`, 32 pipelines; [docs/RENDER_STATES.md](docs/RENDER_STATES.md))
-- [ ] **D3D11 backend** (`render_d3d11.c`, the default on Windows): feature level 11_0, with 10_0 as the lowest it
-      accepts. *Mostly done: all of `rhi.h`, flip-model swap chain, vsync/tearing, MSAA, borderless full screen.*
-      Left: exclusive full screen; test the `--debug` layer
-- [ ] **Shaders in HLSL, one source for every backend** (DXBC, SPIR-V, SM 2.0/3.0). *Started: both skinned programs,
-      the fixed-function vertex paths and the pixel side of the stages in `src/shaders/game.hlsl`; the skinned ones
-      are used by `--view`.* Left: `straight`, `lightsource` and the inline toon/outline pair; check the rest on
-      screen; SPIR-V with the Vulkan backend
+- [x] **D3D11 backend** (`render_d3d11.c`, the default on Windows): feature level 11_0, with 10_0 as the lowest it
+      accepts. *Done 2026-12-06: all of `rhi.h`, flip-model swap chain, vsync/tearing, MSAA, borderless and exclusive
+      full screen (`--fullscreen`: the desktop's mode, taken again after Alt-Tab), and `--debug` prints the debug
+      layer's warnings and errors and a live-object report at exit: 0 on Level_01, 07 (MSAA 4), Garden, MG_03, the
+      menus and in exclusive full screen*
+- [ ] **Shaders in HLSL, one source for every backend** (DXBC, SPIR-V, SM 2.0/3.0). *DXBC and SM 2.0 done
+      2026-12-06: all six programs the exe uses (`2bones_skin`, `SkinnedCartoon`, `straight`, `lightsource`, the inline
+      toon and outline) and the fixed-function paths in `src/shaders/game.hlsl`; `tools/shadercmp.py` runs each against
+      the original's vs.1.1 assembly, within 1.2 float32 ulps ([docs/FORMAT_VSH.md](docs/FORMAT_VSH.md) §10).* Left:
+      SPIR-V with the Vulkan backend; the node programs on screen once a level shows a type-4/5 node
 - [ ] **The game drawn in `--view`** (static world, visibility, models, animation, the player, NPCs, faces, dialogue,
       fades, tools, voice timing, subtitles, HUD, the pickups, the menus' front end, the pause in a game and the
       level requests with App::Frame's level change, Continue and the save pages, the end of a level, the end of the

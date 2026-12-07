@@ -21,6 +21,8 @@
 #define RING_SIZE (8u << 20)          /* rhi_draw_immediate: bytes of vertices per wrap of the ring */
 #define SKIN_CB_SIZE (65 * 16)        /* c0..c64 */
 #define FIXED_CB_SIZE (5 * 16)        /* WVP + ScreenToClip */
+#define NODE_CB_SIZE (21 * 16)        /* c0..c20 of the node programs */
+#define NCB 3
 
 struct RhiBuffer {
     ID3D11Buffer *buf;
@@ -66,7 +68,7 @@ struct RhiDevice {
     ID3D11DepthStencilState *blit_depth;
     ID3D11RasterizerState *blit_rast;
     ID3D11SamplerState *samp, *blit_samp;
-    ID3D11Buffer *cb[2];
+    ID3D11Buffer *cb[NCB];
     ID3D11ShaderResourceView *white;
 
     ID3D11Buffer *ring;
@@ -80,6 +82,14 @@ struct RhiDevice {
     int nvb, vb_dirty;
     int cur_target_main;
     float vp_w, vp_h;
+
+    HWND hwnd;
+    int want_fs;                 /* exclusive full screen asked for */
+    ULONGLONG fs_retry;          /* when it was lost (Alt-Tab): the next try to take it again */
+
+    ID3D11InfoQueue *iq;         /* --debug, when the debug layer is installed */
+    struct { UINT id, n; } seen[128];   /* how many of each message were printed */
+    UINT nseen, dropped;
 };
 
 static char err_buf[512];
@@ -99,12 +109,17 @@ static const struct { const unsigned char *code; size_t size; } vs_code[RHI_VS_C
     { sm4_vs_cartoon, sizeof sm4_vs_cartoon },
     { sm4_vs_xyz, sizeof sm4_vs_xyz },
     { sm4_vs_rhw, sizeof sm4_vs_rhw },
+    { sm4_vs_straight, sizeof sm4_vs_straight },
+    { sm4_vs_lightsource, sizeof sm4_vs_lightsource },
+    { sm4_vs_toon, sizeof sm4_vs_toon },
+    { sm4_vs_outline, sizeof sm4_vs_outline },
 };
 static const struct { const unsigned char *code; size_t size; } ps_code[RHI_PS_COUNT] = {
     { sm4_ps_stage0, sizeof sm4_ps_stage0 },
     { sm4_ps_stage0_at, sizeof sm4_ps_stage0_at },
     { sm4_ps_white, sizeof sm4_ps_white },
     { sm4_ps_cartoon, sizeof sm4_ps_cartoon },
+    { sm4_ps_toon, sizeof sm4_ps_toon },
 };
 
 #define EL(sem, idx, fmt, slot, off) { sem, idx, fmt, slot, off, D3D11_INPUT_PER_VERTEX_DATA, 0 }
@@ -135,7 +150,7 @@ static const D3D11_INPUT_ELEMENT_DESC el_rhw_c_t[] = {       /* FVF 0x144 */
 static const struct { const D3D11_INPUT_ELEMENT_DESC *el; UINT n; RhiVertexProgram vs; } layouts[RHI_LAYOUT_COUNT] = {
     { el_skin, 6, RHI_VS_SKIN2 },
     { el_xyz_c_t, 3, RHI_VS_XYZ },
-    { el_xyz_n_c_t, 4, RHI_VS_XYZ },
+    { el_xyz_n_c_t, 4, RHI_VS_LIGHTSOURCE },   /* a program that reads all four, the normal included */
     { el_rhw_c_t, 3, RHI_VS_RHW },
 };
 
@@ -287,6 +302,76 @@ static HRESULT make_swap_chain(RhiDevice *d, HWND hwnd)
     return hr;
 }
 
+/* ---- the debug layer: its messages, read from the info queue at present and at the end ---- */
+#define DEBUG_REPEAT 3   /* each message id is printed this many times, then only counted */
+
+static void debug_drain(RhiDevice *d)
+{
+    if (!d->iq) return;
+    UINT64 n = ID3D11InfoQueue_GetNumStoredMessagesAllowedByRetrievalFilter(d->iq);
+    for (UINT64 i = 0; i < n; i++) {
+        SIZE_T len = 0;
+        if (FAILED(ID3D11InfoQueue_GetMessage(d->iq, i, NULL, &len)) || !len) continue;
+        D3D11_MESSAGE *m = malloc(len);
+        if (!m) break;
+        if (SUCCEEDED(ID3D11InfoQueue_GetMessage(d->iq, i, m, &len))) {
+            UINT k = 0;
+            while (k < d->nseen && d->seen[k].id != (UINT)m->ID) k++;
+            if (k == d->nseen && k < sizeof d->seen / sizeof d->seen[0]) d->seen[d->nseen++].id = (UINT)m->ID;
+            if (k < d->nseen && d->seen[k].n++ < DEBUG_REPEAT) {
+                static const char *sev[] = { "corruption", "error", "warning", "info", "message" };
+                char buf[1200];
+                snprintf(buf, sizeof buf, "D3D11 debug %s #%u: %.*s\n", m->Severity <= 4 ? sev[m->Severity] : "?",
+                         (unsigned)m->ID, (int)(m->DescriptionByteLength > 1 ? m->DescriptionByteLength - 1 : 0),
+                         m->pDescription);
+                fputs(buf, stderr);
+                OutputDebugStringA(buf);
+            } else
+                d->dropped++;
+        }
+        free(m);
+    }
+    ID3D11InfoQueue_ClearStoredMessages(d->iq);
+}
+
+static void debug_start(RhiDevice *d)
+{
+    if (FAILED(ID3D11Device_QueryInterface(d->dev, &IID_ID3D11InfoQueue, (void **)&d->iq))) {
+        d->iq = NULL;
+        return;
+    }
+    /* warnings and worse: the info messages (object creation and the like) are many and say nothing */
+    D3D11_MESSAGE_SEVERITY deny[] = { D3D11_MESSAGE_SEVERITY_INFO, D3D11_MESSAGE_SEVERITY_MESSAGE };
+    D3D11_INFO_QUEUE_FILTER f;
+    memset(&f, 0, sizeof f);
+    f.DenyList.NumSeverities = 2;
+    f.DenyList.pSeverityList = deny;
+    /* the device itself in debug_end's live-object report: expected, the info queue holds it */
+    D3D11_MESSAGE_ID deny_id[] = { D3D11_MESSAGE_ID_LIVE_DEVICE };
+    f.DenyList.NumIDs = 1;
+    f.DenyList.pIDList = deny_id;
+    ID3D11InfoQueue_AddStorageFilterEntries(d->iq, &f);
+    ID3D11InfoQueue_SetMessageCountLimit(d->iq, 4096);
+}
+
+static void debug_end(RhiDevice *d)
+{
+    if (!d->iq) return;
+    /* what is still alive now that everything of ours is released: only the device itself should be (held by the
+     * info queue and this query); a leak shows as a warning per kind of object */
+    ID3D11Debug *dbg = NULL;
+    if (SUCCEEDED(ID3D11Device_QueryInterface(d->dev, &IID_ID3D11Debug, (void **)&dbg))) {
+        ID3D11Debug_ReportLiveDeviceObjects(dbg, D3D11_RLDO_DETAIL | 0x4 /* D3D11_RLDO_IGNORE_INTERNAL: not in mingw's headers */);
+        ID3D11Debug_Release(dbg);
+    }
+    debug_drain(d);
+    UINT total = 0;
+    for (UINT k = 0; k < d->nseen; k++) total += d->seen[k].n;
+    fprintf(stderr, "D3D11 debug layer: %u warning%s or errors of %u kinds (%u repeats not printed)\n", total,
+            total == 1 ? "" : "s", d->nseen, d->dropped);
+    REL(d->iq);
+}
+
 static RhiDevice *fail(RhiDevice *d, const char *what, HRESULT hr)
 {
     set_err(what, hr);
@@ -319,12 +404,19 @@ RhiDevice *rhi_create(const RhiDesc *desc)
                                                 D3D_FEATURE_LEVEL_10_0 };
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
     HRESULT hr = E_FAIL;
-    if (desc->debug)   /* the debug layer is an optional Windows feature: without it, start without */
+    d->hwnd = (HWND)desc->window;
+    if (desc->debug) {   /* the debug layer is an optional Windows feature ("Graphics Tools"): without it, go on */
         hr = create(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, flags | D3D11_CREATE_DEVICE_DEBUG, levels, 3,
                     D3D11_SDK_VERSION, &d->dev, &d->level, &d->ctx);
+        if (FAILED(hr))
+            fprintf(stderr, "D3D11: no debug layer (0x%08lx): install the optional Windows feature \"Graphics "
+                    "Tools\"; going on without it\n", (unsigned long)hr);
+    }
     if (FAILED(hr))
         hr = create(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, flags, levels, 3, D3D11_SDK_VERSION, &d->dev, &d->level,
                     &d->ctx);
+    else
+        debug_start(d);
     if (FAILED(hr)) return fail(d, "D3D11CreateDevice (feature level 10_0 or better)", hr);
 
     if (d->msaa > 1) {
@@ -383,8 +475,8 @@ RhiDevice *rhi_create(const RhiDesc *desc)
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     if (FAILED(hr = ID3D11Device_CreateSamplerState(d->dev, &sd, &d->blit_samp))) return fail(d, "sampler", hr);
 
-    static const UINT cb_size[2] = { SKIN_CB_SIZE, FIXED_CB_SIZE };
-    for (int i = 0; i < 2; i++) {
+    static const UINT cb_size[NCB] = { SKIN_CB_SIZE, FIXED_CB_SIZE, NODE_CB_SIZE };
+    for (int i = 0; i < NCB; i++) {
         D3D11_BUFFER_DESC bd = { cb_size[i], D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE,
                                  0, 0 };
         if (FAILED(hr = ID3D11Device_CreateBuffer(d->dev, &bd, NULL, &d->cb[i]))) return fail(d, "constants", hr);
@@ -409,11 +501,11 @@ RhiDevice *rhi_create(const RhiDesc *desc)
 void rhi_destroy(RhiDevice *d)
 {
     if (!d) return;
+    if (d->swap) IDXGISwapChain1_SetFullscreenState(d->swap, FALSE, NULL);   /* a swap chain is released windowed */
     if (d->ctx) ID3D11DeviceContext_ClearState(d->ctx);
     REL(d->white);
     REL(d->ring);
-    REL(d->cb[0]);
-    REL(d->cb[1]);
+    for (int i = 0; i < NCB; i++) REL(d->cb[i]);
     REL(d->samp);
     REL(d->blit_samp);
     REL(d->blit_blend);
@@ -432,7 +524,9 @@ void rhi_destroy(RhiDevice *d)
     free_main_target(d);
     REL(d->back_rtv);
     REL(d->swap);
+    if (d->ctx) ID3D11DeviceContext_Flush(d->ctx);
     REL(d->ctx);
+    debug_end(d);
     REL(d->dev);
     free(d->fan_tmp);
     /* d3d11.dll stays loaded: DXGI keeps threads of its own that may still run in it */
@@ -462,6 +556,81 @@ int rhi_resize(RhiDevice *d, int w, int h)
     d->win_w = w;
     d->win_h = h;
     return 0;
+}
+
+/* exclusive full screen: the containing output's desktop mode (no mode change, so leaving is quick), set as the
+ * target's size first, then the state, then the buffers at that size (DXGI's order for flip-model swap chains) */
+static HRESULT enter_fullscreen(RhiDevice *d)
+{
+    IDXGIOutput *out = NULL;
+    HRESULT hr = IDXGISwapChain1_GetContainingOutput(d->swap, &out);
+    if (FAILED(hr)) return hr;
+    DXGI_OUTPUT_DESC od;
+    DXGI_MODE_DESC want, got;
+    memset(&want, 0, sizeof want);
+    hr = IDXGIOutput_GetDesc(out, &od);
+    if (SUCCEEDED(hr)) {
+        want.Width = (UINT)(od.DesktopCoordinates.right - od.DesktopCoordinates.left);
+        want.Height = (UINT)(od.DesktopCoordinates.bottom - od.DesktopCoordinates.top);
+        want.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        if (FAILED(IDXGIOutput_FindClosestMatchingMode(out, &want, &got, (IUnknown *)d->dev))) got = want;
+        hr = IDXGISwapChain1_ResizeTarget(d->swap, &got);
+    }
+    if (SUCCEEDED(hr)) hr = IDXGISwapChain1_SetFullscreenState(d->swap, TRUE, out);
+    IDXGIOutput_Release(out);
+    if (SUCCEEDED(hr)) {
+        RECT rc;
+        GetClientRect(d->hwnd, &rc);
+        d->win_w = -1;   /* force the resize: the window may already have this size */
+        if (rhi_resize(d, rc.right - rc.left, rc.bottom - rc.top)) hr = E_FAIL;
+    }
+    return hr;
+}
+
+int rhi_set_fullscreen(RhiDevice *d, int on)
+{
+    BOOL fs = FALSE;
+    IDXGISwapChain1_GetFullscreenState(d->swap, &fs, NULL);
+    d->want_fs = on != 0;
+    d->fs_retry = 0;
+    if (!on == !fs) return 0;
+    HRESULT hr;
+    if (on)
+        hr = enter_fullscreen(d);
+    else {
+        hr = IDXGISwapChain1_SetFullscreenState(d->swap, FALSE, NULL);
+        if (SUCCEEDED(hr)) {
+            RECT rc;
+            GetClientRect(d->hwnd, &rc);
+            d->win_w = -1;
+            if (rhi_resize(d, rc.right - rc.left, rc.bottom - rc.top)) hr = E_FAIL;
+        }
+    }
+    if (FAILED(hr)) {
+        set_err(on ? "SetFullscreenState (exclusive full screen)" : "SetFullscreenState (back to a window)", hr);
+        if (on) {
+            d->want_fs = 0;
+            IDXGISwapChain1_SetFullscreenState(d->swap, FALSE, NULL);
+        }
+        return -1;
+    }
+    return 0;
+}
+
+int rhi_fullscreen(const RhiDevice *d) { return d->want_fs; }
+
+/* after Alt-Tab DXGI has left full screen on its own: take it again once the window is in front, at most once a
+ * second (another window may hold the output) */
+static void keep_fullscreen(RhiDevice *d)
+{
+    if (!d->want_fs) return;
+    BOOL fs = FALSE;
+    IDXGISwapChain1_GetFullscreenState(d->swap, &fs, NULL);
+    if (fs) return;
+    ULONGLONG now = GetTickCount64();
+    if (GetForegroundWindow() != d->hwnd || IsIconic(d->hwnd) || now < d->fs_retry) return;
+    d->fs_retry = now + 1000;
+    if (SUCCEEDED(enter_fullscreen(d))) d->fs_retry = 0;
 }
 
 /* ---- resources ---- */
@@ -637,7 +806,7 @@ void rhi_begin_frame(RhiDevice *d)
     rhi_set_target(d, NULL);
     ID3D11SamplerState *s[2] = { d->samp, d->samp };
     ID3D11DeviceContext_PSSetSamplers(c, 0, 2, s);
-    ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 2, d->cb);
+    ID3D11DeviceContext_VSSetConstantBuffers(c, 0, NCB, d->cb);
     ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &d->white);
     ID3D11DeviceContext_PSSetShaderResources(c, 1, 1, &d->white);
     d->ring_pos = RING_SIZE;   /* the first immediate draw of a frame discards */
@@ -675,8 +844,8 @@ void rhi_set_pipeline(RhiDevice *d, RhiPipeline p)
 void rhi_set_constants(RhiDevice *d, int slot, const void *data, size_t size)
 {
     D3D11_MAPPED_SUBRESOURCE m;
-    if (slot < 0 || slot > 1) return;
-    size_t cap = slot ? 64 : SKIN_CB_SIZE;
+    if (slot < 0 || slot >= NCB) return;
+    size_t cap = slot == 0 ? SKIN_CB_SIZE : slot == 1 ? 64 : NODE_CB_SIZE;
     if (size > cap) size = cap;
     if (FAILED(ID3D11DeviceContext_Map(d->ctx, (ID3D11Resource *)d->cb[slot], 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
         return;
@@ -847,6 +1016,11 @@ void rhi_present(RhiDevice *d)
     ID3D11DeviceContext_Draw(c, 3, 0);
     ID3D11ShaderResourceView *none = NULL;
     ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &none);
-    UINT flags = !d->vsync && d->tearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    BOOL fs = FALSE;
+    if (d->want_fs) IDXGISwapChain1_GetFullscreenState(d->swap, &fs, NULL);
+    /* ALLOW_TEARING is for windows (and borderless) only: exclusive full screen without vsync tears anyway */
+    UINT flags = !d->vsync && d->tearing && !fs ? DXGI_PRESENT_ALLOW_TEARING : 0;
     IDXGISwapChain1_Present(d->swap, d->vsync ? 1 : 0, flags);
+    keep_fullscreen(d);
+    debug_drain(d);
 }

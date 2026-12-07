@@ -10,6 +10,7 @@ rem Windows build is downloaded once into tools\zig and checked against its SHA-
 rem is computed with .NET, not Get-FileHash: started from PowerShell 7, Windows PowerShell 5.1 inherits a PSModulePath
 rem that hides its own Microsoft.PowerShell.Utility module.
 rem   build.bat aviref build\aviref.exe, 32-bit: decodes a video with Windows' own codecs (tools\videocmp.py)
+rem   build.bat vsout  build\vsout.exe: runs a program of the compiled shaders on WARP (tools\shadercmp.py)
 rem   build.bat shaders only build\shaders\shaders_dxbc.h: the HLSL of src\shaders (list: src\shaders\shaders.lst)
 rem                    compiled offline by tools\hlslc.c through the d3dcompiler_47.dll that ships with Windows 10/11
 rem                    (SM 4.0 for D3D11, SM 2.0 for the D3D9 fallback). The exe builds run it first. SPIR-V for the
@@ -43,6 +44,12 @@ if /i "%~1"=="aviref" (
     echo Done: build\aviref.exe
     exit /b 0
 )
+
+if /i "%~1"=="vsout" (call :build_shaders || goto :fail
+    echo Building build\vsout.exe ^(the HLSL side of tools\shadercmp.py^)...
+    %ZIG% cc -std=c99 -O2 -Wall -Wextra %CPU% -o build\vsout.exe tools\vsout.c -ld3d11 -luuid || goto :fail
+    echo Done: build\vsout.exe
+    exit /b 0)
 
 if /i "%~1"=="shaders" (call :build_shaders || goto :fail
     exit /b 0)

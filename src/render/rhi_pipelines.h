@@ -3,7 +3,9 @@
  * by "python tools/rstates.py report --check src/render/rhi_pipelines.h": every logged draw must map to one entry.
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * X(name, vs, ps, layout, blend, depth, stencil, cull, color), ordered by draw count. The draw site in Strawberry.exe
+ * X(name, vs, ps, layout, blend, depth, stencil, cull, color), ordered by draw count, then the node programs' entries:
+ * they are in the exe but no node of theirs drew in any scene logged, so their blend/depth/mask are the frame's
+ * defaults (RENDER_STATES.md §4.3) until a log shows them. The draw site in Strawberry.exe
  * is in each comment. Cull names are D3D9's (CW = clockwise triangles are culled, the default). */
 #ifndef STRAWBERRYRE_RHI_PIPELINES_H
 #define STRAWBERRYRE_RHI_PIPELINES_H
@@ -46,6 +48,12 @@
     X(SKIN_ADD,              SKIN2,   STAGE0,    SKIN,    ADD,   TEST,  OFF,         NONE, RGB) \
     X(SKIN_ADD_A,            SKIN2,   STAGE0,    SKIN,    ADD,   TEST,  OFF,         NONE, RGBA) \
     X(SKIN_ADD_ALPHAONLY,    SKIN2,   STAGE0,    SKIN,    ADD,   WRITE, OFF,         CW,   A) \
-    X(SKIN_ADD_ALPHAONLY_2S, SKIN2,   STAGE0,    SKIN,    ADD,   WRITE, OFF,         NONE, A)
+    X(SKIN_ADD_ALPHAONLY_2S, SKIN2,   STAGE0,    SKIN,    ADD,   WRITE, OFF,         NONE, A) \
+    /* the node programs, unseen (FORMAT_VSH.md §5, §6). 0x4250d0 sets CULLMODE per node: CW here */ \
+    X(NODE_STRAIGHT,         STRAIGHT, STAGE0,   XYZ_N_C_T, OFF, WRITE, OFF,        CW,   RGB)  /* 0x424810 */ \
+    X(NODE_LIGHTSOURCE,      LIGHTSOURCE, STAGE0, XYZ_N_C_T, OFF, WRITE, OFF,       CW,   RGB)  /* 0x4253a6 */ \
+    X(NODE_TOON,             TOON,    TOON,      XYZ_N_C_T, OFF, WRITE, OFF,        CW,   RGB)  /* 0x42713f */ \
+    X(NODE_OUTLINE,          OUTLINE, STAGE0,    XYZ_N_C_T, OFF, WRITE, OFF,        CCW,  RGB)  /* 0x42718f */ \
+    X(NODE_TOON_2X,          TOON,    CARTOON,   XYZ_N_C_T, OFF, WRITE, OFF,        CW,   RGB)  /* 0x427a75 */
 
 #endif

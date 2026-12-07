@@ -1,7 +1,8 @@
 # What the original draws with: render states and the closed pipeline list
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This file records the D3D9 state that `Strawberry.exe` has
-set at each of its draws, measured live on every level, and how that state reduces to the **32 pipelines** of the
+set at each of its draws, measured live on every level, and how that state reduces to the **32 pipelines** (plus 5
+for paths that never drew, §4.3) of the
 Phase 5 render interface (`src/render/rhi.h`, `src/render/rhi_pipelines.h`). It is the dynamic side of
 [ANALYSE.md](ANALYSE.md) §6.2, which lists the states the code sets with constants. The shader side is in
 [FORMAT_VSH.md](FORMAT_VSH.md). Addresses are VAs in `Strawberry.exe`. Measured 2026-12-03.
@@ -139,7 +140,7 @@ declaration 1 (`RHI_LAYOUT_SKIN`). The menus use 7 of the entries: `WORLD`, `WOR
 `CARTOON`, `SPRITE` and `SPRITE_ALPHA_MASK`. The title scene is a small 3D level.
 
 The many skinned variants come from `0x426650` leaving blend, depth write, cull and colour mask as the material and
-the instance set them (FORMAT_VSH.md §4). A backend builds all 32 at start-up. In D3D11 that is about 32 blend/depth/
+the instance set them (FORMAT_VSH.md §4). A backend builds all of them at start-up. In D3D11 that is about 32 blend/depth/
 rasterizer state triples and 4 + 4 shader objects. In Vulkan the topology is baked too, so each entry needs one pipeline
 per topology it is drawn with.
 
@@ -164,6 +165,18 @@ interface reads the `TEXTURE` argument as white (`RHI_PS_WHITE`). This is what D
 shadow quad shows it: its alpha is `MODULATE(TEXTURE, DIFFUSE)`, so with black it would be 0 and the alpha blend would
 draw nothing. To confirm on screen together with §4.1.
 
+### 4.3 The node programs' entries (unseen)
+
+`straight`, `lightsource` and the inline toon/outline (FORMAT_VSH.md §5, §6) never drew in these runs, but the
+exe has them, so the list carries five entries for them, after the 32 measured ones: `NODE_STRAIGHT` (`0x424810`),
+`NODE_LIGHTSOURCE` (`0x4253a6`), `NODE_TOON` (`0x42713f`, stage 1 `MODULATE`: `RHI_PS_TOON`), `NODE_OUTLINE`
+(`0x42718f`, `CULLMODE CCW`) and `NODE_TOON_2X` (`0x427a75`, `MODULATE2X`: `RHI_PS_CARTOON`), all with
+`RHI_LAYOUT_XYZ_N_C_T` (declaration 0 and the inline declaration are both FVF `0x152`'s layout). Their blend, depth
+and mask are the frame's defaults (no blend, depth write, `RGB`), and cull `CW` but for the outline: none of these
+functions sets them, so they draw with whatever the previous draw left, and `0x4250d0` sets `CULLMODE` from the node.
+`rstates.py --check` maps the four programs (`vs` 1, 2, 6, 7 in the logger) to these entries, so a log that shows one
+drawing with other states makes it fail and print what it needs.
+
 ## 5. The ramp texture
 
 `[0x50c580]` is a texture object, not the texture: the `IDirect3DTexture9*` is at `+0x18`, and `0x42691c` binds that
@@ -182,10 +195,11 @@ Seen in the code (ANALYSE.md §6.2, `comcalls.py --states`), but not in any draw
   (`+0x80`/`+0x84`, made by `0x429850`, 256×256 and smaller) with `0x41acf0`. `0x42a6c0` then draws the result with
   `0x41a8f0`. Both use FVF `0x144` full-screen quads, with no depth buffer bound and the previous target restored after.
   It looks like a glow or blur, and it never ran;
-- the `straight`/`lightsource` and inline toon/outline programs (FORMAT_VSH.md §5, §6), and `ID3DXFont` (the game's
-  text is `SPRITE` quads of the `.rck` fonts).
+- the `straight`/`lightsource` and inline toon/outline programs (FORMAT_VSH.md §5, §6): the list has entries for them
+  anyway (§4.3), as they are short and their maths is checked against the exe's (FORMAT_VSH.md §10);
+- `ID3DXFont` (the game's text is `SPRITE` quads of the `.rck` fonts).
 
-`rhi.h` leaves them out, and its comments name them. When a log needs one, `--check` says so, and the list grows by
+`rhi.h` leaves the others out, and its comments name them. When a log needs one, `--check` says so, and the list grows by
 that entry.
 
 ## 7. The camera

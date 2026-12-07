@@ -4424,6 +4424,7 @@ typedef struct {
     POINT last;
     float dyaw, dpitch;
     int quit, borderless, shot_key;
+    int exclusive;      /* --fullscreen: F11 / Alt+Enter toggle the exclusive full screen, not the borderless window */
     int released;       /* keys let go since the last frame (the input object's +0x204, 0x484310), not Esc/F11/F12 */
     WINDOWPLACEMENT place;
 } Ui;
@@ -4461,7 +4462,11 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
         if (wp == VK_ESCAPE) ui.quit = 1;
-        else if (wp == VK_F11 || (wp == VK_RETURN && (lp & (1 << 29)))) toggle_borderless(h);
+        else if (wp == VK_F11 || (wp == VK_RETURN && (lp & (1 << 29)))) {
+            if (!ui.exclusive) toggle_borderless(h);
+            else if (ui.dev && rhi_set_fullscreen(ui.dev, !rhi_fullscreen(ui.dev)))
+                say_err(L"%hs\n", rhi_error());
+        }
         else if (wp == VK_F12) ui.shot_key = 1;
         if (wp < 256) ui.keys[wp] = 1;
         ui.dik[((lp >> 16) & 0x7f) | ((lp >> 17) & 0x80)] = 1;
@@ -4766,6 +4771,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     MenuRaw raw;
     float raw_dt = 0;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
+    int fullscreen = 0;
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
     float fov = 55.41f;   /* the original: 70 degrees across at 4:3 (xs = 1.428, ys = 1.904 live) */
@@ -4818,6 +4824,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             }
         }
         else if (!wcscmp(a, L"--debug")) debug = 1;
+        else if (!wcscmp(a, L"--fullscreen")) fullscreen = 1;   /* exclusive, in the desktop's mode */
         else if (!wcscmp(a, L"--mute")) mute = 1;   /* the sound runs (and logs) without an output */
         else if (!wcscmp(a, L"--skip-intro")) skip_intro = 1;   /* the logos, as the shim's SkipIntro */
         else if (!wcscmp(a, L"--intro")) skip_intro = 0;
@@ -4877,7 +4884,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
-                L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug] [--mute] [--sound-wav FILE] [--sound-log FILE]\n"
+                L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug] [--fullscreen] [--mute] [--sound-wav FILE] [--sound-log FILE]\n"
                 L"                [--menu-page N] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
                 L"                [--menu-raw ORIG.raw] [--press S:KEY[:D][,S:KEY[:D]..]] [--press-vm]\n"
                 L"                [--shot-at S] [--save GAME.SAV]\n"
@@ -5279,6 +5286,13 @@ next_level:
     memset(&ui, 0, sizeof ui);
     ui.dev = dev;
     ShowWindow(hwnd, SW_SHOWNORMAL);
+    if (fullscreen) {   /* with --shot it still works: the picture is read from the off-screen target */
+        ui.exclusive = 1;
+        RECT fr;
+        if (rhi_set_fullscreen(dev, 1)) say_err(L"%hs; staying in a window\n", rhi_error());
+        else if (GetClientRect(hwnd, &fr))
+            say(L"exclusive full screen, %ldx%ld\n", fr.right - fr.left, fr.bottom - fr.top);
+    }
     pixels = malloc((size_t)rw * rh * 4);
     }
     if (world_upload(dev, &w)) {

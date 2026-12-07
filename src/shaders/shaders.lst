@@ -6,10 +6,15 @@ game.hlsl vs_skin2   vs_4_0 sm4_vs_skin2
 game.hlsl vs_cartoon vs_4_0 sm4_vs_cartoon
 game.hlsl vs_xyz     vs_4_0 sm4_vs_xyz
 game.hlsl vs_rhw     vs_4_0 sm4_vs_rhw
+game.hlsl vs_straight vs_4_0 sm4_vs_straight
+game.hlsl vs_lightsource vs_4_0 sm4_vs_lightsource
+game.hlsl vs_toon    vs_4_0 sm4_vs_toon
+game.hlsl vs_outline vs_4_0 sm4_vs_outline
 game.hlsl ps_stage0  ps_4_0 sm4_ps_stage0
 game.hlsl ps_stage0  ps_4_0 sm4_ps_stage0_at    ALPHATEST
 game.hlsl ps_stage0  ps_4_0 sm4_ps_white        NOTEX
 game.hlsl ps_cartoon ps_4_0 sm4_ps_cartoon
+game.hlsl ps_toon    ps_4_0 sm4_ps_toon
 game.hlsl vs_blit    vs_4_0 sm4_vs_blit
 game.hlsl ps_blit    ps_4_0 sm4_ps_blit
 
@@ -17,7 +22,12 @@ game.hlsl vs_skin2   vs_2_0 sm2_vs_skin2
 game.hlsl vs_cartoon vs_2_0 sm2_vs_cartoon
 game.hlsl vs_xyz     vs_2_0 sm2_vs_xyz
 game.hlsl vs_rhw     vs_2_0 sm2_vs_rhw
+game.hlsl vs_straight vs_2_0 sm2_vs_straight
+game.hlsl vs_lightsource vs_2_0 sm2_vs_lightsource
+game.hlsl vs_toon    vs_2_0 sm2_vs_toon
+game.hlsl vs_outline vs_2_0 sm2_vs_outline
 game.hlsl ps_stage0  ps_2_0 sm2_ps_stage0
 game.hlsl ps_stage0  ps_2_0 sm2_ps_stage0_at    ALPHATEST
 game.hlsl ps_stage0  ps_2_0 sm2_ps_white        NOTEX
 game.hlsl ps_cartoon ps_2_0 sm2_ps_cartoon
+game.hlsl ps_toon    ps_2_0 sm2_ps_toon

@@ -303,6 +303,8 @@ def rhi_desc(r):
     rs, vs, fvf = r['rs'], int(r['vs'], 16), int(r['fvf'], 16)
     if vs in (3, 4, 5):
         vsn, layout = ('CARTOON' if vs == 5 else 'SKIN2'), 'SKIN'
+    elif vs in (1, 2, 6, 7):   # the node programs: declaration 0 or the inline one, both FVF 0x152's layout
+        vsn, layout = {1: 'STRAIGHT', 2: 'LIGHTSOURCE', 6: 'TOON', 7: 'OUTLINE'}[vs], 'XYZ_N_C_T'
     elif vs == 0 and fvf in (0x142, 0x152, 0x144):
         vsn = 'RHW' if fvf == 0x144 else 'XYZ'
         layout = {0x142: 'XYZ_C_T', 0x152: 'XYZ_N_C_T', 0x144: 'RHW_C_T'}[fvf]
@@ -318,6 +320,8 @@ def rhi_desc(r):
     # the ramp (logs before 2026-12-03 22:40 show it as a plain A8R8G8B8: the logger looked at [0x50c580] itself)
     elif t1['COLOROP'] == 5 and r['tex'][1][0] in (0xFFFFFFFF, 21) and not rs['ALPHATESTENABLE']:
         ps = 'CARTOON'
+    elif t1['COLOROP'] == 4 and r['tex'][1][0] in (0xFFFFFFFF, 21) and not rs['ALPHATESTENABLE']:
+        ps = 'TOON'   # 0x426bc0's inline toon: stage 1 MODULATE
     else:
         return 'stage 1 ' + (stage_desc(t1, None) or 'off')
     if rs['ALPHATESTENABLE'] and (rs['ALPHAFUNC'], rs['ALPHAREF']) != (7, 0x80):

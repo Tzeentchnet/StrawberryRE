@@ -26,6 +26,11 @@ typedef enum {
     RHI_VS_CARTOON,    /* SkinnedCartoon.vsh, instance mode 5: unlit colour + a ramp coordinate */
     RHI_VS_XYZ,        /* fixed function, world-space positions (FVF 0x142 / 0x152) */
     RHI_VS_RHW,        /* fixed function, pre-transformed screen positions (FVF 0x144) */
+    /* the node programs (constant slot 2, FORMAT_VSH.md §5, §6): in the exe, never seen drawing in the scenes probed */
+    RHI_VS_STRAIGHT,   /* straight.vsh: m4x4, colour and uv passed on */
+    RHI_VS_LIGHTSOURCE,/* lightsource.vsh: colour * (ambient + 4 point lights) */
+    RHI_VS_TOON,       /* the inline toon program 0x4ca778: colour + a ramp coordinate towards one light */
+    RHI_VS_OUTLINE,    /* the inline outline program 0x4ca8c0: pushed out along the normal, coloured by c10 */
     RHI_VS_COUNT
 } RhiVertexProgram;
 
@@ -34,6 +39,7 @@ typedef enum {
     RHI_PS_STAGE0_AT,  /* the same with the alpha test (GREATEREQUAL 0x80) */
     RHI_PS_WHITE,      /* the same with no texture bound: D3D9 reads it as white */
     RHI_PS_CARTOON,    /* stage 0, then stage 1 = 2 * ramp(uv1) * current */
+    RHI_PS_TOON,       /* stage 0, then stage 1 = ramp(uv1) * current (MODULATE: the inline toon of 0x426bc0) */
     RHI_PS_COUNT
 } RhiPixelProgram;
 
@@ -42,7 +48,8 @@ typedef enum {
     RHI_LAYOUT_SKIN,       /* declaration 1 (FORMAT_VSH.md §2): 6 streams = position f3, normal f3, weights f4,
                             * bone slots D3DCOLOR, colour D3DCOLOR, uv f2: the .hsm buffers as they are */
     RHI_LAYOUT_XYZ_C_T,    /* FVF 0x142: position f3, colour D3DCOLOR, uv f2 (stride 24): .sts world, sky, effects */
-    RHI_LAYOUT_XYZ_N_C_T,  /* FVF 0x152: position f3, normal f3, colour, uv (stride 36): the inline toon pair, unseen */
+    RHI_LAYOUT_XYZ_N_C_T,  /* FVF 0x152 = declaration 0: position f3, normal f3, colour, uv (stride 36): the node
+                            * programs, unseen */
     RHI_LAYOUT_RHW_C_T,    /* FVF 0x144: x, y, z, rhw f4, colour, uv (stride 28): 2D, full-screen passes */
     RHI_LAYOUT_COUNT
 } RhiLayout;
@@ -114,7 +121,8 @@ typedef struct {
     void *window;                /* HWND on Windows */
     int width, height;           /* the game's render size (the off-screen target) */
     int vsync, msaa;             /* msaa: 1, 2, 4, 8 */
-    int debug;                   /* the API's validation layer when available */
+    int debug;                   /* the API's validation layer when available; its warnings and errors go to stderr
+                                  * (and the debugger), each kind of message a few times */
 } RhiDesc;
 
 RhiDevice *rhi_create(const RhiDesc *d);         /* NULL when no backend could start; rhi_error() says why */
@@ -122,6 +130,11 @@ void rhi_destroy(RhiDevice *dev);
 const char *rhi_error(void);
 const char *rhi_backend_name(const RhiDevice *dev);
 int rhi_resize(RhiDevice *dev, int window_w, int window_h);   /* the window; the render size stays */
+/* exclusive full screen (on = 1) on the window's monitor, in the desktop's own mode, or back to the window (0). The
+ * backend takes it again when the window comes back to the front after Alt-Tab. 0 = done; rhi_fullscreen says
+ * whether it is asked for */
+int rhi_set_fullscreen(RhiDevice *dev, int on);
+int rhi_fullscreen(const RhiDevice *dev);
 
 RhiBuffer *rhi_buffer_create(RhiDevice *dev, RhiBufferKind kind, size_t size, const void *data, int dynamic);
 void rhi_buffer_update(RhiDevice *dev, RhiBuffer *b, const void *data, size_t size);  /* dynamic: discards */
@@ -143,7 +156,8 @@ void rhi_set_viewport(RhiDevice *dev, int x, int y, int w, int h, float zmin, fl
 
 void rhi_set_pipeline(RhiDevice *dev, RhiPipeline p);
 /* slot 0 = the skin block (c0..c64), slot 1 = the fixed block: the caller gives WVP (4 rows, 64 bytes); the backend
- * fills ScreenToClip from the current viewport, with its own half-pixel shift */
+ * fills ScreenToClip from the current viewport, with its own half-pixel shift; slot 2 = the node block (c0..c20, as
+ * 0x424810 / 0x4250d0 / 0x426bc0 upload it: VP as columns, game.hlsl) */
 void rhi_set_constants(RhiDevice *dev, int slot, const void *data, size_t size);
 void rhi_set_texture(RhiDevice *dev, int stage, RhiTexture *t);   /* stage 0..1; NULL = none (RHI_PS_WHITE) */
 void rhi_set_vertex_buffers(RhiDevice *dev, int n, RhiBuffer *const *b, const uint32_t *strides,

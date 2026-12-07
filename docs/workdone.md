@@ -279,7 +279,8 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       built at start-up. There is a FLIP_DISCARD swap chain (FLIP_SEQUENTIAL as fallback) with tearing when vsync is
       off, a D24S8 main target (MSAA resolved at present), aspect-kept scaling to the window, a per-frame ring for the
       immediate draws (fans become lists) and `rhi_read_pixels` for screenshots. Borderless full screen exists in the
-      viewer (F11 / Alt+Enter). Still to do: exclusive full screen; the `--debug` layer is untested*
+      viewer (F11 / Alt+Enter). Done 2026-12-06: exclusive full screen (`--view --fullscreen`) and the `--debug`
+      layer's messages (step 68)*
 - (partly done; what is left is in the ROADMAP) **Shaders in HLSL, one source for every backend**: rewrite the 6 programs the exe uses (docs/FORMAT_VSH.md:
       `2bones_skin` and `SkinnedCartoon` first, as only they drew in the scenes probed; then `straight`, `lightsource` and
       the inline toon/outline pair; `Skinned`, `billboard`, `deform`, `modifuv` are never loaded) and add pixel shaders
@@ -287,7 +288,8 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       SM 2.0/3.0 (D3D9 fallback). *Started 2026-12-03: `src/shaders/game.hlsl` has both skinned programs (FORMAT_VSH
       §4.2/4.3, with the original c0..c64 register layout as the constant buffer), the two fixed-function vertex paths
       (FVF `0x142`, `0x144`) and the pixel side of the stages (`MODULATE2X` chain, alpha test, ramp). They compile
-      for SM 4.0 and SM 2.0 but are not yet checked on screen*
+      for SM 4.0 and SM 2.0 but are not yet checked on screen. 2026-12-06: the other four programs too, and every one
+      checked against the original's assembly (step 68). SPIR-V is left, with the Vulkan backend*
 - (partly done; what is left is in the ROADMAP) Static world (`.gel` + `.mat` + `.lit`), visibility (`.vis` + kd-tree), skinned characters, cartoon outlines,
       particles, 2D/HUD, fonts (a glyph atlas from the `.rck`/system font in place of `D3DXCreateFont`). *Started
       2026-12-03: `src/level/` loads the `.sts` and `.mat` in C, and `StrawberryRE.exe --view LEVEL` draws the
@@ -1239,3 +1241,24 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       plantcmp, animcmp and blendcmp give the same numbers as before.
     - **Not ported.** The seeds' flight (kind 2's `+0x28`), the lock's particles, the box's platform motion, slide
       along the Way and `0x43bc90`; her ground test still stands in for the ray; tools 3 and 4 in use.
+68. ~~The D3D11 backend's last items and the remaining HLSL programs (Phase 5).~~ Done 2026-12-06
+    ([docs/FORMAT_VSH.md](FORMAT_VSH.md) §6, §10, [docs/RENDER_STATES.md](RENDER_STATES.md) §4.3):
+    - **Found.** `0x4274b0` draws only the inline toon (`[0x50aefc]`, stage 1 `MODULATE2X`, one `DrawPrimitive`); the
+      outline pass is `0x426bc0`'s alone. FORMAT_VSH §6 said both drew it.
+    - **Ported.** `src/shaders/game.hlsl`: `vs_straight`, `vs_lightsource`, `vs_toon`, `vs_outline` (the two inline
+      programs read from the exe at `0x4ca778` / `0x4ca8c0`) and `ps_toon` (stage 1 `MODULATE`), SM 4.0 and SM 2.0; a
+      node constant block (`c0..c20`, slot 2). `rhi.h`/`rhi_pipelines.h`: five `NODE_*` entries with the frame's
+      default states, `RHI_LAYOUT_XYZ_N_C_T` built against `vs_lightsource`. `tools/rstates.py --check` maps the
+      logger's programs 1, 2, 6, 7 to them. `render_d3d11.c`: `rhi_set_fullscreen` (exclusive, the output's desktop
+      mode, taken again after Alt-Tab at most once a second, no `ALLOW_TEARING` while exclusive, windowed again
+      before release); with `--debug` the info queue's warnings and errors go to stderr and the debugger (each id 3
+      times, then counted) and a live-object report at exit. `--view --fullscreen` (F11 / Alt+Enter then toggle it).
+    - **Tools.** `tools/vsout.c` (`build.bat vsout`): one compiled program on WARP, outputs by stream output.
+      `tools/shadercmp.py`: the original's vs.1.1 (files and exe strings) in an interpreter against it.
+    - **Checked.** shadercmp: all six programs, three constant sets of 2000 vertices each, within 1.2 float32 ulps
+      of the terms' magnitude, `SkinnedCartoon`'s no-light case included; a wrong source fails. `rstates.py report
+      --check` on the 16 logs: every draw has its entry. The debug layer: 0 warnings or errors on Level_01, Level_07
+      (12 s, MSAA 4), Garden, MG_03, the menus and Level_02 in exclusive full screen (3440×1440, 4 s), no live
+      objects but the device at exit.
+    - **Not done.** The node programs on screen (no type-4/5 node drew in any scene probed); Alt-Tab out of and back
+      into exclusive full screen was not tried by hand; SPIR-V and the other backends.
