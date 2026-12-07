@@ -112,7 +112,8 @@ typedef struct {
     float quat[4];          /* x, y, z, w as in the file; the engine negates x, y, z for its row-vector matrix */
     float scale[3];
     uint32_t id;            /* bits 0..27 (inst+4); the object table slot is id & 0xffffff */
-    uint32_t *vol;          /* inst+0x84: per volume node of the model, its VM volume 0x03000000 | id; NULL = none */
+    uint32_t *vol;          /* inst+0x84: per volume node of the model, its VM volume 0x03000000 | id, then the model's
+                             * ncol VM collisions 0x07000000 | id (a press node's flags >> 16 picks one); NULL = none */
     float (*traj)[3];       /* inst+0x8c, the trajectory (FORMAT_INS.md §4): its points, NULL = none; the WAY_2D
                              * class (type 5) makes a Way of it (src/way.c) */
     uint32_t ntraj;
@@ -136,6 +137,7 @@ typedef struct {
     uint32_t *volnode;
     uint32_t npress;        /* S+0x54: the press nodes (kind 1), 1-based node numbers in press (S+0x58) */
     uint32_t *press;
+    uint32_t ncol;          /* the instances' collision ids after their volume ids (S+0x5c; 0 = no press events) */
     uint32_t nmarker;       /* S+0x4c: the marker nodes (kind 0x20), 1-based node numbers in marker (S+0x50) */
     uint32_t *marker;
     float (*pt)[3];         /* S+0x1c, kept when there are press or marker nodes: the points minus their node's pivot */

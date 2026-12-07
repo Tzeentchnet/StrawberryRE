@@ -358,6 +358,8 @@ physics then tells the object's behaviour `+0x98` where she stands, `0x4795db`).
 she is on the ground there, flat (with no floor at all too). Else she is in the air. Then: on the ground (`0x479578`),
 `+0x240` = the contact, `+0x264` = its height, `+0x26c` = 1; else `+0x26c` = 0. `+0x268` = her feet above `+0x264`.
 So she lands as soon as her feet come within 2.2 of a floor: on Level_03 at 5.75 above it with −4.08 to go.
+Last, on an object's press node with a collision id, the VM's press / in / unpress events (`0x449b70`, `0x449bb0`,
+`0x449bf0`; her `+0x54`), which the scripts' collision tests wait on ([TOOLS.md](TOOLS.md) §9.3).
 
 The port stands in for the ray with the floor query: it meets the plane of the floor below the ray's start, then of
 the floor below that meeting point, until the polygon stays the same. A tilted n starts the ray up to 13 units aside,
@@ -682,7 +684,9 @@ VM time (the update of tick t sees a key from t), and the headless `--time` runs
 the ramp, S`+0xc`, S`+0x12a`/S`+0x12b`, S`+0x134`, S`+0x138`, S`+0x114`, `+0x298`, `+0x7f4` and her animation.
 
 Level_07 (she is free from 1.42 s), right 3–6 s, left 7–9 s, Space at 10 s, 13 s: 1,025 of 1,251 ticks on the path
-(622 before the keys' values and timing were right).
+(622 before the keys' values and timing were right); 1,031 of 1,236 since vmtrace keeps the keyboard buffer once a key
+was given (2026-12-07: without it the original kept the last keys down after their release, as its `GetDeviceState`
+fails without the focus and `0x4847e0` then only re-acquires) and her press-collision events are sent.
 
 - The ramp's states, speed and target agree tick for tick (target 399.55 against 399.66, the direction within 0.004;
   the original's frame dt of 0.0093..0.0117 against 0.01). The start (3 → clip 1001, gait 4), the run (10, clip 1004

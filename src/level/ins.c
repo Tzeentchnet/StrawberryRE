@@ -161,6 +161,7 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     uint32_t npress = u32(r), ncol = u32(r);
     if (r->bad || npress > (r->n - r->o) / 4) return "bad press list";
     m->npress = npress;
+    m->ncol = ncol;
     if (!(m->press = malloc((npress ? npress : 1) * sizeof *m->press))) return "out of memory";
     for (uint32_t i = 0; i < npress; i++) m->press[i] = u32(r);   /* S+0x58 */
     uint32_t nmesh = m->nmesh = u32(r);       /* mesh nodes (S+0x2c, S+0x30) */
@@ -328,11 +329,11 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
         for (int k = 0; k < 4; k++) s->quat[k] = f32(r);
         for (int k = 0; k < 3; k++) s->scale[k] = f32(r);
         s->id = u32(r) & 0x0fffffffu;
-        if (nvol) {                           /* volume ids, then collision ids */
-            if (!need(r, 4 * (uint64_t)nvol) || !(s->vol = malloc(4 * (size_t)nvol))) return "bad volume ids";
-            for (uint32_t k = 0; k < nvol; k++) s->vol[k] = u32(r);
+        if (nvol || ncol) {                   /* volume ids, then collision ids (inst+0x84) */
+            uint64_t nid = (uint64_t)nvol + ncol;
+            if (!need(r, 4 * nid) || !(s->vol = malloc(4 * (size_t)nid))) return "bad volume ids";
+            for (uint32_t k = 0; k < nid; k++) s->vol[k] = u32(r);
         }
-        skip(r, 4 * (uint64_t)ncol);
     }
     return r->bad ? "truncated instance" : NULL;
 }

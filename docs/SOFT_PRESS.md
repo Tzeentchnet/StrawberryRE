@@ -201,4 +201,3 @@ the static floor left her 8–11 lower. The second jump starts at −116.96 and 
 - Behaviour kinds 1 (`0x4bc324`) and the rest (`0x4bc384`).
 - The platform motion her contact keeps (`0x4b6ef0` stores the contact in the object's press node frame, `0x4b6ac0`
   moves her with it); she follows the sinking floor through the sweep and the ground test.
-- The VM collision events of the contact (`0x449b70`, `0x449bb0`, `0x449bf0` with the press node's id in `inst+0x84`).

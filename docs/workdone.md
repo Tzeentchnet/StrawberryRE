@@ -1297,3 +1297,29 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       on the D3D11 side. 7400 fps on D3D11 and 9900–10300 on Vulkan without vsync on Level_07.
     - **Not done.** A surface other than Win32 (the Linux build), an AMD or Intel GPU (D32S8 when there is no D24S8:
       written, not run), `VK_EXT_full_screen_exclusive`, the D3D9 backend.
+70. ~~Tool 3 in use, the dream wand, and her press-collision events (Phase 5).~~ Done 2026-12-07
+    ([docs/TOOLS.md](TOOLS.md) §9):
+    - **The wand.** `src/wand.c`: the table `0x534d48` (`0x455b20` from messages 1110/1111, the NPCs' and type 326's
+      inits; emptied by `0x455b10`), its tick `0x455ed0` (the replacement's growth, the converted object's fade, the
+      spark's flight), the search `0x455c90`, the conversion `0x455de0`, and the use `0x454fb0`: the direct use (clip
+      31, the spark at 1.1 s) or the four-key sequence through states 1..8 (`+0xcf0`: zooms through the fov, the keys
+      from the outfit's set shuffled by rand(), the objects frozen in states 3..7). The switch waits for `+0xcf0`.
+    - **The simple flag** is `0x456100` on the replacement, not the object (0x455b20's third argument): no replacement
+      gives 0, plain instances' slot 8 (`0x472f20`) returns 0 and gives 1. The class words of types 0, 22, 27, 150 (1)
+      and 20, 23, 170 (0) read from the original's table; Level_07 and Level_08 equal it entry by entry.
+    - **Press-collision events.** The ground test `0x4b7210` presses, keeps or unpresses the VM collision
+      `inst+0x84`[S`+0x44` + (flags >> 16)] of the press node she stands on (`0x449b70`, `0x449bb0`, `0x449bf0`; her
+      `+0x54`). The loader keeps the collision ids after the volume ids. Level_07's press 12 now sends her big jump
+      (message 338) at 7.42 s as in the original, and the paths stay together through both trampolines.
+    - **Tools.** `tools/vmtrace.py` keeps the keyboard buffer once a key was given (writes all 256 bytes and DI_OK):
+      a release used to leave the key down in the original. `tools/wandcmp.py` (WAND lines; TABLE lines of the
+      original's table at 4 s; `--set-pos T:X,Y,Z` moves her feet `+0xc`/`+0x240` in both, `--view --set-pos` in the
+      viewer). The viewer logs WANDADD, PCOL and SETPOS lines.
+    - **Checked.** Level_07 with `--set-pos` beside the bush 1105 (direct use) and object 59 (the sequence): uses,
+      states, keys given, conversion, fade, detach and growth within a tick or the original's frame-dt drift (≤ 0.03 s),
+      scale within 0.025, fade within 0.03, fov within 1.95 (TOOLS.md §9.5). The convertibles are out of reach on foot
+      there. movecmp Level_01, Level_02, MG_02, Garden as before (the viewer's POS lines byte-equal to the last build's
+      on Level_01–04, 08, MG_02, Garden), Level_07 with keys 1031 of 1236 (1025 of 1251); toolcmp Level_02, 07, MG_02,
+      Garden and plantcmp Level_07 as before; boxcmp Level_07 events within a tick, the box within 2.4 (her feet).
+    - **Not done.** The wand's HUD and glows, her blend layer in a direct use (the spark's flight 0.022 s longer from
+      the wand's tip), the key order (the shared rand() state), class words of other replacement types; tool 4.

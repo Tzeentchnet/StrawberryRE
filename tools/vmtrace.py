@@ -236,10 +236,15 @@ def main(argv=None, setup=None):
         if held != st['held']:
             dbg.log('# keys %s at %.2f s' % (' '.join('%02x' % k for k in held) or '-', t))
             st['held'] = held
-        if held:
+        if held or st.get('owned'):
+            # once a key was given the buffer stays ours: GetDeviceState fails without the focus, and the game, which
+            # then only re-acquires, would keep the last keys down after the release
+            st['owned'] = True
             buf = ctx.Esp + KEYBUF_ESP
+            state = bytearray(256)
             for k in held:
-                dbg.write(buf + k, bytes([0x80]))
+                state[k] = 0x80
+            dbg.write(buf, bytes(state))
             ctx.Eax = 0               # DI_OK: the mapping loop runs instead of Acquire (dbglib writes ctx back)
 
     def on_action(ctx):

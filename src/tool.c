@@ -72,10 +72,12 @@ int tool_switch(Player *p, const ToolIn *in)
         p->tool = 3;
         return 0;
     }
-    /* 0x47dcb4: +0xbfc (a vehicle), +0xd18, +0xcf0 with tool 3 and +0x800 are not modelled (0) */
+    /* 0x47dcb4: +0xbfc (a vehicle), +0xd18 and +0x800 are not modelled (0); tool 3's state +0xcf0 blocks it
+     * (0x47dcf4) */
     int n = 0;
     for (int k = 1; k <= 4; k++) n += p->owned[k] != 0;   /* 0x47de80 */
-    if (!(p->use_t <= 0) || !(p->box_t <= 0) || in->level == 14 || in->hud_busy || n < 2) return 1;
+    if (!(p->use_t <= 0) || !(p->box_t <= 0) || (p->tool == 3 && p->wand_state) || in->level == 14 ||
+        in->hud_busy || n < 2) return 1;
     static const int order[4] = { 1, 3, 2, 4 };
     int i = 0;
     for (int k = 0; k < 4; k++)

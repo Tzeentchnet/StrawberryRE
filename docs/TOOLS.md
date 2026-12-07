@@ -4,7 +4,7 @@ Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.
 hand, how it turns her model with her facing, and what type 320 does with the objects messages 415 and 416 give it.
 The tools and her matrix are ported in `src/tool.c` and `src/view.c` (`--view`), and checked against the original
 with `tools/toolcmp.py` (§5). Tool 1 in use and type 60, the dream plant, are §7; tool 2 in use, the StrawberryBox,
-is §8. Type 320 is documented only (§6). Written for ROADMAP Phase 5 (2026-12-05).
+is §8; tool 3 in use, the dream wand, is §9. Type 320 is documented only (§6). Written for ROADMAP Phase 5 (2026-12-05).
 
 ## 1. The four tools
 
@@ -53,7 +53,7 @@ and position `+0xc` become that matrix's; it is detached and attached there (`0x
 `0x48a4b5`), `+0xac` = 0, and posed (slot 3 with 1). Kinds 0 and 2 then set their first texture entry to mode 7 with
 frame `+0xba4` + 1 (0 for −1).
 
-What tools 3 and 4 do in use is not ported (tool 1's is §7, tool 2's §8), nor kind 0's timer (`+0`, a table of 4 waits at `0x4d21d4`, or 0.05 s while
+What tool 4 does in use is not ported (tool 1's is §7, tool 2's §8, tool 3's §9), nor kind 0's timer (`+0`, a table of 4 waits at `0x4d21d4`, or 0.05 s while
 `0x483f50`) and its particles, kind 2's throw `+0x28`..`+0x30`, the sound `0x48b5a0` when one is shown.
 
 ## 3. The objects 415 and 416 give type 320
@@ -138,9 +138,10 @@ frame (the steering `0x453370`) and the clip request `0x47c6c0`. On MG_02 and MG
 it sets the tool index to 3 and returns. Otherwise, unless a use runs (`+0xbb0` > 0), the level is the Garden (14),
 the HUD's tool picture is changing (`+0x1c`) or she owns fewer than two tools (`+0xbdc..+0xbdf`), action 10 (the
 previous one, default DIK `0x2a`) or else 9 (the next, `0x0f`) walks the order **1, 3, 2, 4** to the next owned one,
-zeroes her idle time and sets `+0xbe1` (0 back, 1 on). Then tool 1's use `0x483a50` runs (`0x47de4d`), the others'
-(`0x454fb0`, `0x47fd30`, `0x483180`) are not ported. `+0xbfc` (a vehicle), `+0xd18`, `+0xcf0` and `+0x800` are taken as 0; `+0xbd8` > 0 (tool 2's box
-running, §8) blocks the switch too.
+zeroes her idle time and sets `+0xbe1` (0 back, 1 on). Then the uses run: tool 3's `0x454fb0` (§9), tool 4's
+`0x47fd30` (not ported), tool 1's `0x483a50` (`0x47de4d`) and tool 2's `0x483180` (§8). `+0xbfc` (a vehicle), `+0xd18`
+and `+0x800` are taken as 0; `+0xbd8` > 0 (tool 2's box running, §8) and, with tool 3, its state `+0xcf0` ≠ 0
+(`0x47dcf4`, §9) block the switch too.
 
 ### 7.2 The use `0x483a50`
 
@@ -308,12 +309,114 @@ BOX lines. Level_07, difficulty 0 (2026-12-06):
 
 A lock was not reached live (Level_08's nearest is 5000 units along a Way she stops on); no room (sound `0x66`) and the
 gauge's end were not run either. movecmp (Level_01, 02, 07, MG_02, Garden), toolcmp (Level_02, 07, MG_02, Garden),
-npccmp (Level_07, 08), plantcmp, animcmp and blendcmp Level_02 give the same numbers as before.
+npccmp (Level_07, 08), plantcmp, animcmp and blendcmp Level_02 give the same numbers as before. With vmtrace's keyboard fix
+(2026-12-07, the NEXT taps now released in the original) the first run's box is within 2.4 of the original's.
 
-## 9. Open
+## 9. Tool 3 in use: the dream wand
 
-- Tools 3 and 4 in use (`0x454fb0`, `0x47fd30`), the seeds' flight (kind 2's `+0x28`), kind 0's particles; the outfits (`+0xba4`,
-  `+0xbfc`) beyond the plant's mask; outfit 4's ray (§7.3).
+Ported in `src/wand.c` (the table, its tick, the use) and `src/view.c` (the host: positions, fades, the fov, the
+hiding); checked with `tools/wandcmp.py` (§9.5). Written 2026-12-07.
+
+### 9.1 The table `0x534d48`
+
+The dream convertible objects: at most 256 entries of 0xf4 bytes, the count at `0x544148`, emptied at each level load
+(`0x455b10` from `0x406aa8`). `0x455b20(obj, a, other)` adds one ("Too many DreamConvertibleObject" past 256):
+
+- message **1111 [obj, a, other]** (1110: no other), the NPCs' init (types 100 and 101, `0x462230`, a = 0) and type
+  326's init (`0x460640`, a = 2);
+- entry `+0` obj, `+4` other (what replaces it), `+8` a, `+0xe0` the spark's flight (−1);
+- the replacement is detached; its scale `+0x58..+0x60` is kept at `+0xe8` and set to 0.01 until it grows;
+- **`+0xc`, simple** = `0x456100(other)`: 0 with no replacement; else 1 when its class word (slot 8) is none (the
+  plain instances' slot 8 `0x472f20` returns 0), class 0 sub 0, or class 4 sub `0x40`. Read in the original's table at
+  4 s (wandcmp's TABLE lines): replacements of types 0, 22, 27 and 150 give 1, types 20, 23 and 170 give 0. The port
+  takes every other class as 0. On Level_07 (96 entries) and Level_08 (65) its table equals the original's entry by
+  entry, simple flags included.
+
+**The tick** `0x455ed0` (from `0x455c80` at the top of the use, every frame, for every entry): the replacement grows
+for 2 s after the conversion, scale (a + 0.2 sin(12.56 a)) × the kept scale with a = 1 − g / 2, then the kept scale.
+Then, for an object attached (or with a, or not faded out) and posed within the last frames: the converted object's
+fade (`0x48e080`: after `fade_wait`, 0 if simple, else 0.6 s, `+0x78` climbs by 4 dt; at 1 it is detached; not
+during states 3..7), and the spark's flight, whose end converts.
+
+**The search** `0x455c90(her feet)`: the nearest entry within 600 (d² < 360000) whose object is attached, `+0x78` < 1
+and not yet sparked (`+0xd`). Her target `+0xbe8`.
+
+**The conversion** `0x455de0`: the replacement is attached (`+8` | 0x20), fades in and grows (2 s). The object then
+goes by its class: an NPC gets slot 63 (`0x462c80`) and sound `0x58`; a type 326 gets `0x4608c0` and sound `0x59`; a
+plain object fades out (above) with `+8` | `0x40` and sound `0x59`.
+
+### 9.2 The use `0x454fb0` and its states `+0xcf0`
+
+State 0, with tool 3: the search each frame. Action 4 (use) pressed, gauge `+0xbac` ≥ 0.25, no hold:
+
+- no target: sound `0x66` (gauge < 0.25: `0x65`);
+- **not simple: the direct use** (`0x4550e0`, unless a direct use runs): gauge − 0.25, the entry kept at `+0xd14`,
+  `+0xcf8` = the length of request 31, sound `0x57`. When `+0xcf8` passes 1.1 s the spark leaves (`0x455d60`): `+0xd`
+  set, flight = the distance from the wand's tip to the object × 0.00125; `+0xd14` = 0. At the end a 0.2 s blend;
+- **simple, on the ground: the sequence** (`0x45512d`): `+0xbf8` = the entry, gauge − 0.25, hold `0x4541d0(1e8, 0)`,
+  request 35, `+0xcf8` = 0.8, the fov at the use kept, sound `0x5b`, state 1.
+
+| state | `+0xcf8` | what | then |
+|---|---|---|---|
+| 1 | 0.8 s | zoom in, request 35 | |
+| 2 | 1 s | the HUD comes in, request 36 | |
+| 3 | 0.3 s | its flash | request 37, sound `0x5c` |
+| 4 | 1 s | zoom out | the keys (below), 12 s |
+| 5 | 12 s | the keys, request 38 | `+0xcf4` = time left, request 39 |
+| 6 | 1 s | zoom in | request 40, sound `0x5c` stopped, `0x5d` |
+| 7 | 0.3 s | the flash | |
+| 8 | 0.6 s | zoom out | state 0, the hold 0 (forced); if `+0xcf4`: the conversion, and sound `0x70` when rand() % 3 = 0 |
+
+**The zooms** (`0x40bf80`, the fov of `0x40c190` at the use × (ease(u) × 0.3 + 0.7), once t < 0.5, u = 2t or 1 − 2t;
+ease `0x455a70`: 2u² up to 0.5, else 1 − 2(1 − u)²).
+
+**The keys**: the outfit's set (`+0xba4` + 1, table `0x455a54`: B, A, B, C, A, C with A = 0 1 2 3, B = 0 1 0 1, C = 0 1
+2 0), drawn without putting back by rand() % n (`0x41ffc0`) for three, the last the one left, into `+0xcfc..+0xd08`.
+Key k is action 3, 1, 0, 2 (down, right, left, up) held past 0.9. In state 5 the asked key (`+0xd0c` counts them)
+adds one with sound `0x5e`; four, or the 12 s, end it.
+
+**Frozen** (`0x455ab0`, `App+0x190` bit `0x40`) in states 3..7: the objects' walk `0x402990` skips every object but
+her and the target (`+8` bit `0x80` cleared: not posed, not drawn), the fades wait.
+
+### 9.3 The press-collision events of her ground test
+
+Her ground test `0x4b7210` ([PLAYER_MOVE.md](PLAYER_MOVE.md) §8.3) ends, on an instance's press node (`0x4ec1f0` = 3, the object
+`0x4ec204`, the node `0x4ec208` in its press list), with the VM's collision events: when the node's flags' second byte
+is 1 and the model has collision ids (S`+0x5c`), id = `inst+0x84`[S`+0x44` + (flags >> 16)] (the collision ids follow
+the volume ids). The same as `+0x54`: `0x449bb0` (in); else the old one is unpressed (`0x449bf0`) and the new one
+pressed (`0x449b70`), `+0x54` = id. Anything else, or not on the ground: the old one is unpressed, `+0x54` = −1. The
+scripts' `COL_ACTOR_*` tests wake on them: Level_07's object 12 sends message 338 (her big jump) when she lands on it.
+Ported in `player_move` (`src/view.c`); the loader keeps the collision ids (`src/level/ins.c`).
+
+### 9.4 Not ported
+
+The HUD's part (`0x48c340` .. `0x48d5d0`, camera-facing sprites of `0x4cdc98`), the glows and sparks (the particle
+pool `0x5cd0cc`, `0x48dfc0`, `0x48f6d0`), her blender's layer (anim 1016) during a direct use (`0x4423c0`), what a
+converted NPC (slot 63) or type 326 does after, and the class words of replacement types not seen on Level_07/08.
+
+### 9.5 Checked
+
+`tools/wandcmp.py LEVEL --keys ... [--set-pos T:X,Y,Z]` breaks just after the use (`0x47de59`) and logs the state,
+`+0xcf8`, the keys asked and given, gauge, hold, fov, her target and the entry's object and replacement (cell, `+0x78`,
+flight, scale); `--view --anim-log` writes the same WAND lines. Level_07, difficulty 0 (2026-12-07). Its convertible
+objects are out of reach on foot (the bush 1105 is only passed in the air over press 12's big jumps), so both games
+move her feet (`+0xc`, `+0x240`) beside one at 5 s with `--set-pos` and she falls to the floor there:
+
+- the bush 1105 (replacement 933, a seed: not simple), "3:NEXT 7:USE", `--set-pos 5:3250,-600,-260`: the direct use
+  at 7.00 in both, gauge 0.75, the spark at 7.10, flight 0.164 / 0.186 (the wand's tip: her pose lacks anim 1016's
+  layer), 933 attached 7.28 / 7.29, 1105 fading from 7.89 / 7.90 and detached 8.13 / 8.14, 933 grown 9.28 / 9.30;
+  its scale within 0.009, its fade within 0.02;
+- object 59 (replacement 1266, type 0: simple), "3:NEXT 7:USE 13:SEQ:5", `--set-pos 5:40300,400,1290`: states 1..8
+  at 7.00, 7.81, 8.81 / 8.82, 9.11 / 9.13, 10.11 / 10.14, 13.03, 14.03 / 14.04, 14.33 / 14.35, back to 0 at 14.94 /
+  14.96 (the original's states count its frames' dt, a little over 0.01); four keys given at 13.00–13.02, in time;
+  1266 attached 14.94 / 14.96, 59 detached 15.19 / 15.21, 1266 grown 15.94 / 15.97; the fov within 1.95 (the drift),
+  the scale within 0.025, the fade within 0.03. The keys drawn differ (1 0 1 0 / 0 0 1 1, both set B): the shuffle's
+  rand() state is not the original's at that point.
+
+## 10. Open
+
+- Tool 4 in use (`0x47fd30`), the seeds' flight (kind 2's `+0x28`), kind 0's particles; the outfits (`+0xba4`,
+  `+0xbfc`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's HUD and glows (§9.4).
 - The rest of the dynamic list (§7.4).
 - Type 320's swarm (§6), with the player's catch.
 - Which function writes her matrix (§4), and whether a slope or a vehicle tilts it.

@@ -264,6 +264,9 @@ typedef struct {
     int32_t *wall_cell;      /* the cells the wall query's flood listed (0x4ec210 / 0x4ec20c) */
     int32_t wall_inst;       /* 0x4ec204 after a wall hit of type 3: the object's slot */
     FILE *wallrep;           /* --wall-replay: the original's WALL lines (tools/movecmp.py), asked again here */
+    int32_t wand_log_spark;  /* the WAND lines: 1 + the last direct use's entry (+0xd14), 0 = none */
+    double setpos_t;         /* --set-pos: the VM time (s) at which her feet are moved to setpos, once; -1 = none */
+    float setpos[3];
     FILE *rayrep;            /* --ray-replay: the original's RAY lines (tools/raycmp.py), asked again here */
     int player_started;      /* her start (0x450c40) is done: the Ways exist then */
     int early_save;      /* her tool starts at 0 (0x4509c9: level index <= 2 at difficulty 0, or --early-save) */
@@ -271,6 +274,7 @@ typedef struct {
     float npc_speed;     /* --npc-speed: > 0 overrides the NPCs' +0x1c8 at each step (tools/npccmp.py --speed) */
     int32_t logged_req;
     int32_t contact;     /* her contact's object (+0x318) after the last physics, -1 = the world or none */
+    int64_t col_contact; /* +0x54: the VM collision she presses (0x4b7210's events), -1 = none */
     int32_t soft_last;   /* +0x3d4: the last object with a behaviour she pressed, -1 = none */
     Dialog *dial;        /* [0x558638]: the type-110 holder of the dialogue cards (src/dialog.c), NULL = none */
     DialogCam cam;       /* the camera object as the frame leaves it for 0x45c920 */
@@ -723,6 +727,7 @@ static int obj_setup(World *w)
     }
     w->cut[0] = 4000, w->cut[1] = 1200, w->cut[2] = 400;
     w->contact = w->soft_last = -1;
+    w->col_contact = -1;
     w->sbox = -1;
     wand_reset(&w->wand);   /* 0x455b10 from LoadLevel (0x406aa8) */
     for (uint32_t m = 0; m < w->ins.nmodel; m++)
@@ -1596,6 +1601,7 @@ static void player_move(World *w, float now)
     const float *plane = f.type != 1 ? f.plane : NULL;   /* 0x4ec1e0 after the ground test */
     int ground = 0;
     int32_t contact = -1;
+    const GelFloor *hit = &f;   /* 0x4ec1f0..0x4ec208 as the ground test leaves them */
     if (f.type != 1) {
         /* the ray 0x416410: where it meets the floor's plane, if before its end. With a tilted n the floor under its
          * start need not be the polygon it meets, so the floor under each meeting point is asked again until the
@@ -1622,6 +1628,7 @@ static void player_move(World *w, float now)
             memcpy(p->ground, g.plane, sizeof p->ground);
             p->floor_y = p->pos[1];
             ground = 1;
+            hit = &g;
             contact = g.type == 3 ? (int32_t)g.inst : -1;   /* 0x4b731e: an instance's floor makes it her contact */
         }
     }
@@ -1637,6 +1644,37 @@ static void player_move(World *w, float now)
             memcpy(p->pos, s, sizeof s);
             p->floor_y = (float)fy;
             p->ground[0] = 0, p->ground[1] = 1, p->ground[2] = 0;   /* 0x4b6aa0 */
+        }
+    }
+    if (w->vm && w->player_slot >= 0) {
+        /* 0x4b731e: on the ground on an instance's press node whose flags' second byte is 1, the VM collision
+         * inst+0x84[S+0x44 + (flags >> 16)] is pressed (0x449b70, the old one unpressed first by 0x449bf0) or, the same
+         * as +0x54, pressed still (0x449bb0); otherwise the one in +0x54 is unpressed. The hit is the ray's or, past
+         * it, the floor query's under the ray's start (0x4ec204 the object, 0x4ec208 the press node) */
+        int64_t col = -1;
+        if (ground && contact >= 0 && (uint32_t)contact < w->ins.nslots) {
+            const GelFloor *h = hit;
+            const Obj *o = &w->obj[contact];
+            const InsModel *md = o->model >= 0 ? &w->ins.model[o->model] : NULL;
+            const InsInstance *in = md ? &md->inst[o->inst] : NULL;
+            if (md && md->ncol && in->vol && h->poly >= 0 && (uint32_t)h->poly < md->npress) {
+                const InsNode *n = &md->node[md->press[h->poly] - 1];
+                int32_t k = (int32_t)md->nvol + ((int32_t)n->flags >> 16);
+                if (((n->flags >> 8) & 0xff) == 1 && k >= 0 && (uint32_t)k < md->nvol + md->ncol) col = in->vol[k];
+            }
+        }
+        if (col >= 0 && col == w->col_contact)
+            eko_col_perso_in(w->vm, (uint32_t)col, w->player_id);
+        else {
+            if (w->col_contact >= 0) {
+                eko_col_perso_unpress(w->vm, (uint32_t)w->col_contact, w->player_id);
+                if (w->animlog) fprintf(w->animlog, "PCOL %d unpress %u\n", w->vm->time, (uint32_t)w->col_contact);
+            }
+            if (col >= 0) {
+                eko_col_perso_press(w->vm, (uint32_t)col, w->player_id);
+                if (w->animlog) fprintf(w->animlog, "PCOL %d press %u\n", w->vm->time, (uint32_t)col);
+            }
+            w->col_contact = col;
         }
     }
     player_slope(p, plane);   /* 0x4798a0, still with the last frame's +0x26c */
@@ -2556,10 +2594,19 @@ static int wh_kind(void *c, int32_t slot)   /* the class word +0x164 (vtable slo
     if (o->type == 326) return WAND_T326;                    /* 5 | 0x80 (0x460640) */
     return WAND_OTHER;
 }
-/* 0x456100: no class word, or class 0 sub 0, or class 4 sub 0x40; the collectables 20..23 are 4 sub 0 (0x4651e0) */
-static int wand_simple(World *w, int32_t slot)
+/* 0x456100 on the replacement (0x455b20's third argument, at 0x455bf5): none gives 0; then no class word (the base
+ * instance's slot 8 0x472f20 returns 0), class 0 sub 0 or class 4 sub 0x40 give 1. The class words as the table
+ * 0x534d48 of the original shows them at 4 s (tools/wandcmp.py's TABLE lines, Level_07 96 entries, Level_08 65):
+ * types 0, 22, 27 and 150 give 1, types 20, 23 and 170 give 0; the others' (NPCs 2 | 0x60, type 326 5 | 0x80, the
+ * rest not measured) are taken as 0 */
+static int wand_simple(World *w, int32_t other)
 {
-    return wh_kind(w, slot) == WAND_PLAIN;
+    const Obj *o = wand_obj(w, other);
+    if (!o) return 0;
+    switch (o->type) {
+    case 0xFFFFFFFFu: case 0: case 22: case 27: case 150: return 1;
+    default: return 0;
+    }
 }
 /* +0x58..+0x60: the matrix's columns rescaled (the rows hold the scale, src/view.c obj_base) */
 static void wh_scale(void *c, int32_t slot, const float s[3])
@@ -2671,8 +2718,10 @@ static void wand_register(World *w, int32_t obj, int32_t a, int32_t other)
     WandHost h = wand_host(w);
     float s[3];
     wand_scale_of(w, other, s);
-    if (wand_add(&w->wand, &h, obj, a, other, wand_simple(w, obj), s) < 0)
+    if (wand_add(&w->wand, &h, obj, a, other, wand_simple(w, other), s) < 0)
         fprintf(stderr, "Too many DreamConvertibleObject\n");
+    else if (w->animlog)   /* as tools/wandcmp.py's TABLE lines of the original: index, object, other, a, simple */
+        fprintf(w->animlog, "WANDADD %d %d %d %d %d\n", w->wand.n - 1, obj, other, a, w->wand.e[w->wand.n - 1].simple);
 }
 
 /* 0x4b7210(-1, p, r, obj, n) with n = (0, -1, 0), as the box asks it: the ray from p to p - (r + 2.2) n (up), a hit
@@ -2818,9 +2867,18 @@ static void class_tick(World *w, float now, int npc_only)
                     tool_box(&w->player, &th, &ti, 0.01f);   /* 0x47de62, after 0x454fb0 and 0x47fd30 */
                 }
                 w->wand_hide = wand_frozen(&w->player);   /* 0x4028ec: App+0x190 bit 0x40 */
+                if (w->setpos_t >= 0 && w->vm && w->vm->time * 0.01 >= w->setpos_t) {
+                    /* --set-pos, a test: as tools/wandcmp.py writes +0xc and +0x240 after the use (0x47de59) */
+                    memcpy(w->player.pos, w->setpos, sizeof w->setpos);
+                    w->setpos_t = -1;
+                    if (w->animlog) fprintf(w->animlog, "SETPOS %d %.3f %.3f %.3f\n", w->vm->time, w->setpos[0],
+                                            w->setpos[1], w->setpos[2]);
+                }
                 if (w->animlog && (w->player.tool == 3 || w->player.wand_state)) {   /* tools/wandcmp.py */
                     const Player *pl = &w->player;
-                    int32_t ei = pl->wand_conv >= 0 ? pl->wand_conv : pl->wand_near;
+                    if (pl->wand_spark >= 0) w->wand_log_spark = pl->wand_spark + 1;   /* kept past +0xd14's reset */
+                    int32_t ei = pl->wand_conv >= 0 ? pl->wand_conv : w->wand_log_spark ? w->wand_log_spark - 1
+                                                                                       : pl->wand_near;
                     const WandObj *e = ei >= 0 && ei < w->wand.n ? &w->wand.e[ei] : NULL;
                     const Obj *eo = e ? wand_obj(w, e->obj) : NULL, *ro = e ? wand_obj(w, e->other) : NULL;
                     float rs[3] = { 0, 0, 0 };
@@ -4995,6 +5053,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int menu_page = 0x24, menu_synced = 0, menu_from = -1, slot_opt = -1;   /* the first page after the logo videos (0x402129) */
     int menu_page_set = 0, raw_page = -1, npress = 0, next_press = 0;
     int press_vm = 0;        /* --press-vm: --press counts the level's VM time */
+    double setpos_t = -1;    /* --set-pos */
+    float setpos[3] = { 0, 0, 0 };
     Press press[MAX_PRESS];
     double run_t = 0;   /* seconds of the run, over every level: --press's clock */
     double shot_at = 0;  /* --shot-at: --shot and --q2d-dump at the first frame from these seconds of the run, not frame 2 */
@@ -5047,6 +5107,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         }
         else if (!wcscmp(a, L"--wall-replay") && i + 1 < argc) wallrep = argv[++i];   /* with --anim-log */
         else if (!wcscmp(a, L"--ray-replay") && i + 1 < argc) rayrep = argv[++i];   /* with --anim-log */
+        else if (!wcscmp(a, L"--set-pos") && i + 1 < argc) {   /* T:X,Y,Z, a test: her feet moved at VM time T s */
+            if (swscanf(argv[++i], L"%lf:%f,%f,%f", &setpos_t, &setpos[0], &setpos[1], &setpos[2]) != 4) setpos_t = -1;
+        }
         else if (!wcscmp(a, L"--npc-speed") && i + 1 < argc) npc_speed = (float)_wtof(argv[++i]);   /* a test */
         else if (!wcscmp(a, L"--difficulty") && i + 1 < argc) {   /* 0..4, what the scripts ask with 1181 */
             difficulty = _wtoi(argv[++i]);
@@ -5359,6 +5422,8 @@ next_level:
         say_err(L"%ls: cannot read\n", wallrep);
         return 1;
     }
+    w.setpos_t = setpos_t;
+    memcpy(w.setpos, setpos, sizeof setpos);
     if (rayrep && !(w.rayrep = _wfopen(rayrep, L"r"))) {
         say_err(L"%ls: cannot read\n", rayrep);
         return 1;

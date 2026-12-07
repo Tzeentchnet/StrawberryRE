@@ -14,10 +14,10 @@ typedef struct {
     int32_t obj;        /* +0: the object to convert */
     int32_t other;      /* +4: what replaces it (1111's third argument), -1 = none (1110) */
     int32_t a;          /* +8: 1111's second argument (2 lifts the burst 0x48f6d0 by 100; not ported) */
-    uint8_t simple;     /* +0xc: 0x456100: no class, a class word 0, or class 4 sub 0x40: the four-key sequence */
+    uint8_t simple;     /* +0xc: 0x456100 on the replacement (none: 0): the four-key sequence, else the direct use */
     uint8_t done;       /* +0xd: the spark has been sent (0x455d60) */
     uint8_t fading;     /* +0x10 + 0xcc: converted, the object fades out (0x48e690) */
-    float fade_wait;    /* +0x10 + 0xc8: 0.6 s for a simple one, else 0, before the fade starts */
+    float fade_wait;    /* +0x10 + 0xc8: 0 for a simple one, else 0.6 s, before the fade starts */
     float flight;       /* +0xe0: the spark's time left (0x455d60); the conversion at 0. -1 from 0x455b20 */
     float grow;         /* +0xe4: the replacement grows for 2 s from the conversion */
     float scale[3];     /* +0xe8: the replacement's scale at registration (it is made 0.01 until it grows) */

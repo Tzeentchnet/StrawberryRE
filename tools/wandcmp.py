@@ -9,18 +9,22 @@
 # ... --anim-log FILE writes the same WAND lines (src/view.c). Written for ROADMAP Phase 5 (docs/TOOLS.md §9).
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/wandcmp.py LEVEL [GAME_DIR] [--seconds N] [--keys "T:KEY[:D] ..."] [--out DIR]
-                          [--exe PATH] [--view-only] [--tag NAME] [-v]
+                          [--exe PATH] [--view-only] [--tag NAME] [--set-pos T:X,Y,Z] [-v]
   LEVEL: a level where she owns tool 3 (Level_04 on) with a dream convertible object in reach. N: seconds of level
   time (default 30). --keys as tools/plantcmp.py's (USE, NEXT, PREV, LEFT, ...) and SEQ: from T to T + D, the arrow
   the sequence asks for next is held (in the original, read from her +0xcfc / +0xd0c at each keyboard poll). Default
-  "3:NEXT 4:RIGHT:6 10:USE 16:SEQ:5" (Level_07: she stops 570 from the bush 1105, whose replacement is seed 933).
+  "3:NEXT 7:USE 13:SEQ:5" with --set-pos 5:3250,-600,-260: Level_07's bush 1105 (replacement 933) is out of reach
+  on foot, past press 12's big jumps (her path only meets it in the air), so both games move her feet (+0xc, +0x240)
+  beside it at 5 s; she falls to the floor at y -755 there.
   Writes DIR/wand_orig_LEVEL.txt and DIR/wand_view_LEVEL.txt (default out/shots), then compares: the states' times,
   the keys asked and given, the fov over the zooms, the conversion, the object's fade and detach, the replacement's
   fade and growth.
 
 Lines (t in 1/100 s of VM time):
   WAND t tool= st= wt= n= ok= seq=a,b,c,d g= hold= fov= near=SLOT obj=SLOT cell= clear= fl= other=SLOT ocell= oclear=
-  oscale= pos=X,Y,Z (her feet +0x240)"""
+  oscale= pos=X,Y,Z (her feet +0x240). obj/other and their fields are the entry of the sequence (+0xbf8), else of the
+  last direct use (+0xd14, kept after its reset), else her target +0xbe8.
+  TABLE i obj other a simple: the original's table 0x534d48 at 4 s; the viewer's WANDADD lines hold the same."""
 import argparse
 import os
 import struct
@@ -57,6 +61,18 @@ def view_keys(keys):
         k = 'seq' if p[1].upper() == 'SEQ' else plantcmp.KEYS[p[1].upper()][1]
         out.append('%s:%s:%s' % (p[0], k, p[2] if len(p) > 2 else '0.15'))
     return ','.join(out)
+
+
+WAND_TABLE = 0x534d48         # the DreamConvertible table, 0xf4 bytes an entry
+WAND_COUNT = 0x544148
+
+
+def set_pos_t(a):
+    return float(a.set_pos.split(':')[0])
+
+
+def set_pos_xyz(a):
+    return [float(v) for v in a.set_pos.split(':')[1].split(',')]
 
 
 def run_original(a, path):
@@ -110,13 +126,28 @@ def run_original(a, path):
                 return
             p = ctx.Esi
             st['p'] = p
+            if not st.get('table') and t >= 400:
+                # the table 0x534d48 once (its count 0x544148): TABLE i obj other a simple (entry +0xc, 0x456100(other))
+                st['table'] = True
+                for i in range(dbg.u32(WAND_COUNT)):
+                    e = WAND_TABLE + i * 0xf4
+                    out.write('TABLE %d %d %d %d %d\n' % (i, slot(dbg.u32(e)), slot(dbg.u32(e + 4)), i32(e + 8),
+                                                         dbg.read(e + 0xc, 1)[0]))
+            if a.set_pos and not st.get('moved') and t >= set_pos_t(a) * 100:
+                # --set-pos: her drawn position +0xc and her feet +0x240, before her physics; the viewer the same
+                xyz = struct.pack('<3f', *set_pos_xyz(a))
+                dbg.write(p + 0xc, xyz)
+                dbg.write(p + 0x240, xyz)
+                st['moved'] = True
+                out.write('SETPOS %d %s\n' % (t, a.set_pos))
             tool, state = i32(p + 0xba8), i32(p + 0xcf0)
             if tool != 3 and not state:
                 return
             sel = dbg.u32(CAM_SEL)
             fov = f32(CAM_BASE + (0 if sel == 0 else 0x2c18 if sel == 2 else 0x15d0) + 4)
             near = dbg.u32(p + 0xbe8)
-            e = dbg.u32(p + 0xbf8) or near
+            st['spark'] = dbg.u32(p + 0xd14) or st.get('spark', 0)   # a direct use's entry, kept past its reset
+            e = dbg.u32(p + 0xbf8) or st['spark'] or near
             obj = dbg.u32(e) if e else 0
             oth = dbg.u32(e + 4) if e else 0
             seqv = struct.unpack('<4i', dbg.read(p + 0xcfc, 16))
@@ -204,11 +235,12 @@ def main():
     ap.add_argument('level')
     ap.add_argument('gamedir', nargs='?', default=os.path.join(root, 'game'))
     ap.add_argument('--seconds', type=float, default=30)
-    ap.add_argument('--keys', default='3:NEXT 4:RIGHT:6 10:USE 16:SEQ:5')
+    ap.add_argument('--keys', default='3:NEXT 7:USE 13:SEQ:5')
     ap.add_argument('--out', default=os.path.join(root, 'out', 'shots'))
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
     ap.add_argument('--tag')
+    ap.add_argument('--set-pos', help='T:X,Y,Z: her feet moved there at VM time T s, in both (a test)')
     ap.add_argument('-v', '--verbose', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -223,6 +255,8 @@ def main():
         sys.exit('no StrawberryRE.exe: build.bat dev')
     cmd = [exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--press-vm',
            '--press', view_keys(a.keys), '--anim-log', view, '--mute']
+    if a.set_pos:
+        cmd += ['--set-pos', a.set_pos]
     rc = subprocess.call(cmd, stdout=subprocess.DEVNULL)
     if rc:
         sys.exit('%s exited with %d' % (exe, rc))
