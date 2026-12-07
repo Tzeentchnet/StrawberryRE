@@ -99,6 +99,12 @@ static void centroid(const SoftNode *n, double *cx, float *cy, float *cz)
     *cz = (float)((double)rf * (float)sz);
 }
 
+void soft_place(Soft *s, const float rest[3][4])
+{
+    memcpy(s->rest, rest, sizeof s->rest);
+    for (int r = 0; r < 3; r++) s->home[r] = s->base[r] = rest[r][3];
+}
+
 void soft_reset(Soft *s, const InsModel *m, const Mat34 *pose)
 {
     s->active = 1;

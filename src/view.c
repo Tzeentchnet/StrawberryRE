@@ -41,6 +41,7 @@
 #include "parallax.h"
 #include "npc.h"
 #include "tool.h"
+#include "plant.h"
 #include "input.h"
 #include "text.h"
 #include "hud.h"
@@ -153,6 +154,7 @@ typedef struct {
     float clear;             /* +0x78: how far faded out (0 = opaque), moved toward clear_to by the tick 0x456920 */
     float clear_to, clear_rate; /* +0x158, +0x15c: message 320's target (n / 100) and 321's rate (n / 100 per s) */
     uint8_t gone;            /* +8 bit 0x40: faded past 0.9 (clear_tick_all); the floor and wall queries skip it */
+    uint8_t moves;           /* +8 bit 0x20, as far as ported: the dream plant's start (0x46c9b5); dyn_list */
     int drawn;               /* +8 bit 0x80 this frame */
     AnimCtl *ctl;            /* the class's animation controller (types 1, 100, 101), NULL = none */
     int32_t own_ani;         /* type 190: the .ani message 445 loaded (+0x16c), an index of World.ani; -1 = none */
@@ -169,6 +171,8 @@ typedef struct {
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
     float pick_clock;        /* type 20: +0x18c, the retake delay of a dropped seed (0 here); types 21 and 23: +0x17c,
                               * the respawn clock (src/collect.c) */
+    uint32_t mask;           /* +0x150: the draw skips the .hsm packs whose field4 has none of these bits (0x44283f);
+                              * 0xffffffff from the base ctor 0x434600, type 60 picks its outfit's variant */
 } Obj;
 
 /* A mocap file, loaded once by name (LoadMocap 0x406ff0 loads the level's set; 0x468ac0 those the scripts name) */
@@ -210,6 +214,8 @@ typedef struct {
     uint8_t *gmark;          /* scratch: per .gel group, in this frame's group list */
     int32_t *listed;         /* this frame's object list (gel+0x44), in the original's order */
     uint32_t nlisted, nhead, stamp;
+    int32_t dyn[1023];       /* 0x4eb1d4: the frame's moving objects the floor and wall queries also test (dyn_list) */
+    uint32_t ndyn;
     float cut[3];            /* [0x4efd80]+0xc8..+0xd0: far, far per radius/100, fade length (Garden live) */
     Hsm hsm;
     Gel gel;
@@ -236,6 +242,7 @@ typedef struct {
     Player player;       /* the type-1 object's state (src/player.c); one player at most (0x404ea0) */
     int32_t player_slot; /* her object slot, -1 = none */
     Tools tools;         /* her tools' controllers +0xc98, +0xc7c, +0xcb8 (src/tool.c), set by message 495 */
+    Plants plants;       /* type 60, the dream plants tool 1 grows (src/plant.c; the list 0x559800) */
     uint32_t player_id;  /* her instance id (inst+4), the actor of her volume events */
     Ways ways;           /* the WAY_2D objects (type 5) in the order messages 1200 made them (src/way.c) */
     uint32_t *floor_stamp;   /* per .gel polygon, the floor query that tested it last (poly+4) */
@@ -698,6 +705,7 @@ static int obj_setup(World *w)
         o->color = 0xFF404040u;
         o->type = 0xFFFFFFFFu;
         o->clear_rate = 100;   /* the base init 0x456800 (slot 1 of 0x4bbc0c): +0x78 = +0x158 = 0, +0x15c = 100 */
+        o->mask = 0xffffffffu;
     }
     w->cut[0] = 4000, w->cut[1] = 1200, w->cut[2] = 400;
     w->contact = w->soft_last = -1;
@@ -1082,9 +1090,39 @@ static void inst_floor(World *w, Obj *o, const float p[3], uint32_t ref, float n
     }
 }
 
+/* 0x402780 (from Game::Frame 0x4030cd, before the objects' update 0x4028b0): the dynamic list 0x4eb1d4 (count
+ * 0x4ec214, at most 1023) the floor (0x4169e0) and wall (0x414e10) queries test after the .col refs of their cells.
+ * The .vis entry at the player's feet + 71 (0x4bb270; App+0x9c's +0xc) through 0x4143c0, none without one; each of its
+ * pairs' sectors once (stamp +4), its attached objects (+0x18 != -1) once (+0x20) with +8 bit 0x20, kind 1 (+8 & 0x1f)
+ * and press or volume nodes (S+0x54, S+0x44). Bit 0x20 marks the objects that move; the port sets it for the dream
+ * plant only (Obj.moves): the objects 0x43fe40 poses and those the classes carry are not on the port's list */
+static void dyn_list(World *w)
+{
+    w->ndyn = 0;
+    if (!w->obj || !w->have_vis || w->player_slot < 0) return;
+    float p[3] = { w->player.pos[0], (float)((double)w->player.pos[1] + 71.0f), w->player.pos[2] };
+    const VisEntry *e = vis_entry(&w->gel, &w->vis, p, NULL, NULL);
+    if (!e) return;
+    uint32_t ns = 0;
+    for (uint32_t k = 0; k < e->npair; k++) {
+        uint32_t sc = e->pair[2 * k], j = 0;
+        if (sc >= w->nhead) continue;
+        while (j < ns && w->sect[j] != sc) j++;
+        if (j < ns) continue;
+        w->sect[ns++] = sc;
+        for (int32_t i = w->head[sc]; i != -1; i = w->obj[i].next) {
+            const Obj *o = &w->obj[i];
+            if (o->floor == -1 || !o->moves || o->model < 0) continue;
+            const InsModel *md = &w->ins.model[o->model];
+            if (!md->npress && !md->nvol) continue;
+            w->dyn[w->ndyn++] = i;
+            if (w->ndyn == 1023) return;
+        }
+    }
+}
+
 /* 0x4169e0: the floor under p. The world's (0x416ad0), then each instance named by the .col refs of the cells it
- * walked, then the objects of the frame's dynamic list (0x402780: moving objects with press or volume nodes in the
- * sectors seen from the camera; not modelled). The height is p.y - dist */
+ * walked, then the objects of the frame's dynamic list (0x402780, dyn_list). The height is p.y - dist */
 static void floor_query(World *w, const float p[3], float now, GelFloor *f)
 {
     gel_floor_world(&w->gel, p, -1, w->floor_stamp, ++w->floor_gen, f);
@@ -1095,6 +1133,8 @@ static void floor_query(World *w, const float p[3], float now, GelFloor *f)
             if (slot < w->ins.nslots) inst_floor(w, &w->obj[slot], p, cl->ref[k], now, f);
         }
     }
+    for (uint32_t k = 0; k < w->ndyn; k++)   /* every phase: the ref +4 | 0xffff0000 */
+        inst_floor(w, &w->obj[w->dyn[k]], p, (uint32_t)w->dyn[k] | 0xffff0000u, now, f);
     f->height = (float)((double)p[1] - f->dist);
 }
 
@@ -1234,6 +1274,15 @@ static int wall_test(World *w, const float c[3], float r, float up, float down, 
                 if (a1[a] > mx[a]) mx[a] = a1[a];
                 if (a2[a] < mn[a]) mn[a] = a2[a];
             }
+        }
+    }
+    for (uint32_t k = 0; k < w->ndyn && w->obj; k++) {   /* the dynamic list, every phase */
+        float a1[3], a2[3];
+        if (!inst_wall(w, &w->obj[w->dyn[k]], c, r, up, down, (uint32_t)w->dyn[k] | 0xffff0000u, now, a1, a2, &type))
+            continue;
+        for (int a = 0; a < 3; a++) {
+            if (a1[a] > mx[a]) mx[a] = a1[a];
+            if (a2[a] < mn[a]) mn[a] = a2[a];
         }
     }
     for (int a = 0; a < 3; a++) push[a] = (float)((double)mx[a] + mn[a]);
@@ -1592,6 +1641,19 @@ static void class_start(World *w, Obj *o)
     }
     o->pick_clock = 0;   /* types 20, 21, 23: zeroed memory; type 20's reset 0x465350 and 21/23's 0x465f40 clear it */
     if (o->type == 20) collect_made(&w->coll);   /* the ctor 0x465240 */
+    if (o->type == 60) {   /* the ctor 0x46c570 lists it, the init 0x46c6c0 clears its leaves, the reset 0x46c700 its
+                            * state and +0x18c; SetTypeInstance's tail attaches it again where it is */
+        Plant *pl = plant_of(&w->plants, (int32_t)(o - w->obj));
+        if (!pl) pl = plant_add(&w->plants, (int32_t)(o - w->obj));
+        if (!pl) fprintf(stderr, "No more DreamPlant than %d. Increase e_MaxDreamPlant.\n", PLANT_MAX);
+        else {
+            int32_t slot = pl->slot;
+            memset(pl, 0, sizeof *pl);
+            pl->slot = slot;
+            pl->leaf[0] = pl->leaf[1] = -1;
+            pl->scale = 1.0f;
+        }
+    }
     if (o->type == 110) {   /* the ctor 0x45c4a0 makes it the holder ([0x558638]), the reset (slot 1) clears it */
         if (!w->dial) w->dial = malloc(sizeof *w->dial);
         if (w->dial) dialog_reset(w->dial, (int32_t)(o - w->obj));
@@ -1770,6 +1832,290 @@ static void npc_unlisted(World *w)
  * player's request comes from src/player.c: the scripts' walks, standing and her idle fidgets (FORMAT_ANI.md §9);
  * the original runs it once a rendered frame, the viewer once a tick. Then the controller runs. npc_only: the NPCs'
  * share alone (the walk at time 0, script_run) */
+/* 0x4372c0(0, out, idx): mask 0 matches every marker node, so the idx-th of the model's list; its two points through
+ * the node's posed matrix. 0 = no such marker */
+static int obj_marker_pts(World *w, const Obj *o, float now, uint32_t idx, float p0[3], float p1[3])
+{
+    if (o->model < 0) return 0;
+    const InsModel *md = &w->ins.model[o->model];
+    if (idx >= md->nmarker) return 0;
+    uint32_t nd = md->marker[idx];
+    const InsNode *n = &md->node[nd - 1];
+    if (n->npoints < 2 || !md->pt || n->first_pt + 2 > md->npt) return 0;
+    int anim;
+    float frame;
+    obj_pose(w, o, now, &anim, &frame);
+    const float (*m)[4] = w->pose[nd].m;
+    float *q[2] = { p0, p1 };
+    for (int k = 0; k < 2; k++) {
+        const float *v = md->pt[n->first_pt + k];
+        for (int r = 0; r < 3; r++)
+            q[k][r] = (float)(((double)v[2] * m[r][2] + (double)v[0] * m[r][0]) + (double)m[r][1] * v[1] + m[r][3]);
+    }
+    return 1;
+}
+
+/* 0x4b31a0 on a leaf's soft press: its new frame, then the reset (slot 2) with the leaf posed there. A leaf without
+ * one (the original's "Leafs for Dream plant must be physics object") takes the rows as they are */
+static void leaf_frame(World *w, int32_t slot, const float rows[3][4], float now)
+{
+    Obj *o = &w->obj[slot];
+    if (o->model < 0) return;
+    if (!o->soft) {
+        memcpy(o->rows, rows, sizeof o->rows);
+        o->placed = 1;
+        return;
+    }
+    soft_place(o->soft, rows);
+    Mat34 rest;
+    int a;
+    float f;
+    memcpy(rest.m, rows, sizeof rest.m);
+    obj_pose_at(w, o, &rest, now, &a, &f);
+    soft_reset(o->soft, &w->ins.model[o->model], w->pose);
+}
+
+static void plant_set_rows(World *w, const Plant *p)
+{
+    Obj *o = &w->obj[p->slot];
+    plant_rows(p, o->rows);
+    o->placed = 1;
+}
+
+/* 0x46c720: the plant and both leaves detached */
+static void plant_detach(World *w, const Plant *p)
+{
+    obj_detach(w, (uint32_t)p->slot);
+    for (int k = 0; k < 2; k++)
+        if (p->leaf[k] >= 0) obj_detach(w, (uint32_t)p->leaf[k]);
+}
+
+/* 0x46d280, outfit 4's bob: the leaf of marker rev ? 2 : 1 is set 75 (1 - cos(6.28 bob)) below its marker, bob
+ * going round at 0.3 a second; then the first leaf is re-celled with the plant's scale */
+static void plant_bob(World *w, Plant *p, float dt, float now)
+{
+    int32_t leaf = p->rev ? p->leaf[0] : p->leaf[1];
+    double b = (double)dt * 0.30000001192092896 + p->bob;
+    p->bob = (float)b;
+    if (b > 1.0) p->bob = (float)(b - 1.0);
+    float p0[3], p1[3], rows[3][4];
+    if (!obj_marker_pts(w, &w->obj[p->slot], now, p->rev ? 2 : 1, p0, p1)) return;
+    float y = p0[1];
+    plant_leaf_rows(p0, p1, p->scale, rows);
+    rows[1][3] = (float)(cos((double)p->bob * 6.28000020980835) * 75.0f - 75.0f + y);
+    leaf_frame(w, leaf, (const float (*)[4])rows, now);
+    if (p->leaf[0] >= 0) {
+        Obj *l = &w->obj[p->leaf[0]];
+        float q[3];
+        for (int r = 0; r < 3; r++) q[r] = l->soft ? l->soft->rows[r][3] : l->rows[r][3];
+        obj_detach(w, (uint32_t)p->leaf[0]);
+        obj_attach_at(w, (uint32_t)p->leaf[0], q);
+    }
+}
+
+/* The tick of each dream plant (slot 6 0x46ca10, from the objects' walk 0x402990 after her update), before the fade
+ * tick, which it ends with (0x456920). Not while a type 310 runs (0x467c80, not ported). +0x190 counts its age; its
+ * mesh masks +0x150 follow her outfit. State 1 (1.5 s): it grows (plant_grow) and each leaf is put at a marker of
+ * the plant (rev ? 2, 3 : 0, 1), turned along it, re-celled there with the plant's scale and fade; then state 2, and
+ * the three can be stood on (+8 bit 0x40 cleared). State 2 (plant_hold s, or until the walls at +0x180 touch something
+ * but the plant and its leaves: 0x414e10, radius 150, 300 up): then state 3, or 4 with outfit 2, and +0x190 = the
+ * hold + 1.5; outfit 1 detaches the leaves (with sparkles 0x49a330). State 3 (1 s): +0x78 = t, the leaves' too.
+ * State 4 (3.5 s): the plant and one leaf fade from 2.5 s, the other leaf in the first second. At the end it and
+ * its leaves are detached. Not ported: outfit 4's ray from its bobbing leaf (0x46ceb2), which ends state 2 */
+static void plant_tick_all(World *w, float dt, float now)
+{
+    for (int i = 0; i < w->plants.n; i++) {
+        Plant *p = &w->plants.p[i];
+        if (!p->state || p->slot < 0) continue;
+        Obj *o = &w->obj[p->slot];
+        Obj *l[2] = { p->leaf[0] >= 0 ? &w->obj[p->leaf[0]] : NULL, p->leaf[1] >= 0 ? &w->obj[p->leaf[1]] : NULL };
+        if (w->animlog) {   /* tools/plantcmp.py: as the previous tick left it */
+            fprintf(w->animlog, "PLANT %d %d %d %.4f %.4f %.4f %.4f %d %.3f %.3f %.3f %.4f %.4f %.4f", (int)lroundf(now * 100),
+                    p->slot, p->state, p->t, p->age, p->scale, o->clear, o->sector, p->pos[0], p->pos[1], p->pos[2],
+                    p->axis[0][0], p->axis[0][1], p->axis[0][2]);
+            for (int k = 0; k < 2; k++) {
+                const Obj *q = l[k];
+                const float (*r)[4] = q ? (q->soft ? (const float (*)[4])q->soft->rows : (const float (*)[4])q->rows) : NULL;
+                fprintf(w->animlog, " %d %.4f %d %.3f %.3f %.3f", q ? p->leaf[k] : -1, q ? q->clear : 0.0f,
+                        q ? q->sector : -1, r ? r[0][3] : 0.0f, r ? r[1][3] : 0.0f, r ? r[2][3] : 0.0f);
+            }
+            fputc('\n', w->animlog);
+        }
+        p->age = (float)((double)dt + p->age);
+        o->mask = plant_mask(w->outfit);
+        for (int k = 0; k < 2; k++)
+            if (l[k]) l[k]->mask = plant_leaf_mask(w->outfit);
+        switch (p->state) {
+        case 1: {   /* 0x46cac7 */
+            p->t = (float)((double)dt + p->t);
+            p->scale = plant_grow(p->t);
+            /* the markers come from the pose 0x4372c0 asks for (slot 3 with 1), which still has the matrix of the
+             * last frame's scale: the leaves lag the plant by a frame (seen live) */
+            for (int k = 0; k < 2; k++) {
+                float p0[3], p1[3], rows[3][4];
+                if (!obj_marker_pts(w, o, now, (p->rev ? 2u : 0u) + (uint32_t)k, p0, p1)) {
+                    fprintf(stderr, "Not GameTag for leaf %d not in dream plant\n", k + 1);
+                    continue;
+                }
+                if (!l[k]) continue;
+                plant_leaf_rows(p0, p1, p->scale, rows);
+                leaf_frame(w, p->leaf[k], (const float (*)[4])rows, now);
+                obj_detach(w, (uint32_t)p->leaf[k]);
+                obj_attach_at(w, (uint32_t)p->leaf[k], p0);
+            }
+            plant_set_rows(w, p);
+            if (p->t >= 1.5f) {   /* 0x46cd9d */
+                p->state = 2;
+                p->t = 0;
+                o->gone = 0;
+                for (int k = 0; k < 2; k++)
+                    if (l[k]) l[k]->gone = 0;
+                p->bob = 0;
+            }
+            break;
+        }
+        case 2: {   /* 0x46cdea */
+            o->gone = 1;   /* 0x46cdea: +8 bit 0x40 for the wall test, then cleared, whatever it was */
+            for (int k = 0; k < 2; k++)
+                if (l[k]) l[k]->gone = 1;
+            float push[3];
+            int hit = wall_test(w, p->probe, 150.0f, 300.0f, 0, now, push);
+            o->gone = 0;
+            for (int k = 0; k < 2; k++)
+                if (l[k]) l[k]->gone = 0;
+            p->t = (float)((double)dt + p->t);
+            float hold = plant_hold(w->outfit);
+            if (w->outfit == 4) plant_bob(w, p, dt, now);
+            if (p->t >= hold || hit) {
+                if (w->outfit == 2) p->state = 4;
+                else {
+                    p->state = 3;
+                    if (w->outfit == 1)
+                        for (int k = 0; k < 2; k++)
+                            if (l[k]) obj_detach(w, (uint32_t)p->leaf[k]);
+                }
+                p->t = 0;
+                p->age = (float)((double)hold + 1.5f);
+            }
+            break;
+        }
+        case 3:   /* 0x46d01a */
+            p->t = (float)((double)dt + p->t);
+            if (w->outfit == 4) plant_bob(w, p, dt, now);
+            o->clear = o->clear_to = p->t;   /* +0x78 = t, slot 28 (4), slot 29 (+0x78, 0) */
+            o->clear_rate = 4;
+            for (int k = 0; k < 2; k++)
+                if (l[k]) l[k]->clear = p->t;
+            if (p->t >= 1.0f) {
+                p->state = 0;
+                p->t = 0;
+                plant_detach(w, p);
+            }
+            break;
+        case 4: {   /* 0x46d0ac */
+            p->t = (float)((double)dt + p->t);
+            double f = (double)p->t - 2.5f;
+            if (f < 0) f = 0;
+            o->clear = o->clear_to = (float)f;
+            o->clear_rate = 4;
+            Obj *a = p->rev ? l[1] : l[0], *b = p->rev ? l[0] : l[1];
+            int32_t as = p->rev ? p->leaf[1] : p->leaf[0];
+            if (b) b->clear = o->clear;
+            if (a) {
+                if (p->t > 1.0f) {
+                    obj_detach(w, (uint32_t)as);
+                    a->clear = 1.0f;
+                } else
+                    a->clear = p->t;
+            }
+            if (p->t >= 3.5f) {
+                p->state = 0;
+                p->t = 0;
+                plant_detach(w, p);
+            }
+            break;
+        }
+        }
+    }
+}
+
+/* tool 1's use (src/tool.c tool_use) against the world */
+static int tool_probe(World *w, float now, float pos[3], float at[3], float dir[3])
+{
+    float d[3];
+    float y50 = (float)((double)pos[1] + 50.0f);   /* 0x48398c, before the Way query moves pos */
+    if (!way_query(&w->ways, pos, d, 0, at, dir)) return 0;
+    at[1] = y50;
+    GelFloor f;
+    floor_query(w, at, now, &f);   /* 0x4816b0: down from (x, y + 50, z); no floor keeps that height */
+    double h = (f.type == 0 || f.type == 1 ? (double)at[1] : (double)at[1] - f.dist) + 20.0f;
+    at[1] = (float)h;
+    if (f.type == 3) return 0;   /* 0x4839c3: on an object */
+    if (!(fabs((double)y50 - h) <= 200.0f)) return 0;
+    float push[3];
+    if (wall_test(w, at, 150.0f, 300.0f, 0, now, push)) return 0;   /* 0x414e10(at, 150, 300, 0, 0, 0) */
+    memcpy(pos, at, 3 * sizeof *at);   /* 0x483a21: room; pos becomes the point 20 up */
+    at[1] = (float)((double)at[1] - 20.0f);
+    return 1;
+}
+
+
+static void tool_plant(World *w, float now, const float at[3], const float b[3], const float probe[3], int rev)
+{
+    Plant *p = plant_pick(&w->plants);
+    if (!p) return;
+    if (p->leaf[0] < 0 || p->leaf[1] < 0) {   /* 0x46c9f6 */
+        fprintf(stderr, "No physical leafs assigned to the dream plant...\n");
+        return;
+    }
+    Obj *o = &w->obj[p->slot];
+    plant_detach(w, p);
+    plant_start(p, at, b, probe, rev);
+    plant_set_rows(w, p);
+    obj_attach(w, (uint32_t)p->slot);   /* 0x413ab0(0) */
+    o->clear = o->clear_to = 0;   /* +0x78 = 0, slot 28 (4), slot 29 (0, 0) */
+    o->clear_rate = 4;
+    o->gone = 1;
+    for (int k = 0; k < 2; k++) {
+        Obj *l = &w->obj[p->leaf[k]];
+        l->clear = 0;
+        l->gone = 1;
+    }
+    o->moves = 1;   /* 0x46c9b5: +8 |= 0x20, the plant (not its leaves) on the dynamic list */
+    snd_event(9, o, p->pos);   /* 0x483f2d, after the sparkle 0x493ce0 (not ported) */
+    if (w->animlog)
+        fprintf(w->animlog, "PLANTED %d %d %.3f %.3f %.3f %.4f %.4f %.4f %.3f %.3f %.3f %d\n",
+                (int)lroundf(now * 100), p->slot, at[0], at[1], at[2], b[0], b[1], b[2], probe[0], probe[1],
+                probe[2], rev);
+}
+
+typedef struct {
+    World *w;
+    Obj *me;
+    InsAnimState *st;
+    const InsModel *md;
+    float now;
+} ToolCtx;
+
+static int tc_probe(void *c, float p[3], float a[3], float d[3])
+{
+    ToolCtx *t = c;
+    return tool_probe(t->w, t->now, p, a, d);
+}
+static int tc_have(void *c) { return plant_pick(&((ToolCtx *)c)->w->plants) != NULL; }
+static void tc_plant(void *c, const float a[3], const float b[3], const float p[3], int r)
+{
+    ToolCtx *t = c;
+    tool_plant(t->w, t->now, a, b, p, r);
+}
+static double tc_len(void *c)
+{
+    ToolCtx *t = c;
+    return anim_ctl_len(t->me->ctl, t->st, t->md, 29, 0);
+}
+static void tc_post(void *c, int32_t req) { anim_ctl_post(((ToolCtx *)c)->me->ctl, req); }
+static void tc_sound(void *c, int32_t id) { (void)c; snd_event(id, NULL, NULL); }
+
 static void class_tick(World *w, float now, int npc_only)
 {
     if (!w->obj) return;
@@ -1834,9 +2180,27 @@ static void class_tick(World *w, float now, int npc_only)
                         mr->target, mr->full, mr->mode, mr->up, mr->down, mr->dir[0], mr->dir[1], mr->dir[2], pl->in_on,
                         pl->moving, pl->no_input, pl->half_turn, pl->turn_wait, pl->mag, pl->pace, pl->gait, st->slot[0]);
             }
+            const InputTable *it = &w->in;   /* her +0x3e4: App's table 0 (0x451800) */
+            if (w->player.land > 0) w->player.land -= 0.01f;   /* 0x452019, before the tools and her state's frame */
+            {   /* 0x4520f6: 0x47dc90, the tools: the switch, then tool 1's use (src/tool.c, src/plant.c) */
+                ToolIn ti = { w->level_index, w->hud.state != 0, (uint8_t)input_pressed(it, ACT_USE),
+                              (uint8_t)input_pressed(it, ACT_NEXT), (uint8_t)input_pressed(it, ACT_PREV) };
+                if (tool_switch(&w->player, &ti)) {
+                    ToolCtx tc = { w, o, st, md, now };
+                    ToolHost th = { &tc, tc_probe, tc_have, tc_plant, tc_len, tc_post, tc_sound };
+                    tool_use(&w->player, &th, &ti, 0.01f);
+                }
+                if (w->animlog) {   /* tools/plantcmp.py: tool index, +0xbb0, gauge +0xbac, hold +0x278, the target */
+                    const Player *pl = &w->player;
+                    fprintf(w->animlog, "USE %d tool=%d t=%.4f g=%.4f hold=%.4f at=%.3f,%.3f,%.3f dir=%.4f,%.4f,%.4f "
+                            "pr=%.3f,%.3f,%.3f pos=%.3f,%.3f,%.3f\n", t, pl->tool, pl->use_t, pl->gauge, pl->land,
+                            pl->plant_at[0], pl->plant_at[1], pl->plant_at[2], pl->plant_dir[0], pl->plant_dir[1],
+                            pl->plant_dir[2], pl->plant_probe[0], pl->plant_probe[1], pl->plant_probe[2], pl->pos[0],
+                            pl->pos[1], pl->pos[2]);
+                }
+            }
             float y0 = w->player.pos[1], p0[3];
             memcpy(p0, w->player.pos, sizeof p0);
-            const InputTable *it = &w->in;   /* her +0x3e4: App's table 0 (0x451800) */
             w->player.keys_down = input_active(it, ACT_LEFT) || input_active(it, ACT_RIGHT) ||
                                   input_active(it, ACT_UP) || input_active(it, ACT_DOWN) ||
                                   input_active(it, ACT_JUMP) || input_active(it, ACT_USE);
@@ -2694,6 +3058,16 @@ static void script_drain(World *w, Script *sc)
         case 321:   /* [obj, n], 0x456a40 -> slot 28 0x4065d0: the fade's rate +0x15c = n * 0.01 per second */
             if (m->nargs >= 2) o->clear_rate = (float)m->args[1] * 0.01f;
             break;
+        case 360:   /* [plant, leaf1, leaf2], type 60's handler 0x46d1a0: its leaves (+0x174, +0x178), each +8 bit 0x20;
+                     * they must be soft presses ("Leafs for Dream plant must be platform physics object") */
+            if (o->type == 60 && m->nargs >= 3) {
+                Plant *pl = plant_of(&w->plants, (int32_t)slot);
+                if (pl && msg_obj(w, m->args[1]) && msg_obj(w, m->args[2])) {
+                    pl->leaf[0] = (int32_t)(m->args[1] & 0xffffff);
+                    pl->leaf[1] = (int32_t)(m->args[2] & 0xffffff);
+                }
+            }
+            break;
         case 1200:
             o->type = m->args[1];
             obj_detach(w, slot);
@@ -2898,6 +3272,7 @@ static void script_run(World *w, Script *sc, int32_t t)
         snd_set_time(sc->vm->time);
         eko_tick(sc->vm);
         script_drain(w, sc);
+        dyn_list(w);
         class_tick(w, sc->vm->time * 0.01f, 0);
         {   /* 0x4025d0 after the player's update 0x4028b0: 0x44bc40 feeds the follow camera her facing, then
              * 0x40c300 runs the cameras; her slot 4 (below) sets the +0x2d0 they read next frame */
@@ -2911,6 +3286,7 @@ static void script_run(World *w, Script *sc, int32_t t)
             cam_tick(&w->camera, &ch, 0.01f);
             if (w->animlog) cam_log(&w->camera, w->animlog, sc->vm->time);
         }
+        plant_tick_all(w, 0.01f, sc->vm->time * 0.01f);   /* slot 6 of type 60, before the fades it ends with */
         clear_tick_all(w, 0.01f);
         tool_tick_all(w, 0.01f, sc->vm->time * 0.01f);
         if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
@@ -3368,7 +3744,7 @@ static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int p
     for (uint32_t k = 0; k < ho->npack; k++) {
         const HsmPack *p = &ho->pack[k];
         int pipe = skin_pipeline(w, p->material, pass == 1);
-        if (pipe < 0 || !p->ntri) continue;
+        if (pipe < 0 || !p->ntri || !(p->field4 & o->mask)) continue;   /* 0x44283f: +0x150 against the pack's field4 */
         if (pass >= 2)
             pipe = cartoon ? RHI_PIPE_CARTOON_A : fmode == 1 ? RHI_PIPE_SKIN_BLEND_ZWRITE
                  : pass == 2 ? RHI_PIPE_SKIN_BLEND_ALPHAONLY : RHI_PIPE_SKIN_BLEND_ZWRITE_A;
@@ -3774,7 +4150,7 @@ static int parse_press(const wchar_t *s, Press *out, int *n)
 {
     static const struct { const wchar_t *name; int code; double hold; } k[] = {
         { L"left", 0, 0 }, { L"right", 1, 0 }, { L"up", 2, 0 }, { L"down", 3, 0 }, { L"enter", 6, 0 }, { L"back", 7, 0 },
-        { L"p", 0xb, 0 }, { L"hold", 6, 1.5 } };
+        { L"p", 0xb, 0 }, { L"hold", 6, 1.5 }, { L"use", 4, 0 }, { L"next", 9, 0 }, { L"prev", 10, 0 } };
     while (*s) {
         wchar_t *e;
         double at = wcstod(s, &e);

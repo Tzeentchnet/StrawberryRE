@@ -1184,3 +1184,30 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       Level_01, Level_02 and Garden unchanged, MG_02 except S`+0x130` (`0x479b70` clears it), animcmp Level_02 14 / 15
       and blendcmp 7 / 8 unchanged.
     - **Not ported.** The pads' stick, the hurried walk's source, the tools' actions, the camera's keys.
+66. ~~Tool 1 in use and the dream plant (Phase 5).~~ Done 2026-12-06 ([docs/TOOLS.md](TOOLS.md) §7):
+    - **Decompiled.**
+      - The tool switch `0x47dc90`: MG_02 and MG_04 force tool 3; otherwise, unless a use runs, on the Garden, while
+        the HUD's tool picture changes or with fewer than two tools, actions 10 / 9 walk the order 1, 3, 2, 4 to the
+        previous / next owned tool (`+0xbe1`, the idle time). Her hold `+0x278` counts down before it.
+      - Tool 1's use `0x483a50`: the conditions (hold, `+0xbb0`, index 1, on the ground, gauge 0.25, no half turn),
+        the probe `0x483940` every frame at her feet, 150 back, 150 on (the Way's point, the floor + 20, no room on
+        an object's floor, more than 200 off, or in the walls at radius 150, 300 up), its answers written whatever
+        they are; on action 4 the clip 29 (2.6667 s), the gauge −0.25, the hold, sounds `0x1b` / `0x66` / `0x65`;
+        the plant 0.3 s in, 100 to the side of the Way's point, facing back along its tangent.
+      - Type 60 (ctor `0x46c570`, list `0x559800`): 360's leaves, the pick `0x46c740`, the start `0x46c7c0`, the tick
+        `0x46ca10` (states 1 grow, 2 hold or until its walls touch something, 3 fade, 4 outfit 2's; the leaves at
+        the plant's markers through their soft presses; the outfit's mesh mask `+0x150`; outfit 4's bob).
+      - The dynamic list `0x4eb1d4` (`0x402780`): the moving objects (`+8` bit 0x20) of the sectors seen from her
+        feet + 71 that the floor and the walls test after their cells' refs; the plant's start sets the bit.
+    - **Ported.** `src/tool.c` (`tool_switch`, `tool_use`), `src/plant.c`, `src/view.c` (the plant's tick, the
+      probe, the leaves' frames, the draw's mesh mask, `dyn_list` with the plant alone on it, `--press use / next /
+      prev`), `src/soft.c` (`soft_place`).
+    - **Tools.** `tools/plantcmp.py`: USE, PLANTED, PLANT, PROBE, PRESS and PICK lines from the original's
+      breakpoints, the same from `--view --anim-log`, compared.
+    - **Checked.** Level_07: the switches at the same ticks; the uses at the same ticks with the same clip, gauge and
+      hold; the probe within 0.12–0.3 (her feet); the starts, axes and states' times within a tick; the growth within
+      0.0002 of the formula. A second use next to the first plant finds room 150 ahead in both (the walls hit plant
+      46), and plant 46's state 2 ends when plant 47 appears (+5.01 / +5.02). The leaves are 5–13 off (state 1's last
+      frame length). movecmp, toolcmp, animcmp and blendcmp give the same numbers as before.
+    - **Not ported.** Tools 2..4 in use, the sparkle `0x493ce0`, kind 0's particles, outfit 4's ray, the rest of the
+      dynamic list; type 320's swarm.

@@ -162,7 +162,8 @@ It returns the distance down from a point to the nearest floor below it, and the
    camera (`0x4143c0`): every attached object, once a frame (`+0x20`), with `+8` bit 0x20, kind 1 (`+8 & 0x1f`) and
    press or volume nodes (S`+0x54`, S`+0x44`), at most 1,023. Each is tested with the ref `+4 | 0xffff0000` (every
    phase). Bit 0x20 marks the objects that move: those posed along their trajectory (`0x43fe40`) and those the classes
-   carry (333, 334, 426, …). Not modelled.
+   carry (333, 334, 426, …). The port builds the list (`dyn_list`, 2026-12-06) but sets the bit only for the dream
+   plant (TOOLS.md §7.4).
 
 The height is p.y − dist.
 
@@ -416,7 +417,7 @@ rounding.
 2. **The polygons.** Each listed cell's `.gel` polygons, once a query (the stamp `+4`, `0x4ec268`, which the floor
    query shares), go to `0x4179c0`(S, r, up, down, &max, &min). A contact makes the type 2.
 3. **The objects.** Then each listed cell's `.col` refs through the object's slot `0x30` (§9.3). Then the dynamic
-   list `0x4eb1d4` (as for the floor, §5; not modelled).
+   list `0x4eb1d4` (as for the floor, §5; the dream plant alone in the port).
 4. **The push** (`0x415327`): per axis the largest positive plus the most negative of every contact's, into
    `0x4ec1d4`.
 
@@ -581,13 +582,13 @@ The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, M
 ## 11. Not ported
 
 - The sweep's head check (two rays `0x416410` up to 11 above her head), the platform motion (`0x4b6ac0`); the real
-  ray `0x416410` (§8.3, §10.6); the walls' dynamic list and the frame `+0x2a8` (§9). Two places where the walls differ
+  ray `0x416410` (§8.3, §10.6); the walls' dynamic list but for the dream plant, and the frame `+0x2a8` (§9). Two places where the walls differ
   showed up with her input (§12.6): an object's walls (Level_07's instance 12) at the foot of a fall, and her landing
   at the foot of the wall she ran against.
 - The behaviours of message 122 other than the soft press (kinds 1 and other, [SOFT_PRESS.md](SOFT_PRESS.md) §1), and
   the soft press's world collision and sounds (§7 there).
 - A long fall's hurt (`+0x2fc`, `0x4523c4`: request 25, `0x454b80`, sounds).
-- The dynamic floor list.
+- The dynamic floor list, but for the dream plant (TOOLS.md §7.4).
 - The push S`+0xc0` (`0x479d10`, `0x47b350`, the timer S`+0x110`) in the steering velocity and in `0x47a260`.
 - The input's other modes (§12.5): S`+0x12d` (`0x479e40`), S`+0x12f` (`+0xbfc` = 2 or `+0xd24`), S`+0x13c`, the
   states 4..6 of `0x47b460` (S`+0x12c`), S`+0x180`/S`+0x188` (`0x47acf0`'s second half), `+0x3c4` in `0x47b590`, and

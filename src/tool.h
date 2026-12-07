@@ -5,6 +5,8 @@
 #define TOOL_H
 #include <stdint.h>
 
+#include "player.h"
+
 /* One controller and the tool object it moves */
 typedef struct {
     int32_t obj;             /* the tool's slot (message 495), -1 = none */
@@ -35,5 +37,43 @@ int tool_pick(int k);
 int tool_step(Tools *t, int k, float *clear, int shown, float dt);
 /* 0x454eb0: her animation (+0xd4) is not 1029 and not 1035..1039 */
 int tool_anim_holds(int32_t anim);
+
+/* ---- her side: 0x47dc90 from her update 0x451e10 (after the hold's countdown, before her state's frame) ---- */
+typedef struct {
+    int level;               /* App+0xe4 (VM.md §9.1) */
+    int hud_busy;            /* 0x4590e0: the HUD's tool change +0x1c runs */
+    uint8_t use, next, prev; /* Input::Pressed (0x484210) of actions 4, 9 and 10 on her table +0x3e4 */
+} ToolIn;
+
+/* what tool 1's use asks of the world */
+typedef struct {
+    void *ctx;
+    /* 0x483940(from, 0, at, dir): the Way's point nearest from (0x46ec10) at the floor's height (0x4816b0); none
+     * when there is no Way, the floor is an object's (type 3), it is more than 200 from from.y + 50 + 20, or the
+     * walls (0x414e10, radius 150, 300 up) touch the point 20 above it. 1 = room: at on the floor, dir the Way's
+     * tangent, probe 20 above the floor. It writes in place, room or not: probe starts as from (her feet moved
+     * along her walk direction), at and dir keep what the Way query and the floor left in them */
+    int (*probe)(void *ctx, float probe[3], float at[3], float dir[3]);
+    int (*have_plant)(void *ctx);   /* 0x46c740 finds a plant */
+    /* 0x46c740 then 0x46c7c0(at, b, probe, rev), the sparkle 0x493ce0(at) and sound event 9 on the plant; nothing
+     * without a plant */
+    void (*plant)(void *ctx, const float at[3], const float b[3], const float probe[3], int rev);
+    double (*use_len)(void *ctx);   /* 0x435bf0(29, 0): clip 29's length at its speed */
+    void (*post)(void *ctx, int32_t req);   /* her controller +0x7dc, slot 4 */
+    void (*sound)(void *ctx, int32_t id);   /* 0x456200(id, 0) on [0x54515c] */
+} ToolHost;
+
+/* 0x47dc90 to its call of 0x483a50: on MG_02 and MG_04 (3, 8) the tool is 3 and nothing else runs. Otherwise, with
+ * at least two tools, no use running (+0xbb0 <= 0) and the HUD's change over, action 10 picks the tool before hers in
+ * the order 1, 3, 2, 4 that she has (+0xbe1 = 0) and action 9 the one after (+0xbe1 = 1); both restart her idle
+ * count (0x47d310). Not on the Garden (14). Returns 0 on MG_02 and MG_04 (no 0x483a50) */
+int tool_switch(Player *p, const ToolIn *in);
+/* 0x483a50, tool 1 (the dream plant). It needs tool 1 (+0xbdd) or the Garden. With tool 1 picked, the hold +0x278
+ * and the use +0xbb0 at 0, on the ground, not in a half turn and the gauge at 0.25 or more (or on the Garden), the
+ * probe looks for room at her feet, then 150 behind and 150 ahead along her Way. Action 4 then starts the use: +0xbb0
+ * = clip 29's length, the gauge -= 0.25, the hold at least that long (0x4541d0), request 29, sound 0x1b. Without
+ * room: sound 0x66, or 0x65 when the gauge is short. While the use runs, request 29 each frame; 0.3 s in, the plant
+ * goes 100 to the side of the Way's point (x - 100 dir.z, y + 2, z + 100 dir.x), turned by -dir */
+void tool_use(Player *p, const ToolHost *h, const ToolIn *in, float dt);
 
 #endif

@@ -1,9 +1,9 @@
-# The tools the player holds, her matrix, and type 320's swarm
+# The tools the player holds, her matrix, tool 1's dream plant, and type 320's swarm
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe keeps the player's tools at her
 hand, how it turns her model with her facing, and what type 320 does with the objects messages 415 and 416 give it.
 The tools and her matrix are ported in `src/tool.c` and `src/view.c` (`--view`), and checked against the original
-with `tools/toolcmp.py` (§5). Type 320 is documented only (§6). Written for ROADMAP Phase 5 (2026-12-05).
+with `tools/toolcmp.py` (§5). Tool 1 in use and type 60, the dream plant, are §7. Type 320 is documented only (§6). Written for ROADMAP Phase 5 (2026-12-05).
 
 ## 1. The four tools
 
@@ -52,7 +52,7 @@ and position `+0xc` become that matrix's; it is detached and attached there (`0x
 `0x48a4b5`), `+0xac` = 0, and posed (slot 3 with 1). Kinds 0 and 2 then set their first texture entry to mode 7 with
 frame `+0xba4` + 1 (0 for −1).
 
-What a tool does in use is not ported: kind 0's timer (`+0`, a table of 4 waits at `0x4d21d4`, or 0.05 s while
+What tools 2..4 do in use is not ported (tool 1's is §7), nor kind 0's timer (`+0`, a table of 4 waits at `0x4d21d4`, or 0.05 s while
 `0x483f50`) and its particles, kind 2's throw `+0x28`..`+0x30`, the sound `0x48b5a0` when one is shown.
 
 ## 3. The objects 415 and 416 give type 320
@@ -125,8 +125,108 @@ Only volumes send 417, once each (Level_02: volume 484, n = 2 × var0 + 2; Level
 volume 662), and only her catch
 counts down: none of it runs without the player's input, so the viewer cannot reach or check it.
 
-## 7. Open
+## 7. Tool 1 in use: the dream plant
 
-- The tools in use (§2), tool 4, the seeds, the outfits (`+0xba4`, `+0xbfc`).
+Ported in `src/tool.c` (the switch, the use), `src/plant.c` (type 60's arithmetic) and `src/view.c` (its tick, the
+probe, the dynamic list); checked with `tools/plantcmp.py` (§7.5). Written 2026-12-06.
+
+### 7.1 The switch `0x47dc90`
+
+Her update `0x451e10` counts her hold `+0x278` down (`0x452019`), then calls `0x47dc90` (`0x4520f6`) before her state's
+frame (the steering `0x453370`) and the clip request `0x47c6c0`. On MG_02 and MG_04 (level index `App+0xe4` 3 or 8)
+it sets the tool index to 3 and returns. Otherwise, unless a use runs (`+0xbb0` > 0), the level is the Garden (14),
+the HUD's tool picture is changing (`+0x1c`) or she owns fewer than two tools (`+0xbdc..+0xbdf`), action 10 (the
+previous one, default DIK `0x2a`) or else 9 (the next, `0x0f`) walks the order **1, 3, 2, 4** to the next owned one,
+zeroes her idle time and sets `+0xbe1` (0 back, 1 on). Then tool 1's use `0x483a50` runs (`0x47de4d`), the others'
+(`0x454fb0`, `0x47fd30`, `0x483180`) are not ported. `+0xbfc` (a vehicle), `+0xd18`, `+0xcf0`, `+0xbd8` and `+0x800`
+are taken as 0.
+
+### 7.2 The use `0x483a50`
+
+Only with tool 1 owned (`+0xbdd`) or on the Garden. She can plant when the hold `+0x278` and `+0xbb0` are not above
+0, the index is 1, she is on the ground (slot `0xa4`), the gauge `+0xbac` is at least 0.25 (any on the Garden), and no
+half turn runs (`+0x780`); `+0x3d0`, `+0xd18` and `+0x800` are not modelled. Then, every frame and not only on the key,
+it looks for room (`0x483b7a`): the probe `0x483940` from her feet moved 0, −150 and then +150 along her walk direction
+`+0x674`, until one has room. Whatever the last try left is copied to `+0xbb4` (the point on the floor), `+0xbc0` (the
+Way's tangent) and `+0xbcc` (the point 20 up) (`0x483c4f`), room or not.
+
+**The probe** (pos, offset, point, tangent): pos += offset × `+0x674`; the Way query `0x46ec10`(pos, d, 0, point,
+tangent) (none: no room); point.y = pos.y + 50 and the floor `0x4816b0` down from it (no floor keeps the height), plus
+20. No room when the floor is an object's (type 3), when it is more than 200 from pos.y + 50, or when the walls
+(`0x414e10`, radius 150, 300 up, 0 down) touch the point. Else pos = the point and the point goes 20 back down.
+
+**On action 4** (use, DIK `0x38`) with room, when `0x46c740` finds a plant (or on the Garden): `+0xbb0` = clip 29's
+length (`0x435bf0`: anim 1032 at priority 2605, 2.6667 s), the gauge −0.25, the hold at least `+0xbb0` (`0x4541d0`),
+clip 29 asked for and sound `0x1b`. Without room: sound `0x66`, or `0x65` when the gauge is short (when nothing else
+runs). While `+0xbb0` > 0 it counts down, clip 29 is asked for each frame, and when it passes the length − 0.3 (0.3 s
+in) the plant starts at A = (P.x − 100 N.z, P.y + 2, P.z + 100 N.x), facing B = −N, with P = `+0xbb4`, N = `+0xbc0`,
+the probe point `+0xbcc` and her reversed flag `+0x29f`; the sparkle `0x493ce0` (not ported), sound event 9 on the
+plant, and kind 0's timer `+0xc98` = 0.
+
+### 7.3 Type 60, the dream plant
+
+Ctor `0x46c570`, a list `0x559800` of at most 16. Each story level has three (Level_07: 46..48), and its script gives
+each two leaves with **360 [plant, leaf1, leaf2]** (`0x46d1a0`; Level_07: 49..54), which are soft presses (122 [leaf,
+3], SOFT_PRESS.md). A plant without leaves complains ("No physical leafs assigned to the dream plant...") and does not
+start.
+
+- **The pick** `0x46c740`: the first with `+0x18c` = 0, else the one with the largest age `+0x190` above 0.
+- **The start** `0x46c7c0`(A, B, probe, rev): out of its sector; `+0xc` = A, `+0x34` = −B̂ (B flat, normalized),
+  `+0x40` = (−B̂z, 0, B̂x), `+0x4c` = up, the scale 0.01; attached; `+0x78` = 0 at rate 4; `+8` bit `0x40` on it and its
+  leaves (no floor and no walls while it grows), and **bit `0x20` on the plant** (`0x46c9b5`), which puts it on the
+  frame's dynamic list (§7.4); `+0x170` = 0, the age 0, state 1, `+0x18c` = 1, `+0x17c` = rev, `+0x180` = the probe.
+- **The tick** `0x46ca10` (slot 6): age += dt; its mesh mask `+0x150` = 1 << (outfit + 2), the leaves' the same except
+  1 << 1 for outfit 3 (a pack is drawn only when its `field4 & +0x150`, `0x44283f`).
+  - **State 1**, growing for 1.5 s: u = 2t / 3, scale = cos(π/2 (1 − u)) + 0.15 sin(31.416 u (1 − u)), at least
+    0.01. Each leaf k (k = 0, 1) takes the plant's marker (rev ? 2 : 0) + k (`0x4372c0`, mask 0 = any): the first
+    two points p0, p1 of that node, from the pose of the previous frame (the markers lag the plant's scale by a
+    frame, seen live). Its frame: d = p0 − p1 normalized, rows (−dz, 0, dx), d, (0, 1, 0) at the plant's scale,
+    at p0, set through its soft press (`0x4b31a0`) and reset; it is re-celled at p0. Then the plant's own matrix. At 1.5 s: state 2, bit `0x40` off all three.
+  - **State 2**: the walls at `+0x180` (radius 150, 300 up), with bit `0x40` set on the three for the test only; it
+    lasts T = 3 s (outfit 0), 3.5 (outfit 2) or 5, or ends when the walls touch something: state 3 (outfit 2: state
+    4; outfit 1 detaches the leaves), t = 0, age = T + 1.5.
+  - **State 3**: `+0x78` = t on the three; after 1 s all detached, state 0.
+  - **State 4** (outfit 2): the plant's `+0x78` = max(t − 2.5, 0), one leaf (rev picks which) fades over 1 s and is
+    detached, the other follows the plant; ends at 3.5 s.
+  - Outfit 4 bobs (`0x46d280`): 75 (cos(6.28 bob) − 1) on its height, bob += 0.3 dt. Its ray check is not ported.
+
+### 7.4 The dynamic list `0x4eb1d4`
+
+`0x402780` (Game::Frame `0x4030cd`, before the objects' update) lists, at most 1023, the attached objects with `+8`
+bit `0x20`, kind 1 and press or volume nodes, in the sectors of the `.vis` entry at her feet + 71 (`0x4bb270`) through
+`0x4143c0` (none without an entry), each sector and object once. The floor (`0x4169e0`) and the walls (`0x414e10`) test
+them after their cells' `.col` refs, at every phase (ref `+4 | 0xffff0000`). So a grown plant blocks the probe and
+other plants' state 2. The port builds the list before each tick (`dyn_list`) but sets the bit for the plant alone:
+the objects `0x43fe40` poses along their paths and those classes carry (PLAYER_MOVE.md §5) are still not on it.
+
+### 7.5 Checked
+
+`tools/plantcmp.py LEVEL --keys "T:USE ..."` (also NEXT, PREV and movecmp's keys, in seconds of VM time) runs the
+original under the tracer with breakpoints after the use (`0x47de52`: USE, with her `+0xba8`, `+0xbb0`, gauge, hold,
+`+0xbb4`, `+0xbc0`, `+0xbcc`, feet), on the start (`0x46c7c0`: PLANTED), on the tick (`0x46ca10`: PLANT, state, t,
+age, scale, `+0x78`, sector, position, axis, the leaves), in the probe (`0x4839c3`, `0x483a0b`: PROBE, the floor's
+and the walls' types and the object) and on the key and the pick (PRESS, PICK); `--view LEVEL --press-vm --press ...
+--anim-log` writes USE, PLANTED and PLANT. It compares the tool index's changes, the uses, the starts, the states'
+times, the growth against the formula and the leaves.
+
+Level_07, difficulty 0 (2026-12-06):
+
+- "3:NEXT 4:PREV 4.5:NEXT 5:PREV 6:USE": the index 1, 3, 1, 3, 1 at the same ticks; the use at 6.00 s in both,
+  clip 2.6575 / 2.6567, gauge 0.75, hold 2.6667; probe within 0.12 (her feet differ by that); the start at 6.30 s,
+  axes exact; states 2 at +1.50 / +1.51, 3 at +6.50 / +6.51; the original's scale within 0.0002 of the formula.
+- "6:USE 9.5:USE": the second probe finds room only 150 ahead in both (the walls hit plant 46, type 3, at 0 and −150),
+  within 0.3; plant 47 starts at 9.79 / 9.80; plant 46's state 2 ends at +5.01 / +5.02 when plant 47 appears in its
+  walls. The leaves are 5–13 units off: they keep the markers of state 1's last frame, whose scale differs with the
+  frame's length (1.050 / 1.031).
+- The tracer's keys sometimes miss: one run of "6:USE 9.5:USE" saw no PRESS at 9.5 s.
+
+movecmp (Level_01, Level_02, Garden, MG_02, Level_07 with its keys), toolcmp (Level_02, Level_07, MG_02, Garden),
+animcmp and blendcmp Level_02 give the same numbers as before.
+
+## 8. Open
+
+- Tools 2, 3 and 4 in use (`0x454fb0`, `0x47fd30`, `0x483180`), the seeds, kind 0's particles; the outfits (`+0xba4`,
+  `+0xbfc`) beyond the plant's mask; outfit 4's ray (§7.3).
+- The rest of the dynamic list (§7.4).
 - Type 320's swarm (§6), with the player's catch.
 - Which function writes her matrix (§4), and whether a slope or a vehicle tilts it.

@@ -920,7 +920,7 @@ static int player_air(Player *p, AnimCtl *c)
 
 void player_update(Player *p, AnimCtl *c, InsAnimState *s, const InsModel *m, float dt, int32_t vm_time, float now)
 {
-    if (p->land > 0) p->land -= dt;   /* 0x452019, while the game is not paused */
+    /* the hold +0x278 counts down at 0x452019, before the tools and her state's frame: the caller does it */
     /* 0x47c6c0 -> 0x47d320: 0x47c710 with the jumper on the ground, else 0x47cf10. Standing when the choice says so,
      * she is on the ground (+0x26c), +0x25c = 0 and no tool is in use (0x454150); otherwise the count starts over
      * (0x47d310). In the bumper flight (+0x25c = 3) 0x47d320 still runs: the jumper stays on the ground there */

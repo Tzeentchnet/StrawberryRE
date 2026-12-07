@@ -59,7 +59,12 @@ typedef struct {
     int32_t tool;      /* +0xba8: 1..4 (message 368 [player, k] = k + 1); the ctor's 1, or 0 early in a save */
     uint8_t owned[5];   /* +0xbdc + tool: the tools she has (player_owned_init, message 368); the HUD counts 1..4 */
     uint8_t be1;        /* +0xbe1: 1 from the ctor; the HUD's tool wheel turns this way with fewer than 3 tools */
-    float gauge;        /* +0xbac: the tools' gauge, 1 at her start (0x4515c0); her use of the tools is not ported */
+    float gauge;        /* +0xbac: the tools' gauge, 1 at her start (0x4515c0); tool 1 takes 0.25 a use (0x483a50) */
+    /* tool 1, the dream plant (0x483a50, docs/TOOLS.md §7) */
+    float use_t;        /* +0xbb0: the use's time left, clip 29's length at the press; the plant comes 0.3 s in */
+    float plant_at[3];  /* +0xbb4: where the probe 0x483940 found room: the Way's point, on the floor */
+    float plant_dir[3]; /* +0xbc0: the Way's tangent there */
+    float plant_probe[3]; /* +0xbcc: the probe's point, 20 above the floor */
     int32_t fidget;     /* +0x7f8: 0..4, the idle request 41 + fidget; 0 from the ctor (0x45086a) */
     float idle;         /* +0x270: seconds standing (0x47d080), 0 at the start (0x45148d) */
     float land;         /* +0x278, the hold: 0.5 at the start (0x4514a7), message 310 (cs / 100), counted down
@@ -179,7 +184,8 @@ void player_bumper(Player *p, const float end[3], const float mid[3], const floa
  * (+0x29f by the Way's tangent against dir), and the landing: at end, state 0, +0x29c = 1, the controller reset
  * (slot 6, 0x4359d0) and request 27. Request 47 while she flies */
 void player_fly(Player *p, const struct Ways *w, AnimCtl *c, float dt);
-/* one update of dt seconds (0x451e10 from 0x452019 to 0x452e00): the landing countdown, the request of 0x47c6c0
+/* one update of dt seconds (0x451e10 from 0x452019 to 0x452e00; the caller counts the hold +0x278 down first and runs
+ * the tools, src/tool.c): the request of 0x47c6c0
  * (0x47c710 on the ground, 0x47cf10 in a jump or fall), then the frame's flags cleared. The caller runs the
  * controller after it. vm_time (1/100 s) is only logged */
 void player_update(Player *p, AnimCtl *c, InsAnimState *s, const InsModel *m, float dt, int32_t vm_time, float now);

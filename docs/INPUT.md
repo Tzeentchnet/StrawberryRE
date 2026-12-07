@@ -144,7 +144,8 @@ On table 0 unless said otherwise:
 | `0x453370` her state 0 | 0x4841d0(6): the jump button into the jumper's frame `0x44cc50` (PLAYER_MOVE.md §8.2) |
 | `0x454150` | 0x4841d0 of 0, 3, 2, 1, 6, 4: any of her keys down |
 | `0x454fb0`, `0x454bc5`, `0x454d59`, `0x455034`, `0x455088` | her update's other tests |
-| `0x483a50` tool 1's use | Pressed(4) on her `+0x3e4` |
+| `0x47dc90` the tool switch | Pressed(10), else Pressed(9) on her `+0x3e4` (TOOLS.md §7.1) |
+| `0x483a50` tool 1's use | Pressed(4) on her `+0x3e4` (TOOLS.md §7.2) |
 | `0x46bc50`, `0x477c40`, `0x47e2f0` | the mini-games' movers |
 | `0x40a0c0` | the input recorder (`[App+0xb8]`, its capture mode): 0x4841d0 and the values of actions 0..0x11 |
 
@@ -170,7 +171,8 @@ language page to the main menu.
 ## 8. Open
 
 - What the game does with the actions (§6), apart from her walk, half turn and jump (ported 2026-12-06,
-  [PLAYER_MOVE.md](PLAYER_MOVE.md) §12): the tools (`0x483a50`, the dream switch 9 / 10), the camera's stick and centre
+  [PLAYER_MOVE.md](PLAYER_MOVE.md) §12) and the tool switch 9 / 10 and tool 1's use 4 (ported 2026-12-06,
+  [TOOLS.md](TOOLS.md) §7; `--press` takes `use`, `next` and `prev`): tools 2..4 in use, the camera's stick and centre
   key, the mini-games' movers.
 - The pads (§3.2) and the device at App`+0x10`.
 - The input recorder `[App+0xb8]` and the capture mode (`0x40a0c0`).

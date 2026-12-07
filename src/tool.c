@@ -1,7 +1,9 @@
 /* tool.c - the tools the player holds (ROADMAP Phase 5, docs/TOOLS.md): the fade and the shown state of the three
- * controllers her slot 4 0x451a60 runs (0x48a2f0, 0x48aa70, 0x489880). The placement at her hand is done by the
- * caller (src/view.c). Not ported: what they do while she uses one (the particles 0x48ddc0, the seed throw of
- * +0xcb8+0x28, the sound 0x48b5a0) and tool 4's controller +0xc78 (0x48b450), which has no object.
+ * controllers her slot 4 0x451a60 runs (0x48a2f0, 0x48aa70, 0x489880), her switch between the tools (0x47dc90) and
+ * tool 1's use, the dream plant (0x483a50). The placement at her hand and the plant itself are done by the caller
+ * (src/view.c, src/plant.c). Not ported: what the controllers do while she uses one (the particles 0x48ddc0, the seed
+ * throw of +0xcb8+0x28, the sound 0x48b5a0), tool 4's controller +0xc78 (0x48b450), which has no object, and the
+ * uses of tools 2..4 (0x454fb0, 0x47fd30, 0x483180).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "tool.h"
 
@@ -59,4 +61,88 @@ int tool_step(Tools *t, int k, float *clear, int shown, float dt)
     }
     if (fading || k == 2) r |= TOOL_PLACE;   /* 0x489880 always goes on to 0x489eff */
     return r;
+}
+
+int tool_switch(Player *p, const ToolIn *in)
+{
+    if (in->level == 3 || in->level == 8) {   /* 0x47de6d */
+        p->tool = 3;
+        return 0;
+    }
+    /* 0x47dcb4: +0xbfc (a vehicle), +0xd18, +0xcf0 with tool 3, +0xbd8 and +0x800 are not modelled (0) */
+    int n = 0;
+    for (int k = 1; k <= 4; k++) n += p->owned[k] != 0;   /* 0x47de80 */
+    if (!(p->use_t <= 0) || in->level == 14 || in->hud_busy || n < 2) return 1;
+    static const int order[4] = { 1, 3, 2, 4 };
+    int i = 0;
+    for (int k = 0; k < 4; k++)
+        if (order[k] == p->tool) {
+            i = k;
+            break;
+        }
+    if (in->prev) {   /* 0x484210(10) */
+        p->idle = 0;
+        do i = i - 1 < 0 ? 3 : i - 1;
+        while (!p->owned[order[i]]);
+        p->be1 = 0;
+        p->tool = order[i];
+    } else if (in->next) {   /* 0x484210(9) */
+        p->idle = 0;
+        do i = i + 1 > 3 ? 0 : i + 1;
+        while (!p->owned[order[i]]);
+        p->be1 = 1;
+        p->tool = order[i];
+    }
+    return 1;
+}
+
+void tool_use(Player *p, const ToolHost *h, const ToolIn *in, float dt)
+{
+    int garden = in->level == 14;
+    if (!p->owned[1] && !garden) return;   /* 0x483a78 */
+    /* 0x483a95: +0x3d0, +0xd18 and +0x800 are not modelled (0); +0x780 is the half turn */
+    int ok = p->land <= 0 && p->use_t <= 0 && p->tool == 1 && p->on_ground && (p->gauge >= 0.25f || garden) &&
+             !(p->half_turn > 0);
+    if (ok && p->tool == 1 && p->use_t <= 0 && p->gauge >= 0.25f) {   /* 0x483b7a: at her feet, 150 back, 150 on */
+        static const float off[3] = { 0, -150.0f, 150.0f };
+        float at[3], dir[3], pr[3];   /* 0x483940 writes these in place, room or not */
+        memcpy(at, p->plant_at, sizeof at);
+        memcpy(dir, p->plant_dir, sizeof dir);
+        ok = 0;
+        for (int k = 0; k < 3 && !ok; k++) {
+            for (int r = 0; r < 3; r++) pr[r] = (float)((double)off[k] * p->walk_dir[r] + p->pos[r]);
+            ok = h->probe(h->ctx, pr, at, dir);
+        }
+        /* 0x483c4f: the last try's answers, whatever it said */
+        memcpy(p->plant_at, at, sizeof at);
+        memcpy(p->plant_dir, dir, sizeof dir);
+        memcpy(p->plant_probe, pr, sizeof pr);
+    }
+    if (in->use) {
+        if (ok) {
+            if (h->have_plant(h->ctx) || garden) {   /* 0x483cd5 */
+                p->use_t = (float)h->use_len(h->ctx);
+                p->gauge = (float)((double)p->gauge - 0.25f);
+                h->post(h->ctx, 29);
+                if (p->use_t > p->land) p->land = p->use_t;   /* 0x4541d0(+0xbb0, 0) */
+                h->sound(h->ctx, 0x1b);
+            }
+        } else if (p->tool == 1 && p->use_t <= 0 && p->land <= 0)   /* 0x483d1f */
+            h->sound(h->ctx, p->gauge < 0.25f ? 0x65 : 0x66);
+    }
+    if (p->use_t > 0 && p->tool == 1) {   /* 0x483d7d */
+        double at = h->use_len(h->ctx) - 0.30000001192092896;   /* 0x4bc314 */
+        int above = at < p->use_t;
+        double now = (double)p->use_t - dt;
+        p->use_t = (float)now;
+        if (now <= at && above) {   /* 0.3 s into the use */
+            const float *P = p->plant_at, *N = p->plant_dir;
+            float a[3] = { (float)((double)P[0] + (float)(-(double)N[2] * 100.0f)), (float)((double)P[1] + 2.0f),
+                           (float)((double)N[0] * 100.0f + P[2]) };
+            float b[3] = { -N[0], -N[1], -N[2] };
+            if (h->have_plant(h->ctx)) h->plant(h->ctx, a, b, p->plant_probe, p->reverse);
+            /* 0x483f32: the kind 0 controller's timer +0xc98 = 0 (its particles, not ported) */
+        }
+        h->post(h->ctx, 29);
+    }
 }

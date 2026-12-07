@@ -56,6 +56,9 @@ typedef struct Soft {
  * that matrix (index = node number) */
 Soft *soft_new(const InsModel *m, const float rest[3][4], const Mat34 *pose, int traj);
 void soft_free(Soft *s);
+/* 0x4b31a0 without its call of the reset: a new rest matrix and position (B+0x58..+0x84), the base B+0xc and home
+ * B+0x7c its position; the dream plant's leaves (src/plant.c) */
+void soft_place(Soft *s, const float rest[3][4]);
 /* 0x4b25b0 (slot 2, also message 123 [inst, 0]): back to the rest matrix; pose = the nodes posed with it */
 void soft_reset(Soft *s, const InsModel *m, const Mat34 *pose);
 /* 0x4b3210 (slot 1): dt of the frame; steps of 0.02 s, then rows. follow = the followed object's position or NULL,
