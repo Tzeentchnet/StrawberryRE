@@ -427,6 +427,23 @@ static void holder_cine(CamHolder *h, const CamHost *host, int32_t slot, float d
 
 /* ---- messages ---- */
 
+/* 0x40c190(0, &f) and 0x40bf80(0, f): the fov of the holder 0x4de6d0 selects (+4, and +8 the setter; a value past
+ * 180 or below 0 gives 70, 0x40dca0). Tool 3's zooms (src/wand.c) */
+static CamHolder *holder_fov(Camera *c)
+{
+    return &c->h[c->sel == 2 ? CAM_CINE : c->sel == 0 ? CAM_FREE : CAM_SCRIPT];
+}
+
+float cam_fov(Camera *c)
+{
+    return holder_fov(c)->fov;
+}
+
+void cam_set_fov(Camera *c, float f)
+{
+    holder_fov(c)->fov0 = f > 180 || f < 0 ? 70.0f : f;
+}
+
 static CamHolder *holder_sel(Camera *c)   /* 0x40c410 .. 0x40cc10: the free holder at 0, else the scripts' */
 {
     return &c->h[c->sel == 0 ? CAM_FREE : CAM_SCRIPT];
@@ -473,8 +490,7 @@ int cam_msg(Camera *c, const CamHost *host, uint32_t id, const uint32_t *a, int 
         if (i1 == 0 || i1 == 1) c->sel = i1;
         break;
     case 501: {   /* [cam, fov]: 0x40bf80 -> 0x40dca0, the selected holder (the only setter that reaches holder C) */
-        float f = (float)i1;
-        c->h[c->sel == 2 ? CAM_CINE : c->sel == 0 ? CAM_FREE : CAM_SCRIPT].fov0 = f > 180 || f < 0 ? 70.0f : f;
+        cam_set_fov(c, (float)i1);
         break;
     }
     case 502:   /* [cam, inst, h]: the scripts' holder looks at the instance's vector + (0, h, 0) */

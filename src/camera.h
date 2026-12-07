@@ -116,6 +116,10 @@ int cam_msg(Camera *c, const CamHost *h, uint32_t id, const uint32_t *args, int 
 void cam_feed(Camera *c, float dt, const float face[3], uint8_t reverse, float turn134);
 /* 0x40c320 for camera 0 with the frame's dt: the selected holder's frame */
 void cam_tick(Camera *c, const CamHost *h, float dt);
+/* 0x40c190(0): the fov of the holder 0x4de6d0 selects (+4); 0x40bf80(0, f): its +8, which the holder's frame moves
+ * +4 to */
+float cam_fov(Camera *c);
+void cam_set_fov(Camera *c, float f);
 /* the selected holder */
 const CamHolder *cam_cur(const Camera *c);
 /* 1 once a script has given the selected holder a motion, or selected the cinematic one */

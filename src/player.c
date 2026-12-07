@@ -378,6 +378,7 @@ void player_init(Player *p, int early_save)
     p->slope[1] = 1;
     p->face[2] = p->face_to[2] = 1;
     p->gait = -1;
+    p->wand_near = p->wand_conv = p->wand_spark = -1;   /* null pointers in the original */
 }
 
 void player_owned_init(Player *p, int level_index, int difficulty)
@@ -398,6 +399,8 @@ void player_start(Player *p)
 {
     p->gauge = 1;       /* 0x4515c0 */
     p->box_t = 0;       /* 0x4515dd */
+    p->wand_near = -1;  /* 0x4515cc: 0x455c60 clears the table's header +0xbe4 */
+    p->wand_spark = -1; /* the ctor's zeroed +0xd14 */
     p->idle = 0;        /* 0x45148d -> 0x47d310 */
     p->land = 0.5f;     /* 0x4514a7 */
     p->speed = 0;       /* 0x4514bd */

@@ -67,6 +67,17 @@ typedef struct {
     float plant_probe[3]; /* +0xbcc: the probe's point, 20 above the floor */
     /* tool 2, the StrawberryBox (0x483180, docs/TOOLS.md §8) */
     float box_t;        /* +0xbd8: 5 s from the use: 3 s of seeds (the box out before fades), then 2 s it grows */
+    /* tool 3, the dream wand (0x454fb0, src/wand.c, docs/TOOLS.md §9) */
+    int32_t wand_near;  /* +0xbe8: the table entry 0x455c90 found this frame, -1 = none (0 when tool 3 is not picked) */
+    int32_t wand_conv;  /* +0xbf8: the entry the sequence converts on success */
+    int32_t wand_state; /* +0xcf0: 0 ready, 1 zoom in, 2 the HUD comes, 3 its flash, 4 zoom out, 5 the keys (12 s),
+                         * 6 zoom in, 7 the flash, 8 zoom out */
+    uint8_t wand_ok;    /* +0xcf4: the four keys were given in time */
+    float wand_t;       /* +0xcf8: the state's time left; in state 0 clip 31's length after a direct use */
+    int32_t wand_seq[4];/* +0xcfc: the keys asked for, 0..3 = actions 3, 1, 0, 2 */
+    int32_t wand_n;     /* +0xd0c: how many were given */
+    float wand_fov;     /* +0xd10: the camera's fov at the use */
+    int32_t wand_spark; /* +0xd14: the entry the spark of a direct use goes to, at 1.1 s left; -1 = none */
     int32_t fidget;     /* +0x7f8: 0..4, the idle request 41 + fidget; 0 from the ctor (0x45086a) */
     float idle;         /* +0x270: seconds standing (0x47d080), 0 at the start (0x45148d) */
     float land;         /* +0x278, the hold: 0.5 at the start (0x4514a7), message 310 (cs / 100), counted down

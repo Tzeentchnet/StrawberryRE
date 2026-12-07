@@ -42,6 +42,7 @@
 #include "npc.h"
 #include "tool.h"
 #include "plant.h"
+#include "wand.h"
 #include "input.h"
 #include "text.h"
 #include "hud.h"
@@ -251,6 +252,10 @@ typedef struct {
     int32_t lock[16];        /* type 150 in the order messages 1200 made them ("Trop de StrawberryBox Lock !!!") */
     float lock_r[16];        /* +0x240: 1000 from the ctor, message 365 */
     int nlock;
+    /* tool 3 (docs/TOOLS.md §9): the dream convertible objects 0x534d48, and whether the sequence hides the rest */
+    WandList wand;
+    int wand_hide;           /* App+0x190 bit 0x40 (0x4028b0 after her update): 0x455ab0 */
+    float wand_now;          /* the time her blend starts take during the use */
     uint32_t player_id;  /* her instance id (inst+4), the actor of her volume events */
     Ways ways;           /* the WAY_2D objects (type 5) in the order messages 1200 made them (src/way.c) */
     uint32_t *floor_stamp;   /* per .gel polygon, the floor query that tested it last (poly+4) */
@@ -719,6 +724,7 @@ static int obj_setup(World *w)
     w->cut[0] = 4000, w->cut[1] = 1200, w->cut[2] = 400;
     w->contact = w->soft_last = -1;
     w->sbox = -1;
+    wand_reset(&w->wand);   /* 0x455b10 from LoadLevel (0x406aa8) */
     for (uint32_t m = 0; m < w->ins.nmodel; m++)
         for (uint32_t k = 0; k < w->ins.model[m].ninst && k < 0x10000; k++) {
             uint32_t slot = w->ins.model[m].inst[k].id & 0xffffff;
@@ -1791,6 +1797,33 @@ static void npc_rows(World *w, Obj *o, int axes)
     for (int r = 0; r < 3; r++) o->rows[r][3] = o->npc->pos[r];
 }
 
+static void wand_register(World *w, int32_t obj, int32_t a, int32_t other);
+/* While tool 3's sequence is on screen (App+0x190 bit 0x40), 0x402990 clears +8 bit 0x80 of every listed object but
+ * her and her target (0x456090): the others are neither posed nor drawn (slot 3) and skip slot 4. Her tools are posed
+ * by her slot 4 and drawn with her */
+static int wand_shown(const World *w, int32_t slot)
+{
+    if (slot == w->player_slot || slot == wand_target(&w->player, &w->wand)) return 1;
+    for (int k = 0; k < TOOL_NCTL; k++)
+        if (w->tools.ctl[k].obj == slot) return 1;
+    return slot == w->tools.extra;
+}
+
+/* --press: a key down this frame. "seq" (PRESS_SEQ) is the arrow tool 3's sequence asks for next (state 5), so tests
+ * can give the keys without knowing the draw (tools/wandcmp.py holds the same in the original) */
+#define PRESS_SEQ 100
+static void press_set(World *w, int code)
+{
+    if (code == PRESS_SEQ) {
+        static const int act[4] = { ACT_DOWN, ACT_RIGHT, ACT_LEFT, ACT_UP };   /* 0x455652: actions 3, 1, 0, 2 */
+        const Player *p = &w->player;
+        if (p->wand_state == 5 && p->wand_n < 4) input_set(&w->in, act[p->wand_seq[p->wand_n] & 3],
+                                                             press_value(act[p->wand_seq[p->wand_n] & 3]));
+        return;
+    }
+    input_set(&w->in, code, press_value(code));
+}
+
 /* SetTypeInstance 0x404ea0 for the classes that play mocap: the case binds the file (type 1: App+0x38, 100: +0x44,
  * 101: +0x40), the init (slot 1) makes the controller and the start (slot 2) posts the first request. The player's
  * controller is made in 0x451710 (+0x7dc), that of 100 and 101 in 0x462230 (+0x32c); 0x462360 posts request 0 */
@@ -1833,6 +1866,10 @@ static void class_start(World *w, Obj *o)
             fprintf(w->animlog, "NPCINIT %d %u %.3f %.3f %.3f %.4f\n", g_facetime, (uint32_t)(o - w->obj),
                     o->npc->pos[0], o->npc->pos[1], o->npc->pos[2], o->npc->turn.b);
     }
+    /* the dream convertible objects (src/wand.c): types 100 and 101 list themselves in their init (0x46227e, a = 0),
+     * type 326 in its (0x46068a, a = 2) */
+    if (o->type == 100 || o->type == 101 || o->type == 326)
+        wand_register(w, (int32_t)(o - w->obj), o->type == 326 ? 2 : 0, -1);
     o->pick_clock = 0;   /* types 20, 21, 23: zeroed memory; type 20's reset 0x465350 and 21/23's 0x465f40 clear it */
     if (o->type == 20) collect_made(&w->coll);   /* the ctor 0x465240 */
     if (o->type == 150) {   /* the StrawberryBox lock: its ctor 0x46d470 lists it (0x559858, 16) at radius 1000 */
@@ -2478,6 +2515,166 @@ static double tc_box_len(void *c)
     return anim_ctl_len(t->me->ctl, t->st, t->md, 32, 0);
 }
 
+/* ---- tool 3, the dream wand (src/wand.c, docs/TOOLS.md §9): the world side of the table 0x534d48 ---- */
+
+static Obj *wand_obj(World *w, int32_t slot)
+{
+    return slot >= 0 && (uint32_t)slot < w->ins.nslots && w->obj[slot].model >= 0 ? &w->obj[slot] : NULL;
+}
+
+static int wh_pos(void *c, int32_t slot, float out[3])
+{
+    World *w = c;
+    Obj *o = wand_obj(w, slot);
+    if (!o) return 0;
+    for (int r = 0; r < 3; r++) out[r] = o->placed ? o->rows[r][3] : w->ins.model[o->model].inst[o->inst].pos[r];
+    return 1;
+}
+static int wh_attached(void *c, int32_t slot)
+{
+    Obj *o = wand_obj(c, slot);
+    return o && o->sector >= 0;
+}
+static float *wh_clear(void *c, int32_t slot)
+{
+    Obj *o = wand_obj(c, slot);
+    return o ? &o->clear : NULL;
+}
+/* +0x64 within 5 frames: posed by slot 3, which the frame's list and cull decide. Taken as attached and not hidden by
+ * the sequence (a --time run draws no frame per tick, so the cull's answer is not there) */
+static int wh_posed(void *c, int32_t slot)
+{
+    World *w = c;
+    Obj *o = wand_obj(w, slot);
+    return o && o->sector >= 0 && !(w->wand_hide && !wand_shown(w, slot));
+}
+static int wh_kind(void *c, int32_t slot)   /* the class word +0x164 (vtable slot 8) */
+{
+    Obj *o = wand_obj(c, slot);
+    if (!o || o->type == 0xFFFFFFFFu) return WAND_PLAIN;
+    if (o->type == 100 || o->type == 101) return WAND_NPC;   /* 2 | 0x60 */
+    if (o->type == 326) return WAND_T326;                    /* 5 | 0x80 (0x460640) */
+    return WAND_OTHER;
+}
+/* 0x456100: no class word, or class 0 sub 0, or class 4 sub 0x40; the collectables 20..23 are 4 sub 0 (0x4651e0) */
+static int wand_simple(World *w, int32_t slot)
+{
+    return wh_kind(w, slot) == WAND_PLAIN;
+}
+/* +0x58..+0x60: the matrix's columns rescaled (the rows hold the scale, src/view.c obj_base) */
+static void wh_scale(void *c, int32_t slot, const float s[3])
+{
+    World *w = c;
+    Obj *o = wand_obj(w, slot);
+    if (!o) return;
+    if (!o->placed) instance_rows(&w->ins.model[o->model].inst[o->inst], o->rows);
+    o->placed = 1;
+    for (int k = 0; k < 3; k++) {
+        double n = sqrt((double)o->rows[0][k] * o->rows[0][k] + (double)o->rows[1][k] * o->rows[1][k] +
+                        (double)o->rows[2][k] * o->rows[2][k]);
+        if (n <= 0) continue;
+        for (int r = 0; r < 3; r++) o->rows[r][k] = (float)(o->rows[r][k] / n * s[k]);
+    }
+}
+static void wand_scale_of(World *w, int32_t slot, float s[3])
+{
+    Obj *o = wand_obj(w, slot);
+    s[0] = s[1] = s[2] = 1;
+    if (!o) return;
+    if (!o->placed) {
+        memcpy(s, w->ins.model[o->model].inst[o->inst].scale, 3 * sizeof *s);
+        return;
+    }
+    for (int k = 0; k < 3; k++)
+        s[k] = (float)sqrt((double)o->rows[0][k] * o->rows[0][k] + (double)o->rows[1][k] * o->rows[1][k] +
+                           (double)o->rows[2][k] * o->rows[2][k]);
+}
+static void wh_detach(void *c, int32_t slot)
+{
+    if (wand_obj(c, slot)) obj_detach(c, (uint32_t)slot);
+}
+static void wh_appear(void *c, int32_t slot)   /* slot 29 (1, snap), slot 28 (4), slot 29 (0), 0x413ab0(0), bit 0x20 */
+{
+    Obj *o = wand_obj(c, slot);
+    if (!o) return;
+    o->clear = o->clear_to = 1;
+    o->clear_rate = 4;
+    o->clear_to = 0;
+    obj_detach(c, (uint32_t)slot);
+    obj_attach(c, (uint32_t)slot);
+    o->moves = 1;
+}
+static void wh_grown(void *c, int32_t slot)   /* +0xac = 0, +0xc4 = 1, slot 3 (1), +8 bit 0x20 off */
+{
+    Obj *o = wand_obj(c, slot);
+    if (o) o->moves = 0;
+}
+static void wh_gone(void *c, int32_t slot)
+{
+    Obj *o = wand_obj(c, slot);
+    if (o) o->gone = 1;
+}
+static void wh_npc_convert(void *c, int32_t slot)   /* the NPC's slot 63 0x462c80: not ported */
+{
+    World *w = c;
+    if (w->animlog) fprintf(w->animlog, "# wand: NPC %d converted (slot 63 not ported)\n", slot);
+}
+static int wh_tip(void *c, float out[3])   /* the wand (kind 1, +0xc80) where her slot 4 put it; marker 1 not read */
+{
+    World *w = c;
+    int32_t s = w->tools.ctl[1].obj;
+    if (wh_pos(w, s, out)) return 1;
+    memcpy(out, w->player.pos, 3 * sizeof *out);
+    return 1;
+}
+static double wh_clip_len(void *c, int32_t clip)
+{
+    World *w = c;
+    if (w->player_slot < 0) return 0;
+    Obj *o = &w->obj[w->player_slot];
+    if (!o->ctl || !w->astate) return 0;
+    return anim_ctl_len(o->ctl, &w->astate[o->model][o->inst], &w->ins.model[o->model], clip, 0);
+}
+static void wh_post(void *c, int32_t req)
+{
+    World *w = c;
+    if (w->player_slot >= 0 && w->obj[w->player_slot].ctl) anim_ctl_post(w->obj[w->player_slot].ctl, req);
+}
+static void wh_blend(void *c, float t)
+{
+    World *w = c;
+    if (w->player_slot < 0 || !w->astate) return;
+    Obj *o = &w->obj[w->player_slot];
+    InsAnimState *st = &w->astate[o->model][o->inst];
+    if (st->blend) ani_blend_start(st->blend, t, w->wand_now);
+}
+static void wh_sound(void *c, int32_t id) { (void)c; snd_event(id, NULL, NULL); }
+static void wh_sound_stop(void *c, int32_t id) { (void)c; snd_event_stop(id, NULL); }
+static float wh_fov(void *c) { return cam_fov(&((World *)c)->camera); }
+static void wh_set_fov(void *c, float f) { cam_set_fov(&((World *)c)->camera, f); }
+static int32_t wh_rand(void *c) { (void)c; return (int32_t)crt_rand(); }
+
+static WandHost wand_host(World *w)
+{
+    WandHost h = { w, wh_pos, wh_attached, wh_clear, wh_posed, wh_kind, wh_scale, wh_detach, wh_appear, wh_grown,
+                   wh_gone, wh_npc_convert, wh_tip, wh_clip_len, wh_post, wh_blend, wh_sound, wh_sound_stop, wh_fov,
+                   wh_set_fov, wh_rand };
+    return h;
+}
+
+/* 0x455b20(obj, a, other) from message 1111 (1110: no other), and the inits of types 100/101 (0x462230, a = 0) and
+ * 326 (0x460640, a = 2) */
+static void wand_register(World *w, int32_t obj, int32_t a, int32_t other)
+{
+    if (!wand_obj(w, obj)) return;
+    if (other >= 0 && !wand_obj(w, other)) other = -1;
+    WandHost h = wand_host(w);
+    float s[3];
+    wand_scale_of(w, other, s);
+    if (wand_add(&w->wand, &h, obj, a, other, wand_simple(w, obj), s) < 0)
+        fprintf(stderr, "Too many DreamConvertibleObject\n");
+}
+
 /* 0x4b7210(-1, p, r, obj, n) with n = (0, -1, 0), as the box asks it: the ray from p to p - (r + 2.2) n (up), a hit
  * before its end counts (frac in *f4); else the floor under p, on the ground when p is less than r + 0.2 above it
  * (its distance in *f4). The contact's plane and volumes (0x4b6ef0, 0x449b70) are not modelled */
@@ -2609,7 +2806,34 @@ static void class_tick(World *w, float now, int npc_only)
                                     tc_box_out, tc_box_room, tc_box_take, tc_box_fade, tc_box_grow, tc_box_end,
                                     tc_box_len };
                     tool_use(&w->player, &th, &ti, 0.01f);
+                    {   /* 0x454fb0, tool 3 (src/wand.c): the sequence's keys are actions 3, 1, 0, 2 held past 0.9 */
+                        static const int act[4] = { ACT_DOWN, ACT_RIGHT, ACT_LEFT, ACT_UP };
+                        WandIn wi = { ti.use, { 0 }, w->outfit };
+                        for (int k = 0; k < 4; k++)
+                            wi.down[k] = (uint8_t)(input_active(it, act[k]) && fabsf(input_value(it, act[k])) > 0.9f);
+                        WandHost wh = wand_host(w);
+                        w->wand_now = now;
+                        tool_wand(&w->player, &w->wand, &wh, &wi, 0.01f);
+                    }
                     tool_box(&w->player, &th, &ti, 0.01f);   /* 0x47de62, after 0x454fb0 and 0x47fd30 */
+                }
+                w->wand_hide = wand_frozen(&w->player);   /* 0x4028ec: App+0x190 bit 0x40 */
+                if (w->animlog && (w->player.tool == 3 || w->player.wand_state)) {   /* tools/wandcmp.py */
+                    const Player *pl = &w->player;
+                    int32_t ei = pl->wand_conv >= 0 ? pl->wand_conv : pl->wand_near;
+                    const WandObj *e = ei >= 0 && ei < w->wand.n ? &w->wand.e[ei] : NULL;
+                    const Obj *eo = e ? wand_obj(w, e->obj) : NULL, *ro = e ? wand_obj(w, e->other) : NULL;
+                    float rs[3] = { 0, 0, 0 };
+                    if (ro) wand_scale_of(w, e->other, rs);
+                    fprintf(w->animlog, "WAND %d tool=%d st=%d wt=%.4f n=%d ok=%d seq=%d,%d,%d,%d g=%.4f hold=%.4f "
+                            "fov=%.4f near=%d obj=%d cell=%d clear=%.4f fl=%.4f other=%d ocell=%d oclear=%.4f "
+                            "oscale=%.4f pos=%.3f,%.3f,%.3f\n", t, pl->tool, pl->wand_state, pl->wand_t, pl->wand_n,
+                            pl->wand_ok,
+                            pl->wand_seq[0], pl->wand_seq[1], pl->wand_seq[2], pl->wand_seq[3], pl->gauge, pl->land,
+                            cam_fov(&w->camera), pl->wand_near >= 0 ? w->wand.e[pl->wand_near].obj : -1,
+                            e ? e->obj : -1, eo ? eo->sector : -1, eo ? eo->clear : 0, e ? e->flight : 0,
+                            e ? e->other : -1, ro ? ro->sector : -1, ro ? ro->clear : 0, rs[0], pl->pos[0],
+                            pl->pos[1], pl->pos[2]);
                 }
                 if (w->animlog && w->sbox >= 0) {   /* tools/boxcmp.py: +0xbd8, the box's state */
                     const Obj *bo = &w->obj[w->sbox];
@@ -2669,7 +2893,8 @@ static void class_tick(World *w, float now, int npc_only)
             if (o->npc && o->sector >= 0) npc_tick(w, o, now, t);
             anim_ctl_post(o->ctl, o->npc ? o->npc->req : 0);
         }
-        anim_ctl_tick(o->ctl, st, md, 0.01f, now);
+        if (!(w->wand_hide && !wand_shown(w, (int32_t)i)))   /* 0x4029ec: slot 3, which runs the clock, skipped */
+            anim_ctl_tick(o->ctl, st, md, 0.01f, now);
         {   /* then the object's tick (slot 3, 0x434950) runs the clock 0x4438a0, which sets +0xe4 for the next
              * choice: 0x4028b0 updates the player (0x451e10) before her objects' slot 3 */
             int a;
@@ -3322,9 +3547,13 @@ static void script_drain(World *w, Script *sc)
         case 1180:   /* [inst, mask] (0x44ad62): kept only when mask has the difficulty's bit, else detached */
             if (!(m->args[1] & (1u << sc->difficulty))) obj_detach(w, slot);
             break;
-        case 1111:   /* [inst, a, other] (0x44acad -> 0x455b20): inst gets other as its replacement, which leaves the
-                      * world; 1110 [inst, a] registers inst alone and detaches nothing */
-            if (m->nargs >= 3 && msg_obj(w, m->args[2])) obj_detach(w, m->args[2] & 0xffffff);
+        case 1110: case 1111:   /* [inst, a, other] (0x44ac9c, 0x44acad -> 0x455b20): inst joins the dream
+                                 * convertible objects (src/wand.c) with other as its replacement, which leaves the
+                                 * world at scale 0.01; 1110 [inst, a] has none */
+            if (m->nargs >= 2)
+                wand_register(w, (int32_t)slot, (int32_t)m->args[1],
+                              m->id == 1111 && m->nargs >= 3 && msg_obj(w, m->args[2]) ?
+                              (int32_t)(m->args[2] & 0xffffff) : -1);
             break;
         case 332: case 333: case 334:   /* [player, obj], the player class's handler 0x454230: */
             /* 332 (0x4543e1) makes obj one of her up to 5 friends (+0xb8c), all detached by 0x451ba0 when the
@@ -3710,7 +3939,7 @@ static void script_run(World *w, Script *sc, int32_t t)
             for (int k = 0; k < w->npress; k++) {
                 Press *q = &w->press[k];
                 if (q->at <= pt + 1e-9 && (q->hold > 0 ? pt < q->at + q->hold - 1e-9 : !q->fired))
-                    input_set(&w->in, q->code, press_value(q->code)), q->fired = 1;
+                    press_set(w, q->code), q->fired = 1;
             }
             input_end(&w->in);
         }
@@ -4397,6 +4626,7 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
     for (uint32_t i = 0; i < w->nlisted; i++) {
         Obj *o = &w->obj[w->listed[i]];
         o->drawn = (uint32_t)o->model < nm && obj_cull(w, o, vp, xs, ys, eye, now);
+        if (o->drawn && w->wand_hide && !wand_shown(w, w->listed[i])) o->drawn = 0;
         int fmode;
         if (o->drawn && faded && (obj_alpha(o, &fmode), fmode)) faded[nfaded++] = w->listed[i];
     }
@@ -4595,15 +4825,16 @@ static int menu_read_raw(MenuRaw *r, int *page, float *dt, const wchar_t *path)
 
 /* --press S:KEY[:D][,S:KEY[:D]..]: the keys pressed at S seconds of the run (all levels; with --press-vm, of the
  * level's VM time), for tests without a hand on the keyboard. KEY: left, right, up, down, enter, back, p (actions
- * 0..3, 6, 7, 0xb); hold: enter pressed and kept down 1.5 s (0x4841d0, page 0x21's fast count). D: the key is held D
- * seconds (her walk, tools/movecmp.py --keys); without it the key is down for one frame */
+ * 0..3, 6, 7, 0xb); use, next, prev (4, 9, 10); seq: the arrow tool 3's sequence asks for (PRESS_SEQ); hold: enter
+ * pressed and kept down 1.5 s (0x4841d0, page 0x21's fast count). D: the key is held D seconds (her walk, tools/movecmp.py --keys); without it the key is down for one frame */
 #define MAX_PRESS 64
 
 static int parse_press(const wchar_t *s, Press *out, int *n)
 {
     static const struct { const wchar_t *name; int code; double hold; } k[] = {
         { L"left", 0, 0 }, { L"right", 1, 0 }, { L"up", 2, 0 }, { L"down", 3, 0 }, { L"enter", 6, 0 }, { L"back", 7, 0 },
-        { L"p", 0xb, 0 }, { L"hold", 6, 1.5 }, { L"use", 4, 0 }, { L"next", 9, 0 }, { L"prev", 10, 0 } };
+        { L"p", 0xb, 0 }, { L"hold", 6, 1.5 }, { L"use", 4, 0 }, { L"next", 9, 0 }, { L"prev", 10, 0 },
+        { L"seq", PRESS_SEQ, 0 } };
     while (*s) {
         wchar_t *e;
         double at = wcstod(s, &e);
@@ -4804,8 +5035,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--press-vm")) press_vm = 1;
         else if (!wcscmp(a, L"--press") && i + 1 < argc) {   /* a test: keys at seconds of the run */
             if (parse_press(argv[++i], press, &npress)) {
-                say_err(L"--press %ls: use S:KEY[:D][,S:KEY[:D]..], KEY left, right, up, down, enter, back, p or "
-                        L"hold\n", argv[i]);
+                say_err(L"--press %ls: use S:KEY[:D][,S:KEY[:D]..], KEY left, right, up, down, enter, back, p, "
+                        L"hold, use, next, prev or seq\n", argv[i]);
                 return 1;
             }
         }
@@ -5402,7 +5633,7 @@ next_level:
                 say(L"--press: key %d at %.2f s\n", press[next_press].code, pt);
             for (int k = 0; k < next_press; k++)   /* down the frame it comes, or from S to S + D */
                 if (press[k].hold > 0 ? pt < press[k].at + press[k].hold : !press[k].fired)
-                    input_set(&w.in, press[k].code, press_value(press[k].code)), press[k].fired = 1;
+                    press_set(&w, press[k].code), press[k].fired = 1;
             for (int k = 0; k < 12; k++) {
                 if (input_pressed(&w.in, k)) w.menu_keys |= MENU_KEY(k);
                 if (input_active(&w.in, k)) w.menu.held |= MENU_KEY(k);
