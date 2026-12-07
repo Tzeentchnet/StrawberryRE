@@ -3,7 +3,8 @@
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe keeps the player's tools at her
 hand, how it turns her model with her facing, and what type 320 does with the objects messages 415 and 416 give it.
 The tools and her matrix are ported in `src/tool.c` and `src/view.c` (`--view`), and checked against the original
-with `tools/toolcmp.py` (§5). Tool 1 in use and type 60, the dream plant, are §7. Type 320 is documented only (§6). Written for ROADMAP Phase 5 (2026-12-05).
+with `tools/toolcmp.py` (§5). Tool 1 in use and type 60, the dream plant, are §7; tool 2 in use, the StrawberryBox,
+is §8. Type 320 is documented only (§6). Written for ROADMAP Phase 5 (2026-12-05).
 
 ## 1. The four tools
 
@@ -52,7 +53,7 @@ and position `+0xc` become that matrix's; it is detached and attached there (`0x
 `0x48a4b5`), `+0xac` = 0, and posed (slot 3 with 1). Kinds 0 and 2 then set their first texture entry to mode 7 with
 frame `+0xba4` + 1 (0 for −1).
 
-What tools 2..4 do in use is not ported (tool 1's is §7), nor kind 0's timer (`+0`, a table of 4 waits at `0x4d21d4`, or 0.05 s while
+What tools 3 and 4 do in use is not ported (tool 1's is §7, tool 2's §8), nor kind 0's timer (`+0`, a table of 4 waits at `0x4d21d4`, or 0.05 s while
 `0x483f50`) and its particles, kind 2's throw `+0x28`..`+0x30`, the sound `0x48b5a0` when one is shown.
 
 ## 3. The objects 415 and 416 give type 320
@@ -138,8 +139,8 @@ it sets the tool index to 3 and returns. Otherwise, unless a use runs (`+0xbb0` 
 the HUD's tool picture is changing (`+0x1c`) or she owns fewer than two tools (`+0xbdc..+0xbdf`), action 10 (the
 previous one, default DIK `0x2a`) or else 9 (the next, `0x0f`) walks the order **1, 3, 2, 4** to the next owned one,
 zeroes her idle time and sets `+0xbe1` (0 back, 1 on). Then tool 1's use `0x483a50` runs (`0x47de4d`), the others'
-(`0x454fb0`, `0x47fd30`, `0x483180`) are not ported. `+0xbfc` (a vehicle), `+0xd18`, `+0xcf0`, `+0xbd8` and `+0x800`
-are taken as 0.
+(`0x454fb0`, `0x47fd30`, `0x483180`) are not ported. `+0xbfc` (a vehicle), `+0xd18`, `+0xcf0` and `+0x800` are taken as 0; `+0xbd8` > 0 (tool 2's box
+running, §8) blocks the switch too.
 
 ### 7.2 The use `0x483a50`
 
@@ -223,9 +224,95 @@ Level_07, difficulty 0 (2026-12-06):
 movecmp (Level_01, Level_02, Garden, MG_02, Level_07 with its keys), toolcmp (Level_02, Level_07, MG_02, Garden),
 animcmp and blendcmp Level_02 give the same numbers as before.
 
-## 8. Open
+## 8. Tool 2 in use: the StrawberryBox
 
-- Tools 2, 3 and 4 in use (`0x454fb0`, `0x47fd30`, `0x483180`), the seeds, kind 0's particles; the outfits (`+0xba4`,
+Ported in `src/tool.c` (`tool_box`) and `src/view.c` (the box, the locks, its fall); checked with `tools/boxcmp.py`
+(§8.5). Written 2026-12-06. The use `0x483180` is the last of the four `0x47dc90` calls (after `0x483a50`, `0x454fb0`
+and `0x47fd30`), every frame whatever the tool index. The other two are tool 3's (`0x454fb0`: a list `+0xbe4` of
+targets, a four-key sequence `+0xcfc` shown by the HUD `0x48c3c0`..`0x48d5d0`, states `+0xcf0` 0..8) and tool 4's
+(`0x47fd30`: the butterfly `+0xc00` of message 334, a ride `+0xbfc` 1..3 through her jumper `+0x5f8`), not ported.
+
+### 8.1 The box and the locks
+
+Every story level from Level_02 on gives her one box with **333 [player, obj]** (`0x454333`: `+0xc10`, `+8` bit 0x20,
+detached; Level_07: object 580). It is type 350 (vtable `0x4bb3bc`, 0x1dc bytes): its init `0x45f8e0` sets the
+radius `+0x16c` = 50 and `+8` bit 0x20, its reset `0x45f930` detaches it and clears `+0x170`..`+0x179` and its
+contact `+0x17c`, its handler `0x45fd60` takes **330 [box, v]** into `+0x174` only while on the ground (no script
+sends one to a box), and its tick `0x45f990` does nothing until `+0x178` is set (§8.4). It does not run the base
+tick `0x456920`, so nothing else moves its `+0x78`. On the dynamic list (`+8` bit 0x20) she can stand on it.
+
+Type 150 (ctor `0x46d470`, 0x24c bytes) is a **lock**, a place the box snaps to: the ctor lists it (`0x559858`, at
+most 16, "Trop de StrawberryBox Lock !!!") with the radius `+0x240` = 1000, which **365 [lock, n]** sets (`0x46d700`;
+the scripts give 150 to 800; Level_07's six 500). `0x46d5e0(p, out)` takes the nearest lock whose radius is more than its distance
+from p (from 1e20 down), copies its position to out and lights it for the frame (`+0x23c`, its particles `+0x16c` at
+1; its tick `0x46d6c0` puts them back to 0). Level_04..08 have 1, 4, 6, 6 and 9 locks, MG_02 one.
+
+### 8.2 The use `0x483180`
+
+On action 4 with tool 2 picked, the gauge `+0xbac` at least 0.25, the hold `+0x278` and the box's time `+0xbd8` at 0,
+on the ground (slot `0xa4`), no half turn (`+0x780`), and `+0xd18`, `+0x800` clear (not modelled):
+
+- **room** when a lock is near her feet (`0x46d5e0(+0xc)`; the point it gives is not used here), or else when the ray
+  `0x416410` (RAY.md) from 25 above her feet to 100 along her walk direction `+0x674` (normalized; −100 with `+0x29f`),
+  25 up, meets nothing (`0x4ec1f0` = 0);
+- with room: the gauge −0.25, `+0xbd8` = 5, `+0xbb0` = 0, clip 32 asked for (5.3333 s on Level_07),
+  the hold at least its length (`0x4541d0`); the seeds fly from the box to her bag (her kind 2 controller `+0xcb8`:
+  `0x48a210(box)`, `0x48a0d0(0)`; not ported) and the box's behaviour `+0x98` restarts;
+- without room: sound `0x66`.
+
+With the same conditions but the gauge short: sound `0x65`, and if the box is out (`+0x1c` ≠ −1) the seeds fly back
+(`0x48a0d0(1)`) and the box is reset (slot 2).
+
+### 8.3 The 5 seconds
+
+While `+0xbd8` > 0 it counts down by dt (not while `+0x800`), and then:
+
+- **5 to 2 s**: the box out before (or nothing) fades: `+0x78` += dt, detached once it reaches 1.
+- **under 2 s** (`0x483538`): it is put at the lock near her (`0x46d5e0` writing the box's `+0xc`) when tool 2 is
+  picked, else 100 ahead of her feet along `+0x674` (−100 with `+0x29f`). Then, with `+8` bit 0x40 set for the queries,
+  50 up, raised under the ceiling above (`0x415f20`, a half line up: y += its distance − 1) and the floor under that
+  (`0x4169e0`); the box goes back to its first height, or 1 above that floor if the floor is higher. Then, with u = 1 −
+  `+0xbd8` / 2: y += 50 − 125 (1 − u²), the scale `+0x58..+0x60` = u + 0.2 sin(12.56 u), `+0x78` = 0, attached again
+  (`0x413ab0(0)`), its pose stale (`+0x64` = −1) and her axes `+0x34..+0x4c`.
+- the seeds' target is the box (`0x48a230`; not ported);
+- **at 0** (`0x483889`; "Pas d'objet StrawberryBox pour le rêve Strawberry dans ce level." without a box): her contact
+  `+0x314` is reset if it is the box, the box is attached where it is with her axes at scale 1, and `0x45fd50` sets
+  its `+0x178`: it falls from then on.
+
+### 8.4 The fall `0x45f990`
+
+Each frame once `+0x178` is set: the speed `+0x170` −= 500 dt, y += `+0x170` dt (at most 0.9 × 50 up), the platform
+motion of its contact (`0x4b6ac0`); along the Way by `+0x174` dt (its direction flat, back for a negative `+0x174`),
+which decays by 200 a second. Then with bit 0x40 set, the ground test `0x4b7210(−1, pos, 50, its id, (0, −1, 0))`:
+the ray from its centre to 52.2 above it, a hit counting as ground (y += 50 − the fraction); else the floor under it,
+on the ground within 50.2 of it (y = the floor + 50). On the ground (`+0x179`) its speed is 0. If she is not standing
+on it and it moved toward her since the frame began, `0x43bc90(pos, 60, her feet, 50, 170)` (not decompiled; a
+radius 60 against her body of radius 50 and height 170) can put it back in x and z. Then it is re-celled (`0x43ced0`) and attached.
+
+The port does all of it but the platform motion, the move along the Way and `0x43bc90` (no horizontal move happens
+without them), and the contact's plane and volumes of the ground test. `0x415f20` is the ray to 100000 up (RAY.md §4).
+
+### 8.5 Checked
+
+`tools/boxcmp.py LEVEL --keys ...` breaks just after the use (`0x47de67`) and logs her tool index, `+0xbd8`, gauge,
+hold and the box's `+0x78`, cell, position, scale, `+0x178`, `+0x170`, `+0x179`; `--view --anim-log` writes the same
+BOX lines. Level_07, difficulty 0 (2026-12-06):
+
+- "3:NEXT 3.5:NEXT 5:USE": tool 3 then 2 at the same ticks; the use at 5.00 s in both, gauge 0.75, hold 5.3333;
+  attached at 8.00 / 7.99, falling at 10.00 / 9.99 and on the ground a tick later; the box within 1.1–1.6 of the
+  original's (her feet's gap) and its scale within 0.016 (the original's longer frames) over its growth; at rest at
+  y 46.79 / 46.80.
+- "... 12:LEFT:1.5 14:USE": the second use at 14.00 with gauge 0.50; the first box detached at 14.99 / 15.00; the new
+  one attached at 17.00 / 16.99, in the air until 18.64 / 18.63 (it grew over a drop); within 2.6 of the original's
+  (her walk).
+
+A lock was not reached live (Level_08's nearest is 5000 units along a Way she stops on); no room (sound `0x66`) and the
+gauge's end were not run either. movecmp (Level_01, 02, 07, MG_02, Garden), toolcmp (Level_02, 07, MG_02, Garden),
+npccmp (Level_07, 08), plantcmp, animcmp and blendcmp Level_02 give the same numbers as before.
+
+## 9. Open
+
+- Tools 3 and 4 in use (`0x454fb0`, `0x47fd30`), the seeds' flight (kind 2's `+0x28`), kind 0's particles; the outfits (`+0xba4`,
   `+0xbfc`) beyond the plant's mask; outfit 4's ray (§7.3).
 - The rest of the dynamic list (§7.4).
 - Type 320's swarm (§6), with the player's catch.

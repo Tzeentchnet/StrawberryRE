@@ -384,6 +384,118 @@ void gel_floor_world(const Gel *g, const float p[3], int32_t cell, uint32_t *sta
     }
 }
 
+/* ---- the ray 0x416410's world half (docs/RAY.md) ---- */
+
+/* 0x4177f0(poly, a, d): the point where the ray a + t d meets the polygon is inside when every edge (from the last
+ * vertex round) sees d on the same side: ((v[e-1] - a) x (v[e] - a)) . d <= 0 */
+static int ray_in_poly(const Gel *g, const GelPoly *q, const float a[3], const float d[3])
+{
+    if (!q->n) return 1;
+    const float *p0 = &g->vert[3 * q->idx[q->n - 1]];
+    for (uint32_t e = 0; e < q->n; e++) {
+        const float *p1 = &g->vert[3 * q->idx[e]];
+        float ux = (float)((double)p0[0] - a[0]), uy = (float)((double)p0[1] - a[1]), uz = (float)((double)p0[2] - a[2]);
+        float vx = (float)((double)p1[0] - a[0]), vy = (float)((double)p1[1] - a[1]), vz = (float)((double)p1[2] - a[2]);
+        float cx = (float)((double)uy * vz - (double)uz * vy), cy = (float)((double)uz * vx - (double)ux * vz),
+              cz = (float)((double)ux * vy - (double)uy * vx);
+        if (((double)cz * d[2] + (double)cy * d[1]) + (double)cx * d[0] > 0) return 0;
+        p0 = p1;
+    }
+    return 1;
+}
+
+/* the faces of the cell the ray leaves by: among faces (those it heads out of, d[k >> 1] toward face k), the one
+ * whose plane it meets first, as num / den (both <= 0); best -1 when none */
+static void ray_exit(const GelCell *c, const float a[3], const float d[3], const int *faces, int nface, float *num,
+                     float *den, int *best)
+{
+    int first = 1;
+    for (int i = 0; i < nface; i++) {
+        int k = faces[i], ax = k >> 1, flip = k & 1;
+        double dk = flip ? -(double)d[ax] : d[ax];
+        if (!(dk < 0)) continue;
+        double n = (double)a[ax] - c->bbox[k];
+        if (!flip) n = -n;
+        if (n > 0) continue;
+        if (!first && !((double)*num * dk > (double)*den * n)) continue;
+        *num = (float)n, *den = (float)dk, *best = k;
+        first = 0;
+    }
+}
+
+void gel_ray_world(const Gel *g, const float a[3], const float b[3], int32_t cell, uint32_t *stamp, uint32_t gen,
+                   GelRay *out)
+{
+    memset(out, 0, sizeof *out);
+    out->poly = -1;
+    out->cell = -1;
+    out->node = -1;
+    float d[3] = { (float)((double)b[0] - a[0]), (float)((double)b[1] - a[1]), (float)((double)b[2] - a[2]) };
+    int32_t ci = cell != -1 ? cell : gel_cell_at(g, a);
+    if (ci < 0 || (uint32_t)ci >= g->ncell) return;
+    out->cells[out->ncell++] = ci;
+    int faces[6], nface = 0;
+    for (int k = 0; k < 6; k++) {   /* the faces it heads out of, kept for every cell after (0x416605) */
+        int ax = k >> 1;
+        double dk = (k & 1) ? -(double)d[ax] : d[ax];
+        double n = (double)a[ax] - g->cell[ci].bbox[k];
+        if (!(k & 1)) n = -n;
+        if (dk < 0 && !(n > 0)) faces[nface++] = k;
+    }
+    float num = 0, den = 0;
+    int best = -1, res = 0, hit = -1;
+    ray_exit(&g->cell[ci], a, d, faces, nface, &num, &den, &best);
+    if (num < den) res = 1;   /* b is in this cell */
+    if (best == -1) {   /* 0x4166b3: no way out (a = b) */
+        out->type = 1;
+        return;
+    }
+    for (;;) {
+        const GelCell *c = &g->cell[ci];
+        for (uint32_t k = 0; k < c->np; k++) {   /* 0x4166f5 */
+            uint32_t pi = c->poly[k];
+            if (pi >= g->npoly || stamp[pi] == gen) continue;
+            uint32_t old = stamp[pi];
+            stamp[pi] = gen;
+            const GelPoly *q = &g->poly[pi];
+            const float *pl = q->plane;
+            float s = (float)-((((double)pl[1] * a[1] + (double)pl[2] * a[2]) + (double)a[0] * pl[0]) + pl[3]);
+            if (s > 0) continue;   /* a behind it */
+            float e = (float)(((double)d[2] * pl[2] + (double)d[1] * pl[1]) + (double)d[0] * pl[0]);
+            if (e > 0) continue;   /* heading away */
+            if (!(s > e)) continue;   /* b in front of it too */
+            stamp[pi] = old;   /* past this cell's way out: tested again in the cells after */
+            if ((double)den * s > (double)num * e + 0.1f) continue;   /* 0x4bb240 */
+            stamp[pi] = gen;
+            if (!ray_in_poly(g, q, a, d)) continue;
+            num = s, den = e, res = 2, hit = (int32_t)pi;
+        }
+        if (res) break;
+        int32_t l = c->link[best];
+        if (l >= 0) {   /* a local subtree: down it from where the ray leaves */
+            double f = (double)num / den;
+            float p[3] = { (float)(f * d[0] + a[0]), (float)(f * d[1] + a[1]), (float)(f * d[2] + a[2]) };
+            if ((uint32_t)l >= c->nn) return;
+            ci = kd_cell(c->node + l, p);
+        } else if (l == LINK_NONE) {   /* 0x4169c0: out of the world */
+            out->cell = -1;
+            return;
+        } else
+            ci = ~l;
+        if (ci < 0 || (uint32_t)ci >= g->ncell) return;
+        if (out->ncell < GEL_RAY_CELLS) out->cells[out->ncell++] = ci;
+        ray_exit(&g->cell[ci], a, d, faces, nface, &num, &den, &best);   /* 0x416888: best kept when none */
+        if (num < den) res = 1;
+    }
+    out->cell = ci;
+    if (res != 2) return;   /* 0x4169ca: type 0 */
+    const GelPoly *q = &g->poly[hit];
+    out->type = 2;
+    out->frac = (float)((double)num / den);
+    out->poly = hit;
+    memcpy(out->plane, q->plane, sizeof out->plane);
+}
+
 /* ---- the walls (docs/PLAYER_MOVE.md §9): the cells the body's band touches, and the band against one polygon ---- */
 
 /* 0x417470: does the band [c.y - down, c.y + up] of radius r touch the cell's bbox? Out above or below; then by the

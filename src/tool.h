@@ -61,6 +61,18 @@ typedef struct {
     double (*use_len)(void *ctx);   /* 0x435bf0(29, 0): clip 29's length at its speed */
     void (*post)(void *ctx, int32_t req);   /* her controller +0x7dc, slot 4 */
     void (*sound)(void *ctx, int32_t id);   /* 0x456200(id, 0) on [0x54515c] */
+    /* tool 2, the box (+0xc10; docs/TOOLS.md §8) */
+    int (*box_have)(void *ctx);             /* +0xc10 set (message 333) */
+    int (*box_out)(void *ctx);              /* the box attached (+0x1c != -1) */
+    /* room for the box: a lock (type 150) within its radius of her (0x46d5e0, which also lights it), or nothing
+     * the ray 0x416410 meets from 25 above her feet to 100 along her walk direction (back with +0x29f), 25 up */
+    int (*box_room)(void *ctx);
+    void (*box_take)(void *ctx);            /* the box's slot 2 (0x45f930): detached, its fall over */
+    void (*box_fade)(void *ctx, float dt);  /* 3..5 s: +0x78 += dt, detached at 1 */
+    /* under 2 s: put 100 ahead of her (or at a lock, tool 2 picked) on the floor, grown with u = 1 - t / 2 */
+    void (*box_grow)(void *ctx, float t, int tool2);
+    void (*box_end)(void *ctx);             /* at 0: attached with her axes at scale 1, and it falls (0x45fd50) */
+    double (*box_len)(void *ctx);           /* 0x435bf0(32, 0): clip 32's length */
 } ToolHost;
 
 /* 0x47dc90 to its call of 0x483a50: on MG_02 and MG_04 (3, 8) the tool is 3 and nothing else runs. Otherwise, with
@@ -75,5 +87,11 @@ int tool_switch(Player *p, const ToolIn *in);
  * room: sound 0x66, or 0x65 when the gauge is short. While the use runs, request 29 each frame; 0.3 s in, the plant
  * goes 100 to the side of the Way's point (x - 100 dir.z, y + 2, z + 100 dir.x), turned by -dir */
 void tool_use(Player *p, const ToolHost *h, const ToolIn *in, float dt);
+/* 0x483180, tool 2 (the StrawberryBox). Action 4 with tool 2 picked, the gauge at 0.25 or more, the hold +0x278 and
+ * the box's time +0xbd8 at 0, on the ground, not in a half turn: with room (box_room), the gauge -= 0.25, +0xbd8 =
+ * 5, +0xbb0 = 0, request 32 and the hold at least clip 32's length; without, sound 0x66. With the gauge short, sound
+ * 0x65 and the box comes back (box_take). While +0xbd8 runs (counted down by dt): from 5 to 2 s the box out before
+ * fades (box_fade), under 2 it grows ahead of her (box_grow), at 0 it is left there and falls (box_end) */
+void tool_box(Player *p, const ToolHost *h, const ToolIn *in, float dt);
 
 #endif

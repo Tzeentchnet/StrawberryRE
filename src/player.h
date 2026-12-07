@@ -65,6 +65,8 @@ typedef struct {
     float plant_at[3];  /* +0xbb4: where the probe 0x483940 found room: the Way's point, on the floor */
     float plant_dir[3]; /* +0xbc0: the Way's tangent there */
     float plant_probe[3]; /* +0xbcc: the probe's point, 20 above the floor */
+    /* tool 2, the StrawberryBox (0x483180, docs/TOOLS.md §8) */
+    float box_t;        /* +0xbd8: 5 s from the use: 3 s of seeds (the box out before fades), then 2 s it grows */
     int32_t fidget;     /* +0x7f8: 0..4, the idle request 41 + fidget; 0 from the ctor (0x45086a) */
     float idle;         /* +0x270: seconds standing (0x47d080), 0 at the start (0x45148d) */
     float land;         /* +0x278, the hold: 0.5 at the start (0x4514a7), message 310 (cs / 100), counted down

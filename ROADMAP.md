@@ -224,11 +224,11 @@ graphics API directly.
       fades, tools, voice timing, subtitles, HUD, the pickups, the menus' front end, the pause in a game and the
       level requests with App::Frame's level change, Continue and the save pages, the end of a level, the end of the
       game, the bonus area, all 44 menu pages, the game camera, the level's first frame and the input's action
-      tables with the keyboard ([docs/INPUT.md](docs/INPUT.md)) are done; see workdone.md Phase 5 and steps 23–57,
-      60, 62, 63, 64, 65 and 66).
+      tables with the keyboard ([docs/INPUT.md](docs/INPUT.md)), tools 1 and 2 in use and the ray
+      ([docs/RAY.md](docs/RAY.md)) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67).
       Left:
       - the seeds she drops when hurt, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
-      - tools 2..4 in use (tool 1 and the dream plant: [docs/TOOLS.md](docs/TOOLS.md) §7) and type 320's swarm
+      - tools 3 and 4 in use (tools 1 and 2: [docs/TOOLS.md](docs/TOOLS.md) §7, §8) and type 320's swarm
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the camera's other motions (kinds 3–7 and 9: messages 522–527 and 530, mostly in the mini-games) and the
         stick's part in the follow camera ([docs/CAMERA.md](docs/CAMERA.md) §9)
@@ -310,9 +310,10 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–66 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–67 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. Tools 2..4 in use (`0x454fb0`, `0x47fd30`, `0x483180`) and type 320's swarm ([docs/TOOLS.md](docs/TOOLS.md) §6, §8).
+1. Tools 3 and 4 in use (`0x454fb0`, the four-key sequence; `0x47fd30`, the butterfly ride) and type 320's swarm
+   ([docs/TOOLS.md](docs/TOOLS.md) §6, §8, §9); her ground test on the real ray ([docs/RAY.md](docs/RAY.md)).
 2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
 3. The camera's other motions (kinds 3–7 and 9, mostly the mini-games') and the stick's part in the follow camera
    ([docs/CAMERA.md](docs/CAMERA.md) §9).

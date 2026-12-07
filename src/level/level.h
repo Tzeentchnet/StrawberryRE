@@ -413,6 +413,24 @@ typedef struct {
 /* 0x416ad0: stamp has npoly entries, gen is this query's (0x4ec268, one more each query) */
 void gel_floor_world(const Gel *g, const float p[3], int32_t cell, uint32_t *stamp, uint32_t gen, GelFloor *out);
 
+/* the ray 0x416410 (docs/RAY.md): its globals 0x4ec1e0..0x4ec214 as it leaves them */
+#define GEL_RAY_CELLS 256
+typedef struct {
+    int type;                /* 0x4ec1f0: 0 nothing before b, 1 a = b (no exit face), 2 the world, 3 an instance */
+    float frac;              /* 0x4ec1f4: where along a -> b, 0..1 (an instance that holds a: 0) */
+    float plane[4];          /* 0x4ec1e0: the polygon's plane in world space */
+    int32_t poly;            /* 0x4ec1fc: the world polygon, or the instance node's polygon index */
+    int32_t cell;            /* 0x4c6140: the cell of a world hit, -1 out of the world */
+    uint32_t inst;           /* 0x4ec204: an instance hit's ref & 0xffff (its object slot) */
+    int32_t node;            /* 0x4ec208: an instance hit's press node, in the model's press list */
+    uint32_t ncell;          /* 0x4ec20c / 0x4ec210: the cells walked, whose .col refs are tested after */
+    int32_t cells[GEL_RAY_CELLS];
+} GelRay;
+/* 0x4164f0: the world half of the ray from a to b, from cell (-1 = a's). stamp has npoly entries, gen is this
+ * query's. Leaves type 0 (or 1) or 2 with the nearest polygon a sees from its front whose plane b is behind */
+void gel_ray_world(const Gel *g, const float a[3], const float b[3], int32_t cell, uint32_t *stamp, uint32_t gen,
+                   GelRay *out);
+
 /* the walls of the player's sweep (docs/PLAYER_MOVE.md §9). 0x417700: the cells the band [c.y - down, c.y + up] of
  * radius r touches, from cell (-1 = c's), flooding through the links; stamp has ncell entries, gen is this query's;
  * out has room for ncell. 0x4179c0 / 0x43d010: the body against one polygon (v in world space, pl its plane) */

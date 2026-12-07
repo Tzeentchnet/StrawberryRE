@@ -397,6 +397,7 @@ void player_owned_init(Player *p, int level_index, int difficulty)
 void player_start(Player *p)
 {
     p->gauge = 1;       /* 0x4515c0 */
+    p->box_t = 0;       /* 0x4515dd */
     p->idle = 0;        /* 0x45148d -> 0x47d310 */
     p->land = 0.5f;     /* 0x4514a7 */
     p->speed = 0;       /* 0x4514bd */

@@ -3,9 +3,12 @@
  * tool 1's use, the dream plant (0x483a50). The placement at her hand and the plant itself are done by the caller
  * (src/view.c, src/plant.c). Not ported: what the controllers do while she uses one (the particles 0x48ddc0, the seed
  * throw of +0xcb8+0x28, the sound 0x48b5a0), tool 4's controller +0xc78 (0x48b450), which has no object, and the
- * uses of tools 2..4 (0x454fb0, 0x47fd30, 0x483180).
+ * uses of tools 3 and 4 (0x454fb0, 0x47fd30). Tool 2's use, the StrawberryBox (0x483180), is tool_box; the box
+ * itself is the caller's (src/view.c).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "tool.h"
+
+#include <stdio.h>
 
 void tools_init(Tools *t)
 {
@@ -69,10 +72,10 @@ int tool_switch(Player *p, const ToolIn *in)
         p->tool = 3;
         return 0;
     }
-    /* 0x47dcb4: +0xbfc (a vehicle), +0xd18, +0xcf0 with tool 3, +0xbd8 and +0x800 are not modelled (0) */
+    /* 0x47dcb4: +0xbfc (a vehicle), +0xd18, +0xcf0 with tool 3 and +0x800 are not modelled (0) */
     int n = 0;
     for (int k = 1; k <= 4; k++) n += p->owned[k] != 0;   /* 0x47de80 */
-    if (!(p->use_t <= 0) || in->level == 14 || in->hud_busy || n < 2) return 1;
+    if (!(p->use_t <= 0) || !(p->box_t <= 0) || in->level == 14 || in->hud_busy || n < 2) return 1;
     static const int order[4] = { 1, 3, 2, 4 };
     int i = 0;
     for (int k = 0; k < 4; k++)
@@ -144,5 +147,49 @@ void tool_use(Player *p, const ToolHost *h, const ToolIn *in, float dt)
             /* 0x483f32: the kind 0 controller's timer +0xc98 = 0 (its particles, not ported) */
         }
         h->post(h->ctx, 29);
+    }
+}
+
+void tool_box(Player *p, const ToolHost *h, const ToolIn *in, float dt)
+{
+    /* 0x483188: +0xd18 and +0x800 are not modelled (0) */
+    int idle = p->land <= 0 && p->box_t <= 0;
+    int ok = in->use && p->tool == 2 && p->gauge >= 0.25f && idle && p->on_ground && !(p->half_turn > 0) &&
+             p->land <= 0;
+    if (p->tool == 2 && in->use && p->gauge < 0.25f && idle) {   /* 0x48327b */
+        h->sound(h->ctx, 0x65);
+        /* 0x4832f9: the seeds from the box to her bag (+0xcb8: 0x48a210, 0x48a0d0(1); not ported), then the box's
+         * slot 2 */
+        if (h->box_have(h->ctx) && h->box_out(h->ctx)) h->box_take(h->ctx);
+    }
+    if (ok) {
+        if (!h->box_room(h->ctx))
+            h->sound(h->ctx, 0x66);   /* 0x483441 */
+        else {   /* 0x483455 */
+            p->gauge = (float)((double)p->gauge - 0.25f);
+            p->box_t = 5.0f;
+            p->use_t = 0;
+            h->post(h->ctx, 32);
+            float len = (float)h->box_len(h->ctx);
+            if (len > p->land) p->land = len;   /* 0x4541d0(len, 0) */
+            /* 0x4834a5: the seeds fly from the box to her bag (0x48a210, 0x48a0d0(0); not ported), and the box's
+             * behaviour +0x98 restarts (+4 = 0) */
+        }
+    }
+    if (!(p->box_t > 0)) return;   /* 0x4834d7 */
+    p->box_t = (float)((double)p->box_t - dt);   /* not while +0x800 */
+    if (p->box_t > 0) {
+        if (!(p->box_t < 2.0f))
+            h->box_fade(h->ctx, dt);   /* 0x483812 */
+        else
+            h->box_grow(h->ctx, p->box_t, p->tool == 2);   /* 0x483538 */
+    }
+    /* 0x48383f: the seeds' target, the box (+0xcb8 0x48a230; not ported) */
+    if (p->box_t <= 0) {
+        if (!h->box_have(h->ctx)) {
+            fprintf(stderr, "Pas d'objet StrawberryBox pour le reve Strawberry dans ce level.\n");
+            return;
+        }
+        h->box_end(h->ctx);
     }
 }

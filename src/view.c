@@ -243,6 +243,14 @@ typedef struct {
     int32_t player_slot; /* her object slot, -1 = none */
     Tools tools;         /* her tools' controllers +0xc98, +0xc7c, +0xcb8 (src/tool.c), set by message 495 */
     Plants plants;       /* type 60, the dream plants tool 1 grows (src/plant.c; the list 0x559800) */
+    /* tool 2 (docs/TOOLS.md §8): her StrawberryBox (message 333, +0xc10) and its fall (type 350's tick), the locks
+     * (type 150, the list 0x559858) */
+    int32_t sbox;            /* +0xc10: the box's slot, -1 = none */
+    float box_vy, box_slide; /* the box's +0x170 (its fall's speed), +0x174 (message 330: along the Way) */
+    uint8_t box_fall, box_ground; /* +0x178 (0x45fd50 at the use's end), +0x179 (0x4b7210 found the ground) */
+    int32_t lock[16];        /* type 150 in the order messages 1200 made them ("Trop de StrawberryBox Lock !!!") */
+    float lock_r[16];        /* +0x240: 1000 from the ctor, message 365 */
+    int nlock;
     uint32_t player_id;  /* her instance id (inst+4), the actor of her volume events */
     Ways ways;           /* the WAY_2D objects (type 5) in the order messages 1200 made them (src/way.c) */
     uint32_t *floor_stamp;   /* per .gel polygon, the floor query that tested it last (poly+4) */
@@ -251,6 +259,7 @@ typedef struct {
     int32_t *wall_cell;      /* the cells the wall query's flood listed (0x4ec210 / 0x4ec20c) */
     int32_t wall_inst;       /* 0x4ec204 after a wall hit of type 3: the object's slot */
     FILE *wallrep;           /* --wall-replay: the original's WALL lines (tools/movecmp.py), asked again here */
+    FILE *rayrep;            /* --ray-replay: the original's RAY lines (tools/raycmp.py), asked again here */
     int player_started;      /* her start (0x450c40) is done: the Ways exist then */
     int early_save;      /* her tool starts at 0 (0x4509c9: level index <= 2 at difficulty 0, or --early-save) */
     FILE *animlog;       /* --anim-log: her requests (REQ time req) and fidget picks (PICK time seed tool) */
@@ -709,6 +718,7 @@ static int obj_setup(World *w)
     }
     w->cut[0] = 4000, w->cut[1] = 1200, w->cut[2] = 400;
     w->contact = w->soft_last = -1;
+    w->sbox = -1;
     for (uint32_t m = 0; m < w->ins.nmodel; m++)
         for (uint32_t k = 0; k < w->ins.model[m].ninst && k < 0x10000; k++) {
             uint32_t slot = w->ins.model[m].inst[k].id & 0xffffff;
@@ -1289,6 +1299,155 @@ static int wall_test(World *w, const float c[3], float r, float up, float down, 
     return type;
 }
 
+/* the object's scale +0x58..+0x60 as far as the ray asks: uniform or not, and its value when it is */
+static int obj_uniform(const World *w, const Obj *o, float *s)
+{
+    const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+    if (!o->placed) {
+        *s = in->scale[0];
+        return in->scale[0] == in->scale[1] && in->scale[0] == in->scale[2];
+    }
+    double l[3];
+    for (int c = 0; c < 3; c++)
+        l[c] = sqrt((double)o->rows[0][c] * o->rows[0][c] + (double)o->rows[1][c] * o->rows[1][c] +
+                    (double)o->rows[2][c] * o->rows[2][c]);
+    *s = (float)l[0];
+    return fabs(l[1] - l[0]) <= 1e-5 * l[0] && fabs(l[2] - l[0]) <= 1e-5 * l[0];
+}
+
+/* 0x439210 (base slot 0x24), an instance's share of the ray a -> b (docs/RAY.md §3). Skipped as the floor's 0x438bd0
+ * is (detached, tested in this query, faded out, no press nodes, the phase mask). Per press node but those with the
+ * head bit 8: with a uniform scale, out of reach when the ray's line misses the sphere of radius x scale about the
+ * node's origin or meets it only before a or past b; then a and b go into the node's frame (0x4a9e60). A polygon a is
+ * in front of (>= 0) and b not (<= 0), whose edges all see b - a on the same side ((v[e] - a) x (v[e+1] - a) . (b -
+ * a) > 0, from vertex 0 round), is hit at -(n.a + d) / (n.(b - a)); it wins over a hit of the world or of another
+ * instance only nearer. A node with a behind every polygon holds a: a hit at 0, polygon 0 */
+static void inst_ray(World *w, Obj *o, const float A[3], const float B[3], uint32_t ref, float now, GelRay *r)
+{
+    if (o->model < 0 || o->sector < 0 || o->fstamp == w->floor_gen || o->gone) return;
+    const InsModel *md = &w->ins.model[o->model];
+    if (!md->npress || !md->pt) return;
+    int anim;
+    float frame;
+    obj_pose(w, o, now, &anim, &frame);
+    float ph = anim >= 0 && anim < 1000 && (uint32_t)anim < md->nanim && md->anim[anim].nframes ?
+                   frame / (float)md->anim[anim].nframes : 0;
+    uint32_t mask = (1u << lrintf((ph < 1 ? ph : 1) * 15.0f)) << 16;   /* 0x443cd6 */
+    if (!(mask & ref & 0xffff0000u)) return;
+    o->fstamp = w->floor_gen;
+    float sc;
+    int uniform = obj_uniform(w, o, &sc);
+    for (uint32_t i = 0; i < md->npress; i++) {
+        uint32_t nd = md->press[i];
+        const InsNode *n = &md->node[nd - 1];
+        if (n->head0 & 8) continue;   /* N+4 */
+        const Mat34 *M = &w->pose[nd];
+        const float (*m)[4] = M->m;
+        if (uniform) {   /* 0x43934f: the ray's line against the node's sphere */
+            double cx = (double)m[0][3] - A[0], cy = (double)m[1][3] - A[1], cz = (double)m[2][3] - A[2];
+            double dx = (double)B[0] - A[0], dy = (double)B[1] - A[1], dz = (double)B[2] - A[2];
+            float R = (float)((double)sc * n->radius);
+            float qa = (float)((dz * dz + dy * dy) + dx * dx);
+            float qb = (float)(((cy * dy + cz * dz) + cx * dx) * -2.0f);
+            double disc = (double)qb * qb - ((((cy * cy + cz * cz) + cx * cx) - (double)R * R) * qa) * 4.0f;
+            if (disc < 0) continue;
+            double sq = sqrt(disc), h = 0.5f / (double)qa;
+            double t0 = (-(double)qb - sq) * h, t1 = (sq - qb) * h;
+            if (t0 > t1) {
+                double x = t0;
+                t0 = t1, t1 = x;
+            }
+            if (t1 < 0 || t0 > 1) continue;
+        }
+        Mat34 inv;
+        if (mat34_inverse(M, &inv)) continue;
+        const float (*a)[4] = inv.m;
+        float l0[3], l1[3];
+        for (int k = 0; k < 3; k++) {
+            l0[k] = (float)((((double)a[k][2] * A[2] + (double)a[k][0] * A[0]) + (double)a[k][1] * A[1]) + a[k][3]);
+            l1[k] = (float)((((double)a[k][0] * B[0] + (double)a[k][2] * B[2]) + (double)a[k][1] * B[1]) + a[k][3]);
+        }
+        uint32_t behind = 0;
+        for (uint32_t k = 0; k < n->npoly; k++) {
+            const InsPoly *y = &n->poly[k];
+            const float *pl = y->plane;
+            if (((double)l0[0] * pl[0] + (double)l0[2] * pl[2]) + (double)l0[1] * pl[1] + pl[3] < 0) {
+                behind++;
+                continue;
+            }
+            if (((double)l1[0] * pl[0] + (double)l1[2] * pl[2]) + (double)l1[1] * pl[1] + pl[3] > 0) continue;
+            if (!y->n) continue;
+            const float *p0 = md->pt[y->idx[0]];
+            uint32_t e = 0;
+            for (; e < y->n; e++) {
+                const float *p1 = md->pt[y->idx[e + 1 < y->n ? e + 1 : 0]];
+                float ux = (float)((double)p0[0] - l0[0]), uy = (float)((double)p0[1] - l0[1]),
+                      uz = (float)((double)p0[2] - l0[2]);
+                float vx = (float)((double)p1[0] - l0[0]), vy = (float)((double)p1[1] - l0[1]),
+                      vz = (float)((double)p1[2] - l0[2]);
+                float cx = (float)((double)uy * vz - (double)uz * vy), cy = (float)((double)uz * vx - (double)ux * vz);
+                double cz = (double)ux * vy - (double)uy * vx;
+                double s = -(((double)cz * l0[2] + (double)cy * l0[1]) + (double)cx * l0[0]);
+                s = ((s + cz * l1[2]) + (double)cy * l1[1]) + (double)cx * l1[0];
+                if (!(s > 0)) break;
+                p0 = p1;
+            }
+            if (e != y->n) continue;
+            double num = (((double)l0[0] * pl[0] + (double)l0[2] * pl[2]) + (double)l0[1] * pl[1]) + pl[3];
+            double den = ((((double)l1[2] - l0[2]) * pl[2] + ((double)l1[1] - l0[1]) * pl[1]) +
+                          ((double)l1[0] - l0[0]) * pl[0]);
+            float t = (float)-(num / den);
+            int none = r->type == 0 || r->type == 1;
+            if (!none && !(t < r->frac)) continue;
+            const float *v0 = md->pt[y->idx[0]];   /* the plane in world space: the normal through M, a vertex */
+            double wx = ((double)pl[2] * m[0][2] + (double)pl[1] * m[0][1]) + (double)m[0][0] * pl[0];
+            float wy = (float)(((double)pl[2] * m[1][2] + (double)pl[1] * m[1][1]) + (double)m[1][0] * pl[0]);
+            float wz = (float)(((double)m[2][0] * pl[0] + (double)pl[2] * m[2][2]) + (double)pl[1] * m[2][1]);
+            float len = (float)sqrt(((double)wz * wz + (double)wy * wy) + wx * wx);
+            double nx = wx / len, ny = wy / len, nz = wz / len;
+            double vx = (((double)v0[2] * m[0][2] + (double)v0[1] * m[0][1]) + (double)v0[0] * m[0][0]) + m[0][3];
+            double vy = (((double)v0[2] * m[1][2] + (double)v0[1] * m[1][1]) + (double)v0[0] * m[1][0]) + m[1][3];
+            double vz = (((double)v0[2] * m[2][2] + (double)v0[1] * m[2][1]) + (double)v0[0] * m[2][0]) + m[2][3];
+            r->plane[0] = (float)nx, r->plane[1] = (float)ny, r->plane[2] = (float)nz;
+            r->plane[3] = (float)-((vz * nz + vy * ny) + vx * nx);
+            r->type = 3;
+            r->frac = t;
+            r->poly = (int32_t)k;
+            r->node = (int32_t)i;
+            r->inst = ref & 0xffff;
+        }
+        if (n->npoly && behind == n->npoly) {   /* 0x4398d4: a inside the node */
+            r->type = 3;
+            r->frac = 0;
+            r->poly = 0;
+            r->node = (int32_t)i;
+            r->inst = ref & 0xffff;
+        }
+    }
+}
+
+/* 0x416410(a, b, -1): the ray from a to b. The world's (0x4164f0, gel_ray_world), then each instance named by the
+ * .col refs of the cells it walked (slot 0x24, inst_ray), then the objects of the frame's dynamic list (dyn_list).
+ * The result is in r as the original leaves its globals: the type 0x4ec1f0 and the fraction 0x4ec1f4 along a -> b */
+static void ray_test(World *w, const float A[3], const float B[3], float now, GelRay *r)
+{
+    if (!w->floor_stamp) {
+        memset(r, 0, sizeof *r);
+        return;
+    }
+    gel_ray_world(&w->gel, A, B, -1, w->floor_stamp, ++w->floor_gen, r);
+    ++w->floor_gen;   /* 0x416441: the instances' stamp 0x4eb190 */
+    for (uint32_t c = 0; c < r->ncell && w->obj; c++) {
+        const GelCell *cl = &w->gel.cell[r->cells[c]];
+        for (uint32_t k = 0; k < cl->nref; k++) {
+            uint32_t slot = cl->ref[k] & 0xffff;
+            if (slot < w->ins.nslots) inst_ray(w, &w->obj[slot], A, B, cl->ref[k], now, r);
+        }
+    }
+    for (uint32_t k = 0; k < w->ndyn && w->obj; k++)   /* every phase: the ref +4 | 0xffff0000 */
+        inst_ray(w, &w->obj[w->dyn[k]], A, B, (uint32_t)w->dyn[k] | 0xffff0000u, now, r);
+}
+
 /* Her body (docs/PLAYER_MOVE.md §3, §8): +0x184 = 43 (column 0 of 0x4d11d4), the height the drop and the ground test
  * probe from; the sweep's centre is half her height above her feet, 0x478f20 = +0x190 (170) x +0x60 (1) / 2 */
 #define PLAYER_PROBE 43.0f
@@ -1491,6 +1650,41 @@ static void player_move(World *w, float now)
     }
 }
 
+/* --ray-replay: each RAY line of the original's log (tools/raycmp.py: "RAY t caller ax ay az bx by bz -> type frac
+ * nx ny nz d inst") up to tick t cast again by ray_test, written to the --anim-log as RAYREP t caller, then the
+ * original's result and the port's */
+static void ray_test(World *w, const float A[3], const float B[3], float now, GelRay *r);
+static void ray_replay(World *w, int32_t t, float now)
+{
+    static char line[512];
+    static int have;
+    for (;;) {
+        if (!have) {
+            if (!fgets(line, sizeof line, w->rayrep)) return;
+            if (strncmp(line, "RAY ", 4)) continue;
+            have = 1;
+        }
+        int lt;
+        unsigned caller, inst;
+        float A[3], B[3], frac, pl[4];
+        int typ;
+        if (sscanf(line + 4, "%d", &lt) != 1) {
+            have = 0;
+            continue;
+        }
+        if (lt > t) return;
+        have = 0;
+        if (sscanf(line, "RAY %*d %x %f %f %f %f %f %f -> %d %f %f %f %f %f %u", &caller, &A[0], &A[1], &A[2], &B[0],
+                   &B[1], &B[2], &typ, &frac, &pl[0], &pl[1], &pl[2], &pl[3], &inst) != 14)
+            continue;
+        GelRay r;
+        ray_test(w, A, B, now, &r);
+        fprintf(w->animlog, "RAYREP %d %x %.3f %.3f %.3f %.3f %.3f %.3f %d %.5f %.4f %.4f %.4f %.3f %u | %d %.5f %.4f "
+                "%.4f %.4f %.3f %u\n", lt, caller, A[0], A[1], A[2], B[0], B[1], B[2], typ, frac, pl[0], pl[1], pl[2], pl[3],
+                inst, r.type, r.frac, r.plane[0], r.plane[1], r.plane[2], r.plane[3], r.type == 3 ? r.inst : 0);
+    }
+}
+
 /* --wall-replay: each WALL line of the original's log (tools/movecmp.py: "WALL t type=T S=x,y,z r=R up=U down=D
  * push=x,y,z") up to tick t asked again of wall_test at the same S, written to the --anim-log as WALLREP (the
  * original's type and push, then the port's). The soft presses the original logged (its SOFT lines: position, then
@@ -1641,6 +1835,17 @@ static void class_start(World *w, Obj *o)
     }
     o->pick_clock = 0;   /* types 20, 21, 23: zeroed memory; type 20's reset 0x465350 and 21/23's 0x465f40 clear it */
     if (o->type == 20) collect_made(&w->coll);   /* the ctor 0x465240 */
+    if (o->type == 150) {   /* the StrawberryBox lock: its ctor 0x46d470 lists it (0x559858, 16) at radius 1000 */
+        int k = 0;
+        while (k < w->nlock && w->lock[k] != (int32_t)(o - w->obj)) k++;
+        if (k == w->nlock) {
+            if (w->nlock < 16) w->lock[w->nlock++] = (int32_t)(o - w->obj);
+            else fprintf(stderr, "Trop de StrawberryBox Lock !!!\n");
+        }
+        if (k < 16) w->lock_r[k] = 1000.0f;
+    }
+    if (o->type == 350 && (int32_t)(o - w->obj) == w->sbox)   /* its init 0x45f8e0 and reset 0x45f930 */
+        w->box_vy = w->box_slide = 0, w->box_fall = w->box_ground = 0;
     if (o->type == 60) {   /* the ctor 0x46c570 lists it, the init 0x46c6c0 clears its leaves, the reset 0x46c700 its
                             * state and +0x18c; SetTypeInstance's tail attaches it again where it is */
         Plant *pl = plant_of(&w->plants, (int32_t)(o - w->obj));
@@ -2116,6 +2321,219 @@ static double tc_len(void *c)
 static void tc_post(void *c, int32_t req) { anim_ctl_post(((ToolCtx *)c)->me->ctl, req); }
 static void tc_sound(void *c, int32_t id) { (void)c; snd_event(id, NULL, NULL); }
 
+/* ---- tool 2, the StrawberryBox (src/tool.c tool_box, docs/TOOLS.md §8) ---- */
+
+/* the box's position +0xc and matrix live in its rows (placed); the .ins placement until the first use */
+static float *box_pos(World *w, Obj *o)
+{
+    if (!o->placed) {
+        instance_rows(&w->ins.model[o->model].inst[o->inst], o->rows);
+        o->placed = 1;
+    }
+    (void)w;
+    static float p[3];
+    for (int r = 0; r < 3; r++) p[r] = o->rows[r][3];
+    return p;
+}
+
+static void box_set(World *w, Obj *o, const float p[3], float scale, int axes)
+{
+    if (axes && w->player_slot >= 0) {   /* her +0x34, +0x40, +0x4c (her scale is 1) */
+        Mat34 m;
+        obj_base(w, &w->obj[w->player_slot], &m);
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++) o->rows[r][c] = (float)((double)m.m[r][c] * scale);
+    }
+    for (int r = 0; r < 3; r++) o->rows[r][3] = p[r];
+}
+
+/* 0x46d5e0(p, out): the nearest lock whose radius +0x240 is more than its distance from p; out = its position, and
+ * it lights up (+0x23c, its particles +0x16c at 1: not ported). 0 = none */
+static int lock_find(World *w, const float p[3], float out[3])
+{
+    float best = 1e20f;
+    int k = -1;
+    for (int i = 0; i < w->nlock; i++) {
+        const Obj *l = &w->obj[w->lock[i]];
+        if (l->model < 0) continue;
+        float q[3];
+        for (int r = 0; r < 3; r++) q[r] = l->placed ? l->rows[r][3] : w->ins.model[l->model].inst[l->inst].pos[r];
+        double dx = (double)p[0] - q[0], dy = (double)p[1] - q[1], dz = (double)p[2] - q[2];
+        float d = (float)sqrt((dz * dz + dy * dy) + dx * dx);
+        if (d < best && w->lock_r[i] > d) best = d, k = i;
+    }
+    if (k < 0) return 0;
+    const Obj *l = &w->obj[w->lock[k]];
+    for (int r = 0; r < 3; r++) out[r] = l->placed ? l->rows[r][3] : w->ins.model[l->model].inst[l->inst].pos[r];
+    return 1;
+}
+
+/* her walk direction +0x674 normalized, and 100 along it, back with +0x29f */
+static float box_ahead(const Player *p, float d[3])
+{
+    double x = p->walk_dir[0], y = p->walk_dir[1], z = p->walk_dir[2];
+    double len = sqrt((y * y + x * x) + z * z);
+    if (len > 0) x *= 1.0 / len, y *= 1.0 / len, z *= 1.0 / len;
+    d[0] = (float)x, d[1] = (float)y, d[2] = (float)z;
+    return (float)((p->reverse ? -1.0f : 1.0f) * 100.0f);
+}
+
+static int tc_box_have(void *c) { return ((ToolCtx *)c)->w->sbox >= 0; }
+static int tc_box_out(void *c)
+{
+    World *w = ((ToolCtx *)c)->w;
+    return w->sbox >= 0 && w->obj[w->sbox].sector >= 0;
+}
+
+/* 0x483332: a lock near her, or the ray from 25 above her feet to 100 ahead meets nothing (0x4ec1f0 = 0) */
+static int tc_box_room(void *c)
+{
+    ToolCtx *t = c;
+    World *w = t->w;
+    const Player *p = &w->player;
+    float out[3], d[3];
+    if (lock_find(w, p->pos, out)) return 1;
+    float s = box_ahead(p, d);
+    float a[3] = { p->pos[0], (float)((double)p->pos[1] + 25.0f), p->pos[2] };
+    float b[3] = { (float)((double)s * d[0] + p->pos[0]), (float)((double)s * d[1] + p->pos[1] + 25.0f),
+                   (float)((double)s * d[2] + p->pos[2]) };
+    GelRay r;
+    ray_test(w, a, b, t->now, &r);
+    return r.type == 0;
+}
+
+static void tc_box_take(void *c)   /* the box's slot 2 0x45f930 */
+{
+    World *w = ((ToolCtx *)c)->w;
+    Obj *o = &w->obj[w->sbox];
+    obj_detach(w, (uint32_t)w->sbox);
+    o->gone = 0;   /* the base reset 0x456840 */
+    w->box_fall = w->box_ground = 0;
+    w->box_vy = w->box_slide = 0;
+}
+
+static void tc_box_fade(void *c, float dt)   /* 0x483812 */
+{
+    World *w = ((ToolCtx *)c)->w;
+    Obj *o = &w->obj[w->sbox];
+    o->clear = (float)((double)dt + o->clear);
+    if (!(o->clear < 1.0f)) obj_detach(w, (uint32_t)w->sbox);
+}
+
+/* 0x483538: at a lock (tool 2 picked), else 100 ahead of her, raised to the floor under the ceiling 50 above it
+ * (0x415f20 up, then 0x4169e0) when that floor is higher; then 50 up, less 125 (1 - u^2), scale u + 0.2 sin(12.56
+ * u), u = 1 - t / 2; +0x78 = 0, attached with her axes */
+static void tc_box_grow(void *c, float t, int tool2)
+{
+    ToolCtx *x = c;
+    World *w = x->w;
+    Obj *o = &w->obj[w->sbox];
+    float p[3];
+    memcpy(p, box_pos(w, o), sizeof p);
+    if (!(tool2 && lock_find(w, w->player.pos, p))) {
+        float d[3], s = box_ahead(&w->player, d);
+        for (int r = 0; r < 3; r++) p[r] = (float)((double)s * d[r] + w->player.pos[r]);
+        float y0 = p[1];
+        p[1] = (float)((double)p[1] + 50.0f);
+        uint8_t g = o->gone;
+        o->gone = 1;   /* +8 bit 0x40: not its own floor */
+        float up[3] = { p[0], (float)((double)p[1] + 100000.0f), p[2] };   /* 0x415f20(p, (0, 1, 0)): a half line */
+        GelRay r;
+        ray_test(w, p, up, x->now, &r);
+        if (r.type != 0 && r.type != 1) p[1] = (float)(((double)r.frac * 100000.0f - 1.0f) + p[1]);
+        GelFloor f;
+        floor_query(w, p, x->now, &f);
+        p[1] = y0;
+        if (f.height > p[1]) p[1] = (float)((((double)f.height - y0) + y0) + 1.0f);
+        o->gone = g;
+    }
+    p[1] = (float)((double)p[1] + 50.0f);
+    double u = 1.0 - (double)t * 0.5f;
+    float w1 = (float)(1.0 - u);
+    float scale = (float)(sin(u * 12.5600004196167) * 0.2f + u);
+    double u2 = 1.0 - w1;
+    p[1] = (float)((double)p[1] - (1.0 - u2 * u2) * 125.0f);
+    o->clear = 0;
+    obj_detach(w, (uint32_t)w->sbox);
+    box_set(w, o, p, scale, 1);
+    obj_attach(w, (uint32_t)w->sbox);   /* 0x413ab0(0), +0x64 = -1 */
+}
+
+static void tc_box_end(void *c)   /* 0x483889 */
+{
+    World *w = ((ToolCtx *)c)->w;
+    Obj *o = &w->obj[w->sbox];
+    if (w->contact == w->sbox) w->contact = -1;   /* her contact +0x314 (0x4b6aa0) */
+    float p[3];
+    memcpy(p, box_pos(w, o), sizeof p);
+    obj_detach(w, (uint32_t)w->sbox);
+    box_set(w, o, p, 1.0f, 1);
+    obj_attach(w, (uint32_t)w->sbox);
+    w->box_fall = 1;   /* 0x45fd50 */
+}
+
+static double tc_box_len(void *c)
+{
+    ToolCtx *t = c;
+    return anim_ctl_len(t->me->ctl, t->st, t->md, 32, 0);
+}
+
+/* 0x4b7210(-1, p, r, obj, n) with n = (0, -1, 0), as the box asks it: the ray from p to p - (r + 2.2) n (up), a hit
+ * before its end counts (frac in *f4); else the floor under p, on the ground when p is less than r + 0.2 above it
+ * (its distance in *f4). The contact's plane and volumes (0x4b6ef0, 0x449b70) are not modelled */
+static int box_ground_test(World *w, const float p[3], float r, float now, float *f4)
+{
+    float b[3] = { p[0], (float)(((double)r + 2.2f) + p[1]), p[2] };
+    GelRay ray;
+    ray_test(w, p, b, now, &ray);
+    if ((ray.type == 2 || ray.type == 3) && ray.frac < 1.0f) {
+        *f4 = ray.frac;
+        return 1;
+    }
+    GelFloor f;
+    floor_query(w, p, now, &f);
+    *f4 = f.dist;
+    double h = (double)p[1] - f.dist;
+    return (double)p[1] - (h + r) < 0.2f;
+}
+
+/* type 350's slot 6 0x45f990 once +0x178 is set (her box after a use): it falls at 500 per s^2 (at most 0.9 x 50
+ * a frame), and sits on the ground test's floor at 50 above it. Not ported: the platform motion of its contact
+ * (0x4b6ac0), the slide along the Way (+0x174, message 330, which no script sends a box) and the push back from her
+ * (0x43bc90), which only a horizontal move can trigger */
+static void box_tick(World *w, float now)
+{
+    if (w->sbox < 0 || !w->box_fall) return;
+    Obj *o = &w->obj[w->sbox];
+    if (o->model < 0) return;
+    const float dt = 0.01f, r = 50.0f;
+    float p[3];
+    memcpy(p, box_pos(w, o), sizeof p);
+    w->box_vy = (float)((double)w->box_vy - (double)dt * 500.0f);
+    double dy = (double)w->box_vy * dt, lim = (float)((double)r * 0.9f);
+    if (dy > lim) dy = lim;
+    p[1] = (float)(dy + p[1]);
+    if (w->box_slide > 0) {   /* the slide's decay (its motion is not ported) */
+        w->box_slide = (float)(w->box_slide - (double)dt * 200.0f);
+        if (w->box_slide < 0) w->box_slide = 0;
+    } else if (w->box_slide < 0) {
+        w->box_slide = (float)((double)dt * 200.0f + w->box_slide);
+        if (w->box_slide > 0) w->box_slide = 0;
+    }
+    uint8_t g = o->gone;
+    o->gone = 1;
+    float f4;
+    w->box_ground = (uint8_t)box_ground_test(w, p, r, now, &f4);
+    if (w->box_ground) {
+        p[1] = (float)(((double)r - f4) + p[1]);
+        w->box_vy = 0;
+    }
+    o->gone = g;
+    obj_detach(w, (uint32_t)w->sbox);   /* 0x43ced0, 0x413ab0(0) */
+    box_set(w, o, p, 1.0f, 0);
+    obj_attach(w, (uint32_t)w->sbox);
+}
+
 static void class_tick(World *w, float now, int npc_only)
 {
     if (!w->obj) return;
@@ -2187,8 +2605,24 @@ static void class_tick(World *w, float now, int npc_only)
                               (uint8_t)input_pressed(it, ACT_NEXT), (uint8_t)input_pressed(it, ACT_PREV) };
                 if (tool_switch(&w->player, &ti)) {
                     ToolCtx tc = { w, o, st, md, now };
-                    ToolHost th = { &tc, tc_probe, tc_have, tc_plant, tc_len, tc_post, tc_sound };
+                    ToolHost th = { &tc, tc_probe, tc_have, tc_plant, tc_len, tc_post, tc_sound, tc_box_have,
+                                    tc_box_out, tc_box_room, tc_box_take, tc_box_fade, tc_box_grow, tc_box_end,
+                                    tc_box_len };
                     tool_use(&w->player, &th, &ti, 0.01f);
+                    tool_box(&w->player, &th, &ti, 0.01f);   /* 0x47de62, after 0x454fb0 and 0x47fd30 */
+                }
+                if (w->animlog && w->sbox >= 0) {   /* tools/boxcmp.py: +0xbd8, the box's state */
+                    const Obj *bo = &w->obj[w->sbox];
+                    float sc = 1, bp[3];
+                    if (bo->placed)
+                        sc = (float)sqrt((double)bo->rows[0][0] * bo->rows[0][0] + (double)bo->rows[1][0] * bo->rows[1][0] +
+                                         (double)bo->rows[2][0] * bo->rows[2][0]);
+                    for (int r = 0; r < 3; r++)
+                        bp[r] = bo->placed ? bo->rows[r][3] :
+                                bo->model >= 0 ? w->ins.model[bo->model].inst[bo->inst].pos[r] : 0;
+                    fprintf(w->animlog, "BOX %d tool=%d bt=%.4f g=%.4f hold=%.4f clear=%.4f cell=%d pos=%.3f,%.3f,%.3f "
+                            "scale=%.4f fall=%d vy=%.3f gr=%d\n", t, w->player.tool, w->player.box_t, w->player.gauge, w->player.land,
+                            bo->clear, bo->sector, bp[0], bp[1], bp[2], sc, w->box_fall, w->box_vy, w->box_ground);
                 }
                 if (w->animlog) {   /* tools/plantcmp.py: tool index, +0xbb0, gauge +0xbac, hold +0x278, the target */
                     const Player *pl = &w->player;
@@ -2229,6 +2663,7 @@ static void class_tick(World *w, float now, int npc_only)
             player_moved(&w->player, y0);
             player_update(&w->player, o->ctl, st, md, 0.01f, t, now);
             if (w->wallrep && w->animlog) wall_replay(w, t, now);
+            if (w->rayrep && w->animlog) ray_replay(w, t, now);
         }
         else {
             if (o->npc && o->sector >= 0) npc_tick(w, o, now, t);
@@ -2279,6 +2714,7 @@ static void clear_tick_all(World *w, float dt)
         if (o->model < 0 || (o->sector < 0 && (int32_t)i != w->player_slot)) continue;
         if (o->type == 0xFFFFFFFFu) continue;
         if ((o->type == 21 || o->type == 23) && o->pick_clock > 0) continue;   /* 0x465f60 skips 0x466390 */
+        if (o->type == 350) continue;   /* the box's slot 6 0x45f990 does not run the base tick */
         float old = o->clear;
         if (o->clear < o->clear_to) {
             o->clear += dt * o->clear_rate;
@@ -2896,6 +3332,10 @@ static void script_drain(World *w, Script *sc)
              * with MocapChb bound), detached at once with +8 bit 0x20 */
             if (o->type == 1 && b) {
                 if (m->id == 332) b->look |= 0x61;   /* a friend: 0x45449f */
+                if (m->id == 333) {   /* the StrawberryBox of tool 2 (docs/TOOLS.md §8); +8 bit 0x20 */
+                    w->sbox = (int32_t)(m->args[1] & 0xffffff);
+                    b->moves = 1;
+                }
                 obj_detach(w, m->args[1] & 0xffffff);
             }
             break;
@@ -2946,6 +3386,13 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 1 && (int32_t)slot == w->player_slot && player_msg(&w->player, m->id, m->args, m->nargs) &&
                 m->id == 368)
                 hud_tool_given(&w->hud, w->player.tool);   /* 0x4549d8 -> 0x459070 */
+            if (m->id == 330 && o->type == 350 && (int32_t)slot == w->sbox && w->box_ground && m->nargs >= 2)
+                w->box_slide = (float)(int32_t)m->args[1];   /* type 350's handler 0x45fd60: +0x174, on the ground */
+            break;
+        case 365:   /* [lock, n], type 150's handler 0x46d700: its radius +0x240 */
+            if (o->type == 150 && m->nargs >= 2)
+                for (int k = 0; k < w->nlock; k++)
+                    if (w->lock[k] == (int32_t)slot) w->lock_r[k] = (float)(int32_t)m->args[1];
             break;
         case 495:   /* [player, kind 0..3, obj] (0x454904): one of her four tools (+0xc98, +0xc7c, +0xcb8), detached */
             if (o->type == 1 && m->nargs >= 3 && msg_obj(w, m->args[2])) {
@@ -3287,6 +3734,7 @@ static void script_run(World *w, Script *sc, int32_t t)
             if (w->animlog) cam_log(&w->camera, w->animlog, sc->vm->time);
         }
         plant_tick_all(w, 0.01f, sc->vm->time * 0.01f);   /* slot 6 of type 60, before the fades it ends with */
+        box_tick(w, sc->vm->time * 0.01f);   /* slot 6 of type 350, her box */
         clear_tick_all(w, 0.01f);
         tool_tick_all(w, 0.01f, sc->vm->time * 0.01f);
         if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
@@ -4298,7 +4746,8 @@ static void boot_draw(Boot *b, RhiDevice *dev, int rw, int rh)
 int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 {
     const wchar_t *level = NULL, *shot = NULL, *cam = NULL, *pxdump = NULL, *q2ddump = NULL, *visdump = NULL, *skindump = NULL,
-                  *objdump = NULL, *animlog = NULL, *wallrep = NULL;
+                  *objdump = NULL, *animlog = NULL, *wallrep = NULL,
+                  *rayrep = NULL;
     float vispos[3];
     int have_vispos = 0, use_vis = 1, difficulty = 0, early_save = 0, lang = VOICE_ENG, mute = 0, skip_intro = -1;
     Boot boot;
@@ -4359,6 +4808,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                  : !_wcsicmp(l, L"nor") ? VOICE_NOR : VOICE_ENG;
         }
         else if (!wcscmp(a, L"--wall-replay") && i + 1 < argc) wallrep = argv[++i];   /* with --anim-log */
+        else if (!wcscmp(a, L"--ray-replay") && i + 1 < argc) rayrep = argv[++i];   /* with --anim-log */
         else if (!wcscmp(a, L"--npc-speed") && i + 1 < argc) npc_speed = (float)_wtof(argv[++i]);   /* a test */
         else if (!wcscmp(a, L"--difficulty") && i + 1 < argc) {   /* 0..4, what the scripts ask with 1181 */
             difficulty = _wtoi(argv[++i]);
@@ -4659,6 +5109,10 @@ next_level:
         say_err(L"%ls: cannot read\n", wallrep);
         return 1;
     }
+    if (rayrep && !(w.rayrep = _wfopen(rayrep, L"r"))) {
+        say_err(L"%ls: cannot read\n", rayrep);
+        return 1;
+    }
     wchar_t path[MAX_PATH * 2];
     char err[512];
     _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.mat", gamedir, level, level);
@@ -4784,6 +5238,7 @@ next_level:
         w.animlog = NULL;
         g_facelog = NULL;
         if (w.wallrep) fclose(w.wallrep);
+        if (w.rayrep) fclose(w.rayrep);
         say(L"%ls written (%.2f s of the level's code)\n", animlog, sc.vm ? sc.vm->time * 0.01f : 0);
         script_free(&sc);
         snd_shutdown();

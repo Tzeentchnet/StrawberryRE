@@ -1211,3 +1211,31 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       frame length). movecmp, toolcmp, animcmp and blendcmp give the same numbers as before.
     - **Not ported.** Tools 2..4 in use, the sparkle `0x493ce0`, kind 0's particles, outfit 4's ray, the rest of the
       dynamic list; type 320's swarm.
+67. ~~Tool 2 in use, the StrawberryBox, and the ray (Phase 5).~~ Done 2026-12-06 ([docs/TOOLS.md](TOOLS.md) §8,
+    [docs/RAY.md](RAY.md)):
+    - **Decompiled.**
+      - The ray `0x416410`: the world's half `0x4164f0` (the cells left by the nearest exit face over the faces found
+        in the first cell, polygons stamped and unstamped when met past the cell's way out, the edge test `0x4177f0`,
+        the links), the objects' slot `0x24` `0x439210` (the sphere for a uniform scale, the node's inverse
+        `0x4a9e60`, the edges from vertex 0, "a inside" at 0) and the dynamic list; its globals and 16 callers.
+      - Tool 2's use `0x483180`: the conditions, room at a lock or by the ray 100 ahead, the gauge, `+0xbd8` = 5, clip
+        32, the hold, sounds `0x65` / `0x66`; the 5 s (the box out before fades over 3 s, then it grows 2 s at the lock
+        or 100 ahead on the floor under the ceiling, u + 0.2 sin(12.56 u), rising 125 (1 − u²)); its end (her axes,
+        scale 1, `0x45fd50`).
+      - Message 333 (`+0xc10`); type 350, the box (init, reset, handler 330, the fall `0x45f990` with the ground test
+        `0x4b7210` along (0, −1, 0)); type 150, the lock (list `0x559858`, radius 1000, message 365, `0x46d5e0`);
+        `0x4b7210`'s ray and floor halves; `0x415f20`, the half-line ray.
+      - Seen: tool 3's use `0x454fb0` (targets `+0xbe4`, a four-key sequence, HUD `0x48c3c0`..) and tool 4's
+        `0x47fd30` (the butterfly of message 334, a ride `+0xbfc` 1..3).
+    - **Ported.** `src/level/gel.c` (`gel_ray_world`), `src/view.c` (`inst_ray`, `ray_test`, `--ray-replay`; the box's
+      use callbacks, the locks, messages 333, 330, 365, `box_tick`, the BOX log line; type 350 out of the fade tick),
+      `src/tool.c` (`tool_box`; the switch waits for `+0xbd8`), `src/player.c` (`+0xbd8` at her start).
+    - **Tools.** `tools/raycmp.py` (every ray of the original, cast again by the port); `tools/boxcmp.py` (BOX lines
+      after the use, with keys).
+    - **Checked.** raycmp: 20741 rays on Level_01, 03, 07 and Garden, all but 3 of the same type and object (those 3
+      where Level_03's moving instance 1165 and Level_07's first frame stand), fractions within 0.00002 but on Level_03 (0.049).
+      boxcmp Level_07: a use and a second one after a walk, the switch, the use, the fade, attach, fall and landing
+      within a tick, the box within her feet's gap (1.1–1.6) and its scale within 0.016. movecmp, toolcmp, npccmp,
+      plantcmp, animcmp and blendcmp give the same numbers as before.
+    - **Not ported.** The seeds' flight (kind 2's `+0x28`), the lock's particles, the box's platform motion, slide
+      along the Way and `0x43bc90`; her ground test still stands in for the ray; tools 3 and 4 in use.

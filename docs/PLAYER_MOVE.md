@@ -581,8 +581,9 @@ The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, M
 
 ## 11. Not ported
 
-- The sweep's head check (two rays `0x416410` up to 11 above her head), the platform motion (`0x4b6ac0`); the real
-  ray `0x416410` (§8.3, §10.6); the walls' dynamic list but for the dream plant, and the frame `+0x2a8` (§9). Two places where the walls differ
+- The sweep's head check (two rays `0x416410` up to 11 above her head), the platform motion (`0x4b6ac0`); her
+  ground test on the real ray `0x416410` (§8.3, §10.6), which is ported now ([RAY.md](RAY.md)) but not used there;
+  the walls' dynamic list but for the dream plant, and the frame `+0x2a8` (§9). Two places where the walls differ
   showed up with her input (§12.6): an object's walls (Level_07's instance 12) at the foot of a fall, and her landing
   at the foot of the wall she ran against.
 - The behaviours of message 122 other than the soft press (kinds 1 and other, [SOFT_PRESS.md](SOFT_PRESS.md) §1), and
