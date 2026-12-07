@@ -4772,6 +4772,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     float raw_dt = 0;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     int fullscreen = 0;
+    RhiBackend backend = RHI_BACKEND_AUTO;   /* --renderer */
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
     float fov = 55.41f;   /* the original: 70 degrees across at 4:3 (xs = 1.428, ys = 1.904 live) */
@@ -4824,6 +4825,17 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             }
         }
         else if (!wcscmp(a, L"--debug")) debug = 1;
+        else if (!wcscmp(a, L"--renderer") && i + 1 < argc) {   /* the backend; default d3d11, then vulkan */
+            const wchar_t *r = argv[++i];
+            if (!wcscmp(r, L"d3d11")) backend = RHI_BACKEND_D3D11;
+            else if (!wcscmp(r, L"vulkan")) backend = RHI_BACKEND_VULKAN;
+            else if (!wcscmp(r, L"d3d9")) backend = RHI_BACKEND_D3D9;
+            else if (!wcscmp(r, L"auto")) backend = RHI_BACKEND_AUTO;
+            else {
+                say_err(L"--renderer %ls: use d3d11, vulkan or auto\n", r);
+                return 1;
+            }
+        }
         else if (!wcscmp(a, L"--fullscreen")) fullscreen = 1;   /* exclusive, in the desktop's mode */
         else if (!wcscmp(a, L"--mute")) mute = 1;   /* the sound runs (and logs) without an output */
         else if (!wcscmp(a, L"--skip-intro")) skip_intro = 1;   /* the logos, as the shim's SkipIntro */
@@ -4884,7 +4896,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
-                L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug] [--fullscreen] [--mute] [--sound-wav FILE] [--sound-log FILE]\n"
+                L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug] [--renderer d3d11|vulkan] [--fullscreen] [--mute] [--sound-wav FILE] [--sound-log FILE]\n"
                 L"                [--menu-page N] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
                 L"                [--menu-raw ORIG.raw] [--press S:KEY[:D][,S:KEY[:D]..]] [--press-vm]\n"
                 L"                [--shot-at S] [--save GAME.SAV]\n"
@@ -5274,7 +5286,7 @@ next_level:
         world_free(NULL, &w);
         return 1;
     }
-    RhiDesc rd = { RHI_BACKEND_AUTO, hwnd, rw, rh, vsync && !shot, msaa, debug };
+    RhiDesc rd = { backend, hwnd, rw, rh, vsync && !shot, msaa, debug };
     dev = rhi_create(&rd);
     if (!dev) {
         say_err(L"no renderer: %hs\n", rhi_error());

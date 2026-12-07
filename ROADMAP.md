@@ -5,8 +5,9 @@ Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, 
 [jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
 files go into this repository or its releases.
 
-*Working name: StrawberryRE. Status (2026-12-06): Phases 0, 2, 3 and 4 done; Phase 1 done apart from the small
-items below; Phase 5 in progress (`StrawberryRE.exe --view LEVEL` draws the levels with their scripts running);
+*Working name: StrawberryRE. Status (2026-12-07): Phases 0, 2, 3 and 4 done; Phase 1 done apart from the small
+items below; Phase 5 in progress (`StrawberryRE.exe --view LEVEL` draws the levels with their scripts running, through
+D3D11 or Vulkan);
 Phase 6 done apart from the sounds of classes not ported yet (the sound and the videos play); Phases 7–8 not started. Everything finished, with its findings and the step-by-step log, is in
 [docs/workdone.md](docs/workdone.md). Assessment date: 2026-12-02.*
 
@@ -218,11 +219,12 @@ graphics API directly.
       full screen (`--fullscreen`: the desktop's mode, taken again after Alt-Tab), and `--debug` prints the debug
       layer's warnings and errors and a live-object report at exit: 0 on Level_01, 07 (MSAA 4), Garden, MG_03, the
       menus and in exclusive full screen*
-- [ ] **Shaders in HLSL, one source for every backend** (DXBC, SPIR-V, SM 2.0/3.0). *DXBC and SM 2.0 done
+- [x] **Shaders in HLSL, one source for every backend** (DXBC, SPIR-V, SM 2.0/3.0). *DXBC and SM 2.0 done
       2026-12-06: all six programs the exe uses (`2bones_skin`, `SkinnedCartoon`, `straight`, `lightsource`, the inline
       toon and outline) and the fixed-function paths in `src/shaders/game.hlsl`; `tools/shadercmp.py` runs each against
-      the original's vs.1.1 assembly, within 1.2 float32 ulps ([docs/FORMAT_VSH.md](docs/FORMAT_VSH.md) §10).* Left:
-      SPIR-V with the Vulkan backend; the node programs on screen once a level shows a type-4/5 node
+      the original's vs.1.1 assembly, within 1.2 float32 ulps ([docs/FORMAT_VSH.md](docs/FORMAT_VSH.md) §10). SPIR-V
+      done 2026-12-07: the same file through DXC (`hlslc --spirv`), Vulkan sets and bindings under `__spirv__` only
+      (step 69).* The node programs on screen wait for a level that shows a type-4/5 node
 - [ ] **The game drawn in `--view`** (static world, visibility, models, animation, the player, NPCs, faces, dialogue,
       fades, tools, voice timing, subtitles, HUD, the pickups, the menus' front end, the pause in a game and the
       level requests with App::Frame's level change, Continue and the save pages, the end of a level, the end of the
@@ -239,14 +241,22 @@ graphics API directly.
       - cartoon outlines, the stencil shadow volumes (`0x429b90`), the shader-less paths of the non-skinned meshes
         (`0x444870`, `0x445a40`), particles
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
-- [ ] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1 with dynamic rendering where available, `vulkan-1.dll`
-      loaded at run time (no SDK needed to run). Pipelines built ahead of time from the closed list above, with a pipeline
-      cache on disk. This is the main path for Linux/Steam Deck and other platforms
+- [x] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1, `vulkan-1.dll` loaded at run time (no SDK needed to
+      build or run). Pipelines built ahead of time from the closed list above, with a pipeline cache on disk. This is
+      the main path for Linux/Steam Deck and other platforms. *Done 2026-12-07 on Windows (step 69): all of `rhi.h`,
+      `--view --renderer vulkan`; plain render passes rather than dynamic rendering (one path for every 1.1 driver; a
+      pass that loads and stores can be split anywhere, which is all this renderer needs). `tools/backendcmp.py`:
+      Level_01, Level_07, Garden, MG_03 and the menus within 1/255 of D3D11 but for 0–3 pixels (MSAA 4: 0.01 %, edge
+      samples); the validation layer: 0 messages there and through full screen, resize, minimize and close.* Left:
+      a window surface other than Win32 (with the Linux build below), a check on an AMD/Intel GPU (the D32S8 path),
+      `VK_EXT_full_screen_exclusive` if a borderless window turns out not to be enough
 - [ ] **D3D9 fallback** (`render_d3d9.c`): only used when D3D11 can't be created (very old GPUs/drivers, some
       VMs/remote sessions). Plain `d3d9.dll` with shaders compiled ahead of time, **no D3DX**. It isn't required for
       feature parity, and new effects may be D3D11/Vulkan-only
 - [ ] Backend choice: automatic (D3D11 → Vulkan → D3D9), with an option/command-line override
-      (`--renderer d3d11|vulkan|d3d9`) for testing. Comparing screenshots between backends is part of CI on test scenes
+      (`--renderer d3d11|vulkan|d3d9`) for testing. Comparing screenshots between backends is part of CI on test scenes.
+      *D3D11 → Vulkan and `--view --renderer d3d11|vulkan|auto` done 2026-12-07 (`src/render/rhi.c`), and the
+      comparison (`tools/backendcmp.py`). Left: D3D9 in the chain, the choice in the game's settings, CI*
 
 ### Phase 6: Audio and video
 
@@ -313,7 +323,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–67 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–69 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
 1. Tools 3 and 4 in use (`0x454fb0`, the four-key sequence; `0x47fd30`, the butterfly ride) and type 320's swarm
    ([docs/TOOLS.md](docs/TOOLS.md) §6, §8, §9); her ground test on the real ray ([docs/RAY.md](docs/RAY.md)).

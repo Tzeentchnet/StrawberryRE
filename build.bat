@@ -11,17 +11,24 @@ rem is computed with .NET, not Get-FileHash: started from PowerShell 7, Windows 
 rem that hides its own Microsoft.PowerShell.Utility module.
 rem   build.bat aviref build\aviref.exe, 32-bit: decodes a video with Windows' own codecs (tools\videocmp.py)
 rem   build.bat vsout  build\vsout.exe: runs a program of the compiled shaders on WARP (tools\shadercmp.py)
-rem   build.bat shaders only build\shaders\shaders_dxbc.h: the HLSL of src\shaders (list: src\shaders\shaders.lst)
-rem                    compiled offline by tools\hlslc.c through the d3dcompiler_47.dll that ships with Windows 10/11
-rem                    (SM 4.0 for D3D11, SM 2.0 for the D3D9 fallback). The exe builds run it first. SPIR-V for the
-rem                    Vulkan backend will come from a pinned DXC download.
+rem   build.bat shaders only build\shaders\shaders_dxbc.h and shaders_spirv.h: the HLSL of src\shaders (list:
+rem                    src\shaders\shaders.lst) compiled offline by tools\hlslc.c, through the d3dcompiler_47.dll that
+rem                    ships with Windows 10/11 (SM 4.0 for D3D11, SM 2.0 for the D3D9 fallback) and through DXC (SPIR-V
+rem                    for the Vulkan backend). The exe builds run it first. DXC is the pinned official release in
+rem                    tools\dxc when there, else a dxc.exe of a Vulkan SDK (%VULKAN_SDK%\Bin) or on PATH, else the
+rem                    pinned release is downloaded once into tools\dxc and checked against its SHA-256, as Zig is.
+rem                    src\render\vk_min.h (the Vulkan declarations) is in the repository: tools\vkhdr.py writes it
+rem                    from the Khronos headers.
 setlocal
 cd /d "%~dp0"
 
 set "ZIG_VER=0.16.0"
 set "ZIG_SHA=68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e"
 set "ZIG_NAME=zig-x86_64-windows-%ZIG_VER%"
-set "SRC=src\main.c src\avi.c src\video.c src\setupui.c src\install.c src\gencfg.c src\disc\image.c src\disc\iso9660.c src\disc\cab.c src\disc\lzma.c src\disc\nsis.c src\disc\sha1.c src\view.c src\ekovm.c src\parallax.c src\player.c src\soft.c src\face.c src\dialog.c src\npc.c src\tool.c src\plant.c src\input.c src\collect.c src\voice.c src\text.c src\hud.c src\menu.c src\save.c src\sound.c src\audio.c src\way.c src\camera.c src\png.c src\level\sts.c src\level\mat.c src\level\ins.c src\level\hsm.c src\level\gel.c src\level\anim.c src\level\ani.c src\render\rhi.c src\render\render_d3d11.c"
+set "DXC_TAG=v1.9.2609"
+set "DXC_ZIP=dxc_2026_09_29"
+set "DXC_SHA=ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1"
+set "SRC=src\main.c src\avi.c src\video.c src\setupui.c src\install.c src\gencfg.c src\disc\image.c src\disc\iso9660.c src\disc\cab.c src\disc\lzma.c src\disc\nsis.c src\disc\sha1.c src\view.c src\ekovm.c src\parallax.c src\player.c src\soft.c src\face.c src\dialog.c src\npc.c src\tool.c src\plant.c src\input.c src\collect.c src\voice.c src\text.c src\hud.c src\menu.c src\save.c src\sound.c src\audio.c src\way.c src\camera.c src\png.c src\level\sts.c src\level\mat.c src\level\ins.c src\level\hsm.c src\level\gel.c src\level\anim.c src\level\ani.c src\render\rhi.c src\render\render_d3d11.c src\render\render_vk.c"
 set "LIBS=-luser32 -lgdi32 -lshell32 -lkernel32 -lcabinet -lcomctl32 -lole32 -luuid"
 rem zig cc targets the build machine's CPU unless told otherwise; plain x86-64 runs everywhere.
 set "CPU=-target x86_64-windows-gnu -mcpu=baseline"
@@ -74,6 +81,23 @@ if not exist build\shaders mkdir build\shaders
 echo Compiling src\shaders ^(tools\hlslc.c, d3dcompiler_47.dll^)...
 %ZIG% cc -std=c99 -O2 -Wall -Wextra %CPU% -o build\hlslc.exe tools\hlslc.c || exit /b 1
 build\hlslc.exe src\shaders\shaders.lst build\shaders\shaders_dxbc.h || exit /b 1
+call :find_dxc || exit /b 1
+echo Compiling src\shaders to SPIR-V ^(%DXC%^)...
+build\hlslc.exe --spirv "%DXC%" src\shaders\shaders.lst build\shaders\shaders_spirv.h || exit /b 1
+exit /b 0
+
+:find_dxc
+if exist "tools\dxc\%DXC_ZIP%\bin\x64\dxc.exe" (set "DXC=%CD%\tools\dxc\%DXC_ZIP%\bin\x64\dxc.exe" & exit /b 0)
+if defined VULKAN_SDK if exist "%VULKAN_SDK%\Bin\dxc.exe" (set "DXC=%VULKAN_SDK%\Bin\dxc.exe" & exit /b 0)
+for /f "delims=" %%p in ('where dxc.exe 2^>nul') do (set "DXC=%%p" & exit /b 0)
+echo DXC %DXC_TAG% (the SPIR-V shader compiler, about 32 MB) is not here yet: downloading it from GitHub into tools\dxc ...
+if not exist tools\dxc mkdir tools\dxc
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -Uri 'https://github.com/microsoft/DirectXShaderCompiler/releases/download/%DXC_TAG%/%DXC_ZIP%.zip' -OutFile 'tools\dxc\dxc.zip'; $s=[IO.File]::OpenRead('tools\dxc\dxc.zip'); $h=-join ([Security.Cryptography.SHA256]::Create().ComputeHash($s) | ForEach-Object { $_.ToString('x2') }); $s.Close(); if ($h -ne '%DXC_SHA%') { Remove-Item 'tools\dxc\dxc.zip'; throw 'SHA-256 of the download does not match' }" || exit /b 1
+if not exist "tools\dxc\%DXC_ZIP%" mkdir "tools\dxc\%DXC_ZIP%"
+tar -xf tools\dxc\dxc.zip -C "tools\dxc\%DXC_ZIP%" || exit /b 1
+del tools\dxc\dxc.zip
+if not exist "tools\dxc\%DXC_ZIP%\bin\x64\dxc.exe" (echo The DXC archive did not contain bin\x64\dxc.exe & exit /b 1)
+set "DXC=%CD%\tools\dxc\%DXC_ZIP%\bin\x64\dxc.exe"
 exit /b 0
 
 :build_shim

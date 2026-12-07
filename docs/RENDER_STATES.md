@@ -319,3 +319,25 @@ MG_03 give the same packets in the same order with the same textures and UVs, po
 camera moves a little between the shot and the reading of the scrolls). On MG_06 the slot's camera is not the render
 camera: its band lies about 300 km away, past the far plane, so the original shows only the box there. The viewer
 always uses its own camera, so it draws the band on MG_06 too.
+
+## 10. On Vulkan
+
+`src/render/render_vk.c` builds the same list (§4) from the same programs (`game.hlsl` through DXC), so it has to give
+D3D11's picture; `tools/backendcmp.py` checks that it does (within 1/255 on all but a few pixels, workdone.md step 69).
+What differs from D3D11, and how it is made the same:
+
+- *Clip space and winding.* The viewport is given upside down (y + height, negative height: core in Vulkan 1.1), so
+  the programs' D3D clip space lands where it does in D3D11, the picture is the right way up and a triangle that is
+  clockwise on screen is clockwise for the rasterizer too. Front faces are then `VK_FRONT_FACE_CLOCKWISE`, and D3D9's
+  `CULL_CW` is `VK_CULL_MODE_FRONT_BIT` as it is `D3D11_CULL_FRONT`. Pixel centres are on halves as in D3D10+, so
+  `vs_rhw` keeps D3D11's half-pixel shift (`ScreenToClip.zw`).
+- *Strides and topology* are part of a Vulkan pipeline: each entry is built for the triangle list, the strip (with
+  restart at 0xFFFF, as D3D11's strips always restart) and the line list, for the main target and for
+  `rhi_target_create`'s (no depth, one sample). The strides are the layouts' own (`hsm_stride`, 24, 36, 28); a draw with
+  another stride is reported once. A layout's attribute that the program does not read is left out (`vs_straight`
+  and the 0x152 normal).
+- *Stencil* (§4.1): `INCR`/`DECR` are `INCREMENT_AND_WRAP`/`DECREMENT_AND_WRAP`, references 1 and 0x80 baked in.
+- *Depth/stencil format:* D24S8 as D3D11 where the GPU has it, else D32S8 (AMD has no D24S8). The shadow and depth
+  tests compare the same values either way; only z-fighting between distinct surfaces could differ.
+- *Unbound textures* (§4.2) read a 1×1 white texture, as on D3D11: Vulkan has no null view without an extension.
+- *The one sampler* (§3) is an immutable sampler of descriptor set 0, so no draw binds one.

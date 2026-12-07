@@ -15,7 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "rhi.h"
+#define RHI_IMPL(name) rhi_d3d11_##name   /* rhi_backend.h: rhi.c calls these through rhi_ops_d3d11 */
+#include "rhi_backend.h"
 #include "../../build/shaders/shaders_dxbc.h"
 
 #define RING_SIZE (8u << 20)          /* rhi_draw_immediate: bytes of vertices per wrap of the ring */
@@ -1024,3 +1025,5 @@ void rhi_present(RhiDevice *d)
     keep_fullscreen(d);
     debug_drain(d);
 }
+
+RHI_BACKEND_OPS(d3d11, "D3D11")

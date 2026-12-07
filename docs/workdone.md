@@ -37,7 +37,9 @@ Assessment date: 2026-12-02; status updated 2026-12-05.*
       download, like Zig). The compiled bytecode is embedded in the exe, so players need no shader compiler.
       *Done 2026-12-03 for DXBC: `tools/hlslc.c` compiles `src/shaders/shaders.lst` (SM 4.0 and SM 2.0) into
       `build/shaders/shaders_dxbc.h` (`build.bat shaders`; the exe builds run it first), with reproducible output.
-      The DXC/SPIR-V half comes with the Vulkan backend*
+      Done 2026-12-07 for SPIR-V (step 69): `hlslc --spirv DXC` runs DXC on the list's SM 6.0 lines into
+      `build/shaders/shaders_spirv.h`; DXC is the pinned v1.9.2609 release in `tools/dxc`, a Vulkan SDK's or one on
+      PATH, else that release is downloaded and checked against its SHA-256*
 - [x] Bring in WoodyRE as reference: a read-only clone in `ref/WoodyRE` (git-ignored), pinned to `84797a2`; see `ref/README.md`
 - [x] `.recomp.json` (same schema as WoodyRE) with this disc's hashes (validates against recomp.fyi's v1 schema)
 - [x] Developer layout as in WoodyRE: `extract/` = disc contents (`tools/discscan.py --extract`), `game/` = installed
@@ -289,7 +291,11 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       §4.2/4.3, with the original c0..c64 register layout as the constant buffer), the two fixed-function vertex paths
       (FVF `0x142`, `0x144`) and the pixel side of the stages (`MODULATE2X` chain, alpha test, ramp). They compile
       for SM 4.0 and SM 2.0 but are not yet checked on screen. 2026-12-06: the other four programs too, and every one
-      checked against the original's assembly (step 68). SPIR-V is left, with the Vulkan backend*
+      checked against the original's assembly (step 68). 2026-12-07: SPIR-V, for the Vulkan backend (step 69)*
+- [x] **Vulkan backend** (`render_vk.c`): Vulkan 1.1, the main path for Linux/Steam Deck. *Done 2026-12-07 on
+      Windows (step 69): all of `rhi.h` behind `--renderer vulkan`, pixel for pixel D3D11's picture
+      (`tools/backendcmp.py`), the validation layer silent; what is left (other window systems, other GPUs) is in the
+      ROADMAP*
 - (partly done; what is left is in the ROADMAP) Static world (`.gel` + `.mat` + `.lit`), visibility (`.vis` + kd-tree), skinned characters, cartoon outlines,
       particles, 2D/HUD, fonts (a glyph atlas from the `.rck`/system font in place of `D3DXCreateFont`). *Started
       2026-12-03: `src/level/` loads the `.sts` and `.mat` in C, and `StrawberryRE.exe --view LEVEL` draws the
@@ -1262,3 +1268,32 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       objects but the device at exit.
     - **Not done.** The node programs on screen (no type-4/5 node drew in any scene probed); Alt-Tab out of and back
       into exclusive full screen was not tried by hand; SPIR-V and the other backends.
+69. ~~The Vulkan backend and the SPIR-V programs (Phase 5).~~ Done 2026-12-07
+    ([docs/RENDER_STATES.md](RENDER_STATES.md) §10):
+    - **Backends side by side.** `src/render/rhi_backend.h`: each backend defines `RHI_IMPL(name)` and so builds
+      `rhi.h`'s functions under its own names (`rhi_d3d11_draw`, `rhi_vk_draw`), ending with its `RhiOps` table;
+      `rhi.c` keeps the public `rhi_*`: `rhi_create` tries D3D11 then Vulkan (or the one `RhiDesc.backend` names), the
+      rest call the started one's table (one device at a time). `render_d3d11.c` is unchanged but for its first and
+      last lines. `--view --renderer d3d11|vulkan|auto`.
+    - **SPIR-V.** `game.hlsl` gets `[[vk::binding]]` under `__spirv__` only, so fxc's input is as before: set 0 = the
+      three blocks (bindings 0..2) and the two samplers (3, 4), sets 1 and 2 = stage 0's and stage 1's texture.
+      DXC's layout of the blocks is the D3D one (`Bones` at 272 = `c17`); locations follow declaration order on both
+      sides. `tools/hlslc.c --spirv DXC` and `shaders.lst`'s 15 `*_6_0` lines; `build.bat` finds or fetches DXC.
+    - **Declarations.** `src/render/vk_min.h`, written by `tools/vkhdr.py` from the Khronos headers (SDK 1.4.363):
+      the 323 declarations `render_vk.c` names, and what they name, copied verbatim (`vulkan_core.h` itself pulls in
+      the video headers and is 1.4 MB). No SDK is needed to build; every function is loaded at run time.
+    - **The backend.** `src/render/render_vk.c` (RENDER_STATES.md §10): all 37 entries × 3 topologies × 2 kinds of
+      target built at start (223 pipelines with the blit: 0.43 s cold, 0.38 s with `StrawberryRE.vkcache`, D3D11
+      0.28 s), the D3D viewport flipped, two frames in flight, a 16 MB stream per frame (constants as dynamic uniform
+      buffers, immediate vertices, picture updates), device-local buffers and textures through an upload command
+      buffer, 64 MB memory blocks, deferred destruction, a borderless window for `rhi_set_fullscreen`, and `--debug`
+      through `VK_LAYER_KHRONOS_validation`.
+    - **Checked** (RTX 5070, NVIDIA 32.0.16.2140). `tools/backendcmp.py` (the same `--view --shot` through each
+      backend, compared per pixel; new): Level_01, Level_07, Garden, MG_03 and LvlMenu at `--time 6` 0, 0, 2, 3 and
+      0 pixels of 921600 past 2/255, Level_01's frame 2 none past 1; MSAA 4 on Level_07 and Garden 119 and 64 pixels
+      (0.013 %, 0.007 %: edge samples). A boot video plays the right way up through `rhi_texture_update` (the frame
+      differs between runs: the video runs on real time). The validation layer: 0 messages on all of them, and live
+      through full screen → window (F11) → resize → minimize → restore → full screen → close; the debug layer the same
+      on the D3D11 side. 7400 fps on D3D11 and 9900–10300 on Vulkan without vsync on Level_07.
+    - **Not done.** A surface other than Win32 (the Linux build), an AMD or Intel GPU (D32S8 when there is no D24S8:
+      written, not run), `VK_EXT_full_screen_exclusive`, the D3D9 backend.

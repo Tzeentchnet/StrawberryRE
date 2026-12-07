@@ -1,6 +1,6 @@
 # shaders.lst - the programs tools/hlslc.c compiles at build time (build.bat), into build/shaders/shaders_dxbc.h.
 # <file> <entry> <profile> <symbol> [defines]. Profiles: SM 4.0 for D3D11 (feature level 10_0 and up), SM 2.0 for
-# the D3D9 fallback. The pipelines that use each one: docs/RENDER_STATES.md.
+# the D3D9 fallback, SM 6.0 for SPIR-V (Vulkan 1.1: "hlslc --spirv DXC" into build/shaders/shaders_spirv.h). The pipelines that use each one: docs/RENDER_STATES.md.
 
 game.hlsl vs_skin2   vs_4_0 sm4_vs_skin2
 game.hlsl vs_cartoon vs_4_0 sm4_vs_cartoon
@@ -31,3 +31,19 @@ game.hlsl ps_stage0  ps_2_0 sm2_ps_stage0_at    ALPHATEST
 game.hlsl ps_stage0  ps_2_0 sm2_ps_white        NOTEX
 game.hlsl ps_cartoon ps_2_0 sm2_ps_cartoon
 game.hlsl ps_toon    ps_2_0 sm2_ps_toon
+
+game.hlsl vs_skin2       vs_6_0 spv_vs_skin2
+game.hlsl vs_cartoon     vs_6_0 spv_vs_cartoon
+game.hlsl vs_xyz         vs_6_0 spv_vs_xyz
+game.hlsl vs_rhw         vs_6_0 spv_vs_rhw
+game.hlsl vs_straight    vs_6_0 spv_vs_straight
+game.hlsl vs_lightsource vs_6_0 spv_vs_lightsource
+game.hlsl vs_toon        vs_6_0 spv_vs_toon
+game.hlsl vs_outline     vs_6_0 spv_vs_outline
+game.hlsl ps_stage0      ps_6_0 spv_ps_stage0
+game.hlsl ps_stage0      ps_6_0 spv_ps_stage0_at ALPHATEST
+game.hlsl ps_stage0      ps_6_0 spv_ps_white     NOTEX
+game.hlsl ps_cartoon     ps_6_0 spv_ps_cartoon
+game.hlsl ps_toon        ps_6_0 spv_ps_toon
+game.hlsl vs_blit        vs_6_0 spv_vs_blit
+game.hlsl ps_blit        ps_6_0 spv_ps_blit

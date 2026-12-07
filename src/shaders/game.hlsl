@@ -20,23 +20,34 @@
 // Constant layout: the skinned block is the original's c0..c64 register by register, so the D3D9 fallback uploads it
 // as it is and D3D11/Vulkan read the same bytes from one constant buffer. SM 4+ (D3D11, SPIR-V) gets cbuffers; SM 2/3
 // (the D3D9 fallback) gets the same variables at fixed c registers.
+//
+// SPIR-V (DXC -spirv, __spirv__ defined; render_vk.c): the resources get Vulkan sets and bindings instead of registers.
+// Set 0 = the three blocks (bindings 0, 1, 2: dynamic uniform buffers in a per-frame ring) and the two samplers
+// (bindings 3, 4: immutable), set 1 = stage 0's texture, set 2 = stage 1's (one descriptor set per texture, made with
+// it). Vertex inputs and the VS -> PS interface take their locations in declaration order. D3D clip space is kept: the
+// Vulkan backend flips its viewports (negative height), so the programs are the same as D3D11's.
 
 // SHADER_MODEL is the profile's major version, defined by tools/hlslc.c
+#ifdef __spirv__
+#define VKB(b, s) [[vk::binding(b, s)]]
+#else
+#define VKB(b, s)
+#endif
 #if SHADER_MODEL >= 4
 #define SM4 1
-#define CB_BEGIN(name, slot) cbuffer name : register(slot) {
+#define CB_BEGIN(name, slot, vkbinding) VKB(vkbinding, 0) cbuffer name : register(slot) {
 #define CB_END };
 #define C(n) : packoffset(c##n)
 #define CF(n, d3d9) : packoffset(c##n)
 #else
-#define CB_BEGIN(name, slot)
+#define CB_BEGIN(name, slot, vkbinding)
 #define CB_END
 #define C(n) : register(c##n)
 #define CF(n, d3d9) : register(c##d3d9)
 #endif
 
 // ---- skinned block: c0..c64, exactly as 0x426650 uploads it (FORMAT_VSH §4) ----
-CB_BEGIN(Skin, b0)
+CB_BEGIN(Skin, b0, 0)
     float4 VP[4]            C(0);    // view x projection, one row per register: pos = P.x*VP[0] + ... + VP[3]
     float4 CamPos           C(4);    // not read by either program
     float4 Ambient          C(5);    // 0.5 in every scene probed
@@ -49,7 +60,7 @@ CB_BEGIN(Skin, b0)
 CB_END
 
 // ---- fixed-function block: what SetTransform and the viewport give the original (D3D9: c80..c84) ----
-CB_BEGIN(Fixed, b1)
+CB_BEGIN(Fixed, b1, 1)
     float4 WVP[4]           CF(0, 80);   // world x view x projection, one row per register (row vectors, as D3D9)
     float4 ScreenToClip     CF(4, 84);   // xy = 2 / viewport size, zw = the D3D9 -> D3D10 half-pixel shift (0 for D3D9)
 CB_END
@@ -57,7 +68,7 @@ CB_END
 // ---- node block: c0..c20 as 0x424810/0x4253c0 (straight, lightsource) and 0x426bc0/0x4274b0 (the inline toon pair)
 // upload them (FORMAT_VSH §3, §5, §6). The D3D9 fallback uploads it at c0 as the original does; the skinned block
 // above uses the same registers, which is fine because a program reads only one of the two. ----
-CB_BEGIN(Node, b2)
+CB_BEGIN(Node, b2, 2)
     float4 VPc[4]           C(0);    // view x projection, one COLUMN per register (for m4x4: oPos.k = dot(v, VPc[k]))
     float4 NodeExtra[4]     C(4);    // c4..c7: not read by any of the four programs
     float4 NodeCam          C(8);    // camera position, w = 1
@@ -252,10 +263,10 @@ struct PIn {
 };
 
 #ifdef SM4
-Texture2D Tex0 : register(t0);
-Texture2D Tex1 : register(t1);
-SamplerState Samp0 : register(s0);
-SamplerState Samp1 : register(s1);
+VKB(0, 1) Texture2D Tex0 : register(t0);
+VKB(0, 2) Texture2D Tex1 : register(t1);
+VKB(3, 0) SamplerState Samp0 : register(s0);
+VKB(4, 0) SamplerState Samp1 : register(s1);
 #define SAMPLE0(uv) Tex0.Sample(Samp0, uv)
 #define SAMPLE1(uv) Tex1.Sample(Samp1, uv)
 #else

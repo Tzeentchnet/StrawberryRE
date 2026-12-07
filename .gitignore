@@ -29,6 +29,7 @@ general.cfg
 game.sav
 SavePos.bin
 strawberryre.log
+*.vkcache
 install.json
 # developer scratch: dev builds, traces, screenshots, exports (may hold renders of game art)
 out/
