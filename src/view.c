@@ -43,6 +43,7 @@
 #include "tool.h"
 #include "plant.h"
 #include "wand.h"
+#include "particle.h"
 #include "swarm.h"
 #include "input.h"
 #include "text.h"
@@ -263,6 +264,7 @@ typedef struct {
     float aspect_hw;        /* the render size's height / width ([0x4ec378]+8 / +4), for 0x48c4a0 */
     float whud_eye[3];      /* --anim-log's WH lines: the frame's camera the HUD was turned into the world with */
     Swarm swarm;            /* type 320 (src/swarm.c), one at most */
+    ParticlePool *part;     /* the particle pool [0x5cd0cc]'s list B (src/particle.c): g_part, off the stack */
     float sw_now;           /* the clock its tick and her catch run with ([0x50d174]+0x20) */
     Mat4 frame_vp;          /* the frame's view x projection, for the swarm's icon (0x45da10) */
     int have_vp;
@@ -607,6 +609,49 @@ static void draw_wand_hud(RhiDevice *dev, World *w, const float eye[3], float ya
             rhi_set_texture(dev, 0, t);
             rhi_draw_immediate(dev, RHI_TRIANGLES, v, (uint32_t)q->n, sizeof v[0]);
         }
+}
+
+/* the pool's list B (src/particle.c) as the instance pass draws its lists (0x425bd0 -> 0x425c00, after the models):
+ * kind 4 blended (EFFECT_BLEND, 0x425f81) then kind 5 added (EFFECT_ADD, ONE / ONE, 0x426178), each farthest first.
+ * The quads face this frame's camera (0x486c40 with 0x55a0dc); a star's streak faces its eye (0x487330) */
+static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float yaw, float pitch)
+{
+    const ParticlePool *pp = w->part;
+    if (!pp || !pp->nb || !w->have_text || w->paused) return;
+    PartAxes cam;
+    camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
+    for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
+    static int order[PART_MAX];
+    static float depth[PART_MAX];
+    int n = 0;
+    for (int i = 0; i < pp->nb; i++) {
+        const Particle *p = &pp->b[i];
+        if (p->hidden || !(p->mask & 1)) continue;
+        depth[i] = (p->pos[0] - eye[0]) * cam.f[0] + (p->pos[1] - eye[1]) * cam.f[1] + (p->pos[2] - eye[2]) * cam.f[2];
+        int j = n++;
+        while (j > 0 && depth[order[j - 1]] < depth[i]) order[j] = order[j - 1], j--;
+        order[j] = i;
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        rhi_set_pipeline(dev, pass ? RHI_PIPE_EFFECT_ADD : RHI_PIPE_EFFECT_BLEND);
+        for (int k = 0; k < n; k++) {
+            const Particle *p = &pp->b[order[k]];
+            RhiTexture *t = text_texture(dev, w, p->img);
+            if (!t) continue;
+            PartVert pv[6];
+            StsVertex v[6];
+            if (pass == 0 ? p->kind != 4 : !(p->kind == 5 || p->streak)) continue;
+            if (pass == 0 || p->kind == 5) part_quad(p, &cam, pv);
+            else part_streak(p, eye, pv);
+            for (int j = 0; j < 6; j++) {
+                v[j].x = pv[j].x, v[j].y = pv[j].y, v[j].z = pv[j].z;
+                v[j].color = pv[j].c;
+                v[j].u = pv[j].u, v[j].v = pv[j].v;
+            }
+            rhi_set_texture(dev, 0, t);
+            rhi_draw_immediate(dev, RHI_TRIANGLES, v, 6, sizeof v[0]);
+        }
+    }
 }
 
 /* the packets as text, in the form of the shim's "px" lines (src/shim/shot.c), for tools/pxcmp.py */
@@ -3290,13 +3335,43 @@ static void seed_tick(World *w, Obj *o, float now, float dt)
                 o->seed.pos[0], o->seed.pos[1], o->seed.pos[2], o->seed.left);
 }
 
+/* --anim-log: list B after the pool's frame (tools/partcmp.py): its index, update, t, centre, side, turn, colour, and
+ * a star's start */
+static void part_log(World *w, int32_t t)
+{
+    const ParticlePool *pp = w->part;
+    for (int i = 0; i < pp->nb; i++) {
+        const Particle *p = &pp->b[i];
+        fprintf(w->animlog, "PART %d %d fn=%d t=%.4f pos=%.2f,%.2f,%.2f size=%.2f ang=%d rgba=%02x%02x%02x%02x kind=%d",
+                t, i, p->fn, p->t, p->pos[0], p->pos[1], p->pos[2], p->size, p->ang, p->rgba[0], p->rgba[1], p->rgba[2],
+                p->rgba[3], p->kind);
+        if (p->fn == PART_STAR) fprintf(w->animlog, " org=%.2f,%.2f,%.2f dir=%.4f,%.4f,%.4f", p->org[0], p->org[1],
+                                        p->org[2], p->dir[0], p->dir[1], p->dir[2]);
+        fputc('\n', w->animlog);
+    }
+}
+
+/* camera 0's axes 0x55a0dc / 0x55a0e8 / 0x55a0f4 (the unmirrored right, up, forward) from its holder, as the frame will
+ * draw it: --time runs its ticks before any frame */
+static void cam0_axes(World *w, PartAxes *a)
+{
+    float r[3] = { 1, 0, 0 }, u[3] = { 0, 1, 0 }, f[3] = { 0, 0, 1 };
+    if (cam_live(&w->camera)) {
+        const CamHolder *ch = cam_cur(&w->camera);
+        camera_axes(atan2f(ch->f[0], ch->f[2]), asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]), r, u, f);
+        for (int k = 0; k < 3; k++) r[k] = -r[k];
+    }
+    memcpy(a->r, r, sizeof r), memcpy(a->u, u, sizeof u), memcpy(a->f, f, sizeof f);
+}
+
 /* her slot 36, 0x453c70(hit {obj, ..., kind, index}): the swarm's {0, kind 0} (src/swarm.c) and her physics' contacts
  * {obj, kind 2} (player_contacts). Refused in state 2 (+0x25c), while a push runs (+0x75c), while the lock +0x2f8 runs
  * or tool 3's sequence is on. With an object and +0xd2c running (0x454e60, from type 26's 0x46e170; not ported, so 0)
  * the object would be converted by the wand's table (0x4560c0, 0x455de0) in place of the hurt. Kinds 0 and 2: pushed
  * for clip 28's length (0x479d10), kind 0 back from her facing, kind 2 back along the Way she is on (+0x674 negated
  * unless +0x29f, that is the Way's tangent negated) or else from her facing; then request 28 after a reset; the
- * stars 0x48b690 (8 particles, 4 rand() each: drawn here, not shown); the pad's rumble 0x454b80 (not ported); 5 seeds
+ * stars 0x48b690 (src/particle.c: a glow and 8 stars, 4 rand() each); the pad's rumble 0x454b80 (nothing on the PC:
+ * the pad's slot 2 is 0x484ec0, a bare ret 8); 5 seeds
  * dropped (0x454cc0); the ride's end; the lock = the push's length + 0.1 (0x454200); +0x7f4 = -1; tool 1's use cut
  * (+0xbb0, the hold +0x278 forced to 0); sound 0x5c stopped and 0x42 + rand() % 6 */
 static void player_hurt(World *w, int kind, int32_t obj)
@@ -3315,7 +3390,18 @@ static void player_hurt(World *w, int kind, int32_t obj)
     player_push(p, back, (float)anim_ctl_len(me->ctl, st, md, 28, 0));
     me->ctl->nreq = 0, me->ctl->hold = 0, me->ctl->cur = -1;   /* slot 6 */
     anim_ctl_post(me->ctl, 28);
-    for (int k = 0; k < 32; k++) crt_rand();   /* 0x48b690's draws */
+    {   /* 0x48b690(her feet + (0, slot 40 x 0.5, 0), her cameras +0x24): camera 0's axes, as the frame will draw it
+         * (--time runs its ticks before any frame) */
+        float at[3] = { p->pos[0], (float)((double)p->pos[1] + PLAYER_HALF), p->pos[2] };
+        PartAxes cam[4];
+        int on[4] = { 1, 0, 0, 0 };
+        cam0_axes(w, &cam[0]);
+        part_stars(w->part, at, 1, on, cam);
+        if (w->animlog)
+            fprintf(w->animlog, "STARS %d at=%.2f,%.2f,%.2f mask=1 r=%.4f,%.4f,%.4f u=%.4f,%.4f,%.4f f=%.4f,%.4f,%.4f\n",
+                    w->vm ? w->vm->time : 0, at[0], at[1], at[2], cam[0].r[0], cam[0].r[1], cam[0].r[2], cam[0].u[0],
+                    cam[0].u[1], cam[0].u[2], cam[0].f[0], cam[0].f[1], cam[0].f[2]);
+    }
     seeds_drop(w, 5, w->vm ? w->vm->time * 0.01f : 0.0f);
     ride_end(w);
     player_hurt_lock(p, (float)((double)p->push_t + 0.1f), 0);
@@ -4778,6 +4864,8 @@ static void script_run(World *w, Script *sc, int32_t t)
             dialog_tick(w->dial, &h, &w->cam, 0.01f, sc->vm->time * 0.01f);
             dial_log_cam(w);
         }
+        part_frame(w->part, 0.01f);   /* Game::Frame 0x4032ef: 0x487a70 -> 0x48d700 with the game's dt */
+        if (w->animlog) part_log(w, sc->vm->time);
         {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
             HudIn hi = hud_in(w);
             hud_tick(&w->hud, &hi, 0.01f);
@@ -6028,6 +6116,11 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     World w;
 next_level:
     memset(&w, 0, sizeof w);
+    {
+        static ParticlePool g_part;
+        w.part = &g_part;   /* the pool's lists are emptied with the level (0x48d610 from 0x4879b0, in LoadLevel at 0x40679d) */
+        part_clear(w.part);
+    }
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */
     w.cam.fov = 70;   /* until the window's camera sets it: --anim-log has none */
     w.cam.c[0][0] = w.cam.c[1][1] = w.cam.c[2][2] = 1;
@@ -6611,6 +6704,7 @@ next_level:
         if (show_models)
             draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd);
         if (sd) fclose(sd);
+        draw_particles(dev, &w, eye, yaw, pitch);
         if (objdump && frame == 2) dump_objs(objdump, &w, sc.vm ? sc.vm->time : 0);
         if (frame == 2) {   /* the original's clocks at its shot */
             if (w.hud_clock[0] >= 0) w.hud.spin_d = w.hud_clock[0];

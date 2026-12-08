@@ -1494,3 +1494,44 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - The pulse, slide and blink are timed by the frame's dt.
       - A live screenshot of the HUD. In a live `--view` run, the camera stays on the level's opening view after
         `--set-pos`, even with `--cam`, so the sequence never starts.
+78. ~~The hurt's stars and rumble (Phase 5).~~ Done 2026-12-07 ([docs/PARTICLE.md](PARTICLE.md); [TOOLS.md](TOOLS.md)
+    §6.2):
+    - **The pool.** `[0x5cd0cc]` (`0x55a328`) holds four lists, T, B, V and M (0x58, 0x94, 0x90 and 0xa4 bytes). A
+      dead entry is replaced by the last one (`0x48de70`). LoadLevel clears the lists (`0x48d610`).
+    - **The walk.** `0x48d700` runs once a frame from `0x487a70` (Game::Frame `0x4032ef`, after the VM's tick), with
+      the game's dt. Each live entry gets t = age / life, then its update; a B entry also gets a camera-facing quad
+      (`0x485450`, `0x486c40`, by the camera's axes `0x55a0dc`, with four uv layouts) in the renderer's list `+0x38`
+      (`0x486600`).
+    - **The renderer's lists.** R`+0x464` + 4 k, 32 of them. The instance pass `0x425bd0` → `0x425c00` draws lists
+      3..6, depth-sorted into 256 buckets (`0x4261b0`):
+      - list 3: alpha only with z write, then blended;
+      - list 4: blended, no z write (EFFECT_BLEND, as tool 3's HUD);
+      - list 6: blended, z off;
+      - list 5: added, ONE / ONE (EFFECT_ADD).
+    - **The stars** `0x48b690(her feet + 85, her cameras)`. For each camera on: a glow (life 0.3, side t·175, alpha
+      (1 − t)·128) and 8 stars (life 0.4, side 20..40, 4 rand() each). Each star's way out is k·45° ± 25 steps in the
+      camera's plane. Its update `0x48b940` flies it out sin(t·128 steps)·150 and back, adds a streak from its start
+      (`0x487330`: 10 wide, facing the eye, black to 0x1a, list 5), fades it from 255 and turns it half a circle,
+      either way by rand().
+    - **The rumble** `0x454b80` is slot 2 of the DirectInput pad (vtable `0x4bee94`). It is `0x484ec0`, a bare
+      `ret 8`, so the PC has no rumble. Nothing to port.
+    - **Ported.** `src/particle.c` (list B, the stars, their updates, the quad and the streak). In `src/view.c`:
+      - `player_hurt` throws the stars by camera 0's axes from its holder (`cam0_axes`), in place of the 32 bare
+        rand() it took;
+      - `part_frame` runs in the tick where `0x4032ef` does;
+      - `draw_particles` draws them after the models;
+      - STARS and PART lines go to `--anim-log`.
+    - **Tools.** `tools/partcmp.py` breaks at `0x48b690` and just after the walk (`0x487abf`: list B's stars). It reads
+      only the first frame of a tick: the original draws more than one per 1/100 s.
+    - **Checked.** Level_02, the swarm's run:
+      - the five bursts are one tick apart in both, each 8 stars and a glow, seen for 0.40 s;
+      - the ways out are within k·45° ± 17° in both, and camera 0's axes agree;
+      - the viewer's updates on the original's 2461 lines give the centre within 0.023, the side within 0.013, and
+        the alpha and turn within 1;
+      - the viewer's other lines are byte-equal to the last build's on Level_01–08, MG_02, Garden (30 s), the swarm's
+        run and the NPCs' hurt run;
+      - a `--cam` screenshot shows the stars and their streaks.
+    - **Not done.**
+      - Lists T, V and M, and the pool's other users: tool 3's glows and sparks, the wade's sparkles, the seeds'
+        sparkle, the tools' and the menus' particles.
+      - Cameras 1..3.

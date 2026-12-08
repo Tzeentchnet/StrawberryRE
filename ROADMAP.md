@@ -234,11 +234,11 @@ graphics API directly.
       she drops and their flight ([docs/COLLECT.md](docs/COLLECT.md) §3.1), the contacts' hurt (§6.2) and the NPCs'
       ([docs/NPC.md](docs/NPC.md) §5.2), her
       press-collision events and the ray ([docs/RAY.md](docs/RAY.md)) are done; see workdone.md Phase 5 and steps
-      23–57, 60, 62–67, 70–77).
+      23–57, 60, 62–67, 70–78).
       Left:
       - the reset list, the pickups' sparkles, the mini-games' seeds (`0x465bd0`, `0x465dd0`)
-      - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4); the hurt's stars
-        and rumble, type 325's take on contact (§6.2)
+      - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
+        lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the camera's other motions (kinds 3–7 and 9: messages 522–527 and 530, mostly in the mini-games) and the
         stick's part in the follow camera ([docs/CAMERA.md](docs/CAMERA.md) §9)
@@ -328,9 +328,10 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–77 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–78 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The hurt's stars and rumble (`0x48b690`, `0x454b80`); tool 3's glows and her blend layer in a direct use
+1. Tool 3's glows and sparks (`0x48dfc0`, `0x48f6d0`) on the particle pool's other lists
+   ([docs/PARTICLE.md](docs/PARTICLE.md) §7), and her blend layer in a direct use
    ([docs/TOOLS.md](docs/TOOLS.md) §9.5).
 2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
 3. The camera's other motions (kinds 3–7 and 9, mostly the mini-games') and the stick's part in the follow camera

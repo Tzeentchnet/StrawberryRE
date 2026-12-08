@@ -171,7 +171,9 @@ hurt. Kinds 0 (the swarm's, and the NPCs' contact: [NPC.md](NPC.md) §5.2) and 2
   ([PLAYER_MOVE.md](PLAYER_MOVE.md) §13). Its direction (normalized; (0, −1, 0) if under 0.01): kind 0 her facing
   negated; kind 2 (`0x453d5c`) on a Way (S`+0x130`) the walk direction `+0x674` times −1 (`0x4bbd94`) unless `+0x29f`,
   that is the Way's tangent negated either way, off a Way her facing negated;
-- the stars `0x48b690` (8 particles, 4 rand each: drawn, not shown), the pad's rumble `0x454b80` (not ported);
+- the stars `0x48b690`: a glow and 8 stars thrown out across the screen from her middle, 4 rand() each, in the
+  particle pool's list B ([PARTICLE.md](PARTICLE.md) §4, ported); the pad's rumble `0x454b80`, which does nothing on
+  the PC (the pad's slot 2 `0x484ec0` is a bare `ret 8`);
 - `0x454cc0(5, 0)` → `0x465540(5, feet + (0, 85, 0))`: the last 5 seeds taken go back out along the nearest Way,
   bounce and can be taken again from 0.5 s to 5 s; the count drops by 5 ([COLLECT.md](COLLECT.md) §3.1);
 - the ride's end `0x480210` (the butterfly detached, `+0xbfc` = `+0x280` = 0, the jumper reset and dropped, sound 1
@@ -585,7 +587,8 @@ The 2D pieces go to the frame's 2D list (`draw_2d`, before the swarm's icon). Th
 
 ### 9.5 Not ported
 
-The glows and sparks (the particle pool `0x5cd0cc`, `0x48dfc0`, `0x48f6d0`), her blender's layer (anim 1016) during
+The glows and sparks (`0x48dfc0`, `0x48f6d0`: the particle pool's lists, [PARTICLE.md](PARTICLE.md); only list B
+and the hurt's stars are ported), her blender's layer (anim 1016) during
 a direct use (`0x4423c0`), what a converted NPC (slot 63) or type 326 does after, and the class words of replacement
 types not seen on Level_07/08.
 
@@ -728,7 +731,7 @@ box's, the wand's and the plant's keys).
 - The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the
   outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's glows
   (§9.5); tool 4's particles (§10.4). Tool 3's HUD timed by the frames' dt, as the original's (§9.6).
-- The hurt's other kinds: who sends kinds 1, 3, 4; the stars and the rumble; `+0xd2c`'s conversion (§6.2).
+- The hurt's other kinds: who sends kinds 1, 3, 4; `+0xd2c`'s conversion (§6.2).
 - Type 325's sparkles and screen effect (`0x490350`, `0x495cf0`), and its return checked against the original (§6.4).
 - The rest of the dynamic list (§7.4).
 - Where her matrix's quaternion comes from (§4), and whether a slope tilts it.
