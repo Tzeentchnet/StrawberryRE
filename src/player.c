@@ -12,7 +12,7 @@
 enum {
     REQ_STAND = 0, REQ_STAND_HURRY = 1, REQ_WALK = 4, REQ_HURRY_WALK = 6, REQ_WADE = 8, REQ_RUN = 10,
     REQ_FIDGET = 41, REQ_STAND_D18 = 48, REQ_CATCH = 49, REQ_CATCH_REV = 50, REQ_D18_START = 51, REQ_D18_WALK = 52,
-    REQ_D18_TURN = 53
+    REQ_D18_TURN = 53, REQ_WADE_START = 7, REQ_WADE_TURN = 19
 };
 
 /* ---- the jumper +0x5f8 (0x44cb40 .. 0x44d170) ---- */
@@ -462,6 +462,7 @@ void player_start(Player *p)
     p->jump_hold = 0;   /* 0x4514b7 */
     p->hurt_lock = 0;   /* 0x4514a1 */
     p->catch_on = 0, p->catch_t = p->chirp_t = p->catch_lock = 0;   /* 0x4515fd; sounds 1 and 0x5c stopped */
+    p->wade = 0;        /* 0x451646 */
     p->push_t = 0;      /* 0x479c77 (0x479b70, the steering's reset) */
     memset(&p->push, 0, sizeof p->push);
     p->push.full = PUSH_FULL, p->push.t_up = PUSH_UP, p->push.t_down = PUSH_DOWN;
@@ -863,6 +864,11 @@ void player_timers(Player *p, float dt)
     if (p->hurt_lock > 0) p->hurt_lock = (float)((double)p->hurt_lock - dt);      /* 0x451845 */
 }
 
+void player_wade_tick(Player *p, float dt)
+{
+    if (p->wade > 0) p->wade = (float)((double)p->wade - dt);   /* 0x4521e9 */
+}
+
 void player_catch_mode(Player *p, int on)
 {
     p->catch_on = (uint8_t)(on != 0);
@@ -891,17 +897,21 @@ void player_catch(Player *p, const CatchHost *h, int pressed, float dt)
     }
 }
 
+void player_params(Player *p)
+{
+    p->move.full = p->catch_on || p->wade > 0 || p->hurry ? (float)((double)MOVE_FULL * 0.5f) : MOVE_FULL;
+    p->push.full = PUSH_FULL, p->push.t_up = PUSH_UP, p->push.t_down = PUSH_DOWN;
+}
+
 void player_steer(Player *p, const Ways *w, const PlayerIn *in, float dt)
 {
     /* 0x453370: the input steers her unless the push S+0x110 runs, the hold +0x278 or a scripted walk, or a catch's
-     * clip in the catch mode (+0xd1c); the jump also waits in the catch mode, for +0xd30 (not ported) and +0x27c */
+     * clip in the catch mode (+0xd1c); the jump also waits in the catch mode, for the wade +0xd30 and +0x27c */
     p->in_on = in && !(p->push_t > 0) && !(p->land > 0) && !p->walk;
     if (p->catch_on && p->catch_t > 0) p->in_on = 0;
-    int jump_on = p->in_on && !p->catch_on && !(p->catch_lock > 0);
+    int jump_on = p->in_on && !p->catch_on && !(p->wade > 0) && !(p->catch_lock > 0);   /* 0x4533e2 */
     p->auto_run = p->ride == 2;   /* 0x45342b: S+0x12f, for 0x47b9a0; +0xd24 (the boost) is not ported */
-    /* 0x47b9a0: 0x47b8c0's parameters (the input ramp's full speed halved by +0xd18 or +0x29e, message 339) */
-    p->move.full = p->catch_on || p->hurry ? (float)((double)MOVE_FULL * 0.5f) : MOVE_FULL;
-    p->push.full = PUSH_FULL, p->push.t_up = PUSH_UP, p->push.t_down = PUSH_DOWN;
+    player_params(p);   /* 0x47b9a0's 0x47b8c0 */
     if (!p->in_on) {   /* 0x479e20; S+0x180 is 0 here */
         p->moving = p->no_input = 0;
         p->sub = 0;
@@ -940,14 +950,15 @@ void player_steer(Player *p, const Ways *w, const PlayerIn *in, float dt)
 }
 
 /* 0x47d080: standing. +0x270 counts the seconds; past 3 she fidgets, when nothing holds her: the global
- * [0x5349b4]+8 (messages 1172/1173), the hold +0x278 (message 310), +0x29e, +0xd18 (posts 48 instead), +0xd30. The frame that crosses
+ * [0x5349b4]+8 (messages 1172/1173), the hold +0x278 (message 310), +0x29e, +0xd18 (posts 48 instead), the wade +0xd30
+ * (posts 0, 0x47d107). The frame that crosses
  * 3 s draws rand() % 3 (0: a voice, sound 0x6f queued through 0x456200) and then picks the fidget by her tool with
  * 0x41ffd0 (rand() % n). The fidget is posted every frame until 3 + twice its length, then the count starts over */
 static void player_idle(Player *p, AnimCtl *c, const InsAnimState *s, const InsModel *m, float dt, int32_t t)
 {
     int first = !(p->idle > 3.0f);
     p->idle += dt;
-    if (!(p->idle > 3.0f) || p->land > 0 || p->hurry || p->catch_on) {   /* 0x47d294, through the identity 0x47d3c0 */
+    if (!(p->idle > 3.0f) || p->land > 0 || p->hurry || p->catch_on || p->wade > 0) {   /* 0x47d294, through the identity 0x47d3c0 */
         anim_ctl_post(c, p->catch_on ? REQ_STAND_D18 : p->hurry ? REQ_STAND_HURRY : REQ_STAND);
         return;
     }
@@ -991,13 +1002,15 @@ static void ctl_reset(AnimCtl *c) { c->nreq = 0, c->hold = 0, c->cur = -1; }   /
  * is over, else the walk 4 (6) at the speed of p + 0.5; running (10), back to the walk below 0.4 (once the clip is
  * not 1003), else 10 at the speed of p. During the half turn 15 (18) or 16 first. The catch mode +0xd18 (type 320's,
  * src/swarm.c) walks as a hurried walk with its own requests: the start 51, the walk 52 (its speed by p + 0.5), 53
- * in the half turn, 52 for a scripted walk. +0xd24 and +0xd30's requests (8, 13, 14, 17, 19) are left out: nothing
- * the port runs sets them */
+ * in the half turn, 52 for a scripted walk. The wade +0xd30 > 0 (type 325's, after the catch mode, before +0x29e) as
+ * well: the start 7, the walk 8 (its speed by p + 0.5, +0x7f0), 19 in the half turn, 8 for a scripted walk. +0xd24's
+ * requests (13, 14, 17) are left out: nothing the port runs sets it */
 static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel *m, float now)
 {
     if (p->walk) {
         float pace = fabsf(p->speed) / p->speed_ref;
-        anim_ctl_post(c, p->catch_on ? REQ_D18_WALK : p->hurry ? REQ_HURRY_WALK : pace < 0.4f ? REQ_WALK : REQ_RUN);   /* 0x47c77d .. 0x47c7f5 */
+        anim_ctl_post(c, p->catch_on ? REQ_D18_WALK : p->wade > 0 ? REQ_WADE : p->hurry ? REQ_HURRY_WALK :
+                      pace < 0.4f ? REQ_WALK : REQ_RUN);   /* 0x47c77d .. 0x47c7f5 */
         return 0;
     }
     switch (p->sub) {
@@ -1006,19 +1019,21 @@ static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel 
     case 2: break;
     default: return p->sub > 6;
     }
-    float thr = p->hurry || p->catch_on ? 2.0f : 0.6f;
+    int wade = p->wade > 0;
+    float thr = p->hurry || wade || p->catch_on ? 2.0f : 0.6f;
+    int32_t walk = p->catch_on ? REQ_D18_WALK : wade ? REQ_WADE : p->hurry ? REQ_HURRY_WALK : REQ_WALK;
     float pace = p->speed == 0 ? p->pace : p->mag;
     if (pace < 0.1f) pace = 0.1f;
     else if (pace > 1.0f) pace = 1;
     int32_t cur = s->slot[0];
     if (p->half_turn > 0) {   /* 0x47c89e */
         if (p->gait == -1) anim_ctl_post(c, 15);
-        if (p->gait == -1 || p->gait == 4) anim_ctl_post(c, p->catch_on ? REQ_D18_TURN : p->hurry ? 18 : 15);
+        if (p->gait == -1 || p->gait == 4) anim_ctl_post(c, p->catch_on ? REQ_D18_TURN : wade ? REQ_WADE_TURN : p->hurry ? 18 : 15);
         else if (p->gait == 10) anim_ctl_post(c, 16);
     }
     if (p->gait == -1) {   /* 0x47cdec */
         if (!(pace < thr)) anim_ctl_post(c, 9), p->gait = 10;
-        else anim_ctl_post(c, p->catch_on ? REQ_D18_START : p->hurry ? 5 : 3), p->gait = 4;
+        else anim_ctl_post(c, p->catch_on ? REQ_D18_START : wade ? REQ_WADE_START : p->hurry ? 5 : 3), p->gait = 4;
         return 0;
     }
     if (p->gait == 4) {   /* 0x47cabc */
@@ -1028,22 +1043,22 @@ static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel 
             p->gait = 10;
             return 0;
         }
-        if (cur == 0x3f3) ctl_reset(c), anim_ctl_post(c, p->catch_on ? REQ_D18_WALK : p->hurry ? REQ_HURRY_WALK : REQ_WALK);
+        if (cur == 0x3f3) ctl_reset(c), anim_ctl_post(c, walk);
         float k = (float)((double)pace + 0.5f);
         if (k > 1.0f) k = 1;
-        if ((cur == 0x400 && !p->hurry) || (cur == 0x40f && !p->catch_on) || cur == 0x411)
+        if ((cur == 0x400 && !p->hurry) || (cur == 0x40f && !p->catch_on) || (cur == 0x411 && !wade))
             ctl_reset(c), anim_ctl_post(c, REQ_WALK);
-        else if (cur == 0x3ea && p->catch_on) ctl_reset(c), anim_ctl_post(c, REQ_D18_WALK);   /* 0x47cc70 */
-        else if (cur == 0x3ea && p->hurry) ctl_reset(c), anim_ctl_post(c, REQ_HURRY_WALK);
-        int32_t r = p->catch_on ? REQ_D18_WALK : p->hurry ? REQ_HURRY_WALK : REQ_WALK;
+        else if (cur == 0x3ea && (p->catch_on || wade || p->hurry))
+            ctl_reset(c), anim_ctl_post(c, walk);   /* 0x47cc58 .. 0x47ccfc */
+        int32_t r = walk;
         anim_ctl_post(c, r);
         anim_rescale(c, s, m, r, (float)(anim_ctl_len(c, s, m, r, 0) / k), now);   /* +0x7e8, +0x7e4 */
         return 0;
     }
     if (p->gait == 10) {   /* 0x47c981 */
-        if ((pace < 0.4f && cur != 0x3eb) || p->hurry || p->catch_on) {
+        if ((pace < 0.4f && cur != 0x3eb) || p->hurry || p->catch_on || wade) {
             ctl_reset(c);
-            anim_ctl_post(c, p->catch_on ? REQ_D18_WALK : p->hurry ? REQ_HURRY_WALK : REQ_WALK);
+            anim_ctl_post(c, walk);
             p->gait = 4;
             return 0;
         }

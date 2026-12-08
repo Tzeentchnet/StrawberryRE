@@ -1,10 +1,11 @@
-# The tools the player holds, her matrix, the four tools in use, and type 320's swarm
+# The tools the player holds, her matrix, the four tools in use, type 320's swarm and type 325's wade
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe keeps the player's tools at her
 hand, how it turns her model with her facing, and what type 320 does with the objects messages 415 and 416 give it.
 The tools and her matrix are ported in `src/tool.c` and `src/view.c` (`--view`), and checked against the original
 with `tools/toolcmp.py` (§5). Tool 1 in use and type 60, the dream plant, are §7; tool 2 in use, the StrawberryBox,
-is §8; tool 3 in use, the dream wand, is §9; tool 4 in use, the butterfly, is §10. Type 320 is documented only (§6).
+is §8; tool 3 in use, the dream wand, is §9; tool 4 in use, the butterfly, is §10. Type 320, the swarm, and the
+hurt are §6; type 325, the wade, is §6.4.
 Written for ROADMAP Phase 5 (2026-12-05).
 
 ## 1. The four tools
@@ -186,7 +187,7 @@ itself only when its fifth argument is set, which the sweep's is not), so the ri
 sweep. After the sweep, her physics (`0x478f50`, `0x479324`..`0x47945c`) walks them, the newest first, one per object
 (`0x4a9a90`, `0x4a9ae0`; `0x4a9b70` gives the node): of a plain instance (`+8 & 0x1f` = 1), the first whose press node
 has bit 8 (N`+4`, the contact without a push) ends the walk. If its class word (slot 8) is 5 | 0x60, type 325
-(`0x466a60`, 20 instances), it is taken (`0x466b20`, not ported); else, unless the lock `+0x2f8` runs, she is hurt
+(`0x466a60`, 20 instances), it is taken (`0x466b20`, §6.4); else, unless the lock `+0x2f8` runs, she is hurt
 with kind 2, hit {obj, 0, …, 1.0, 2, slot} (slot 36 at `0x479456`). Level_02's object 1393 is one, past volume 484
 along the Way: the swarm's push sends her into it.
 
@@ -212,6 +213,61 @@ differ; their mean distance from her agrees (state 2: 274 / 257, 329 / 341; stat
 the set position, before the swarm comes, is now 1.3 off in x (it was 14.5 before the ray, [RAY.md](RAY.md)). The
 viewer's other lines are byte-equal to the last build's on Level_01–04, 08, MG_02, Garden and Level_07 (box, wand,
 plant keys), and with the contacts on Level_02's catch run as well.
+
+### 6.4 Type 325: the wade
+
+Type 325 (class `0x466a60`, vtable `0x4bdc70`, size 0x18c; 20 instances: Level_01 2454, Level_03 604, 758, 760..762,
+1000..1002, 1006..1009, Level_05 260..263, 710, 711, Level_06 1175) is a sphere class (`0x466260`, COLLECT.md §1) that
+slows her when she runs into it. Ported in `src/view.c` (`wade_reset`, `wade_take`, `wade_tick`, `sphere_seen`) and
+`src/player.c` (`+0xd30`).
+
+- **Init**, slot 1 `0x466ab0`: the base init `0x456800`, the radius `+0x170` = 150 (`0x466380`), `+0x164` = (`+0x164`
+  & 0xfffff865) | 0x65 (the class word of the contacts' walk, §6.2).
+- **Reset**, slot 2 `0x466ae0` (SetTypeInstance runs it after the init, and the tick for its return): the base reset
+  `0x456840` (the fade and `+8` bit 0x40 cleared), the mesh mask `+0x150` = 2, `+0x178` = `+0x17c` = 0, the wade
+  `+0x180` = 10.
+- **Message 493 [obj, n]** (its handler `0x466c90`; the rest to `0x456a40`): `+0x180` = n seconds, 0 below 0. The
+  scripts send it right after 1200 to 16 of the 20, all with n = 2 (Level_01's, Level_03's twelve, Level_05's 260 and
+  263, Level_06's); Level_05's 261, 262, 710 and 711 keep 10. The reset puts 10 back.
+- **The take** `0x466b20`, from her contacts (§6.2) on the first contact whose press node has bit 8: once (`+0x178`),
+  her `+0xd30` = `+0x180` (`0x454ea0`); the sparkles `0x490350`(its position + (0, 75, 0), 1.5, 1: 20 particles of 6
+  rand() each and one of 1, from the pool `[0x5cd0cc]` of 1000) and the screen effect `0x495cf0`(10, `+0x180`: 10
+  elements of 5 rand() each, `0x5ce13c`), neither shown by the port (it draws their 171 rand()); `+0x17c` = `+0x180`,
+  `+0x150` = 4 (the other mesh), `+0x178` = 1, sound 10 (2D, `0x456200`), `+8` |= 0x40 (the queries skip it, so the
+  contacts no longer see it).
+- **The tick**, slot 6 `0x466bd0`: the sphere tick `0x466390` (the fade, and `+0x174` = the camera `[0x4efea8]`
+  within `sqrt(+0x16c)`, 5000, and the sphere of radius 150 in its view, `0x423610`), `+0x17c` down by dt while above
+  0; it comes back (slot 2) when `+0x174` is clear, `+0x178` is set, her `+0xc` is more than 200 away (40000,
+  `0x4bbd44`) and `+0x17c` <= 0. The original ticks the frame's listed objects; the port ticks the listed ones and
+  reads `+0x174` from camera 0's holder (its axes and its fov across at 4:3), since `--time` runs the level's code
+  before any frame.
+
+**Her wade** `+0xd30` (`src/player.c`): 0 from her start (`0x451646`), counted down by dt in her update after the
+catch (`0x4521e9`, while above 0). While above 0: the input ramp's full speed is halved (`0x47b8c0`, after `+0xd18`,
+before `+0x29e`; her update also reads it before the tools, `0x4520ef`), no jump (`0x4533e2`), no fidget (the stand,
+request 0: `0x47d107`), and the clip choice `0x47c710` walks as with `+0x29e` (pace threshold 2) with its own requests,
+after the catch mode's and before `+0x29e`'s: the start 7, the walk 8 (rescaled by pace + 0.5 with `+0x7f0`), 19 in
+the half turn, 8 for a scripted walk; from the run (10) and from 0x3ea it goes to 8, and only 0x411 (clip 8) without
+the wade goes back to 4. Nothing else writes it (the hurt does not end it).
+
+`tools/wadecmp.py [LEVEL] --set-pos T:X,Y,Z --keys ...` breaks on the take (`0x466b20`), the reset (`0x466ae0`, after
+the level's start), the hurt and after her catch (`0x452110`), and writes WADE (take, back), HURT, WD (`+0xd30`, the
+ramp's full speed and speed, her animation `+0xd4`, her feet) and OB (a taken object's `+0x174`, `+0x17c`, `+0x178`)
+lines; the viewer's `--anim-log` writes the same. Checked (2026-12-07):
+
+- Level_03, her feet set above 760 at 5 s: the take at 5.00 in both with the script's 2 s, the full speed 200 from
+  5.01 in both, back to 400 at 7.01 / 7.02 (the original's frame dt), the same clips (her fall 1007, landing 1009,
+  the stand), the feet within 4.9 (median 0).
+- Level_05, her feet set above 710 at 17 s (10 s), "17.7:RIGHT:9", 30 s: the take at 17.00 in both, the wade's start
+  1040 at 17.72 / 17.72, its walk 1041 at 17.93 / 17.92 to 26.71 in both, the stand at 26.73 / 26.72; her feet within
+  1.7 (median 0.2) over the 9 s. "17.7:RIGHT:2 20.5:LEFT:1.5 23:RIGHT:0.5": the half turns and starts the same, the
+  feet within 2.4 (median 0.5). `+0x174` set in both throughout (no return: she stays in view); the return itself is
+  not checked against the original.
+- With her input at 18 s on Level_03 the original's NPCs 405 and 408 (type 100) hurt her with kind 0 on contact
+  (found: a slot of the NPC classes, `0x4629f0` at `0x4bd8d4`: for each player a test `0x43c0e0` against her, then the
+  hurt with the direction from her to the NPC); not ported.
+- The viewer's other lines byte-equal to the last build's on Level_01–08 (but Level_07 without keys), MG_02, Garden,
+  Level_07 (plant, box, wand, ride keys) and the swarm's runs.
 
 ## 7. Tool 1 in use: the dream plant
 
@@ -582,7 +638,8 @@ box's, the wand's and the plant's keys).
 - The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the
   outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's HUD and glows
   (§9.4); tool 4's particles (§10.4).
-- The hurt's other kinds: who sends kinds 1, 3, 4; the stars and the rumble; `+0xd2c`'s conversion (§6.2); type
-  325's take on contact (`0x466b20`).
+- The hurt's other kinds: who sends kinds 1, 3, 4; the stars and the rumble; `+0xd2c`'s conversion (§6.2); the
+  NPCs' contact hurt (`0x4629f0`, §6.4).
+- Type 325's sparkles and screen effect (`0x490350`, `0x495cf0`), and its return checked against the original (§6.4).
 - The rest of the dynamic list (§7.4).
 - Where her matrix's quaternion comes from (§4), and whether a slope tilts it.

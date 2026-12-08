@@ -171,7 +171,10 @@ typedef struct {
     Npc *npc;                /* types 100 and 101: their walk along an NpcPath (src/npc.c); NULL = none */
     NpcPoint *npts;          /* type 50, an NpcPath: its records per trajectory point (+0x16c, message 304) */
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
-    float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c) */
+    float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c); type 325 the same */
+    uint8_t taken;           /* type 325: +0x178, taken (0x466b20) until its reset brings it back */
+    uint8_t seen;            /* type 325: +0x174, within 5000 of the camera and in its view (0x466390, sphere_seen) */
+    float wade_len;          /* type 325: +0x180, the wade it gives (10 s; message 493 [obj, n]: n s) */
     SeedFly seed;            /* type 20: a dropped seed's throw and flight; seed.left (+0x18c) is its retake delay */
     uint32_t mask;           /* +0x150: the draw skips the .hsm packs whose field4 has none of these bits (0x44283f);
                               * 0xffffffff from the base ctor 0x434600, type 60 picks its outfit's variant */
@@ -278,6 +281,7 @@ typedef struct {
     double setpos_t;         /* --set-pos: the VM time (s) at which her feet are moved to setpos, once; -1 = none */
     float setpos[3];
     FILE *seedrep;           /* --seed-replay: the original's SEED lines (tools/seedcmp.py), their speeds used here */
+    int wade_logged;         /* --anim-log: the last tick's WD line was written (her wade +0xd30 was above 0) */
     int give_seeds;          /* --give-seeds N: at the --set-pos time the first N attached seeds are put on the list */
     FILE *rayrep;            /* --ray-replay: the original's RAY lines (tools/raycmp.py), asked again here */
     int player_started;      /* her start (0x450c40) is done: the Ways exist then */
@@ -1628,9 +1632,10 @@ static double ray_meet(World *w, float now, const float pt[3], const float q[3],
 }
 
 static void player_hurt(World *w, int kind, int32_t obj);
+static void wade_take(World *w, uint32_t slot);
 /* 0x479324..0x47945c, her physics after the sweep: its contacts, the newest first and one per object. The first whose
  * press node has bit 8 (N+4) ends the walk: an object of class word 5 | 0x60 (type 325, 0x466a60) is taken through
- * 0x466b20 (not ported), any other hurts her with kind 2 (hit {obj, ..., 1.0, 2, slot}) unless the lock +0x2f8 runs */
+ * 0x466b20 (wade_take), any other hurts her with kind 2 (hit {obj, ..., 1.0, 2, slot}) unless the lock +0x2f8 runs */
 static void player_contacts(World *w)
 {
     Player *p = &w->player;
@@ -1641,10 +1646,8 @@ static void player_contacts(World *w)
         const InsModel *md = &w->ins.model[o->model];
         int32_t prim = w->cring[w->cidx].prim;
         if (prim < 0 || (uint32_t)prim >= md->npress || !(md->node[md->press[prim] - 1].head0 & 8)) continue;
-        if (o->type == 325) {
-            if (w->animlog)
-                fprintf(w->animlog, "CONTACT %d take %d (0x466b20, not ported)\n", w->vm ? w->vm->time : 0, slot);
-        } else if (!(p->hurt_lock > 0))
+        if (o->type == 325) wade_take(w, (uint32_t)slot);
+        else if (!(p->hurt_lock > 0))
             player_hurt(w, 2, slot);
         break;
     }
@@ -1942,6 +1945,72 @@ static void press_set(World *w, int code)
     input_set(&w->in, code, press_value(code));
 }
 
+/* Type 325 (0x466a60, docs/TOOLS.md §6.4): its reset, slot 2 0x466ae0: the base reset 0x456840 (the fade and +8 bit
+ * 0x40 cleared), the mesh mask +0x150 = 2, +0x178 = +0x17c = 0, the wade +0x180 = 10 */
+static void wade_reset(Obj *o)
+{
+    o->clear = o->clear_to = 0;
+    o->gone = 0;
+    o->mask = 2;
+    o->taken = 0;
+    o->pick_clock = 0;
+    o->wade_len = 10.0f;
+}
+
+/* 0x466b20, from her contacts: once (+0x178), her wade +0xd30 = +0x180 (0x454ea0); the sparkles 0x490350(its
+ * position + (0, 75, 0), 1.5, 1: 20 particles of 6 rand() and one of 1) and the screen's 0x495cf0(10, +0x180: 10 of 5
+ * rand()), drawn there and not shown here; +0x17c = +0x180, the mesh mask +0x150 = 4, +0x178 = 1, sound 10 (2D),
+ * +8 bit 0x40 (the queries skip it) */
+static void wade_take(World *w, uint32_t slot)
+{
+    Obj *o = &w->obj[slot];
+    if (o->taken) return;
+    w->player.wade = o->wade_len;
+    for (int k = 0; k < 20 * 6 + 1 + 10 * 5; k++) crt_rand();
+    o->pick_clock = o->wade_len;
+    o->mask = 4;
+    o->taken = 1;
+    snd_event(10, NULL, NULL);
+    o->gone = 1;
+    if (w->animlog) fprintf(w->animlog, "WADE %d take %u %.3f\n", w->vm ? w->vm->time : 0, slot, o->wade_len);
+}
+
+/* +0x174 of the sphere tick 0x466390: the camera [0x4efea8] (its eye +0x38) within sqrt(+0x16c) of the object, 5000
+ * (25000 on the levels of index 1, 5, 10, 12: MG_01, 03, 05, 06, 0x466330), and its sphere of radius +0x170 in the
+ * view (0x423610 -> 0x4234e0, in_frustum's test). The port asks camera 0's holder, its axes and its fov across at 4:3;
+ * no live camera: not in view */
+static int sphere_seen(const World *w, const float c[3], float radius)
+{
+    if (!cam_live(&w->camera)) return 0;
+    const CamHolder *ch = cam_cur(&w->camera);
+    float d[3] = { c[0] - ch->eye[0], c[1] - ch->eye[1], c[2] - ch->eye[2] };
+    float lim = w->level_index == 1 || w->level_index == 5 || w->level_index == 10 || w->level_index == 12 ? 25000.0f
+                                                                                                         : 5000.0f;
+    if (!(d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < lim * lim)) return 0;
+    float x = d[0] * ch->r[0] + d[1] * ch->r[1] + d[2] * ch->r[2];
+    float y = d[0] * ch->u[0] + d[1] * ch->u[1] + d[2] * ch->u[2];
+    float z = d[0] * ch->f[0] + d[1] * ch->f[1] + d[2] * ch->f[2];
+    float tx = tanf(ch->fov * 3.14159265f / 360), ty = tx * 0.75f, r2 = radius * 1.4142f;
+    if (!(tx > 0)) return 0;
+    float xs = 1 / tx, ys = 1 / ty;   /* in_frustum's: out when |x xs| > z + r2 xs, or |y ys| > z + r2 ys */
+    return !(fabsf(x) * xs > z + r2 * xs || fabsf(y) * ys > z + r2 * ys);
+}
+
+/* Its tick, slot 6 0x466bd0 (the original ticks the frame's listed objects): the base tick 0x466390 (the fade, and
+ * +0x174), +0x17c down by dt while above 0; back (slot 2) once taken, out of view, the clock out and her +0xc more
+ * than 200 away (40000, 0x4bbd44) */
+static void wade_tick(World *w, Obj *o, float dt)
+{
+    o->seen = (uint8_t)sphere_seen(w, w->ins.model[o->model].inst[o->inst].pos, 150.0f);   /* +0x170 = 150 */
+    if (o->pick_clock > 0) o->pick_clock = (float)((double)o->pick_clock - dt);
+    if (o->seen || !o->taken || w->player_slot < 0) return;
+    const float *p = w->ins.model[o->model].inst[o->inst].pos, *f = w->player.pos;
+    float dx = p[0] - f[0], dy = p[1] - f[1], dz = p[2] - f[2];
+    if (!(dx * dx + dy * dy + dz * dz > 40000.0f) || o->pick_clock > 0) return;
+    wade_reset(o);
+    if (w->animlog) fprintf(w->animlog, "WADE %d back %u\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj));
+}
+
 /* SetTypeInstance 0x404ea0 for the classes that play mocap: the case binds the file (type 1: App+0x38, 100: +0x44,
  * 101: +0x40), the init (slot 1) makes the controller and the start (slot 2) posts the first request. The player's
  * controller is made in 0x451710 (+0x7dc), that of 100 and 101 in 0x462230 (+0x32c); 0x462360 posts request 0 */
@@ -1989,6 +2058,8 @@ static void class_start(World *w, Obj *o)
     if (o->type == 100 || o->type == 101 || o->type == 326)
         wand_register(w, (int32_t)(o - w->obj), o->type == 326 ? 2 : 0, -1);
     o->pick_clock = 0;   /* types 20, 21, 23: zeroed memory; type 20's reset 0x465350 and 21/23's 0x465f40 clear it */
+    o->taken = o->seen = 0;
+    if (o->type == 325) wade_reset(o);   /* its start, slot 2 0x466ae0 */
     memset(&o->seed, 0, sizeof o->seed);
     if (o->type == 20) collect_made(&w->coll);   /* the ctor 0x465240 */
     if (o->type == 150) {   /* the StrawberryBox lock: its ctor 0x46d470 lists it (0x559858, 16) at radius 1000 */
@@ -3223,6 +3294,7 @@ static void class_tick(World *w, float now, int npc_only)
         int me = o->type == 1 && (int32_t)i == w->player_slot;
         int32_t t = (int32_t)lroundf(now * 100);
         if (o->type == 20 && o->seed.fly && o->sector >= 0 && !mini_game(w->level_index)) seed_tick(w, o, now, 0.01f);
+        if (o->type == 325 && o->sector >= 0 && o->stamp == w->stamp) wade_tick(w, o, 0.01f);
         if ((o->type == 21 || o->type == 23) && o->pick_clock > 0 && o->sector >= 0 && w->player_slot >= 0) {
             /* slot 6 0x465f60: the respawn clock; back (0x465f40 -> 0x456840) once she is 130 away */
             const float *p = md->inst[o->inst].pos, *f = w->player.pos;
@@ -3280,6 +3352,7 @@ static void class_tick(World *w, float now, int npc_only)
             const InputTable *it = &w->in;   /* her +0x3e4: App's table 0 (0x451800) */
             if (w->player.land > 0) w->player.land -= 0.01f;   /* 0x452019, before the tools and her state's frame */
             player_timers(&w->player, 0.01f);   /* 0x45204e, 0x45208f: +0x27c, +0x2f8 */
+            player_params(&w->player);          /* 0x4520ef */
             {   /* 0x4520f6: 0x47dc90, the tools: the switch, then tool 1's use (src/tool.c, src/plant.c) */
                 ToolIn ti = { w->level_index, w->hud.state != 0, (uint8_t)input_pressed(it, ACT_USE),
                               (uint8_t)input_pressed(it, ACT_NEXT), (uint8_t)input_pressed(it, ACT_PREV),
@@ -3334,6 +3407,20 @@ static void class_tick(World *w, float now, int npc_only)
                     }
                     fputc('\n', w->animlog);
                 }
+                if (w->animlog && (w->player.wade > 0 || w->wade_logged)) {   /* tools/wadecmp.py */
+                    const Player *pl = &w->player;
+                    fprintf(w->animlog, "WD %d wade=%.4f full=%g sp=%.4f anim=%d pos=%.3f,%.3f,%.3f\n", t, pl->wade,
+                            pl->move.full, pl->move.speed, st->slot[0], pl->pos[0], pl->pos[1], pl->pos[2]);
+                }
+                w->wade_logged = w->player.wade > 0;
+                if (w->animlog)   /* tools/wadecmp.py: type 325's taken objects */
+                    for (uint32_t k = 0; k < w->ins.nslots; k++) {
+                        const Obj *q = &w->obj[k];
+                        if (q->type == 325 && q->taken)
+                            fprintf(w->animlog, "OB %d %u seen=%d clock=%.4f taken=%d\n", t, k, q->seen,
+                                    q->pick_clock, q->taken);
+                    }
+                player_wade_tick(&w->player, 0.01f);   /* 0x4521e9, after her catch */
                 if (w->animlog && (w->player.tool == 3 || w->player.wand_state)) {   /* tools/wandcmp.py */
                     const Player *pl = &w->player;
                     if (pl->wand_spark >= 0) w->wand_log_spark = pl->wand_spark + 1;   /* kept past +0xd14's reset */
@@ -4296,6 +4383,9 @@ static void script_drain(World *w, Script *sc)
         case 321:   /* [obj, n], 0x456a40 -> slot 28 0x4065d0: the fade's rate +0x15c = n * 0.01 per second */
             if (m->nargs >= 2) o->clear_rate = (float)m->args[1] * 0.01f;
             break;
+        case 493:   /* [obj, n], type 325's handler 0x466c90: its wade +0x180 = n s (0 below 0) */
+            if (o->type == 325 && m->nargs >= 2) o->wade_len = (int32_t)m->args[1] < 0 ? 0 : (float)(int32_t)m->args[1];
+            break;
         case 360:   /* [plant, leaf1, leaf2], type 60's handler 0x46d1a0: its leaves (+0x174, +0x178), each +8 bit 0x20;
                      * they must be soft presses ("Leafs for Dream plant must be platform physics object") */
             if (o->type == 60 && m->nargs >= 3) {
@@ -4919,7 +5009,10 @@ static void dump_objs(const wchar_t *path, const World *w, int32_t tick)
     }
     for (uint32_t k = 0; k < w->ins.nslots; k++)
         if (w->obj[k].model >= 0)
-            fprintf(f, "slot %u %x %d %d %x\n", k, w->obj[k].type, w->obj[k].sector, w->obj[k].floor, 1);
+            fprintf(f, "slot %u %x %d %d %x %.1f %.1f %.1f\n", k, w->obj[k].type, w->obj[k].sector, w->obj[k].floor, 1,
+                    w->ins.model[w->obj[k].model].inst[w->obj[k].inst].pos[0],
+                    w->ins.model[w->obj[k].model].inst[w->obj[k].inst].pos[1],
+                    w->ins.model[w->obj[k].model].inst[w->obj[k].inst].pos[2]);
     fclose(f);
 }
 

@@ -1409,3 +1409,24 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       push. The viewer's lines byte-equal to the last build's (but HURT) on Level_01–04, 08, MG_02, Garden, Level_07
       (with the wand's, ride's, box's and plant's keys) and the swarm's catch run.
     - **Not done.** Type 325's take (`0x466b20`), `+0xd2c`, the stars and the rumble.
+75. ~~Type 325, the wade (Phase 5).~~ Done 2026-12-07 ([docs/TOOLS.md](TOOLS.md) §6.4; [PLAYER_MOVE.md](PLAYER_MOVE.md)
+    §12.1):
+    - **The object** (`src/view.c`): 20 instances on Level_01, 03, 05, 06. Its reset (slot 2 `0x466ae0`: mesh mask
+      `+0x150` = 2, `+0x178` = `+0x17c` = 0, `+0x180` = 10), message 493 [obj, n] (`0x466c90`: the wade n s; 16 of
+      them get 2), the take `0x466b20` from her contacts (her `+0xd30` = `+0x180`, the 171 rand() of the sparkles
+      `0x490350` and the screen effect `0x495cf0`, not shown, `+0x17c` = `+0x180`, mask 4, sound 10, `+8` bit 0x40),
+      its tick `0x466bd0` (the clock, and its return when out of view, 200 away and the clock out); `+0x174` from
+      camera 0's holder (`sphere_seen`), as `--time` runs before any frame.
+    - **Her wade** `+0xd30` (`src/player.c`): from her start 0, counted down after the catch (`0x4521e9`); half speed
+      (`0x47b8c0`, which her update also runs before the tools, `0x4520ef`: `player_params`), no jump (`0x4533e2`),
+      no fidget, and the clips 7, 8 and 19 in the clip choice `0x47c710`.
+    - **Tools.** `tools/wadecmp.py` (WADE, HURT, WD, OB lines; breaks at `0x466b20`, `0x466ae0`, `0x453c70`,
+      `0x452110`); the viewer's `--obj-dump` slot lines carry the instances' positions.
+    - **Checked.** Level_03 760 at 5 s (2 s): the take, the halved speed, the end and the clips on the same ticks (the
+      end 7.01 / 7.02); Level_05 710 at 17 s (10 s) with a 9 s walk: the wade's clips 1040/1041 on the same ticks, her
+      feet within 1.7 (median 0.2), with a reversal within 2.4; `+0x174` set in both throughout. The viewer's other
+      lines byte-equal to the last build's on Level_01–08, MG_02, Garden, Level_07 (plant, box, wand, ride keys) and
+      the swarm's runs.
+    - **Found.** The NPCs (types 100/101) hurt her with kind 0 on contact (`0x4629f0`, a slot at `0x4bd8d4`):
+      Level_03's 405 and 408 at 18.86 s with her input on; not ported.
+    - **Not done.** The sparkles and the screen effect; the return checked against the original.

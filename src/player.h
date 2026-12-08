@@ -91,6 +91,8 @@ typedef struct {
     float catch_t;      /* +0xd1c: the catch's clip (49, or 50 with +0x29f) running: her input and jump wait */
     float chirp_t;      /* +0xd20: the seconds to her next call (sound 0x3c), 4.5 .. 5.5 s apart */
     float catch_lock;   /* +0x27c: 0.5 s with no jump after the catch mode ends */
+    /* type 325's wade (src/view.c, docs/TOOLS.md §6.4): 0x454ea0 from its take 0x466b20 */
+    float wade;         /* +0xd30: the seconds left: half speed, no jump, no fidget, the clips 7, 8, 19 */
     /* the hurt (her slot 36, 0x453c70, docs/PLAYER_MOVE.md §13) */
     float hurt_lock;    /* +0x2f8: no hurt (but kind 4) while > 0: the push's length + 0.1 from each hurt */
     Ramp push;          /* S+0xc0 (+0x70c): the push back, 1000 in 0.1 s then down in 0.5 s (P+0x4c..+0x54) */
@@ -185,6 +187,10 @@ int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs);   
  * + the walk. in may be NULL (no input) */
 struct Ways;
 void player_steer(Player *p, const struct Ways *w, const PlayerIn *in, float dt);
+/* 0x47b8c0, the steering's parameters, which her update also reads before the tools (0x4520ef) and 0x47b9a0 at its
+ * start: the input ramp's full speed S+0x6c = +0x198 (400), halved by +0xd18, the wade +0xd30 > 0 or +0x29e (message
+ * 339; x 1.5 by +0xd24 first, not ported); the push's ramp from the physics table */
+void player_params(Player *p);
 /* 0x44cb40: the jumper on the ground (state 2, set 0, ready); the ctor (0x4506d0) and the drop 0x479910 */
 void player_jump_reset(Player *p);
 /* 0x44d080: tool 4's flight starts, hovering where she is; 0x44d030(force): a fall from where she is (the landing's end) */
@@ -228,6 +234,9 @@ void player_update(Player *p, AnimCtl *c, InsAnimState *s, const InsModel *m, fl
 void player_catch_mode(Player *p, int on);
 /* 0x451820 and 0x45204e in her update, before the tools: +0x27c and +0x2f8 count down by dt */
 void player_timers(Player *p, float dt);
+/* 0x4521e9 in her update, after her catch (0x454d40) and before her state's frame: the wade +0xd30 down by dt while
+ * above 0 */
+void player_wade_tick(Player *p, float dt);
 /* what 0x454d40 asks of the game */
 typedef struct {
     void *ctx;

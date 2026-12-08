@@ -327,10 +327,10 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–74 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–75 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
 1. Tool 3's HUD (`0x48c340`..`0x48d5d0`) and her blend layer in a direct use ([docs/TOOLS.md](docs/TOOLS.md) §9.4);
-   type 325's take on contact (`0x466b20`, §6.2), the hurt's stars and rumble (`0x48b690`, `0x454b80`).
+   the NPCs' contact hurt (`0x4629f0`, §6.4), the hurt's stars and rumble (`0x48b690`, `0x454b80`).
 2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
 3. The camera's other motions (kinds 3–7 and 9, mostly the mini-games') and the stick's part in the follow camera
    ([docs/CAMERA.md](docs/CAMERA.md) §9).
