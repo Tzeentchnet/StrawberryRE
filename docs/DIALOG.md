@@ -101,7 +101,7 @@ The card is drawn like any listed object. 372 sets `+8` bit `0x20` (drawn withou
 | `+0x14`, `+0x18` | two slot sets, 32 bytes per node: the track's quaternion, then its position |
 | `+0x1c`, `+0x20` | the set each pose writes, the set it blends from (0 and 1 at the start) |
 | `+0x24`, `+0x28` | the automatic blends: a table of 16-byte entries and their count (`0x441e70`, the player's; §3.1) |
-| `+0x2c`..., `+0x1ac` | up to 16 layers of 24 bytes (`0x4423c0`, a node mask per layer); not ported |
+| `+0x2c`..., `+0x1ac` | up to 16 layers of 24 bytes and their count (`0x4423c0`, `0x442400`; §3.2) |
 
 - **Start** `0x442390(t)`: unless `+0xc` == `+0x10` (a blend started this frame and not counted yet), `+0xc` = `+0x10`
   = t and the two sets swap. The set the last frame wrote becomes the one to blend from.
@@ -126,7 +126,7 @@ player's own calls, on the instance `0x452ee0` returns (her own, or the one she 
 | `0x47d8e0` | 0.3 s | the bumper's start (message 410, PLAYER_MOVE.md §7) |
 | `0x47d500` | 0.3 s | the bumper's landing (state 3 → 0) |
 | `0x451e10` (`0x452301`) | 0.2 s | the end of state 1 (`0x479a90`), after `0x479b70` and the jumper's reset `0x44cb40`; not ported |
-| `0x454fb0` (`0x4552b6`) | 0.2 s | a branch of `0x47dc90`'s that otherwise sets the layers (`0x4423c0`); not ported |
+| `0x454fb0` (`0x4552b6`) | 0.2 s | the end of tool 3's direct use, whose clip ran as a layer (§3.2); ported (TOOLS.md §9.2) |
 | `0x47f750` | 0.2 s | from 0x454230's message handler, with `+0xb7c` = 1; not ported |
 | `0x480020` | 0.2 s | the flight's start, tool 4 ("No Butterfly set for the dream..."): the butterfly's clip 1000 at speed 1, request 46; ported (TOOLS.md §10) |
 
@@ -161,9 +161,33 @@ frame: +0x10 = `dur` − (now − `start`) − 0.01, with the viewer's 0.01 s ti
 player have a blender (`src/view.c`: the class start of type 1 gives it her level's table, `player_autos`). The count's
 first half is `blend_count` in `anim_clock` (`src/level/anim.c`). As the port clocks an instance more than once a frame,
 `0x435ce0`'s new start is kept and set at the next frame's first clock, unless something set `+0xcc` in between (as the
-original's later write would win). Of the player's own calls only the bumper's two are ported. Type 190's blends and
-the layers are not ported. The port starts the slot sets at the identity; the original leaves them as `operator new`
+original's later write would win). Of the player's own calls the bumper's two and the wand's are ported. Type 190's
+blends are not ported; the layers are (§3.2). The port starts the slot sets at the identity; the original leaves them as `operator new`
 returns them, and poses the card before any blend can read them.
+
+### 3.2 The layers (`0x4423c0`, `0x442400`)
+
+A layer is 24 bytes: {f32 w, f32 t0, f32 t1, i32 a0, i32 a1, i32 bit}. `0x4423c0(&layer)` copies one to `+0x2c` +
+24·`+0x1ac` and counts it, unless 16 are there; `0x442400` sets `+0x1ac` = 0. Its only callers: her `0x47dc90`
+clears them each frame before the tools' uses (`0x47de46`, on the instance `0x452ee0(0)`), and tool 3's direct use
+adds {1, 0, the length of request 31 − `+0xcf8`, her `+0xd4`, 1016, 29} while its clip runs (`0x455235`,
+[TOOLS.md](TOOLS.md) §9.2). The frame poses her after the tools, so the layer of the frame is the one drawn.
+
+**In the pose** `0x441f70`, for a node with a track: each layer with bit ≠ −1 whose bit is set in the node's `N+0x1c`
+samples a0 at t0 (rotation into the result, position into its position) and a1 at t1, a failed sample giving the
+identity or 0, then rotation = `0x442410`(a1's, a0's, 1 − w) into `0x5d2b30` and position = (1 − w)·a0's + w·a1's.
+The last such layer wins. With any such layer the node's own sample is skipped, its rotation counts as found (`arg6`
+= 1) and its position as not found (`arg7` stays 0: the walk takes the node's offset from its parent, FORMAT_ANI.md
+§4), though the layer's position goes to the slot set. The blend (§3) then runs on that result as usual.
+
+**`N+0x1c`** ([FORMAT_INS.md](FORMAT_INS.md) §2.1) is the node's `N+0xc` ORed with those of all its ancestors. On
+Charlotte's 65 tracked nodes (Level_07) bit 0 is everywhere; Spine01 brings 0x40000000 and Spine02 0x80000000 (the
+upper body, head and hair), R_Shoulder 0x20000000 (bit 29: the right arm and hand), R_Wrist 0x10000000 (her hand,
+where the tools go), L_Wrist 0x08000000, R_Ankle 0x04000000 and L_Ankle 0x02000000.
+
+**The port.** `AniBlend.layer` / `nlayer` (`src/level/level.h`), `ani_blend_layer`, `ani_blend_layers_clear` and
+`layer_node` in the mocap walk (`src/level/ani.c`), `InsNode.mask` from the loader (`src/level/ins.c`); `src/view.c`
+clears her layers before the tools' uses and `wh_layer` adds the wand's.
 
 ## 4. The port (`--view`)
 

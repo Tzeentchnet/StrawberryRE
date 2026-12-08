@@ -84,6 +84,7 @@ typedef struct {
     uint32_t head0;         /* N+4: bit 0x800 = the camera-cut time snap 0x43edb0 */
     uint32_t head1;         /* N+8: a marker's mask, which 0x4372c0 matches */
     uint32_t head2;         /* N+0xc: one bit, which 0x435510 matches on the mesh nodes (the player's hand 0x10000000) */
+    uint32_t mask;          /* N+0x1c: head2 of the node and of all its ancestors, ORed (the blender's layers test a bit) */
     uint32_t first_pt;      /* N+0x48: its first point, the sum of the npoints before it */
     uint32_t npoints;       /* N+0x44; the node's points follow those of the nodes before it */
     float pivot[3];
@@ -227,6 +228,13 @@ typedef struct {
     uint8_t keep;            /* +0x0c: 1 = the new clip starts where it starts; 0 = 0x435ce0 */
 } AniAuto;
 
+typedef struct {             /* 0x4423c0's 24 bytes: the nodes whose N+0x1c has the bit take anim a1 at t1 over a0 at t0 */
+    float w;                 /* +0x00: a1's share (the wand's direct use: 1) */
+    float t0, t1;            /* +0x04, +0x08 */
+    int32_t a0, a1;          /* +0x0c, +0x10: animation ids (>= 1000, mocap) */
+    int32_t bit;             /* +0x14: the bit of N+0x1c, -1 = none */
+} AniLayer;
+
 typedef struct {
     float dur;               /* +0x0c: the blend's length (s), -1 = none */
     float start;             /* when the blend started (the clock's time); +0x10 = dur - (now - start) - dt */
@@ -242,6 +250,8 @@ typedef struct {
      * something wrote +0xcc in between (as the original's later write would win) */
     int sync;
     float sync_now, sync_old, sync_start;
+    AniLayer layer[16];      /* +0x2c: added by 0x4423c0 (at most 16), all taken away by 0x442400 */
+    uint32_t nlayer;         /* +0x1ac */
 } AniBlend;
 
 AniBlend *ani_blend_new(uint32_t nnode);   /* 0x441dc0 + 0x441e50 */
@@ -250,7 +260,10 @@ void ani_blend_free(AniBlend *b);
 void ani_blend_start(AniBlend *b, float t, float now);
 /* 0x441e70: the automatic blends, n entries of t (kept, not copied) */
 void ani_blend_autos(AniBlend *b, const AniAuto *t, uint32_t n);
-/* 0x4423c0's layers are not ported (nothing the port runs uses them) */
+/* 0x4423c0: one more layer (none past 16); 0x442400: none. Her player clears them before the tools' uses each frame
+ * (0x47de46) and tool 3's direct use adds one (src/wand.c) */
+void ani_blend_layer(AniBlend *b, const AniLayer *l);
+void ani_blend_layers_clear(AniBlend *b);
 
 typedef struct {             /* the base instance's clock fields (0x4345b0: +0xc0 .. +0xe0) */
     int32_t slot[4];         /* +0xd4: the animation, then the queue (-1 = empty) */

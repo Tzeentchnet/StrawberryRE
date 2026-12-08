@@ -63,7 +63,7 @@ or helper node occurs, though the loader still reads them.
 |---|---|---|
 | u32 `id` | `N+0x24` | **new.** Usually the node's index; consecutive nodes can share it (1,026 times), e.g. 2–4 copies of the same mesh under one parent |
 | u32 `flags` | `N+0` | bits 0–7 kind, 8–15 type code, 16–31 sub-index (*Woody*) |
-| 4 × u32 `head` | `N+4..0x10` | **new.** Nearly always `{1, 1, mask, 0}`; `mask` always has exactly one bit set (1, 2, 4, … 0x80000000). `N+0x14..0x20` are zeroed. `0x4372c0` (mask, out, index) picks the index-th marker node whose `N+8` holds the mask and returns its points in the world; the teleport 311 takes her facing from the first with mask 1 ([PLAYER_MOVE.md](PLAYER_MOVE.md) §4) |
+| 4 × u32 `head` | `N+4..0x10` | **new.** Nearly always `{1, 1, mask, 0}`; `mask` always has exactly one bit set (1, 2, 4, … 0x80000000). `N+0x14..0x20` are zeroed by the loader; at run time `N+0x1c` holds the node's `N+0xc` ORed with those of all its ancestors (read in the original; its setter was not found), whose bits the pose blender's layers test ([DIALOG.md](DIALOG.md) §3.2). `0x4372c0` (mask, out, index) picks the index-th marker node whose `N+8` holds the mask and returns its points in the world; the teleport 311 takes her facing from the first with mask 1 ([PLAYER_MOVE.md](PLAYER_MOVE.md) §4) |
 | var | | light (kind 0x40): f32 intensity (× const `0x4bb288`), u32 `0x00RRGGBB` (to a temporary list, copied per instance as 16 bytes at `inst+0x88`), u32 extra |
 | | | helper (0x10): f32 → `N+0x3c`, f32 → `N+0x38` (both stored as 1/x), u32 mode → `N+0x34` |
 | | | anything else (marker included): u32 `npolys` → `N+0x34` |

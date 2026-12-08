@@ -2989,6 +2989,15 @@ static void wh_blend(void *c, float t)
     InsAnimState *st = &w->astate[o->model][o->inst];
     if (st->blend) ani_blend_start(st->blend, t, w->wand_now);
 }
+static void wh_layer(void *c, float t)   /* 0x45523b: {1, 0, t, +0xd4, 1016, 29} into 0x4423c0 */
+{
+    World *w = c;
+    if (w->player_slot < 0 || !w->astate) return;
+    Obj *o = &w->obj[w->player_slot];
+    InsAnimState *st = &w->astate[o->model][o->inst];
+    AniLayer l = { 1.0f, 0.0f, t, st->slot[0], 1016, 29 };
+    ani_blend_layer(st->blend, &l);
+}
 static void wh_sound(void *c, int32_t id) { (void)c; snd_event(id, NULL, NULL); }
 static void wh_sound_stop(void *c, int32_t id) { (void)c; snd_event_stop(id, NULL); }
 static float wh_fov(void *c) { return cam_fov(&((World *)c)->camera); }
@@ -3110,7 +3119,7 @@ static void wh_glow(void *c, const Particle *q)
 static WandHost wand_host(World *w)
 {
     WandHost h = { w, wh_pos, wh_attached, wh_clear, wh_posed, wh_kind, wh_scale, wh_detach, wh_appear, wh_grown,
-                   wh_gone, wh_npc_convert, wh_tip, wh_clip_len, wh_post, wh_blend, wh_sound, wh_sound_stop, wh_fov,
+                   wh_gone, wh_npc_convert, wh_tip, wh_clip_len, wh_post, wh_blend, wh_layer, wh_sound, wh_sound_stop, wh_fov,
                    wh_set_fov, wh_rand, NULL, w->part, wh_eye, wh_glow, w->wand_now, w->vm ? w->vm->time : 0 };
     return h;
 }
@@ -3686,6 +3695,7 @@ static void class_tick(World *w, float now, int npc_only)
                               (uint8_t)input_pressed(it, ACT_NEXT), (uint8_t)input_pressed(it, ACT_PREV),
                               w->hud.vm8 };
                 if (tool_switch(&w->player, &ti)) {
+                    ani_blend_layers_clear(st->blend);   /* 0x47de46: her blender's layers, before the uses */
                     ToolCtx tc = { w, o, st, md, now };
                     ToolHost th = { &tc, tc_probe, tc_have, tc_plant, tc_len, tc_post, tc_sound, tc_box_have,
                                     tc_box_out, tc_box_room, tc_box_take, tc_box_fade, tc_box_grow, tc_box_end,
@@ -3947,9 +3957,11 @@ static void tool_tick_all(World *w, float dt, float now)
         if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head2 & 0x10000000))
             hand = (int)md->mesh[i];
     posed = player_cam_target(w, now);
-    if (w->animlog && w->tools.ctl[0].obj >= 0)   /* the original's INFO line: tool index, +0xd4, layers (none) */
-        fprintf(w->animlog, "INFO %d tool %d anim %d layers 0 feet %.3f %.3f %.3f\n", (int)lroundf(now * 100),
-                w->player.tool, anim, w->player.pos[0], w->player.pos[1], w->player.pos[2]);
+    if (w->animlog && w->tools.ctl[0].obj >= 0) {   /* the original's INFO line: tool index, +0xd4, layers */
+        const AniBlend *b = w->astate ? w->astate[me->model][me->inst].blend : NULL;
+        fprintf(w->animlog, "INFO %d tool %d anim %d layers %u feet %.3f %.3f %.3f\n", (int)lroundf(now * 100),
+                w->player.tool, anim, b ? b->nlayer : 0, w->player.pos[0], w->player.pos[1], w->player.pos[2]);
+    }
     for (int k = 0; k < TOOL_NCTL; k++) {
         int32_t slot = w->tools.ctl[k].obj;
         if (slot < 0 || (uint32_t)slot >= w->ins.nslots || w->obj[slot].model < 0) continue;

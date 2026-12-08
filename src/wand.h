@@ -71,6 +71,9 @@ typedef struct {
     double (*clip_len)(void *ctx, int32_t clip);          /* 0x435bf0(clip, 0) */
     void (*post)(void *ctx, int32_t req);                 /* her controller +0x7dc, slot 4 */
     void (*blend)(void *ctx, float t);                    /* her blender's 0x442390(t) */
+    /* her blender's 0x4423c0: a layer of anim 1016 at t over her animation +0xd4 at 0, weight 1, on bit 29 of N+0x1c
+     * (her right arm: R_Shoulder's N+0xc) */
+    void (*layer)(void *ctx, float t);
     void (*sound)(void *ctx, int32_t id);                 /* 0x456200(id, 0) */
     void (*sound_stop)(void *ctx, int32_t id);            /* 0x456240(id, 0) */
     float (*fov)(void *ctx);                              /* 0x40c190(0): the selected holder's +4 */

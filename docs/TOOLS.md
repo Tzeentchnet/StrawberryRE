@@ -501,7 +501,9 @@ State 0, with tool 3: the search each frame. Action 4 (use) pressed, gauge `+0xb
 - no target: sound `0x66` (gauge < 0.25: `0x65`);
 - **not simple: the direct use** (`0x4550e0`, unless a direct use runs): gauge − 0.25, the entry kept at `+0xd14`,
   `+0xcf8` = the length of request 31, sound `0x57`. When `+0xcf8` passes 1.1 s the spark leaves (`0x455d60`): `+0xd`
-  set, flight = the distance from the wand's tip to the object × 0.00125; `+0xd14` = 0. At the end a 0.2 s blend;
+  set, flight = the distance from the wand's tip to the object × 0.00125; `+0xd14` = 0. While `+0xcf8` > 0 (after
+  its countdown) her blender gets a layer of anim 1016 at the clip's time on bit 29 of `N+0x1c`, her right arm
+  ([DIALOG.md](DIALOG.md) §3.2: `0x455235`), which raises the wand. At the end a 0.2 s blend;
 - **simple, on the ground: the sequence** (`0x45512d`): `+0xbf8` = the entry, gauge − 0.25, hold `0x4541d0(1e8, 0)`,
   request 35, `+0xcf8` = 0.8, the fov at the use kept, sound `0x5b`, state 1.
 
@@ -590,8 +592,8 @@ The 2D pieces go to the frame's 2D list (`draw_2d`, before the swarm's icon). Th
 
 ### 9.5 Not ported
 
-Her blender's layer (anim 1016) during a direct use (`0x4423c0`), what a converted NPC (slot 63) or type 326 does after, and the class words of replacement
-types not seen on Level_07/08.
+What a converted NPC (slot 63) or type 326 does after, and the class words of replacement types not seen on
+Level_07/08.
 
 ### 9.6 Checked
 
@@ -602,8 +604,8 @@ objects are out of reach on foot (the bush 1105 is only passed in the air over p
 move her feet (`+0xc`, `+0x240`) beside one at 5 s with `--set-pos` and she falls to the floor there:
 
 - the bush 1105 (replacement 933, a seed: not simple), "3:NEXT 7:USE", `--set-pos 5:3250,-600,-260`: the direct use
-  at 7.00 in both, gauge 0.75, the spark at 7.10, flight 0.164 / 0.186 (the wand's tip: her pose lacks anim 1016's
-  layer), 933 attached 7.28 / 7.29, 1105 fading from 7.89 / 7.90 and detached 8.13 / 8.14, 933 grown 9.28 / 9.30;
+  at 7.00 in both, gauge 0.75, the spark at 7.10, flight 0.164 / 0.186 before her blender's layer was ported
+  (0.1622 / 0.1596 since), 933 attached 7.28 / 7.29, 1105 fading from 7.89 / 7.90 and detached 8.13 / 8.14, 933 grown 9.28 / 9.30;
   its scale within 0.009, its fade within 0.02;
 - object 59 (replacement 1266, type 0: simple), "3:NEXT 7:USE 13:SEQ:5", `--set-pos 5:40300,400,1290`: states 1..8
   at 7.00, 7.81, 8.81 / 8.82, 9.11 / 9.13, 10.11 / 10.14, 13.03, 14.03 / 14.04, 14.33 / 14.35, back to 0 at 14.94 /
@@ -611,6 +613,12 @@ move her feet (`+0xc`, `+0x240`) beside one at 5 s with `--set-pos` and she fall
   1266 attached 14.94 / 14.96, 59 detached 15.19 / 15.21, 1266 grown 15.94 / 15.97; the fov within 1.95 (the drift),
   the scale within 0.025, the fade within 0.03. The keys drawn were 1 0 1 0 / 0 0 1 1 (both set B) until the
   glows' registration rand() was ported; now both draw 1 0 1 0.
+
+**Her layer** (`--tip`): the original logs the wand's position at her slot 4 `0x451a60` (TIP lines) and the layers
+`0x4423c0` adds (LAYER lines); wandcmp compares them with the viewer's TOOL lines of controller 1 (the tick before)
+and its INFO lines' layer count. The bush run (2026-12-07): the layer from 7.00 to 8.19 in both; the wand within
+1.91 (median 0.94) in the layer's first 0.2 s, where her arm swings fastest, and within 1.58 (median 0.08) after;
+before and after the layer within 0.02. Without the layer it was 17 off by median and 59 at worst.
 
 **The HUD** (§9.4): `tools/wandhudcmp.py [LEVEL] [--keys ...] [--set-pos ...] [--view-only] [--all-quads] [-v]`. The
 defaults are object 59's run above, 16 s.

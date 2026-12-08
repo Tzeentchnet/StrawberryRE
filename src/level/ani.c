@@ -224,14 +224,47 @@ typedef struct {
     float w;                 /* the new pose's share, 1 - +0x10 / +0xc; 1 = not blending */
 } AWalk;
 
-/* 0x441f70 without layers, for node k with a track: no rotation found gives the identity and a zero position
- * (0x4cb428, 0x50d38c; the data has no track with a position and no rotation); while blending, the rotation is the
- * slerp from the slot the blend started from and the position the lerp; then the result goes to the slot set +0x1c */
+/* 0x43f1d0 / 0x43ec80 for an animation id: 0 when it is not one of the file's clips */
+static uint32_t sample_anim(const AWalk *w, int32_t anim, int32_t track, float t, float q[4], float p[3])
+{
+    int clip = anim - 1000;
+    if (anim < 1000 || (uint32_t)clip >= w->a->nclip || w->a->clip[clip].nframes < 2) return 0;
+    return sample(w->a, clip, track, t, q, p);
+}
+
+/* 0x441f70's layers, for node k (track tr) when one of them has a bit of its N+0x1c: per such layer the rotation is
+ * slerp(a1 at t1, a0 at t0, 1 - w) (0x442410 into 0x5d2b30) and the position (1 - w) a0 + w a1, a failed sample
+ * giving the identity or 0; the last such layer wins. The rotation counts as found and the position not (its flag
+ * stays 0: the walk takes the node's offset from its parent), though the position goes to the slot set. 0 = none */
+static int layer_node(const AWalk *w, const InsNode *n, int32_t tr, float q[4], float p[3])
+{
+    const AniBlend *b = w->blend;
+    int hit = 0;
+    for (uint32_t i = 0; i < b->nlayer; i++) {
+        const AniLayer *l = &b->layer[i];
+        if (l->bit == -1 || !(n->mask & (1u << (l->bit & 31)))) continue;
+        float q0[4], p0[3], q1[4], p1[3];
+        uint32_t h0 = sample_anim(w, l->a0, tr, l->t0, q0, p0), h1 = sample_anim(w, l->a1, tr, l->t1, q1, p1);
+        if (!(h0 & 2)) q0[0] = q0[1] = q0[2] = 0, q0[3] = 1;
+        if (!(h1 & 2)) q1[0] = q1[1] = q1[2] = 0, q1[3] = 1;
+        if (!(h0 & 1)) p0[0] = p0[1] = p0[2] = 0;
+        if (!(h1 & 1)) p1[0] = p1[1] = p1[2] = 0;
+        ani_slerp(q1, q0, 1 - l->w, q);
+        for (int c = 0; c < 3; c++) p[c] = (1 - l->w) * p0[c] + l->w * p1[c];
+        hit = 1;
+    }
+    return hit;
+}
+
+/* 0x441f70 for node k with a track: no rotation found gives the identity and a zero position (0x4cb428, 0x50d38c;
+ * the data has no track with a position and no rotation); has & 4: a layer's result, whose position is kept. While
+ * blending, the rotation is the slerp from the slot the blend started from and the position the lerp; then the result
+ * goes to the slot set +0x1c */
 static void blend_node(const AWalk *w, uint32_t k, uint32_t has, float q[4], float p[3])
 {
     AniBlend *b = w->blend;
     if (!(has & 2)) q[0] = q[1] = q[2] = 0, q[3] = 1, p[0] = p[1] = p[2] = 0;
-    if (!(has & 1)) p[0] = p[1] = p[2] = 0;   /* the original leaves what the failed sampler wrote; never read */
+    if (!(has & 5)) p[0] = p[1] = p[2] = 0;   /* the original leaves what the failed sampler wrote; never read */
     if (w->w < 1) {
         const float *o = b->slot[!b->cur][k];
         float r = 1 - w->w;
@@ -267,8 +300,14 @@ static void awalk(AWalk *w, int32_t i, const Mat34 *parent, int depth)
             float q[4], p[3], off[3];
             uint32_t has = 0;
             if (w->bind[i - 1] >= 0) {
-                has = sample(w->a, w->clip, w->bind[i - 1], w->t, q, p);
-                if (w->blend && (uint32_t)(i - 1) < w->blend->nnode) blend_node(w, (uint32_t)(i - 1), has, q, p);
+                int own = w->blend && (uint32_t)(i - 1) < w->blend->nnode;
+                if (own && w->blend->nlayer && layer_node(w, n, w->bind[i - 1], q, p)) {
+                    blend_node(w, (uint32_t)(i - 1), 2 | 4, q, p);
+                    has = 2;
+                } else {
+                    has = sample(w->a, w->clip, w->bind[i - 1], w->t, q, p);
+                    if (own) blend_node(w, (uint32_t)(i - 1), has, q, p);
+                }
             }
             int hoff = 0;
             if (!(has & 1)) {
@@ -365,6 +404,16 @@ void ani_blend_autos(AniBlend *b, const AniAuto *t, uint32_t n)
     if (!b) return;
     b->autos = t;
     b->nauto = n;
+}
+
+void ani_blend_layer(AniBlend *b, const AniLayer *l)
+{
+    if (b && b->nlayer < 16) b->layer[b->nlayer++] = *l;
+}
+
+void ani_blend_layers_clear(AniBlend *b)
+{
+    if (b) b->nlayer = 0;
 }
 
 void ani_blend_start(AniBlend *b, float t, float now)

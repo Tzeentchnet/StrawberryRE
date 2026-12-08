@@ -9,7 +9,7 @@
 # ... --anim-log FILE writes the same WAND lines (src/view.c). Written for ROADMAP Phase 5 (docs/TOOLS.md §9).
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/wandcmp.py LEVEL [GAME_DIR] [--seconds N] [--keys "T:KEY[:D] ..."] [--out DIR]
-                          [--exe PATH] [--view-only] [--tag NAME] [--set-pos T:X,Y,Z] [-v]
+                          [--exe PATH] [--view-only] [--tag NAME] [--set-pos T:X,Y,Z] [--tip] [-v]
   LEVEL: a level where she owns tool 3 (Level_04 on) with a dream convertible object in reach. N: seconds of level
   time (default 30). --keys as tools/plantcmp.py's (USE, NEXT, PREV, LEFT, ...) and SEQ: from T to T + D, the arrow
   the sequence asks for next is held (in the original, read from her +0xcfc / +0xd0c at each keyboard poll). Default
@@ -24,8 +24,12 @@ Lines (t in 1/100 s of VM time):
   WAND t tool= st= wt= n= ok= seq=a,b,c,d g= hold= fov= near=SLOT obj=SLOT cell= clear= fl= other=SLOT ocell= oclear=
   oscale= pos=X,Y,Z (her feet +0x240). obj/other and their fields are the entry of the sequence (+0xbf8), else of the
   last direct use (+0xd14, kept after its reset), else her target +0xbe8.
-  TABLE i obj other a simple: the original's table 0x534d48 at 4 s; the viewer's WANDADD lines hold the same."""
+  TABLE i obj other a simple: the original's table 0x534d48 at 4 s; the viewer's WANDADD lines hold the same.
+  --tip (the original's side): TIP t x y z, the wand (her +0xc7c's object, +0xc) at her slot 4 0x451a60, which runs
+  after her pose; LAYER t w t0 t1 a0 a1 bit n, her blender's 0x4423c0 (the direct use's layer of anim 1016). Compared
+  with the viewer's TOOL lines of controller 1 (the tick before) and INFO lines' layer count."""
 import argparse
+import math
 import os
 import struct
 import subprocess
@@ -160,8 +164,23 @@ def run_original(a, path, extra=None):
                            slot(oth), i32(oth + 0x1c) if oth else -1, f32(oth + 0x78) if oth else 0,
                            f32(oth + 0x58) if oth else 0) + struct.unpack('<3f', dbg.read(p + 0x240, 12))))
 
+        def on_slot4(ctx):   # --tip
+            t = dbg.u32(vmtrace.VAR_TIME)
+            o = dbg.u32(ctx.Ecx + 0xc7c + 4)
+            if st['lvl'] and not st['done'] and o:
+                out.write('TIP %d %.3f %.3f %.3f\n' % ((t,) + struct.unpack('<3f', dbg.read(o + 0xc, 12))))
+
+        def on_layer(ctx):   # --tip: 0x4423c0(record), ecx = the blender
+            if st['lvl'] and not st['done']:
+                w, t0, t1, a0, a1, bit = struct.unpack('<fffiii', dbg.read(dbg.u32(ctx.Esp + 4), 24))
+                out.write('LAYER %d %g %g %.4f %d %d %d %d\n' % (dbg.u32(vmtrace.VAR_TIME), w, t0, t1, a0, a1, bit,
+                                                                 dbg.u32(ctx.Ecx + 0x1ac)))
+
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
         dbg.pre_bps[BP_USED] = on_used
+        if getattr(a, 'tip', False):
+            dbg.pre_bps[0x451a60] = on_slot4
+            dbg.pre_bps[0x4423c0] = on_layer
         dbg.pre_bps[vmtrace.BP_KEYPOLL] = on_poll
         if extra:   # another tool's breakpoints on top (tools/wandhudcmp.py)
             extra(dbg, st)
@@ -226,6 +245,36 @@ def events(s):
     return ev
 
 
+def tip_compare(orig, view):
+    """--tip: the layer's ticks in both, and the wand's distance (the original's TIP at t against the viewer's TOOL 1
+    at t - 1: the original's slot 4 runs before her slot 3 of the next frame) before, during and after it"""
+    tip, lay, vt, vl = {}, [], {}, []
+    for ln in open(orig):
+        p = ln.split()
+        if p and p[0] == 'TIP':
+            tip[int(p[1])] = tuple(map(float, p[2:5]))
+        elif p and p[0] == 'LAYER':
+            lay.append(int(p[1]))
+    for ln in open(view):
+        p = ln.split()
+        if p and p[0] == 'TOOL' and p[2] == '1':
+            vt[int(p[1])] = tuple(map(float, p[7:10]))
+        elif p and p[0] == 'INFO' and p[7] != '0':
+            vl.append(int(p[1]))
+    if not tip or not lay or not vl:
+        print('  --tip: no TIP / LAYER lines in %s or layers in %s' % (orig, view))
+        return
+    print('  layer: original %.2f .. %.2f (%d frames), viewer %.2f .. %.2f (%d ticks)' % (
+        lay[0] / 100, lay[-1] / 100, len(lay), vl[0] / 100, vl[-1] / 100, len(vl)))
+    d = [(math.dist(tip[t], vt[t - 1]), t) for t in sorted(tip) if t - 1 in vt]
+    for name, lo, hi in (('before', lay[0] - 50, lay[0]), ('first 0.2 s', lay[0], lay[0] + 20),
+                         ('rest', lay[0] + 20, lay[-1] + 1), ('after', lay[-1] + 1, lay[-1] + 30)):
+        s = sorted(x for x in d if lo <= x[1] < hi)
+        if s:
+            print('  the wand %s: %d frames, median %.2f, worst %.2f at %.2f' % (name, len(s), s[len(s) // 2][0],
+                                                                                s[-1][0], s[-1][1] / 100))
+
+
 def series(s, key, start):
     """the value of key from tick start on, by the ticks since it"""
     return {t - start: s[t][key] for t in sorted(s) if t >= start}
@@ -243,6 +292,7 @@ def main():
     ap.add_argument('--view-only', action='store_true')
     ap.add_argument('--tag')
     ap.add_argument('--set-pos', help='T:X,Y,Z: her feet moved there at VM time T s, in both (a test)')
+    ap.add_argument('--tip', action='store_true', help="the wand's position and her blender's layers")
     ap.add_argument('-v', '--verbose', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -286,6 +336,8 @@ def main():
             if d:
                 print('  %s from the conversion: %d ticks, largest gap %.4f at +%.2f s' % (
                     key, len(d), max(d)[0], max(d)[1] / 100))
+    if a.tip:
+        tip_compare(orig, view)
     if a.verbose:
         for t in sorted(o):
             if t in v and (o[t]['st'] or v[t]['st']):

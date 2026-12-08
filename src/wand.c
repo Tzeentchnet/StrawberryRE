@@ -1,8 +1,8 @@
 /* wand.c - tool 3, the dream wand (ROADMAP Phase 5, docs/TOOLS.md §9): the table of dream convertible objects
  * 0x534d48 (0x455b20, its tick 0x455ed0, the conversion 0x455de0) and tool 3's use 0x454fb0 with its four-key
  * sequence, with the glows behind the objects (0x48e080) and, through the particle pool (src/particle.c), the spark and
- * the conversion's bursts. The HUD it draws is src/wandhud.c. Not ported: her blender's layer during a direct use
- * (0x4423c0), and what an NPC (slot 63) or a type 326 does once converted.
+ * the conversion's bursts. The HUD it draws is src/wandhud.c. Not ported: what an NPC (slot 63) or a type 326 does
+ * once converted.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "wand.h"
 
@@ -329,7 +329,10 @@ void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, floa
             wand_spark(l, h, p, p->wand_spark);
             p->wand_spark = -1;
         }
-        if (!(p->wand_t > 0)) h->blend(h->ctx, 0.2f);   /* 0x4552a2; while > 0 a layer of anim 1016 (not ported) */
+        if (!(p->wand_t > 0))
+            h->blend(h->ctx, 0.2f);   /* 0x4552a2 */
+        else   /* 0x455235: the clip's length less what is left, on the FPU, stored as a float */
+            h->layer(h->ctx, (float)(h->clip_len(h->ctx, 31) - (double)p->wand_t));
         return;
     }
     case 1:   /* 0x4552c3: zoom in */

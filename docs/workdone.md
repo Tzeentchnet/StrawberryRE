@@ -1564,3 +1564,24 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         byte-equal to the last one's on Level_01–08, MG_02, Garden and the swarm's run.
     - **Not done.** List V; the box locks' glow; the wade's, seeds', tools' and menus' particles; her blend layer in
       a direct use.
+80. ~~Her blend layer in tool 3's direct use (Phase 5).~~ Done 2026-12-07 ([docs/DIALOG.md](DIALOG.md) §3.2;
+    [TOOLS.md](TOOLS.md) §9.2, §9.6; [FORMAT_INS.md](FORMAT_INS.md) §2.1):
+    - **The layers.** The blender's 16 layers of 24 bytes at `+0x2c` (count `+0x1ac`): `0x4423c0` adds one,
+      `0x442400` takes them all away; her `0x47dc90` clears them before the tools' uses each frame (`0x47de46`). In
+      the pose `0x441f70`, a node with a track whose `N+0x1c` holds a layer's bit takes slerp(a1 at t1, a0 at t0,
+      1 − w) and the lerp of the positions in place of its sample (the last such layer wins); its rotation counts as
+      found and its position not, so the walk takes its offset from the parent. Then the usual blend.
+    - **The direct use** (`0x455235`): while `+0xcf8` > 0, after its countdown, a layer {w 1, t0 0, t1 = the length
+      of request 31 − `+0xcf8`, a0 = her `+0xd4`, a1 = 1016, bit 29}.
+    - **The node mask `N+0x1c`.** Zeroed by the loader, then at run time the node's `N+0xc` ORed with those of its
+      ancestors (read on Charlotte's 65 tracked nodes in the original: R_Shoulder's `0x20000000` puts bit 29 on her
+      right arm and hand). Its setter was not found; the port computes it in the loader (`InsNode.mask`).
+    - **Ported.** `src/level/ani.c` (`layer_node`, `ani_blend_layer`, `ani_blend_layers_clear`), `src/level/ins.c`
+      (the mask), `src/wand.c` and `src/view.c` (`wh_layer`, the clear before the uses, the INFO lines' layer count).
+    - **Tools.** `tools/wandcmp.py --tip`: TIP lines (the wand at her slot 4 `0x451a60`) and LAYER lines (`0x4423c0`'s
+      records) in the original, compared with the viewer's TOOL and INFO lines.
+    - **Checked.** Level_07's bush run: the layer from 7.00 to 8.19 in both; the wand at her hand within 1.91 (median
+      0.94) in its first 0.2 s and 1.58 (median 0.08) after, where it was 17 off by median and 59 at worst; the
+      spark's flight 0.1622 / 0.1596 (was 0.186), the petals at 7.28 / 7.26. The viewer's logs are byte-equal to the
+      last build's on Level_01–08, MG_02, Garden and the sequence run; on the bush run they change from 7.00, and
+      the shorter flight's fewer sparkles (rand()) change her fidget at 10.16.

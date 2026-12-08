@@ -227,6 +227,13 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
             m->node[c - 1].parent = (int32_t)k + 1;
         }
     }
+    for (uint32_t k = 0; k < m->nnode; k++) {   /* N+0x1c: its N+0xc and its ancestors' (read in the original) */
+        uint32_t mask = 0, guard = 0;
+        for (int32_t j = (int32_t)k + 1; j >= 1 && (uint32_t)j <= m->nnode && guard++ <= m->nnode;
+             j = m->node[j - 1].parent)
+            mask |= m->node[j - 1].head2;
+        m->node[k].mask = mask;
+    }
 
     uint32_t nextra = nhull + (nhull || nmesh || npress ? 1 : 0);   /* "optimisation/shadow mesh" lists */
     for (uint32_t i = 0; i < nextra; i++) {
