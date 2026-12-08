@@ -105,12 +105,35 @@ For a listed (shown) NPC the tick `0x463a90` runs the step:
    world's floor (type 2): after an instance's floor it goes on from 1 below it. y = that floor + `+0x1d8`; re-celled
    12.5 above.
 6. The sounds (§5.1), also after a hide.
-7. Not ported: the frustum test and the push of the player (`0x4629f0`), the volumes, the shadow (`0x463c40`).
+7. The camera's test (`0x46257e`): the sphere at its position, of twice its radius `+0x1b0`, in the view of the
+   camera `[0x4efea8]` (`0x423610`); in view, slot 62, the contact with the players (§5.2); else `+8` &= 0x7f. Not
+   ported: the volumes, the shadow (`0x463c40`).
 
 The matrix's second axis is minus the direction of b: a model faces −Y. An NPC with no path and no `+0x2fd` ends
 up turned half round from its `.ins` placement after its first step, as the reset turned b to face0's heading. With
 `+0x2fd`, b turns half round instead and the axis stays face0. Both are seen on Level_01 (§6.1): after their first
 step 1824, 1827 and 1958 have `+0x40` = −face0, and 1937 and 1949 (sub-id 49) have b + π and `+0x40` = face0.
+
+### 5.2 The contact with the player (slot 62, `0x4629f0`)
+
+For each player (the list `[0x5349b4]`, `0x44cab0`), the cylinders' test `0x43c0e0`(a, ra, ha, b, rb, hb, out): a is
+the NPC's `+0xc` with its radius (slot 39, `+0x1b0`) and height (slot 40, `+0x1a8`), 25 and 25 on Level_03's five
+NPCs; b is her `+0xc` with her radius (her slot 39, `+0x188`, 50) and height (slot 40, `0x478f20`: `+0x190` × `+0x60`,
+170), both × 0.8 (`0x4bd29c`). They touch when (a − b)'s xz length is under ra + rb, ha + a.y > b.y and hb + b.y >
+a.y (`out`, the xz push of a soft contact, is not read here). Then her slot 36, the hurt, with the hit {the NPC, 0,
+her `+0xc` − its `+0xc` normalized (unless under 0), …, kind 0, −1}: kind 0 pushes her back from her facing
+([TOOLS.md](TOOLS.md) §6.2), so the direction is not read. The test runs every step of the contact, and the hurt
+refuses it while the push or the lock runs. Ported in `src/view.c` `npc_contact`, after the step of an NPC that is not
+hidden, behind `cam_sees` (camera 0's holder, as `sphere_seen` without its distance).
+
+`tools/npchurtcmp.py [LEVEL] --set-pos T:X,Y,Z --track` breaks on slot 62, the hurt and after her catch: NPCT lines
+(each NPC's radius and height), HURT lines for the hurts that land (kind, object, the hit's direction), and with
+`--track` NT lines (each test: the NPC's `+0xc` and hers) and HURTR (the refused calls), on which it runs the port's
+test. Level_03, her feet set at (−11195, −1250, −28540) on NPC 408's loop at 17 s, 30 s (2026-12-07): the five
+NPCs tested from 17.00 (r = h = 25), 408 hurts her with kind 0 at 18.09 (64.2 apart in xz; 67.9 the tick before)
+and its calls go on, refused, to 18.21; the port's test agrees with the original's calls on all 4775 of its tests.
+The viewer's 408 hurts her at 20.82 with the push 0.4667 and the lock 0.5667 of the original: its NPCs are out of
+phase with the original's, which steps an NPC only while it is listed (§7), so the end-to-end time differs.
 
 ### 5.1 The sounds
 
@@ -243,7 +266,7 @@ six and five walk from 0.14 s. The viewer has no game camera and steps every att
 1. Type 102 (`0x4631a0`, `0x4634c0`, `0x463600`: message 302 sub-id 100 and message 436).
 2. The butterfly mode (`+0x2fa`, `0x462c80`, `0x462e10`), which the player's code starts.
 3. The list (sub-id 50) and the path kinds 7 and 8; kind 2's object; the second table (kinds 5 and 6).
-4. The volumes (`+0x2fc`) and the player's push.
+4. The volumes (`+0x2fc`).
 5. Why the "confirm" screen's walks step no NPC (§6.1, step 4); MainLoad's own tick at time 0, quiet on Level_01,
    is not run by the viewer.
 6. The follower's `+0x19` before a path is whatever the heap left (§6.1): an NPC with sub-id 47 and no path hides at

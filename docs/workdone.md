@@ -1430,3 +1430,19 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Found.** The NPCs (types 100/101) hurt her with kind 0 on contact (`0x4629f0`, a slot at `0x4bd8d4`):
       Level_03's 405 and 408 at 18.86 s with her input on; not ported.
     - **Not done.** The sparkles and the screen effect; the return checked against the original.
+76. ~~The NPCs' contact hurt (Phase 5).~~ Done 2026-12-07 ([docs/NPC.md](NPC.md) §5, §5.2; [TOOLS.md](TOOLS.md) §6.2):
+    - **The test.** The NPC's step (`0x46257e`) runs slot 62 (`0x4629f0`) when its sphere, twice its radius `+0x1b0`,
+      is in the camera's view (`0x423610`); slot 62 runs the cylinders' test `0x43c0e0` against each player: the
+      NPC's `+0xc`, radius `+0x1b0` and height `+0x1a8` (25, 25), hers with her radius `+0x188` (50) and height
+      `+0x190` × `+0x60` (170) × 0.8; touching in xz under the radii's sum and each base below the other's top. Then
+      the hurt with kind 0 (her facing negated; the hit's direction from the NPC to her is not read).
+    - **Ported** in `src/view.c`: `npc_contact` after the step of a shown NPC, behind `cam_sees` (the frustum part of
+      `sphere_seen`, split out).
+    - **Tools.** `tools/npchurtcmp.py` (NPCT, HURT, HP lines; `--track`: NT, HURTR and the port's test on the
+      original's tests; breaks at `0x4629f0`, `0x453c70`, `0x452110`).
+    - **Checked.** Level_03, her feet set on NPC 408's loop at 17 s: the original's hurt at 18.09 (64.2 apart, 67.9
+      the tick before), its refused calls to 18.21; the port's test agrees with all 4775 of the original's tests. The
+      viewer's hurt by 408 at 20.82 (push 0.4667, lock 0.5667 as the original's): its NPCs are out of phase, as the
+      original steps only listed NPCs (NPC.md §7). The viewer's lines byte-equal to the last build's on Level_01–08,
+      MG_02, Garden (30 s), the swarm's and the wade's runs and Level_07's ride, box, wand and plant keys.
+    - **Not done.** The stars and the rumble; the NPCs' phase when unlisted.

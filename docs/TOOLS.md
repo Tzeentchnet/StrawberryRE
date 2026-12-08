@@ -163,7 +163,8 @@ Her slot 36 with a hit {obj, …, 1.0, kind, index}. Refused in state 2 (`+0x25c
 `+0x75c` > 0, but for kind 4), with `[0x534cfb]` (a debug flag), while the lock `+0x2f8` runs or with tool 3's
 sequence on (`+0xcf0`). With an object in the hit and `+0xd2c` running (a clock `0x454e60` sets, from type 26's
 `0x46e170`; not ported) the object is converted through the wand's table (`0x4560c0`, `0x455de0`, §9) and she is not
-hurt. Kinds 0 (the swarm's) and 2 (the contacts', below), the switch `0x454130`:
+hurt. Kinds 0 (the swarm's, and the NPCs' contact: [NPC.md](NPC.md) §5.2) and 2 (the contacts', below), the switch
+`0x454130`:
 
 - the push `0x479d10`: S`+0xd0` = S`+0xd4`, the ramp S`+0xc0` started (full 1000, up 0.1 s, down 0.5 s: the physics
   table's column 0, `0x4d11d4`), S`+0x110` = clip 28's length; then the controller reset and request 28
@@ -264,8 +265,8 @@ lines; the viewer's `--anim-log` writes the same. Checked (2026-12-07):
   feet within 2.4 (median 0.5). `+0x174` set in both throughout (no return: she stays in view); the return itself is
   not checked against the original.
 - With her input at 18 s on Level_03 the original's NPCs 405 and 408 (type 100) hurt her with kind 0 on contact
-  (found: a slot of the NPC classes, `0x4629f0` at `0x4bd8d4`: for each player a test `0x43c0e0` against her, then the
-  hurt with the direction from her to the NPC); not ported.
+  (slot 62 of the NPC classes, `0x4629f0`: for each player the cylinders' test `0x43c0e0` against her, then the
+  hurt with kind 0; ported since, [NPC.md](NPC.md) §5.2).
 - The viewer's other lines byte-equal to the last build's on Level_01–08 (but Level_07 without keys), MG_02, Garden,
   Level_07 (plant, box, wand, ride keys) and the swarm's runs.
 
@@ -638,8 +639,7 @@ box's, the wand's and the plant's keys).
 - The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the
   outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's HUD and glows
   (§9.4); tool 4's particles (§10.4).
-- The hurt's other kinds: who sends kinds 1, 3, 4; the stars and the rumble; `+0xd2c`'s conversion (§6.2); the
-  NPCs' contact hurt (`0x4629f0`, §6.4).
+- The hurt's other kinds: who sends kinds 1, 3, 4; the stars and the rumble; `+0xd2c`'s conversion (§6.2).
 - Type 325's sparkles and screen effect (`0x490350`, `0x495cf0`), and its return checked against the original (§6.4).
 - The rest of the dynamic list (§7.4).
 - Where her matrix's quaternion comes from (§4), and whether a slope tilts it.

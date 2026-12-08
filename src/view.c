@@ -1979,6 +1979,7 @@ static void wade_take(World *w, uint32_t slot)
  * (25000 on the levels of index 1, 5, 10, 12: MG_01, 03, 05, 06, 0x466330), and its sphere of radius +0x170 in the
  * view (0x423610 -> 0x4234e0, in_frustum's test). The port asks camera 0's holder, its axes and its fov across at 4:3;
  * no live camera: not in view */
+static int cam_sees(const World *w, const float c[3], float radius);
 static int sphere_seen(const World *w, const float c[3], float radius)
 {
     if (!cam_live(&w->camera)) return 0;
@@ -1987,6 +1988,15 @@ static int sphere_seen(const World *w, const float c[3], float radius)
     float lim = w->level_index == 1 || w->level_index == 5 || w->level_index == 10 || w->level_index == 12 ? 25000.0f
                                                                                                          : 5000.0f;
     if (!(d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < lim * lim)) return 0;
+    return cam_sees(w, c, radius);
+}
+
+/* 0x423610 -> 0x4234e0 on the camera [0x4efea8]: the sphere (c, radius) in its view (camera 0's holder here) */
+static int cam_sees(const World *w, const float c[3], float radius)
+{
+    if (!cam_live(&w->camera)) return 0;
+    const CamHolder *ch = cam_cur(&w->camera);
+    float d[3] = { c[0] - ch->eye[0], c[1] - ch->eye[1], c[2] - ch->eye[2] };
     float x = d[0] * ch->r[0] + d[1] * ch->r[1] + d[2] * ch->r[2];
     float y = d[0] * ch->u[0] + d[1] * ch->u[1] + d[2] * ch->u[2];
     float z = d[0] * ch->f[0] + d[1] * ch->f[1] + d[2] * ch->f[2];
@@ -2208,6 +2218,25 @@ static void obj_events(World *w, Obj *o, InsAnimState *st, int32_t frame)
     anim_events(st, frame, on_event, &c);
 }
 
+/* Slot 62 of types 100/101, 0x4629f0, from their step when their sphere (+0xc, twice the radius) is in the camera's
+ * view: for each player (0x5349b4) the cylinders' test 0x43c0e0 (the NPC's +0xc, radius +0x1b0 and height +0x1a8, 25
+ * and 25 on Level_03's five; her +0xc, her radius +0x188 (50) and height +0x190 x +0x60 (170) both x 0.8, 0x4bd29c):
+ * within the radii's sum in xz and each one's base below the other's top. Then her slot 36, the hurt, with the hit
+ * {npc, 0, her +0xc - its +0xc normalized, ..., kind 0}: kind 0 pushes her back from her facing, so the direction is
+ * not read. It runs every step of the contact; the hurt refuses it while the push or the lock runs */
+#define NPC_RADIUS 25.0f
+#define NPC_HEIGHT 25.0f
+static void npc_contact(World *w, Obj *o)
+{
+    if (w->player_slot < 0) return;
+    const float *a = o->npc->pos, *b = w->player.pos;
+    float rb = (float)(50.0f * 0.8f), hb = (float)(170.0f * 0.8f), r = NPC_RADIUS + rb;
+    float dx = a[0] - b[0], dz = a[2] - b[2];
+    float d2 = dz * dz + dx * dx;
+    if (!(d2 < r * r) || !((float)(NPC_HEIGHT + a[1]) > b[1]) || !((float)(hb + b[1]) > a[1])) return;
+    player_hurt(w, 0, (int32_t)(o - w->obj));
+}
+
 /* An NPC's step 0x462470 (src/npc.c), for a shown one: the follower and the turn, then 0x413ab0 at its point 20
  * up (12.5 up for a flying one, which slot 49 re-cells last) and the matrix 0x463b80. Hidden at the end of its path
  * with sub-id 47 (0x4638f0: detached, the fade snapped to 1). --anim-log writes its state first, as tools/npccmp.py
@@ -2233,6 +2262,7 @@ static void npc_tick(World *w, Obj *o, float now, int32_t t)
     } else {
         npc_recell(w, o, n->flying ? 12.5f : 20.0f);
         npc_rows(w, o, 1);
+        if (cam_sees(w, n->pos, 2 * NPC_RADIUS)) npc_contact(w, o);   /* 0x46257e; else +8 &= 0x7f */
     }
     /* 0x4625fb, after the hide too: the loop and the chatter. The original steps only the listed NPCs (0x402990
      * ticks the objects of the frame's list), so the viewer makes their sounds only for the ones its last list
