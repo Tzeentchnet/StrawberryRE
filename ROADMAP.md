@@ -230,12 +230,13 @@ graphics API directly.
       level requests with App::Frame's level change, Continue and the save pages, the end of a level, the end of the
       game, the bonus area, all 44 menu pages, the game camera, the level's first frame and the input's action
       tables with the keyboard ([docs/INPUT.md](docs/INPUT.md)), the four tools in use (tool 4, the butterfly
-      ride: [docs/TOOLS.md](docs/TOOLS.md) §10), her press-collision events and the ray ([docs/RAY.md](docs/RAY.md))
-      are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70, 71).
+      ride: [docs/TOOLS.md](docs/TOOLS.md) §10), type 320's swarm with her catch mode and the hurt (§6), her
+      press-collision events and the ray ([docs/RAY.md](docs/RAY.md)) are done; see workdone.md Phase 5 and steps
+      23–57, 60, 62–67, 70–72).
       Left:
-      - the seeds she drops when hurt, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
-      - tool 3's HUD and glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.4, §10.4), and type 320's
-        swarm
+      - the seeds' flight when she drops them, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
+      - tool 3's HUD and glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.4, §10.4); the hurt's
+        contacts (kind 2), stars and rumble (§6.2)
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the camera's other motions (kinds 3–7 and 9: messages 522–527 and 530, mostly in the mini-games) and the
         stick's part in the follow camera ([docs/CAMERA.md](docs/CAMERA.md) §9)
@@ -325,11 +326,12 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–71 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–72 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. Type 320's swarm ([docs/TOOLS.md](docs/TOOLS.md) §6) with her catch, then the hurt (`0x453c70`: the seeds she
-   drops, the ride's end `0x480210`); tool 3's HUD (`0x48c340`..`0x48d5d0`) and her blend layer in a direct use
-   (§9.4); her ground test on the real ray ([docs/RAY.md](docs/RAY.md)).
+1. Tool 3's HUD (`0x48c340`..`0x48d5d0`) and her blend layer in a direct use ([docs/TOOLS.md](docs/TOOLS.md) §9.4);
+   the hurt's contacts (kind 2 from her physics `0x4793db`, Level_02's object 1393) and the seeds' flight after a
+   drop (`0x465630`, `0x465830`, §6.2); her ground test on the real ray ([docs/RAY.md](docs/RAY.md)), which leaves
+   her 14.5 off the original's on Level_02's swarm landing.
 2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
 3. The camera's other motions (kinds 3–7 and 9, mostly the mini-games') and the stick's part in the follow camera
    ([docs/CAMERA.md](docs/CAMERA.md) §9).

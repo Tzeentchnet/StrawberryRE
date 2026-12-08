@@ -194,11 +194,11 @@ void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, floa
     /* 0x48c4a0(-1): the HUD's camera and the outfit's pictures (not ported) */
     double t = (double)p->wand_t - dt;   /* each state's countdown, kept on the FPU before its store */
     switch (p->wand_state) {
-    case 0: {   /* 0x455011; +0x800 and +0xd18 are taken as 0 */
+    case 0: {   /* 0x455011; +0x800 is taken as 0; the catch mode +0xd18 blocks the use (0x4550ac) */
         int near = wand_near(l, h, p->pos);
         p->wand_near = near;
         if (in->use && p->gauge < 0.25f && !(p->land > 0)) h->sound(h->ctx, 0x65);
-        if (in->use && p->gauge >= 0.25f && !(p->land > 0)) {
+        if (in->use && p->gauge >= 0.25f && !p->catch_on && !(p->land > 0)) {
             if (near < 0)
                 h->sound(h->ctx, 0x66);
             else if (!l->e[near].simple) {   /* 0x4550e0: an NPC or a type 326: a spark, no sequence */

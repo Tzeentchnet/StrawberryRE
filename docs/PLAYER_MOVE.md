@@ -703,3 +703,25 @@ fails without the focus and `0x4847e0` then only re-acquires) and her press-coll
 
 Without keys nothing changes: movecmp Level_01, Level_02 and Garden give the same POS lines, MG_02 the same except the
 teleport's S`+0x130` (`0x479b70` clears it); animcmp Level_02 14 of 15 and blendcmp Level_02 7 of 8 as before.
+
+## 13. The push (S`+0xc0`, `0x479d10`, `0x47b350`)
+
+The hurt (`0x453c70`, [TOOLS.md](TOOLS.md) §6.2) pushes her back with a third ramp, S`+0xc0` (the input's is S`+0x0`,
+the slide's S`+0x60`), its parameters from the physics table's column 0 (`0x4d11d4`: P`+0x4c` full 1000, P`+0x50`
+up 0.1 s, P`+0x54` down 0.5 s), set every frame by `0x47b8c0`.
+
+- **The start** `0x479d10(dir, t)`: S`+0xd0` = S`+0xd4` (the target to the full speed), `ramp_start` on S`+0xc0`, its
+  direction dir normalized ((0, −1, 0) if its length is under 0.01), S`+0x110` = t (clip 28's length for kind 0).
+- **Its update** `0x47b350` (from `0x47b9a0`, after the slide `0x47b140`, before the move states): S`+0x110` −= dt;
+  its direction is her facing negated, or on a Way the Way's walk direction negated (not negated with `+0x29f`); in
+  mode 2 (falling) the target is 0 and the ramp stopped; then `ramp_update(dt, 1)`.
+- **The velocity** `0x47b5c0`: while S`+0x110` > 0 the input's part is 0, and on a Way the push is projected onto
+  it (its length sqrt(z² + x²), negated unless reversed, times the walk direction); V = (push + slide) + input, each
+  sum stored as a float.
+- **Her gate** `0x453370`: her input is off while S`+0x110` > 0 (and while `+0x278` runs, a scripted walk, or the
+  catch's clip `+0xd1c` in the catch mode, TOOLS.md §6.1); the jump also waits for `+0xd18` and `+0x27c`.
+
+Her update also counts down the hurt's lock `+0x2f8` (`0x451820`, called at `0x45208f`) and the catch mode's lock
+`+0x27c` (`0x45204e`), both before the tools. Ported in `src/player.c` (`player_push`, `push_steer`,
+`player_timers`). Checked with `tools/swarmcmp.py` (TOOLS.md §6.3): the push's clock and the lock agree to the tick,
+her feet 344 back against the original's 339.

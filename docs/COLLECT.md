@@ -82,6 +82,10 @@ Two callers take the last n seeds off the list (n no more than the count) and th
 
 The flight counts `+0x18c` down until the seed can be taken again. Documented in outline, not ported.
 
+The hurt's drop (`0x453c70` → `0x454cc0(5, 0)`, at her feet + (0, 85, 0)) is ported to the count only
+(`src/view.c` `seeds_drop`, [TOOLS.md](TOOLS.md) §6.2): the count drops by 5 (at most to 0); the seeds are not put
+back out.
+
 ## 4. The energy pickups (types 21 and 23)
 
 The ctor `0x465ee0` takes an argument (0 for type 21, 1 for type 23) that it does not read, and sets `+0x178` = 1

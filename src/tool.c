@@ -72,11 +72,11 @@ int tool_switch(Player *p, const ToolIn *in)
         p->tool = 3;
         return 0;
     }
-    /* 0x47dcb4: a ride +0xbfc (tool 4) and tool 3's state +0xcf0 (0x47dcf4) block it; +0xd18 and +0x800 are not
-     * modelled (0) */
+    /* 0x47dcb4: a ride +0xbfc (tool 4), the catch mode +0xd18 (0x47dcdf) and tool 3's state +0xcf0 (0x47dcf4) block
+     * it; +0x800 is not modelled (0) */
     int n = 0;
     for (int k = 1; k <= 4; k++) n += p->owned[k] != 0;   /* 0x47de80 */
-    if (p->ride || !(p->use_t <= 0) || !(p->box_t <= 0) || (p->tool == 3 && p->wand_state) || in->level == 14 ||
+    if (p->ride || p->catch_on || !(p->use_t <= 0) || !(p->box_t <= 0) || (p->tool == 3 && p->wand_state) || in->level == 14 ||
         in->hud_busy || n < 2) return 1;
     static const int order[4] = { 1, 3, 2, 4 };
     int i = 0;
@@ -105,9 +105,9 @@ void tool_use(Player *p, const ToolHost *h, const ToolIn *in, float dt)
 {
     int garden = in->level == 14;
     if (!p->owned[1] && !garden) return;   /* 0x483a78 */
-    /* 0x483a95: +0x3d0, +0xd18 and +0x800 are not modelled (0); +0x780 is the half turn */
+    /* 0x483a95: +0x3d0 and +0x800 are not modelled (0); +0x780 is the half turn, +0xd18 the catch mode (0x483b25) */
     int ok = p->land <= 0 && p->use_t <= 0 && p->tool == 1 && p->on_ground && (p->gauge >= 0.25f || garden) &&
-             !(p->half_turn > 0);
+             !(p->half_turn > 0) && !p->catch_on;
     if (ok && p->tool == 1 && p->use_t <= 0 && p->gauge >= 0.25f) {   /* 0x483b7a: at her feet, 150 back, 150 on */
         static const float off[3] = { 0, -150.0f, 150.0f };
         float at[3], dir[3], pr[3];   /* 0x483940 writes these in place, room or not */
@@ -154,10 +154,10 @@ void tool_use(Player *p, const ToolHost *h, const ToolIn *in, float dt)
 
 void tool_box(Player *p, const ToolHost *h, const ToolIn *in, float dt)
 {
-    /* 0x483188: +0xd18 and +0x800 are not modelled (0) */
+    /* 0x483188: +0x800 is not modelled (0); the catch mode +0xd18 blocks the use (0x48321c) */
     int idle = p->land <= 0 && p->box_t <= 0;
     int ok = in->use && p->tool == 2 && p->gauge >= 0.25f && idle && p->on_ground && !(p->half_turn > 0) &&
-             p->land <= 0;
+             p->land <= 0 && !p->catch_on;
     if (p->tool == 2 && in->use && p->gauge < 0.25f && idle) {   /* 0x48327b */
         h->sound(h->ctx, 0x65);
         /* 0x4832f9: the seeds from the box to her bag (+0xcb8: 0x48a210, 0x48a0d0(1); not ported), then the box's
@@ -209,8 +209,8 @@ void tool_ride(Player *p, const RideHost *h, const ToolIn *in, float dt)
         if (p->on_ground) p->ride_ok = 1;   /* slot 41 (0xa4): +0x26c */
         int enough = (double)p->gauge * 6.0f > 1.0f;   /* 0x47fd64 */
         if (in->use && !enough && !p->ride) h->sound(h->ctx, 0x65);
-        /* 0x47fdb1: +0xd18 is not modelled (0); +0x780 is the half turn */
-        if (in->use && !p->ride && enough && p->ride_ok && !(p->half_turn > 0) && !(p->land > 0)) {
+        /* 0x47fdb1: not in the catch mode +0xd18 (0x47fddc); +0x780 is the half turn */
+        if (in->use && !p->ride && enough && !p->catch_on && p->ride_ok && !(p->half_turn > 0) && !(p->land > 0)) {
             p->ride_ok = 0;
             h->post(h->ctx, 33);
             float l = (float)h->len(h->ctx, 33);

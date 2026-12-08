@@ -86,6 +86,15 @@ typedef struct {
     uint8_t ride_last;  /* +0xc08: the flight's countdown runs (the use cut it, or the gauge ran low) */
     uint8_t ride_ok;    /* +0xc09: set while she is on the ground with tool 4; a take-off clears it */
     float jump_hold;    /* +0x280: the jumper waits (the take-off's and the landing's clips), counted down by state 0 */
+    /* the swarm's catch mode (type 320, src/swarm.c, docs/TOOLS.md §6.2): 0x454d10 from its state 2 */
+    uint8_t catch_on;   /* +0xd18: the walk at half speed, no jump, no tool, the clips 48..53; action 2 catches */
+    float catch_t;      /* +0xd1c: the catch's clip (49, or 50 with +0x29f) running: her input and jump wait */
+    float chirp_t;      /* +0xd20: the seconds to her next call (sound 0x3c), 4.5 .. 5.5 s apart */
+    float catch_lock;   /* +0x27c: 0.5 s with no jump after the catch mode ends */
+    /* the hurt (her slot 36, 0x453c70, docs/PLAYER_MOVE.md §13) */
+    float hurt_lock;    /* +0x2f8: no hurt (but kind 4) while > 0: the push's length + 0.1 from each hurt */
+    Ramp push;          /* S+0xc0 (+0x70c): the push back, 1000 in 0.1 s then down in 0.5 s (P+0x4c..+0x54) */
+    float push_t;       /* S+0x110 (+0x75c): the push's time left (clip 28's length); the input waits */
     int32_t fidget;     /* +0x7f8: 0..4, the idle request 41 + fidget; 0 from the ctor (0x45086a) */
     float idle;         /* +0x270: seconds standing (0x47d080), 0 at the start (0x45148d) */
     float land;         /* +0x278, the hold: 0.5 at the start (0x4514a7), message 310 (cs / 100), counted down
@@ -213,5 +222,28 @@ void player_fly(Player *p, const struct Ways *w, AnimCtl *c, float dt);
  * (0x47c710 on the ground, 0x47cf10 in a jump or fall), then the frame's flags cleared. The caller runs the
  * controller after it. vm_time (1/100 s) is only logged */
 void player_update(Player *p, AnimCtl *c, InsAnimState *s, const InsModel *m, float dt, int32_t vm_time, float now);
+
+/* 0x454d10(on), from type 320 (src/swarm.c): the catch mode on (+0xd18, its clocks +0xd1c and +0xd20 at 0), or off
+ * (+0x27c = 0.5: no jump for 0.5 s) */
+void player_catch_mode(Player *p, int on);
+/* 0x451820 and 0x45204e in her update, before the tools: +0x27c and +0x2f8 count down by dt */
+void player_timers(Player *p, float dt);
+/* what 0x454d40 asks of the game */
+typedef struct {
+    void *ctx;
+    void (*caught)(void *ctx);                 /* 0x45d910 on [0x558654], the swarm */
+    void (*sound)(void *ctx, int32_t id);      /* 0x456200(id, 0) */
+    double (*len)(void *ctx, int32_t req);     /* 0x435bf0(req, 0) */
+    void (*post)(void *ctx, int32_t req);      /* her controller's slot 4 */
+} CatchHost;
+/* 0x454d40, in her update after the tools (0x45210b), in the catch mode: action 2 pressed catches one (the swarm
+ * counts it, sound 0x5e) and, unless a catch's clip still runs or she rides, plays request 49 (50 with +0x29f) for
+ * its length (+0xd1c); then +0xd1c counts down, and every 4.5 .. 5.5 s she calls (sound 0x3c) */
+void player_catch(Player *p, const CatchHost *h, int pressed, float dt);
+/* 0x479d10 (S, dir, len), the push: unless one runs, the ramp S+0xc0 rises to its full speed (1000) along dir
+ * normalized ((0, -1, 0) when shorter than 0.01) and S+0x110 = len */
+void player_push(Player *p, const float dir[3], float len);
+/* 0x454200(t, force): the hurt's lock +0x2f8 = t when larger (or forced) */
+void player_hurt_lock(Player *p, float t, int force);
 
 #endif

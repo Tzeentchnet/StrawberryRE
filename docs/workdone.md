@@ -1343,3 +1343,27 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       lines byte-equal to the last build's on Level_01–04, 08, MG_02, Garden and Level_07 (box, wand, plant keys).
     - **Not done.** The take-off's and the landing's particles (`0x49ba20`), tool 4's controller `+0xc78`, the ride's
       end when she is hurt (`0x480210` from `0x453c70`).
+72. ~~Type 320's swarm, her catch mode and the hurt (Phase 5).~~ Done 2026-12-07 ([docs/TOOLS.md](TOOLS.md) §6;
+    [docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §13):
+    - **The swarm.** `src/swarm.c` = type 320: messages 1200 (the ctor), 415/416 (a bird or a bat listed, its mocap
+      bound, detached), 417 (`0x45d430`: placed around her, clip 1000 looped, attached), 418 (`0x45d960`: they fly
+      off), 419; the tick `0x45d190` after the objects' walk: the steering `0x45d610` (calls `0x4630b0`, wing sound,
+      offsets around her feet, the yaw turned at dt × 4, 800 per s, the height following), state 1 for 2 s, state 2's
+      hurt every 2 s without a catch in the last second and its blinking icon (sprite 0x50 above her), state 3 for
+      3 s then stopped.
+    - **Her catch mode** `+0xd18` (`src/player.c`): `0x454d10`, and `0x454d40` after the tools: action 2 catches one
+      (sound 0x5e, request 49/50 and `+0xd1c`), the call 0x3c every 4.5–5.5 s; her input off during the catch's clip,
+      no jump (nor during `+0x27c`), half speed, the tools' switch and uses blocked, clips 48/51/52/53.
+    - **The hurt** `0x453c70` kind 0 (`src/view.c` `player_hurt`): its refusals, the push back for clip 28's length
+      with request 28, 5 seeds off the count, the ride's end `0x480210`, the lock `+0x2f8`, tool 1's use cut, the
+      sounds. **The push** S`+0xc0` (`0x479d10`, `0x47b350`, in the velocity `0x47b5c0`).
+    - **Found.** Her physics hurts her on contact with an instance whose collision primitive has bit 8 (kind 2,
+      `0x4793db`); Level_02's object 1393 is one.
+    - **Tools.** `tools/swarmcmp.py` (SW lines; break at `0x452110`, `--set-pos`).
+    - **Checked.** Level_02 with her feet set inside volume 484 at 5 s: 417, the states, her catch mode and the four
+      hurts within a tick (the original's frame dt); with two catches (UP at 7.8 and 8.0) the catches, the dismissal,
+      the end of her catch mode and the swarm's stop on the same ticks; the push and the lock equal, her feet 344
+      back against 339. The viewer's other lines byte-equal to the last build's on Level_01–04, 08, MG_02, Garden and
+      Level_07 (box, wand, plant keys).
+    - **Not done.** The seeds' flight after the drop (`0x465630`, `0x465830`), the stars `0x48b690` and the rumble
+      `0x454b80`, the contacts' kind 2 hurt.

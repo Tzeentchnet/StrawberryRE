@@ -43,6 +43,7 @@
 #include "tool.h"
 #include "plant.h"
 #include "wand.h"
+#include "swarm.h"
 #include "input.h"
 #include "text.h"
 #include "hud.h"
@@ -255,6 +256,10 @@ typedef struct {
     int nlock;
     /* tool 3 (docs/TOOLS.md §9): the dream convertible objects 0x534d48, and whether the sequence hides the rest */
     WandList wand;
+    Swarm swarm;            /* type 320 (src/swarm.c), one at most */
+    float sw_now;           /* the clock its tick and her catch run with ([0x50d174]+0x20) */
+    Mat4 frame_vp;          /* the frame's view x projection, for the swarm's icon (0x45da10) */
+    int have_vp;
     int wand_hide;           /* App+0x190 bit 0x40 (0x4028b0 after her update): 0x455ab0 */
     float wand_now;          /* the time her blend starts take during the use */
     uint32_t player_id;  /* her instance id (inst+4), the actor of her volume events */
@@ -732,6 +737,7 @@ static int obj_setup(World *w)
     w->sbox = -1;
     w->bfly = -1;
     wand_reset(&w->wand);   /* 0x455b10 from LoadLevel (0x406aa8) */
+    swarm_reset(&w->swarm);
     for (uint32_t m = 0; m < w->ins.nmodel; m++)
         for (uint32_t k = 0; k < w->ins.model[m].ninst && k < 0x10000; k++) {
             uint32_t slot = w->ins.model[m].inst[k].id & 0xffffff;
@@ -2791,6 +2797,172 @@ static void ride_place(World *w)
     obj_attach(w, (uint32_t)w->bfly);
 }
 
+/* ---- type 320, the swarm (src/swarm.c, docs/TOOLS.md §6), and her hurt (0x453c70, docs/PLAYER_MOVE.md §13) ---- */
+
+static Obj *swarm_obj(World *w, int32_t slot)
+{
+    return slot >= 0 && (uint32_t)slot < w->ins.nslots && w->obj[slot].model >= 0 ? &w->obj[slot] : NULL;
+}
+static Obj *sw_placed(World *w, int32_t slot)   /* the class places it from now on: its rows from the .ins first */
+{
+    Obj *o = swarm_obj(w, slot);
+    if (o && !o->placed) instance_rows(&w->ins.model[o->model].inst[o->inst], o->rows);
+    if (o) o->placed = 1;
+    return o;
+}
+static int sw_get(void *c, int32_t slot, float p[3])   /* +0xc: column 3 of its rows */
+{
+    Obj *o = sw_placed(c, slot);
+    if (!o) return 0;
+    obj_pos(o, p);
+    return 1;
+}
+static void sw_set(void *c, int32_t slot, const float p[3])
+{
+    Obj *o = sw_placed(c, slot);
+    if (o) o->rows[0][3] = p[0], o->rows[1][3] = p[1], o->rows[2][3] = p[2];
+}
+static void sw_axes(void *c, int32_t slot, const float x[3], const float y[3], const float z[3])
+{
+    World *w = c;
+    float s[3];
+    wand_scale_of(w, slot, s);   /* +0x58..+0x60, from the rows as they are */
+    Obj *o = sw_placed(w, slot);
+    if (!o) return;
+    const float *ax[3] = { x, y, z };
+    for (int r = 0; r < 3; r++)
+        for (int k = 0; k < 3; k++) o->rows[r][k] = (float)((double)ax[k][r] * s[k]);
+}
+static void sw_attach(void *c, int32_t slot) { if (swarm_obj(c, slot)) obj_attach(c, (uint32_t)slot); }
+static void sw_detach(void *c, int32_t slot) { if (swarm_obj(c, slot)) obj_detach(c, (uint32_t)slot); }
+static void sw_fly(void *c, int32_t slot)   /* 0x435d70(obj, 2, 1000, 1000, 1000, 1000) */
+{
+    World *w = c;
+    Obj *o = swarm_obj(w, slot);
+    if (o && w->astate)
+        anim_play(&w->astate[o->model][o->inst], &w->ins.model[o->model], w->sw_now, 2.0f, 1000, 1000, 1000, 1000);
+}
+static void sw_sound(void *c, int32_t id, int32_t slot)
+{
+    World *w = c;
+    Obj *o = swarm_obj(w, slot);
+    float p[3] = { 0, 0, 0 };
+    if (o) obj_pos(o, p);
+    snd_event(id, o, o ? p : NULL);
+}
+static void sw_sound_stop(void *c, int32_t id, int32_t slot) { snd_event_stop(id, swarm_obj(c, slot)); }
+static const float *sw_feet(void *c) { return ((World *)c)->player.pos; }
+static void sw_catch_mode(void *c, int on)
+{
+    World *w = c;
+    player_catch_mode(&w->player, on);
+    if (w->animlog) fprintf(w->animlog, "CATCHMODE %d %d\n", w->vm ? w->vm->time : 0, on);
+}
+
+/* 0x480210, the ride's end when she is hurt: the butterfly detached, +0xbfc = +0x280 = 0, the jumper reset and
+ * dropped from where she is (0x44d030(0)), sound 1 stopped */
+static void ride_end(World *w)
+{
+    if (w->bfly >= 0) obj_detach(w, (uint32_t)w->bfly);
+    w->player.ride = 0;
+    w->player.jump_hold = 0;
+    w->player.jump.fly = 0;
+    player_jump_reset(&w->player);
+    player_jump_drop(&w->player, 0);
+    snd_event_stop(1, NULL);
+}
+
+/* 0x454cc0(n, dy) -> 0x465540(n, her feet + (0, 85 + dy, 0)): the last n seeds taken (at most the count) go back out.
+ * The count drops by n here. Their flight from there (0x465630, 0x465830: thrown 380 out, retaken from 0.5 s, gone
+ * after 5 s) is not ported: they stay detached */
+static void seeds_drop(World *w, int32_t n)
+{
+    if (n > w->coll.count) n = w->coll.count;
+    w->coll.count -= n;
+    if (w->animlog) fprintf(w->animlog, "SEEDSDROP %d %d %d\n", w->vm ? w->vm->time : 0, n, w->coll.count);
+}
+
+/* her slot 36, 0x453c70(hit) with the swarm's hit {obj 0, kind 0}: refused in state 2 (+0x25c), while a push runs
+ * (+0x75c), while the lock +0x2f8 runs or tool 3's sequence is on. Kind 0: pushed back from her facing for clip 28's
+ * length (0x479d10) and request 28 after a reset; the stars 0x48b690 (8 particles, 4 rand() each: drawn here, not
+ * shown); the pad's rumble 0x454b80 (not ported); 5 seeds dropped (0x454cc0); the ride's end; the lock = the push's
+ * length + 0.1 (0x454200); +0x7f4 = -1; tool 1's use cut (+0xbb0, the hold +0x278 forced to 0); sound 0x5c stopped
+ * and 0x42 + rand() % 6 */
+static void player_hurt(World *w)
+{
+    Player *p = &w->player;
+    if (w->player_slot < 0 || p->state == 2) return;
+    if (p->push_t > 0 || p->hurt_lock > 0) return;   /* [0x534cfb] (a debug flag) is taken as 0 */
+    if (p->tool == 3 && p->wand_state) return;
+    Obj *me = &w->obj[w->player_slot];
+    if (!me->ctl || me->model < 0) return;
+    InsAnimState *st = &w->astate[me->model][me->inst];
+    const InsModel *md = &w->ins.model[me->model];
+    float back[3] = { (float)(p->face[0] * -1.0f), (float)(p->face[1] * -1.0f), (float)(p->face[2] * -1.0f) };
+    player_push(p, back, (float)anim_ctl_len(me->ctl, st, md, 28, 0));
+    me->ctl->nreq = 0, me->ctl->hold = 0, me->ctl->cur = -1;   /* slot 6 */
+    anim_ctl_post(me->ctl, 28);
+    for (int k = 0; k < 32; k++) crt_rand();   /* 0x48b690's draws */
+    seeds_drop(w, 5);
+    ride_end(w);
+    player_hurt_lock(p, (float)((double)p->push_t + 0.1f), 0);
+    p->gait = -1;
+    if (p->use_t > 0) p->use_t = 0, p->land = 0;
+    snd_event_stop(0x5c, NULL);
+    snd_event(0x42 + (int32_t)(crt_rand() % 6), NULL, NULL);
+    if (w->animlog)
+        fprintf(w->animlog, "HURT %d push=%.4f lock=%.4f pos=%.3f,%.3f,%.3f\n", w->vm ? w->vm->time : 0, p->push_t,
+                p->hurt_lock, p->pos[0], p->pos[1], p->pos[2]);
+}
+static void sw_hurt(void *c) { player_hurt(c); }
+
+static SwarmHost swarm_host(World *w)
+{
+    SwarmHost h = { w, sw_get, sw_set, sw_axes, sw_attach, sw_detach, sw_fly, sw_sound, sw_sound_stop, sw_feet, sw_catch_mode,
+                    sw_hurt };
+    return h;
+}
+
+/* her catch, 0x454d40 (CatchHost) */
+static void ch_caught(void *c)
+{
+    World *w = c;
+    if (!w->swarm.alive) return;
+    SwarmHost h = swarm_host(w);
+    swarm_caught(&w->swarm, &h, w->sw_now);
+    if (w->animlog) fprintf(w->animlog, "CATCH %d left=%d\n", w->vm ? w->vm->time : 0, w->swarm.left);
+}
+static void ch_sound(void *c, int32_t id) { (void)c; snd_event(id, NULL, NULL); }
+static double ch_len(void *c, int32_t r)
+{
+    World *w = c;
+    Obj *me = &w->obj[w->player_slot];
+    return anim_ctl_len(me->ctl, &w->astate[me->model][me->inst], &w->ins.model[me->model], r, 0);
+}
+static void ch_post(void *c, int32_t r) { World *w = c; anim_ctl_post(w->obj[w->player_slot].ctl, r); }
+
+/* 0x45d190 from Game::Frame (0x403154), after the objects' walk */
+static void swarm_frame(World *w, float now)
+{
+    if (!w->swarm.alive) return;
+    w->sw_now = now;
+    SwarmHost h = swarm_host(w);
+    swarm_tick(&w->swarm, &h, 0.01f, now);
+    if (w->animlog && w->swarm.state) {   /* tools/swarmcmp.py */
+        const Swarm *s = &w->swarm;
+        fprintf(w->animlog, "SWARM %d st=%d left=%d ht=%.4f stt=%.4f blink=%d n=%d", w->vm ? w->vm->time : 0, s->state,
+                s->left, s->hurt_t, s->state_t, s->blink, s->n);
+        for (int i = 0; i < s->n; i++) {
+            const Obj *o = swarm_obj(w, s->e[i].obj);
+            float p[3] = { 0, 0, 0 };
+            if (o) obj_pos(o, p);
+            fprintf(w->animlog, " %d:%.2f,%.2f,%.2f:%.2f,%.2f,%.2f:%.3f", s->e[i].obj, p[0], p[1], p[2], s->e[i].off[0],
+                    s->e[i].off[1], s->e[i].off[2], s->e[i].retarget);
+        }
+        fputc('\n', w->animlog);
+    }
+}
+
 /* 0x4b7210(-1, p, r, obj, n) with n = (0, -1, 0), as the box asks it: the ray from p to p - (r + 2.2) n (up), a hit
  * before its end counts (frac in *f4); else the floor under p, on the ground when p is less than r + 0.2 above it
  * (its distance in *f4). The contact's plane and volumes (0x4b6ef0, 0x449b70) are not modelled */
@@ -2913,6 +3085,7 @@ static void class_tick(World *w, float now, int npc_only)
             }
             const InputTable *it = &w->in;   /* her +0x3e4: App's table 0 (0x451800) */
             if (w->player.land > 0) w->player.land -= 0.01f;   /* 0x452019, before the tools and her state's frame */
+            player_timers(&w->player, 0.01f);   /* 0x45204e, 0x45208f: +0x27c, +0x2f8 */
             {   /* 0x4520f6: 0x47dc90, the tools: the switch, then tool 1's use (src/tool.c, src/plant.c) */
                 ToolIn ti = { w->level_index, w->hud.state != 0, (uint8_t)input_pressed(it, ACT_USE),
                               (uint8_t)input_pressed(it, ACT_NEXT), (uint8_t)input_pressed(it, ACT_PREV),
@@ -2939,6 +3112,11 @@ static void class_tick(World *w, float now, int npc_only)
                     }
                     tool_box(&w->player, &th, &ti, 0.01f);   /* 0x47de62, after 0x454fb0 and 0x47fd30 */
                 }
+                {   /* 0x45210b: 0x454d40, her catch in the swarm's catch mode (action 2 pressed) */
+                    w->sw_now = now;
+                    CatchHost chh = { w, ch_caught, ch_sound, ch_len, ch_post };
+                    player_catch(&w->player, &chh, input_pressed(it, ACT_UP), 0.01f);
+                }
                 w->wand_hide = wand_frozen(&w->player);   /* 0x4028ec: App+0x190 bit 0x40 */
                 if (w->setpos_t >= 0 && w->vm && w->vm->time * 0.01 >= w->setpos_t) {
                     /* --set-pos, a test: as tools/wandcmp.py writes +0xc and +0x240 after the use (0x47de59) */
@@ -2946,6 +3124,20 @@ static void class_tick(World *w, float now, int npc_only)
                     w->setpos_t = -1;
                     if (w->animlog) fprintf(w->animlog, "SETPOS %d %.3f %.3f %.3f\n", w->vm->time, w->setpos[0],
                                             w->setpos[1], w->setpos[2]);
+                }
+                if (w->animlog && w->swarm.alive && (w->swarm.state || w->player.catch_on)) {   /* tools/swarmcmp.py */
+                    const Player *pl = &w->player;
+                    const Swarm *s = &w->swarm;
+                    fprintf(w->animlog, "SW %d st=%d left=%d ht=%.4f stt=%.4f blink=%d cm=%d ct=%.4f push=%.4f "
+                            "lock=%.4f cl=%.4f pos=%.3f,%.3f,%.3f", t, s->state, s->left, s->hurt_t, s->state_t,
+                            s->blink, pl->catch_on, pl->catch_t, pl->push_t, pl->hurt_lock, pl->catch_lock, pl->pos[0],
+                            pl->pos[1], pl->pos[2]);
+                    for (int i = 0; i < s->n; i++) {
+                        float q[3] = { 0, 0, 0 };
+                        sw_get(w, s->e[i].obj, q);
+                        fprintf(w->animlog, " %d:%.2f,%.2f,%.2f", s->e[i].obj, q[0], q[1], q[2]);
+                    }
+                    fputc('\n', w->animlog);
                 }
                 if (w->animlog && (w->player.tool == 3 || w->player.wand_state)) {   /* tools/wandcmp.py */
                     const Player *pl = &w->player;
@@ -3678,7 +3870,8 @@ static void script_drain(World *w, Script *sc)
             o->look |= m->id == 1191 ? 0x61 : 0x60;
             continue;
         }
-        if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300))
+        if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
+                   m->id != 418 && m->id != 419))
             continue;
         switch (m->id) {
         case 30:
@@ -3848,9 +4041,29 @@ static void script_drain(World *w, Script *sc)
             break;
         case 415: case 416:   /* [owner, obj], type 320's handler 0x45d0f0: obj joins its list (+0x16c, 0x45cfc0) */
             if (o->type == 320 && b) {
+                /* +8 bit 0x20, +0xac = 0; the bird's (App+0x44, 415) or the bat's (App+0x40) mocap when it has none */
+                b->moves = 1;
+                if (b->model >= 0 && w->astate && !w->astate[b->model][b->inst].ani) {
+                    const char *f = app_ani(w->level, m->id == 415 ? 0x44 : 0x40);
+                    if (f) obj_set_ani(w, b, ani_get(w, f));
+                }
                 b->look |= 0x60;
                 obj_detach(w, m->args[1] & 0xffffff);
+                swarm_add(&w->swarm, (int32_t)(m->args[1] & 0xffffff), m->id == 415);
             }
+            break;
+        case 417:   /* [owner, n] 0x45d430: the swarm comes */
+            if (o->type == 320 && w->swarm.alive && w->player_slot >= 0) {
+                SwarmHost h = swarm_host(w);
+                swarm_start(&w->swarm, &h, (int32_t)m->args[1], vm->time * 0.01f);
+                if (w->animlog) fprintf(w->animlog, "SWMSG %d 417 %d\n", vm->time, (int32_t)m->args[1]);
+            }
+            break;
+        case 418:   /* [owner] 0x45d960: the swarm leaves */
+            if (o->type == 320) swarm_dismiss(&w->swarm);
+            break;
+        case 419:   /* [owner]: the list emptied (+0x39c = 0) */
+            if (o->type == 320) w->swarm.n = 0;
             break;
         case 60:
             o->look |= (uint32_t)m->args[1] & 0x63;
@@ -3910,6 +4123,7 @@ static void script_drain(World *w, Script *sc)
             /* type 70 starts hidden: its init 0x46c370 sets +0x180 and its tick 0x46c040 detaches it until
              * 0x46c550(0), called by another class (0x45f1d0, 0x45f320), shows it */
             if (o->type != 70) obj_attach(w, slot);
+            if (o->type == 320) swarm_make(&w->swarm);   /* the ctor 0x45ce10 sets [0x558654] */
             break;
         case 445: case 446: case 447:
             mocap_msg(w, sc, o, m);
@@ -4120,6 +4334,7 @@ static void script_run(World *w, Script *sc, int32_t t)
         box_tick(w, sc->vm->time * 0.01f);   /* slot 6 of type 350, her box */
         clear_tick_all(w, 0.01f);
         tool_tick_all(w, 0.01f, sc->vm->time * 0.01f);
+        swarm_frame(w, sc->vm->time * 0.01f);   /* Game::Frame 0x403154 */
         if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
             DialogHost h = dial_host(w);
             dialog_tick(w->dial, &h, &w->cam, 0.01f, sc->vm->time * 0.01f);
@@ -4677,6 +4892,15 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
      * App::StateMachine's 0x458da0(.., 2), on page 0 (0x408069) */
     for (int i = 0; i < w->nscreen; i++) menu_draw_screen(&w->q2d, w->screen[i]);   /* queued by the VM's frame */
     w->nscreen = 0;
+    if (w->swarm.icon && w->have_vp && !w->paused) {   /* 0x45da10 from Game::Frame, before the HUD's quads */
+        const float *c = w->swarm.icon_at;
+        const Mat4 *vp = &w->frame_vp;
+        float x = c[0] * vp->m[0][0] + c[1] * vp->m[1][0] + c[2] * vp->m[2][0] + vp->m[3][0];
+        float y = c[0] * vp->m[0][1] + c[1] * vp->m[1][1] + c[2] * vp->m[2][1] + vp->m[3][1];
+        float z = c[0] * vp->m[0][3] + c[1] * vp->m[1][3] + c[2] * vp->m[2][3] + vp->m[3][3];
+        if (z > 0)   /* 0x413790's projection to 640 x 480, here through the frame's own; 0x45da70: sprite 0x50 at 0.7 */
+            hud_sprite(&w->q2d, &w->bank, (x / z + 1) * 320, (1 - y / z) * 240, 0x50, 0.7f, 0.7f, 0xfe808080u, 0x107);
+    }
     if (!w->paused && (!w->have_menu || w->menu.cur == 0x00)) {
         HudIn hi = hud_in(w);
         hud_draw(&w->hud, &w->q2d, &w->font, &w->bank, &hi);
@@ -5928,6 +6152,7 @@ next_level:
             if (w.hud_clock[1] >= 0) w.hud.spin2_d = w.hud_clock[1];
         }
         int shoot = shot_at > 0 ? run_t >= shot_at && !ui.quit : frame == 2;
+        w.frame_vp = vp, w.have_vp = 1;
         draw_2d(dev, &w, q2ddump && shoot ? q2ddump : NULL);
         if (shot_at > 0 && shoot) shot_at = -1;   /* once; the shot below quits */
 

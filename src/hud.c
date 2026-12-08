@@ -26,6 +26,7 @@ static const HudSprite k_sprite[] = {
     [36] = { 47, 63, 63, 0, 0 },       /* its basket (0x4cdf68), mirrored both ways */
     [38] = { 11, 0, 0, 63, 63 },       /* the panel's sprite that turns (0x4cdf90), added */
     [39] = { 81, 0, 0, 63, 63 },       /* the gauge's (0x4cdfa4), added */
+    [80] = { 129, 128, 0, 255, 128 },  /* 0x4ce2d8: type 320's icon above her (0x45da70) */
 };
 
 /* the tables 0x4895f0 fills at start: 512 steps of 0x4bef94 = 2 pi / 512 */

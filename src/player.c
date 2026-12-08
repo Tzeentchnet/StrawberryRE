@@ -11,7 +11,8 @@
 /* the requests of her table 0x4d1358 that this file posts */
 enum {
     REQ_STAND = 0, REQ_STAND_HURRY = 1, REQ_WALK = 4, REQ_HURRY_WALK = 6, REQ_WADE = 8, REQ_RUN = 10,
-    REQ_FIDGET = 41, REQ_STAND_D18 = 48, REQ_D18_WALK = 52
+    REQ_FIDGET = 41, REQ_STAND_D18 = 48, REQ_CATCH = 49, REQ_CATCH_REV = 50, REQ_D18_START = 51, REQ_D18_WALK = 52,
+    REQ_D18_TURN = 53
 };
 
 /* ---- the jumper +0x5f8 (0x44cb40 .. 0x44d170) ---- */
@@ -33,6 +34,10 @@ enum {
 #define MOVE_FULL    400.0f    /* +0x198 (P+0x14): the input ramp's full speed, S+0x6c (0x47b8c0) */
 #define MOVE_UP      0.25f     /* +0x1a8 (P+0x24) -> S+0x74 */
 #define MOVE_DOWN    0.1f      /* +0x1ac (P+0x28) -> S+0x78 */
+
+#define PUSH_FULL    1000.0f   /* +0x1d0 (P+0x4c) -> S+0xd4: the push's full speed */
+#define PUSH_UP      0.1f      /* +0x1d4 (P+0x50) -> S+0xdc */
+#define PUSH_DOWN    0.5f      /* +0x1d8 (P+0x54) -> S+0xe0 */
 
 /* ---- the steering's speed ramps (0x482fa0 .. 0x483060) ---- */
 
@@ -149,8 +154,8 @@ static void slide_steer(Player *p, float dt)
 }
 
 /* 0x47b5c0: the velocity V. The input's part (the ramp S+0x58, its direction times its speed) counts while the input
- * steers her (S+0x129; or S+0x180, S+0x140 > 0, S+0x188, of which the port has the facing turn S+0x140); the push
- * S+0xc0 is 0 here. For S+0x124 frames after a slide ended in the air, while the slide's part is longer than 0.01, V
+ * steers her (S+0x129; or S+0x180, S+0x140 > 0, S+0x188, of which the port has the facing turn S+0x140); while the
+ * push S+0x110 runs (the hurt) it is 0 and the push S+0xc0 counts instead (along the Way on one). For S+0x124 frames after a slide ended in the air, while the slide's part is longer than 0.01, V
  * is the input's part times its cosine with the slide's (0 when that is negative or undefined), and the slide's ramp
  * is reset when they run out. Otherwise V = (push + slide) + input. S+0x40 = V normalized, S+0x108 = |V| dt;
  * 0x454f00 gives their product to state 0 */
@@ -162,6 +167,8 @@ static void steer_velocity(Player *p, float dt, float v[3])
     if (!p->in_on && !(p->turn_left > 0)) in[0] = in[1] = in[2] = 0;   /* 0x47b679 */
     for (int i = 0; i < 3; i++) in[i] = (float)((double)p->move.speed * in[i]);
     for (int i = 0; i < 3; i++) s[i] = (float)((double)r->speed * r->dir[i]);
+    float pu[3];   /* the push S+0xc0 times its speed S+0xcc */
+    for (int i = 0; i < 3; i++) pu[i] = (float)((double)p->push.speed * p->push.dir[i]);
     float dir[3];
     double sl = sqrt(((double)s[2] * s[2] + (double)s[1] * s[1]) + (double)s[0] * s[0]);
     if (p->slide_air > 0 && sl > 0.01f) {
@@ -171,8 +178,17 @@ static void steer_velocity(Player *p, float dt, float v[3])
         if (!(c >= 0)) c = 0;
         for (int i = 0; i < 3; i++) dir[i] = (float)(in[i] * c);
         if (--p->slide_air <= 0) ramp_reset(r);
-    } else
-        for (int i = 0; i < 3; i++) dir[i] = (float)((double)(float)(0.0 + s[i]) + in[i]);
+    } else {
+        if (p->push_t > 0) {   /* 0x47b781: the push alone with the slide; on a Way along it, backwards unless +0x29f */
+            if (p->on_way) {
+                double l = sqrt((double)pu[2] * pu[2] + (double)pu[0] * pu[0]);
+                if (!p->reverse) l = -l;
+                for (int i = 0; i < 3; i++) pu[i] = (float)(l * p->walk_dir[i]);
+            }
+            in[0] = in[1] = in[2] = 0;   /* 0x479a80 */
+        }
+        for (int i = 0; i < 3; i++) dir[i] = (float)((double)(float)((double)pu[i] + s[i]) + in[i]);
+    }
     double len = sqrt(((double)dir[0] * dir[0] + (double)dir[1] * dir[1]) + (double)dir[2] * dir[2]);
     float per = (float)((double)(float)len * dt);   /* S+0x104, then S+0x108 */
     normalize3(dir);
@@ -410,6 +426,7 @@ void player_init(Player *p, int early_save)
     player_jump_reset(p);   /* 0x44cb20 from 0x4506d0 */
     p->slide.full = SLIDE_FULL, p->slide.t_up = SLIDE_UP, p->slide.t_down = SLIDE_DOWN;   /* 0x47b8c0 */
     p->move.full = MOVE_FULL, p->move.t_up = MOVE_UP, p->move.t_down = MOVE_DOWN;
+    p->push.full = PUSH_FULL, p->push.t_up = PUSH_UP, p->push.t_down = PUSH_DOWN;
     p->slope[1] = 1;
     p->face[2] = p->face_to[2] = 1;
     p->gait = -1;
@@ -443,6 +460,11 @@ void player_start(Player *p)
     p->ride = 0;        /* 0x4515d7; sound 1 stopped */
     p->jump.fly = 0;
     p->jump_hold = 0;   /* 0x4514b7 */
+    p->hurt_lock = 0;   /* 0x4514a1 */
+    p->catch_on = 0, p->catch_t = p->chirp_t = p->catch_lock = 0;   /* 0x4515fd; sounds 1 and 0x5c stopped */
+    p->push_t = 0;      /* 0x479c77 (0x479b70, the steering's reset) */
+    memset(&p->push, 0, sizeof p->push);
+    p->push.full = PUSH_FULL, p->push.t_up = PUSH_UP, p->push.t_down = PUSH_DOWN;
 }
 
 int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs)
@@ -791,14 +813,94 @@ static void move_states(Player *p)
     }
 }
 
+/* 0x47b350: while S+0x110 runs, the push points back from her facing (on a Way along it, forward with +0x29f), its
+ * ramp turns down once at full speed (mode 2) and steps; at 0 its direction is cleared */
+static void push_steer(Player *p, float dt)
+{
+    Ramp *r = &p->push;
+    if (!(p->push_t > 0)) {
+        r->dir[0] = r->dir[1] = r->dir[2] = 0;
+        return;
+    }
+    p->push_t = (float)((double)p->push_t - dt);
+    int neg = 1;
+    if (p->on_way) {
+        memcpy(r->dir, p->walk_dir, sizeof r->dir);
+        neg = !p->reverse;
+    } else memcpy(r->dir, p->face, sizeof r->dir);   /* 0x44caf0: S+0x10 */
+    if (neg)
+        for (int i = 0; i < 3; i++) r->dir[i] = (float)(r->dir[i] * -1.0f);
+    if (r->mode == 2) {   /* 0x47b405: S+0xec */
+        r->target = 0;
+        ramp_stop(r);
+    }
+    ramp_update(r, dt, 1);
+}
+
+void player_push(Player *p, const float dir[3], float len)
+{
+    if (p->push_t > 0) return;
+    Ramp *r = &p->push;
+    r->target = r->full;   /* S+0xd0 = S+0xd4 */
+    ramp_start(r);
+    if (dir) memcpy(r->dir, dir, sizeof r->dir);
+    else r->dir[0] = r->dir[1] = r->dir[2] = 0;
+    normalize3(r->dir);
+    double l = sqrt(((double)r->dir[2] * r->dir[2] + (double)r->dir[1] * r->dir[1]) + (double)r->dir[0] * r->dir[0]);
+    if (l < 0.01f) r->dir[0] = 0, r->dir[1] = -1.0f, r->dir[2] = 0;
+    p->push_t = len;
+}
+
+void player_hurt_lock(Player *p, float t, int force)
+{
+    if (t > p->hurt_lock || force) p->hurt_lock = t;
+}
+
+void player_timers(Player *p, float dt)
+{
+    if (p->catch_lock > 0) p->catch_lock = (float)((double)p->catch_lock - dt);   /* 0x45204e ([0x545160] clear) */
+    if (p->hurt_lock > 0) p->hurt_lock = (float)((double)p->hurt_lock - dt);      /* 0x451845 */
+}
+
+void player_catch_mode(Player *p, int on)
+{
+    p->catch_on = (uint8_t)(on != 0);
+    p->catch_t = 0;
+    if (on) p->chirp_t = 0;
+    else p->catch_lock = 0.5f;
+}
+
+void player_catch(Player *p, const CatchHost *h, int pressed, float dt)
+{
+    if (!p->catch_on) return;
+    if (pressed) {   /* 0x484210(2) on her table */
+        h->caught(h->ctx);
+        h->sound(h->ctx, 0x5e);
+        if (!(p->catch_t > 0) && !p->ride) {
+            int32_t r = p->reverse ? REQ_CATCH_REV : REQ_CATCH;
+            h->post(h->ctx, r);
+            p->catch_t = (float)h->len(h->ctx, r);
+        }
+    }
+    if (p->catch_t > 0) p->catch_t = (float)((double)p->catch_t - dt);
+    p->chirp_t = (float)((double)p->chirp_t - dt);
+    if (!(p->chirp_t > 0)) {   /* 0x454e13 */
+        p->chirp_t = (float)(((double)(int32_t)crt_rand() / 32767.0 + p->chirp_t) + 4.5f);
+        h->sound(h->ctx, 0x3c);
+    }
+}
+
 void player_steer(Player *p, const Ways *w, const PlayerIn *in, float dt)
 {
-    /* 0x453370: the input steers her unless the push S+0x110 runs (not ported), the hold +0x278 or a scripted walk;
-     * +0xd18, +0xd30 and +0x27c (not ported) would stop it too */
-    p->in_on = in && !(p->land > 0) && !p->walk;
+    /* 0x453370: the input steers her unless the push S+0x110 runs, the hold +0x278 or a scripted walk, or a catch's
+     * clip in the catch mode (+0xd1c); the jump also waits in the catch mode, for +0xd30 (not ported) and +0x27c */
+    p->in_on = in && !(p->push_t > 0) && !(p->land > 0) && !p->walk;
+    if (p->catch_on && p->catch_t > 0) p->in_on = 0;
+    int jump_on = p->in_on && !p->catch_on && !(p->catch_lock > 0);
     p->auto_run = p->ride == 2;   /* 0x45342b: S+0x12f, for 0x47b9a0; +0xd24 (the boost) is not ported */
-    /* 0x47b9a0: 0x47b8c0's parameters (the input ramp's full speed halved by +0x29e, message 339) */
-    p->move.full = p->hurry ? (float)((double)MOVE_FULL * 0.5f) : MOVE_FULL;
+    /* 0x47b9a0: 0x47b8c0's parameters (the input ramp's full speed halved by +0xd18 or +0x29e, message 339) */
+    p->move.full = p->catch_on || p->hurry ? (float)((double)MOVE_FULL * 0.5f) : MOVE_FULL;
+    p->push.full = PUSH_FULL, p->push.t_up = PUSH_UP, p->push.t_down = PUSH_DOWN;
     if (!p->in_on) {   /* 0x479e20; S+0x180 is 0 here */
         p->moving = p->no_input = 0;
         p->sub = 0;
@@ -814,18 +916,19 @@ void player_steer(Player *p, const Ways *w, const PlayerIn *in, float dt)
     } else if (!(p->turn_left > 0))
         memcpy(p->move.dir, p->face, sizeof p->move.dir);
     slide_steer(p, dt);          /* 0x47b140 */
+    push_steer(p, dt);           /* 0x47b350 */
     move_states(p);              /* 0x47b460 */
     ramp_update(&p->move, dt, 1);   /* 0x47b590; +0x3c4 (0x483160(0.25)) is not ported */
     float v[3];
     steer_velocity(p, dt, v);    /* 0x47b5c0, then 0x454f00 */
     /* 0x453491: the jumper, unless +0x280 holds it (0 here): the button counts while the input steers her */
-    /* 0x45350b: in the flight (+0xbfc = 2) it counts unless the hold +0x278 runs (+0xd18 is not ported). While
+    /* 0x45350b: in the flight (+0xbfc = 2) it counts unless the hold +0x278 runs or the catch mode is on. While
      * +0x280 holds it (tool 4's take-off and landing) the jumper waits and adds nothing */
     float jdy = 0;
     if (p->jump_hold > 0)
         p->jump_hold = (float)((double)p->jump_hold - dt);   /* 0x453573 */
     else {
-        int allowed = p->in_on || (p->ride == 2 && !(p->land > 0));
+        int allowed = jump_on || (p->ride == 2 && !p->catch_on && !(p->land > 0));
         jump_update(p, allowed && in && in->jump, allowed, dt);
         jdy = p->jump.dy;
     }
@@ -843,8 +946,8 @@ static void player_idle(Player *p, AnimCtl *c, const InsAnimState *s, const InsM
 {
     int first = !(p->idle > 3.0f);
     p->idle += dt;
-    if (!(p->idle > 3.0f) || p->land > 0 || p->hurry) {
-        anim_ctl_post(c, p->hurry ? REQ_STAND_HURRY : REQ_STAND);   /* 0x47d294, through the identity 0x47d3c0 */
+    if (!(p->idle > 3.0f) || p->land > 0 || p->hurry || p->catch_on) {   /* 0x47d294, through the identity 0x47d3c0 */
+        anim_ctl_post(c, p->catch_on ? REQ_STAND_D18 : p->hurry ? REQ_STAND_HURRY : REQ_STAND);
         return;
     }
     if (first) {
@@ -885,13 +988,15 @@ static void ctl_reset(AnimCtl *c) { c->nreq = 0, c->hold = 0, c->cur = -1; }   /
  * walk by the pace p (+0x298, or the stick's +0x760 when +0x2a0 is set) in 0.1..1, against 0.6 (2 with +0x29e):
  * from -1 the start, 3 (5 hurried) or 9 above, to 4 or 10; walking (4), 10 once above and the start's clip (1001)
  * is over, else the walk 4 (6) at the speed of p + 0.5; running (10), back to the walk below 0.4 (once the clip is
- * not 1003), else 10 at the speed of p. During the half turn 15 (18) or 16 first. +0xd18, +0xd24 and +0xd30's
- * requests (52, 8, 13, 14, 17, 19, 51, 53) are left out: nothing the port runs sets them */
+ * not 1003), else 10 at the speed of p. During the half turn 15 (18) or 16 first. The catch mode +0xd18 (type 320's,
+ * src/swarm.c) walks as a hurried walk with its own requests: the start 51, the walk 52 (its speed by p + 0.5), 53
+ * in the half turn, 52 for a scripted walk. +0xd24 and +0xd30's requests (8, 13, 14, 17, 19) are left out: nothing
+ * the port runs sets them */
 static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel *m, float now)
 {
     if (p->walk) {
         float pace = fabsf(p->speed) / p->speed_ref;
-        anim_ctl_post(c, p->hurry ? REQ_HURRY_WALK : pace < 0.4f ? REQ_WALK : REQ_RUN);   /* 0x47c7b8 .. 0x47c7f5 */
+        anim_ctl_post(c, p->catch_on ? REQ_D18_WALK : p->hurry ? REQ_HURRY_WALK : pace < 0.4f ? REQ_WALK : REQ_RUN);   /* 0x47c77d .. 0x47c7f5 */
         return 0;
     }
     switch (p->sub) {
@@ -900,19 +1005,19 @@ static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel 
     case 2: break;
     default: return p->sub > 6;
     }
-    float thr = p->hurry ? 2.0f : 0.6f;
+    float thr = p->hurry || p->catch_on ? 2.0f : 0.6f;
     float pace = p->speed == 0 ? p->pace : p->mag;
     if (pace < 0.1f) pace = 0.1f;
     else if (pace > 1.0f) pace = 1;
     int32_t cur = s->slot[0];
     if (p->half_turn > 0) {   /* 0x47c89e */
         if (p->gait == -1) anim_ctl_post(c, 15);
-        if (p->gait == -1 || p->gait == 4) anim_ctl_post(c, p->hurry ? 18 : 15);
+        if (p->gait == -1 || p->gait == 4) anim_ctl_post(c, p->catch_on ? REQ_D18_TURN : p->hurry ? 18 : 15);
         else if (p->gait == 10) anim_ctl_post(c, 16);
     }
     if (p->gait == -1) {   /* 0x47cdec */
         if (!(pace < thr)) anim_ctl_post(c, 9), p->gait = 10;
-        else anim_ctl_post(c, p->hurry ? 5 : 3), p->gait = 4;
+        else anim_ctl_post(c, p->catch_on ? REQ_D18_START : p->hurry ? 5 : 3), p->gait = 4;
         return 0;
     }
     if (p->gait == 4) {   /* 0x47cabc */
@@ -922,20 +1027,22 @@ static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel 
             p->gait = 10;
             return 0;
         }
-        if (cur == 0x3f3) ctl_reset(c), anim_ctl_post(c, p->hurry ? REQ_HURRY_WALK : REQ_WALK);
+        if (cur == 0x3f3) ctl_reset(c), anim_ctl_post(c, p->catch_on ? REQ_D18_WALK : p->hurry ? REQ_HURRY_WALK : REQ_WALK);
         float k = (float)((double)pace + 0.5f);
         if (k > 1.0f) k = 1;
-        if ((cur == 0x400 && !p->hurry) || cur == 0x40f || cur == 0x411) ctl_reset(c), anim_ctl_post(c, REQ_WALK);
+        if ((cur == 0x400 && !p->hurry) || (cur == 0x40f && !p->catch_on) || cur == 0x411)
+            ctl_reset(c), anim_ctl_post(c, REQ_WALK);
+        else if (cur == 0x3ea && p->catch_on) ctl_reset(c), anim_ctl_post(c, REQ_D18_WALK);   /* 0x47cc70 */
         else if (cur == 0x3ea && p->hurry) ctl_reset(c), anim_ctl_post(c, REQ_HURRY_WALK);
-        int32_t r = p->hurry ? REQ_HURRY_WALK : REQ_WALK;
+        int32_t r = p->catch_on ? REQ_D18_WALK : p->hurry ? REQ_HURRY_WALK : REQ_WALK;
         anim_ctl_post(c, r);
         anim_rescale(c, s, m, r, (float)(anim_ctl_len(c, s, m, r, 0) / k), now);   /* +0x7e8, +0x7e4 */
         return 0;
     }
     if (p->gait == 10) {   /* 0x47c981 */
-        if ((pace < 0.4f && cur != 0x3eb) || p->hurry) {
+        if ((pace < 0.4f && cur != 0x3eb) || p->hurry || p->catch_on) {
             ctl_reset(c);
-            anim_ctl_post(c, p->hurry ? REQ_HURRY_WALK : REQ_WALK);
+            anim_ctl_post(c, p->catch_on ? REQ_D18_WALK : p->hurry ? REQ_HURRY_WALK : REQ_WALK);
             p->gait = 4;
             return 0;
         }

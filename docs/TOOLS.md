@@ -103,31 +103,98 @@ original's blender has no layers (`+0x1ac` = 0) on any of these runs.
 Her matrix (§4) moved no path: `tools/movecmp.py --view-only` on Level_02, Level_07 and MG_02 and `tools/npccmp.py
 --view-only` on Level_07 and Level_08 give the same numbers as before.
 
-## 6. Type 320: the swarm (not ported)
+## 6. Type 320: the swarm
 
-Type 320 (ctor `0x45ce10`, vtable `0x4bd654`, 0x3c8 bytes, one at most: `[0x558654]`) keeps up to 10 entries of 0x38
-bytes from `+0x16c` (count `+0x39c`): the object, an offset, a direction, a retarget timer, a turn controller
-(`0x463070`) and a sound timer. Its handler `0x45d0f0` takes messages 415..419:
+Ported in `src/swarm.c` (wired in `src/view.c`, her part in `src/player.c`). Type 320 (ctor `0x45ce10`, vtable
+`0x4bd654`, 0x3c8 bytes, one at most: `[0x558654]`) keeps up to 10 entries of 0x38 bytes from `+0x16c` (count
+`+0x39c`): the object `+0`, its offset from her feet `+4`, its flat heading `+0x10`, a retarget clock `+0x1c`, its
+calls (`0x463070`: count `+0x20`, clock `+0x24`, bird or bat `+0x34`) and the delay of its wing sound `+0x30`. Its
+handler `0x45d0f0` takes messages 415..419:
 
 | message | what |
 |---|---|
-| 415, 416 [owner, obj] | list obj (§3) |
-| 417 [owner, n] | `0x45d430`: each listed object is put at her feet + (rand × 2000 − 1000, rand × 300 + 700, rand × 2000 − 1000) with a random direction, plays `0x435d70(obj, 2.0, 1000, 1000, 1000, 1000)`, is attached and its turn controller set; state 1, `+0x3a0` = n, `+0x3a8` = 1, `+0x3ac` = 2 s, `+0x3b8` = 0.2 s, `+0x3b0` = `+0x3b4` = the clock |
-| 418 [owner] | `0x45d960`: from state 2, state 3: each object a new offset as 417's, 7 s each, `+0x3ac` = 3 s |
+| 415, 416 [owner, obj] | list obj (§3): +8 bit 0x20, the bird's (App+0x44, 415) or the bat's (App+0x40, 416) mocap when it has none, `+0x128` \|= 0x60, detached |
+| 417 [owner, n] | `0x45d430`: each listed object is put at her feet + (rand × 2000 − 1000, rand × 300 + 700, rand × 2000 − 1000) with a random flat heading, plays `0x435d70(obj, 2, 1000 × 4)` (clip 1000 looped), is attached, its calls reset and its wing sound delayed rand × 0.999 + 0.001 s; state 1, `+0x3a0` = n, `+0x3a8` = 1, `+0x3ac` = 2 s, `+0x3b8` = 0.2 s, `+0x3b0` = `+0x3b4` = the clock |
+| 418 [owner] | `0x45d960`: from state 2 only, state 3: each object a new offset as 417's and its retarget clock 7 s, `+0x3ac` = 3 s |
 | 419 [owner] | the count `+0x39c` = 0 |
 
-Its tick `0x45d190` (from the game frame `0x403000`) steers every object (`0x45d610`) in states 1..3: a new offset
-(rand × 400 − 200, rand × 195 + 5, rand × 400 − 200) from her feet when its timer runs out (then 0.3 + rand × 0.7 s)
-or when within 60 of the target; the yaw turns toward the target at 4 per second (`0x447560`); the object moves
-800 per second along it and its height follows the target's (y += (ty − y) dt); the matrix from the yaw (`0x4475f0`,
-`0x4103d0`). State 1 lasts 2 s, then state 2 and her `0x454d10(0, 1)`. In state 2 a counter is drawn at her head
-(`0x45da10`, blinking every 0.2 s). Her update `0x454d40` counts one off (`0x45d910`) when she catches one; at 0 she
-gets `0x454d10(0, 0)` and 418's dismissal follows. State 3 ends after 3 s with slot 2 (`0x45cf70`): every object
-detached, a sound stopped (`0x456240(0x34)`), state 0.
+Its tick `0x45d190` runs from Game::Frame after the objects' walk (`0x403154`), with the frame's dt and clock
+(`[0x50d174]+0x20`). The steering `0x45d610`, every object, in states 1..3:
 
-Only volumes send 417, once each (Level_02: volume 484, n = 2 × var0 + 2; Level_05: volumes 203 and 204; Level_06:
-volume 662), and only her catch
-counts down: none of it runs without the player's input, so the viewer cannot reach or check it.
+- the calls `0x4630b0`: when its clock runs out, a new burst of rand % 3 calls (rand + 1) × 2 s away, or the next
+  call of the burst in 0.5 s; each one sounds 0x35 + rand % 4 (a bird) or 0x39 + rand % 3 (a bat) at the object;
+  its wing sound 0x34 starts when its delay runs out;
+- a new offset (rand × 400 − 200, rand × 195 + 5, rand × 400 − 200) when its clock runs out (then + rand × 0.7 +
+  0.3 s), or the next tick once within 60 of the target;
+- the yaw (`0x4474e0`) turns toward the target's (`0x447450`) by dt × 4 of the gap (`0x447560`, the shorter way);
+  it moves 800 per s along the heading, its height follows the target's (y += (ty − y) dt), and its matrix gets the
+  axes (−heading × up, up, −heading), its scale kept.
+
+| state | what |
+|---|---|
+| 1 | 2 s (`+0x3ac`), then state 2 and her catch mode on (`0x454d10(1)`) |
+| 2 | the hurt clock `+0x3a8` counts down; at 0 it is 1 again if she caught one within the last second (`+0x3b0`), else + 2 and she is hurt (her slot 36, `0x453c70`, hit {0, kind 0}: §6.2). Its icon (`0x45da10`: sprite 0x50, image 129's (128, 0)–(255, 128), scale 0.7, colour 0xfe808080, flag 0x107) is drawn 200 above her feet (`0x413790` to 640 × 480), hidden every other 0.2 s (`+0x3bc`) |
+| 3 | the retarget clocks held at 7 (no new offset): they fly off to 418's offsets; after 3 s slot 2 (`0x45cf70`): every object detached, its wing sound 0x34 stopped, state 0 |
+
+Her catch `0x45d910` (from §6.1): `+0x3a0` − 1, `+0x3b0` = the clock; at 0 her catch mode ends (`0x454d10(0)`) and the
+swarm leaves (`0x45d960`). LoadLevel's `0x44b87e` runs slot 2 as well (the viewer resets the swarm at the load).
+
+Only volumes send 417, once each (Level_02: volume 484, n = 2 × var0 + 2, again 1 s later while she stays in it;
+Level_05: volumes 203 and 204; Level_06: volume 662).
+
+### 6.1 Her catch mode `+0xd18`
+
+`0x454d10(on)`: `+0xd18` = on, `+0xd1c` = 0; on → `+0xd20` = 0; off → `+0x27c` = 0.5 s. Her update runs `0x454d40`
+after the tools (`0x45210b`) unless `+0x800`:
+
+- action 2 (up) pressed (`0x484210`): the swarm's catch (`0x45d910`) and sound 0x5e; if `+0xd1c` ≤ 0 and no ride,
+  request 49 (50 on a reversed Way) and `+0xd1c` = its length;
+- `+0xd1c` counts down; `+0xd20` counts down, and at 0 + rand + 4.5 s and sound 0x3c.
+
+In the catch mode: her input is off while `+0xd1c` runs (`0x453370`), no jump (nor while `+0x27c` runs, which her
+update counts down at `0x45204e`), the input ramp's full speed halved (`0x47b8f7`, as message 339's hurry), the tool
+switch and the four tools' uses blocked; her clips (`0x47c710`, `0x47d320`): idle 48, start 51, walk 52 (its
+rescale's threshold 2.0), the half turn 53, a scripted walk 52.
+
+### 6.2 The hurt `0x453c70`
+
+Her slot 36 with a hit {obj, …, 1.0, kind, index}. Refused in state 2 (`+0x25c`), while a push runs (S`+0x110` =
+`+0x75c` > 0, but for kind 4), with `[0x534cfb]` (a debug flag), while the lock `+0x2f8` runs or with tool 3's
+sequence on (`+0xcf0`). Kind 0 (the swarm's):
+
+- the push `0x479d10`: S`+0xd0` = S`+0xd4`, the ramp S`+0xc0` started (full 1000, up 0.1 s, down 0.5 s: the physics
+  table's column 0, `0x4d11d4`), its direction her facing negated (normalized; (0, −1, 0) if under 0.01), S`+0x110`
+  = clip 28's length; then the controller reset and request 28 ([PLAYER_MOVE.md](PLAYER_MOVE.md) §13);
+- the stars `0x48b690` (8 particles, 4 rand each: drawn, not shown), the pad's rumble `0x454b80` (not ported);
+- `0x454cc0(5, 0)` → `0x465540(5, feet + (0, 85, 0))`: the last 5 seeds taken go back out, the count drops by 5
+  ([COLLECT.md](COLLECT.md) §3.1); their flight (`0x465630`, `0x465830`) is not ported;
+- the ride's end `0x480210` (the butterfly detached, `+0xbfc` = `+0x280` = 0, the jumper reset and dropped, sound 1
+  stopped);
+- the lock `+0x2f8` = max(`+0x2f8`, the push's length + 0.1) (`0x454200`), `+0x7f4` = −1, tool 1's use cut
+  (`+0xbb0` = 0, the hold forced to 0), sound 0x5c stopped and 0x42 + rand % 6 played.
+
+Found: her physics (`0x478f50`, `0x479324`..`0x47945c`) walks the sweep's contacts after it moved her; a plain
+instance whose collision primitive has bit 8 hurts her with kind 2 (hit {obj, …, 1.0, 2, contact}) once `+0x2f8` has
+run out, unless its slot 8 gives a seed (type 5, 0x60: `0x466b20`, taken). Level_02's object 1393 is one, behind
+volume 484: the swarm's push sends her into it. Not ported.
+
+### 6.3 Checked
+
+`tools/swarmcmp.py [LEVEL] --keys ... --set-pos T:X,Y,Z` breaks after her catch (`0x452110`), moves her there at T
+in both and logs the swarm (state, left, clocks, blink, the objects' positions), her catch mode and clock, the push,
+the lock and her feet; `--view --anim-log` writes the same SW lines. Level_02, her feet set inside volume 484 at
+5 s (2026-12-07):
+
+- no keys, 16 s: 417 at 5.33 / 5.34, state 2 and her catch mode 7.34 / 7.35, the hurts 8.35, 10.35, 12.34, 14.34
+  / 8.36, 10.36, 12.36, 14.36 (the original's frame dt); the push 0.4667 s and the lock 0.5667 s in both, her feet
+  344 back from the first (the original 339). The original has one more hurt, at 8.92: object 1393's kind 2 (§6.2).
+- "7.8:UP 8.0:UP", 14 s: the catches at 7.80 and 8.00 in both, state 3 and her catch mode off at 8.00 in both, the
+  swarm stopped at 11.00 in both.
+
+The objects' paths follow the CRT rand, which the original also draws elsewhere (the seeds' sparkles), so they
+differ; their mean distance from her agrees (state 2: 274 / 257, 329 / 341; state 1: 834 / 782). Her landing from
+the set position is 14.5 off in x before the swarm comes (her ground test, [RAY.md](RAY.md)). The viewer's other
+lines are byte-equal to the last build's on Level_01–04, 08, MG_02, Garden and Level_07 (box, wand, plant keys).
 
 ## 7. Tool 1 in use: the dream plant
 
@@ -474,7 +541,7 @@ The jumper (PLAYER_MOVE.md §8.2) reads `+0xbfc` = 2 through J`+0`:
 ### 10.4 Not ported
 
 The particles of the take-off and the landing (`0x49ba20`), tool 4's controller `+0xc78` (`0x48b450`, its sound
-`0x48b5a0`), the hurt's end of the ride (`0x480210`), `+0x800` and `+0xd18`.
+`0x48b5a0`) and `+0x800`. The hurt's end of the ride (`0x480210`) and `+0xd18` are §6.
 
 ### 10.5 Checked
 
@@ -495,9 +562,9 @@ box's, the wand's and the plant's keys).
 
 ## 11. Open
 
-- The seeds' flight (kind 2's `+0x28`), kind 0's particles; the outfits (`+0xba4`) beyond the plant's mask
-  and the wand's key set; outfit 4's ray (§7.3); tool 3's HUD and glows (§9.4); tool 4's particles and the ride's end
-  when she is hurt (§10.4).
+- The seeds' flight (kind 2's `+0x28`, and the hurt's drop: `0x465630`, `0x465830`), kind 0's particles; the
+  outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's HUD and glows
+  (§9.4); tool 4's particles (§10.4).
+- The hurt's other kinds: the contacts' kind 2 (§6.2), and who sends kinds 1, 3, 4; the stars and the rumble.
 - The rest of the dynamic list (§7.4).
-- Type 320's swarm (§6), with the player's catch.
 - Where her matrix's quaternion comes from (§4), and whether a slope tilts it.
