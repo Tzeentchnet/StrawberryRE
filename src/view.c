@@ -57,6 +57,7 @@
 #include "player.h"
 #include "soft.h"
 #include "way.h"
+#include "ride.h"
 #include "camera.h"
 #include "level/level.h"
 #include "render/rhi.h"
@@ -335,6 +336,15 @@ typedef struct {
     int outfit;          /* the player's +0xba4: -1 (her own), or the friend page 0x20 chose (0x451ba0) */
     int char_wait;       /* App+0x17c: the frames until the character is put on (page 0x20's confirm: 5) */
     float mg_time;       /* the player's +0xb84 (message 349): a mini-game's time; at most 0 its end plays it again */
+    struct {             /* the VarInterpolators [0x5349b4]+0x12c (64 of 0x48 bytes): message 1100 */
+        uint8_t on;
+        float to[3];
+        uint32_t var;
+        CamInterp ip;
+    } vip[64];
+    Ride ride;           /* the mini-games' ride, her +0xa78.. (message 335, src/ride.c, docs/MINIGAME.md) */
+    Forks forks;         /* type 330 */
+    float ride_scale[3]; /* her +0x58..+0x60, which the ride sets */
     Boot *boot;          /* App's state 2: the trailer's request starts it */
     Camera camera;       /* camera 0's holders (src/camera.c, docs/CAMERA.md) */
     int cam_target_ok;   /* her slot 4 has set cam_target since the level's load */
@@ -1106,12 +1116,19 @@ static void player_place(World *w, const float pos[3], int drop, float now)
 
 /* the level's reset 0x450c40 after its init script: her .ins position onto the Way (0x451690, every Way exists by
  * then; her start 0x4513c0 snapped her to those made before her), then dropped onto the floor (0x479910) */
+static void instance_rows(const InsInstance *in, float rows[3][4]);
+
 static void player_begin(World *w)
 {
     if (w->player_slot < 0 || w->player_started) return;
     const Obj *o = &w->obj[w->player_slot];
     memcpy(w->player.pos, w->ins.model[o->model].inst[o->inst].pos, sizeof w->player.pos);
-    float dir[3] = { 0, 0, 0 };   /* +0x414; her facing from it (0x451457) */
+    /* +0x414: the ctor's minus her +0x40 axis (0x4507c5, normalised; her scale is 1 then), which a Way's snap
+     * replaces; her facing from it (0x451457). In the original her start runs after the init script's messages, so
+     * this also faces her after message 335 (the mini-games: no Way, she turns onto the ride's curve from here) */
+    Mat34 im;
+    instance_rows(&w->ins.model[o->model].inst[o->inst], im.m);
+    float dir[3] = { -im.m[0][1], -im.m[1][1], -im.m[2][1] };
     player_way_snap(&w->ways, w->player.pos, dir);
     player_face(&w->player, dir);
     w->player.reverse = 0;   /* 0x4514fe */
@@ -3619,6 +3636,105 @@ static void box_tick(World *w, float now)
     obj_attach(w, (uint32_t)w->sbox);
 }
 
+/* ---- the mini-games' ride (src/ride.c): what 0x47e2f0 asks of the game ---- */
+static int mh_down(void *c, int a) { return input_active(&((World *)c)->in, a); }
+static int mh_pressed(void *c, int a) { return input_pressed(&((World *)c)->in, a); }
+static float mh_value(void *c, int a) { return input_value(&((World *)c)->in, a); }
+static void mh_post(void *c, int32_t r)
+{
+    World *w = c;
+    if (w->player_slot >= 0 && w->obj[w->player_slot].ctl) anim_ctl_post(w->obj[w->player_slot].ctl, r);
+}
+static void mh_reset(void *c)   /* her controller's slot 6, 0x4359d0 */
+{
+    World *w = c;
+    AnimCtl *a = w->player_slot >= 0 ? w->obj[w->player_slot].ctl : NULL;
+    if (a) a->nreq = 0, a->hold = 0, a->cur = -1;
+}
+static void mh_sound(void *c, int32_t id) { (void)c; snd_event(id, NULL, NULL); }
+static void mh_sample(void *c, int32_t k) { (void)c, (void)k; }   /* 0x4711e0 + 0x45ef00: not ported */
+static void mh_blend(void *c, float t)
+{
+    World *w = c;
+    const Obj *o = w->player_slot >= 0 ? &w->obj[w->player_slot] : NULL;
+    if (o && o->model >= 0 && w->astate) ani_blend_start(w->astate[o->model][o->inst].blend, t, w->cam_now);
+}
+static void mh_set_fov(void *c, float f) { cam_set_fov(&((World *)c)->camera, f); }
+static int mh_rnd(void *c, int n) { (void)c; return n ? (int32_t)crt_rand() % n : 0; }
+/* 0x413790(0, p, out): p on camera 0's holder's screen, 0..1 */
+static int mh_project(void *c, const float p[3], float out[2])
+{
+    World *w = c;
+    if (!cam_live(&w->camera)) return 0;
+    const CamHolder *ch = cam_cur(&w->camera);
+    float d[3] = { p[0] - ch->eye[0], p[1] - ch->eye[1], p[2] - ch->eye[2] };
+    float r[3], u[3], fw[3];
+    camera_axes(atan2f(ch->f[0], ch->f[2]), asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]), r, u, fw);
+    float x = d[0] * r[0] + d[1] * r[1] + d[2] * r[2], y = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
+    float z = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2];
+    float aspect = w->aspect_hw > 0 ? w->aspect_hw : 0.75f;
+    float tx = tanf(ch->fov * 3.14159265f / 360), ty = tx * aspect;
+    if (!(z > 0) || !(tx > 0)) return 0;
+    out[0] = (x / (z * tx) + 1) * 0.5f, out[1] = (1 - y / (z * ty)) * 0.5f;
+    return 1;
+}
+static int mh_wall(void *c, const float p[3], float r, float up)
+{
+    World *w = c;
+    float push[3];
+    return wall_test(w, p, r, up, 0, w->cam_now, push);
+}
+static void mh_crash(void *c)   /* 0x401e20(0.5, 0x80ffffff); the seeds she drops (0x465b70) are not ported */
+{
+    menu_fade_in(&((World *)c)->menu, 0.5f, 0x80ffffffu);
+}
+static void mh_shake(void *c) { (void)c; }   /* 0x489570: the camera's shake, not ported */
+
+static MgHost ride_host(World *w, float now)
+{
+    MgHost h = { w, w->level_index, now, mh_down, mh_pressed, mh_value, mh_post, mh_reset, mh_sound, mh_sample,
+                   mh_blend, mh_set_fov, mh_project, mh_wall, mh_crash, mh_shake, mh_rnd };
+    return h;
+}
+
+/* her update 0x451e10 while +0xa78 is set: the HUD's +0x58 = 1, 0x47e2f0 (unless +0x800), 0x451ce0 */
+static void ride_tick(World *w, int32_t t, float now)
+{
+    Ride *r = &w->ride;
+    Player *p = &w->player;
+    if (w->animlog) {   /* tools/mgcmp.py: the state the last tick left */
+        fprintf(w->animlog, "MG %d pt=%.3f,%.3f,%.3f sp=%.3f boost=%.4f side=%.3f h=%.3f hop=%.3f,%d,%.4f time=%.4f "
+                "wait=%.4f hold=%.4f pos=%.3f,%.3f,%.3f face=%.4f,%.4f,%.4f anim=%d lr=%.4f,%.4f ud=%.4f,%.4f "
+                "ring=%.4f,%.2f,%.2f,%.4f dt=%.5f scale=%.3f\n", t, r->pt[0], r->pt[1], r->pt[2], r->speed, r->boost,
+                r->side, r->height, r->hop, r->hop_state, r->hop_t, w->mg_time, r->wait, p->land, p->pos[0], p->pos[1],
+                p->pos[2], p->face[0], p->face[1], p->face[2],
+                w->astate ? w->astate[w->obj[w->player_slot].model][w->obj[w->player_slot].inst].slot[0] : -1,
+                r->lt, r->rt, r->ut, r->dn, w->hud.ring_a, w->hud.ring_x, w->hud.ring_y, w->hud.ring_t, 0.01f,
+                w->ride_scale[0]);
+        for (int k = 0; k < w->forks.n; k++) {
+            const Fork *f = &w->forks.f[k];
+            fprintf(w->animlog, "FORK %d %d id=%u st=%d t=%.4f ch=%d,%d blink=%.4f sp=%.3f\n", t, k, f->slot, f->state,
+                    f->t, f->right, f->blink, f->blink_t, f->speed_from);
+        }
+    }
+    MgHost h = ride_host(w, now);
+    RideRing ring = { w->hud.ring_a, w->hud.ring_x, w->hud.ring_y };
+    ride_frame(r, &w->forks, &h, 0.01f, &p->land, p->pos, p->face, w->ride_scale, &w->mg_time, &ring);
+    w->hud.ring_a = ring.alpha, w->hud.ring_x = ring.x, w->hud.ring_y = ring.y;
+}
+
+static const float *fork_branch_pos(void *c, uint32_t slot)
+{
+    World *w = c;
+    if (!w->obj || slot >= w->ins.nslots) return NULL;
+    const Obj *o = &w->obj[slot];
+    if (o->model < 0) return NULL;
+    static float q[3];
+    for (int k = 0; k < 3; k++)
+        q[k] = o->placed ? o->rows[k][3] : w->ins.model[o->model].inst[o->inst].pos[k];
+    return q;
+}
+
 static void class_tick(World *w, float now, int npc_only)
 {
     if (!w->obj) return;
@@ -3653,7 +3769,10 @@ static void class_tick(World *w, float now, int npc_only)
             continue;
         }
         int32_t picked = me ? w->player.picked : -1;
-        if (me) {
+        if (me && w->ride.on) {
+            if (o->face) face_tick(o->face, 0.01f, st->slot[0]);   /* 0x451e48 */
+            ride_tick(w, t, now);
+        } else if (me) {
             if (o->face) face_tick(o->face, 0.01f, st->slot[0]);   /* 0x451e48: first in her update */
             if (w->animlog)   /* her feet and this frame's walk as her update finds them (tools/movecmp.py) */
                 fprintf(w->animlog, "POS %d %.3f %.3f %.3f %g %d state=%d way=%d rev=%d dir=%.4f,%.4f,%.4f "
@@ -4255,13 +4374,17 @@ static float class_radius(uint32_t type);
  * taken [0x5593e0] (src/collect.c; on Garden the progress App+0xc0's +4), her tool, the tools she has and her gauge */
 static HudIn hud_in(World *w)
 {
-    HudIn hi = { w->level_index, w->outfit, w->level_index == 14 ? w->menu.game.seeds : w->coll.count, 0, NULL, 1, NULL };
+    HudIn hi = { w->level_index, w->outfit, w->level_index == 14 ? w->menu.game.seeds : w->coll.count, 0, NULL, 1, NULL, 0, 0, 0, 0, 0 };
     if (w->player_slot >= 0) {
         hi.tool = w->player.tool;
         hi.owned = w->player.owned;
         hi.be1 = w->player.be1;
         hi.gauge = &w->player.gauge;
     }
+    hi.mg_time = w->mg_time;
+    hi.game_clock = w->cam_now;
+    hi.ride = w->ride.on && w->ride.drawn;
+    hi.ride_dist = w->ride.dist, hi.ride_len = w->ride.length;
     return hi;
 }
 
@@ -4413,6 +4536,8 @@ static void cam_refresh(World *w, Camera *c)
     }
 }
 
+static void vip_start(World *w, EkoVM *vm, const EkoMsg *m);
+
 static void script_drain(World *w, Script *sc)
 {
     EkoVM *vm = sc->vm;
@@ -4491,6 +4616,29 @@ static void script_drain(World *w, Script *sc)
             w->mg_time = (float)(int32_t)m->args[1];
             continue;
         }
+        if ((int32_t)slot == w->player_slot && w->player_slot >= 0 && (m->id == 335 || m->id == 336 || m->id == 337)) {
+            if (m->id == 335 && m->nargs >= 2) {   /* [player, inst] (0x4545a9): the instance's trajectory, 0x47dea0 */
+                Obj *ti = msg_obj(w, m->args[1]);
+                if (ti && ti->model >= 0) {
+                    const InsInstance *in = &w->ins.model[ti->model].inst[ti->inst];
+                    MgHost h = ride_host(w, vm->time * 0.01f);
+                    ride_start(&w->ride, (const float (*)[3])in->traj, (int32_t)in->ntraj, w->level_index, &h,
+                               w->player.pos, w->player.face, &w->mg_time);
+                }
+            } else if (m->id == 336 && m->nargs >= 2)   /* [player, n] (0x4545d7): +0xa90 */
+                w->ride.speed = (float)(int32_t)m->args[1];
+            else if (m->id == 337) {   /* (0x45480d) the hop, 0x47f750 */
+                MgHost h = ride_host(w, vm->time * 0.01f);
+                ride_hop(&w->ride, &h);
+            }
+            continue;
+        }
+        if (m->id == 1100) {   /* SEND or SENDNOW */
+            vip_start(w, vm, m);
+            continue;
+        }
+        if (m->id >= 395 && m->id <= 397 && fork_msg(&w->forks, slot, m->id, m->args, m->nargs, &w->player.land))
+            continue;   /* type 330's handler 0x45ddb0 */
         if (o && (m->id == 1191 || m->id == 1192)) {   /* App messages on any object of the table */
             o->look |= m->id == 1191 ? 0x61 : 0x60;
             continue;
@@ -4752,6 +4900,7 @@ static void script_drain(World *w, Script *sc)
              * 0x46c550(0), called by another class (0x45f1d0, 0x45f320), shows it */
             if (o->type != 70) obj_attach(w, slot);
             if (o->type == 320) swarm_make(&w->swarm);   /* the ctor 0x45ce10 sets [0x558654] */
+            if (o->type == 330) fork_add(&w->forks, slot);   /* its init 0x45dad0 lists it (0x55866c) */
             break;
         case 445: case 446: case 447:
             mocap_msg(w, sc, o, m);
@@ -4847,9 +4996,31 @@ static void npc_reset_all(World *w)
     }
 }
 
+/* message 1100 [var, from, to, kind, n] (0x44adcb -> 0x472ba0): one of the 64 VarInterpolators of [0x5349b4]+0x12c
+ * takes var from from to to, at n a second (kind 0) or over n / 100 s with the function kind - 1 (1..3); var = from
+ * at once, then each frame's 0x472ca0 (Game::Frame 0x4032c6) sets it to the value, truncated */
+static void vip_start(World *w, EkoVM *vm, const EkoMsg *m)
+{
+    if (m->nargs < 5) return;
+    int k = 0;
+    while (k < 64 && w->vip[k].on) k++;
+    if (k == 64) return;   /* 'Error : No more VarInterpolator !!!' */
+    float from[3] = { (float)(int32_t)m->args[1], 0, 0 };
+    w->vip[k].on = 1;
+    w->vip[k].to[0] = (float)(int32_t)m->args[2], w->vip[k].to[1] = w->vip[k].to[2] = 0;
+    w->vip[k].var = m->args[0];
+    int kind = (int32_t)m->args[3];
+    if (kind == 0)
+        cam_interp_start(&w->vip[k].ip, (float)(int32_t)m->args[4], 0, from, w->vip[k].to, 1);
+    else if (kind >= 1 && kind <= 3)
+        cam_interp_start(&w->vip[k].ip, (float)(int32_t)m->args[4] * 0.01f, kind - 1, from, w->vip[k].to, 0);
+    eko_set_var(vm, m->args[0], (int32_t)m->args[1]);
+}
+
 static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
 {
     Script *sc = user;
+    if (m->id == 1100 && sc->w) vip_start(sc->w, vm, m);
     if (m->id == 1181 && m->nargs >= 1) eko_set_var(vm, m->args[0], sc->difficulty);
     if (m->id == 482 && m->nargs >= 3) {
         eko_set_var(vm, m->args[1], 0);
@@ -4962,12 +5133,19 @@ static void script_run(World *w, Script *sc, int32_t t)
         box_tick(w, sc->vm->time * 0.01f);   /* slot 6 of type 350, her box */
         clear_tick_all(w, 0.01f);
         tool_tick_all(w, 0.01f, sc->vm->time * 0.01f);
+        fork_tick(&w->forks, w->ride.on ? &w->ride : NULL, 0.01f, fork_branch_pos, w);   /* Game::Frame 0x403000 */
         swarm_frame(w, sc->vm->time * 0.01f);   /* Game::Frame 0x403154 */
         if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
             DialogHost h = dial_host(w);
             dialog_tick(w->dial, &h, &w->cam, 0.01f, sc->vm->time * 0.01f);
             dial_log_cam(w);
         }
+        for (int k = 0; k < 64; k++)   /* Game::Frame 0x4032c6: 0x44baf0 -> 0x472ca0 with the game's dt */
+            if (w->vip[k].on) {
+                float v[3];
+                if (!cam_interp_step(&w->vip[k].ip, 0.01f, v)) w->vip[k].on = 0;
+                eko_set_var(sc->vm, w->vip[k].var, (int32_t)v[0]);   /* _ftol */
+            }
         part_frame(w->part, 0.01f);   /* Game::Frame 0x4032ef: 0x487a70 -> 0x48d700 with the game's dt */
         if (w->animlog) part_log(w, sc->vm->time);
         {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
@@ -5238,7 +5416,7 @@ static void obj_base(const World *w, const Obj *o, Mat34 *base)
         if (w->player_started) {   /* and turns with her facing f (S+0x1c): +0x34 = (fz, 0, -fx), +0x40 = -f,
                                     * +0x4c = (0, 1, 0), times her scale (read from the original, docs/TOOLS.md §4) */
             const float *f = w->player.face;
-            const float *s = w->ins.model[o->model].inst[o->inst].scale;
+            const float *s = w->ride.on ? w->ride_scale : w->ins.model[o->model].inst[o->inst].scale;
             const float ax[3][3] = { { f[2], 0, -f[0] }, { -f[0], 0, -f[2] }, { 0, 1, 0 } };
             for (int r = 0; r < 3; r++)
                 for (int c = 0; c < 3; c++) base->m[r][c] = ax[c][r] * s[c];
@@ -5529,6 +5707,17 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         for (int i = 0; i < w->whud.ns; i++) {
             const WhSprite *s = &w->whud.s[i];
             hud_sprite(&w->q2d, &w->bank, s->x, s->y, s->sprite, s->sx, s->sy, s->c, s->flag);
+        }
+    if (!w->paused && w->ride.on && w->ride.drawn) {   /* her frame's bar (0x47f9b0), then the forks' (0x45de60) */
+        HudIn hi = hud_in(w);
+        hud_ride_draw(&w->q2d, &w->font, &w->bank, &hi);
+    }
+    if (!w->paused)
+        for (int k = 0; k < w->forks.n; k++) {
+            const Fork *f = &w->forks.f[k];
+            if (f->overlay || f->fade >= 0)
+                hud_fork_draw(&w->q2d, &w->font, &w->bank, w->lbank.data ? &w->lbank : NULL, f->overlay_y, f->blink,
+                              f->right, f->img, f->overlay, f->fade);
         }
     if (w->swarm.icon && w->have_vp && !w->paused) {   /* 0x45da10 from Game::Frame, before the HUD's quads */
         const float *c = w->swarm.icon_at;
@@ -6233,6 +6422,9 @@ next_level:
     w.sky = -1;
     w.outfit = -1;   /* the player's +0xba4 from her ctor */
     w.player_slot = -1;
+    memset(&w.ride, 0, sizeof w.ride);
+    memset(w.vip, 0, sizeof w.vip);
+    memset(&w.forks, 0, sizeof w.forks);
     tools_init(&w.tools);
     w.cam_target_ok = 0;
     cam_init(&w.camera);   /* 0x40bed0 from the level's load (0x406a20): every holder, the free one selected */

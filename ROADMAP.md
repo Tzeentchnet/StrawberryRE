@@ -233,8 +233,8 @@ graphics API directly.
       ride: [docs/TOOLS.md](docs/TOOLS.md) §10), type 320's swarm with her catch mode and the hurt (§6), tool 3's HUD (§9.4), the seeds
       she drops and their flight ([docs/COLLECT.md](docs/COLLECT.md) §3.1), the contacts' hurt (§6.2) and the NPCs'
       ([docs/NPC.md](docs/NPC.md) §5.2), her
-      press-collision events and the ray ([docs/RAY.md](docs/RAY.md)) are done; see workdone.md Phase 5 and steps
-      23–57, 60, 62–67, 70–78).
+      press-collision events and the ray ([docs/RAY.md](docs/RAY.md)), the mini-games' ride, forks and HUD
+      ([docs/MINIGAME.md](docs/MINIGAME.md)) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–81).
       Left:
       - the reset list, the pickups' sparkles, the mini-games' seeds (`0x465bd0`, `0x465dd0`)
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
@@ -242,7 +242,8 @@ graphics API directly.
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the camera's other motions (kinds 3–7 and 9: messages 522–527 and 530, mostly in the mini-games) and the
         stick's part in the follow camera ([docs/CAMERA.md](docs/CAMERA.md) §9)
-      - the HUD's particles, the KeyFinder, the mini-games' HUD; the subtitles' button icons and portrait
+      - the HUD's particles, the KeyFinder; the subtitles' button icons and portrait; the mini-games' crash seeds,
+        hit objects and sounds
       - cartoon outlines, the stencil shadow volumes (`0x429b90`), the shader-less paths of the non-skinned meshes
         (`0x444870`, `0x445a40`), particles
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
@@ -328,8 +329,11 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–80 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–81 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
-2. The camera's other motions (kinds 3–7 and 9, mostly the mini-games') and the stick's part in the follow camera
-   ([docs/CAMERA.md](docs/CAMERA.md) §9).
+1. The camera's other motions (kinds 3–7 and 9, mostly the mini-games': kind 6 on MG_01), the forks' snaps
+   (`0x40ca00`, `0x40c800`), the shake `0x489570`, and the stick's part in the follow camera
+   ([docs/CAMERA.md](docs/CAMERA.md) §9). The mini-games' ring needs that camera for its centre
+   ([docs/MINIGAME.md](docs/MINIGAME.md) §6).
+2. The rest of the mini-games' ride: the seeds she drops in a crash (`0x465b70`, `0x465dd0`), MG_05's hit objects
+   (`0x4353f0`), the engine's and the sides' sounds, the wake's particles (`0x49b930`).

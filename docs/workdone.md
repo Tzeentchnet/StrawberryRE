@@ -1585,3 +1585,42 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       spark's flight 0.1622 / 0.1596 (was 0.186), the petals at 7.28 / 7.26. The viewer's logs are byte-equal to the
       last build's on Level_01–08, MG_02, Garden and the sequence run; on the bush run they change from 7.00, and
       the shorter flight's fewer sparkles (rand()) change her fidget at 10.16.
+81. ~~The mini-games' player and HUD (Phase 5).~~ Done 2026-12-08 ([docs/MINIGAME.md](MINIGAME.md); [HUD.md](HUD.md)
+    §1, §7; [VM.md](VM.md) §6):
+    - **The ride.** Message 335 [player, inst] puts her on the instance's trajectory (`+0xa78`, `0x47dea0`): point 3 +
+      200 along it, speed 900, the level's side and height ranges and wall body, scale 0.1 / 0.2 / 1, the length
+      `+0xb88` and the time `+0xb84`. Her update `0x451e10` then runs only `0x47e2f0`. That frame steps the hop
+      (`0x47f7b0`; message 337 `0x47f750`). It sets the ring's alpha and centre (the fov 80 × boost) and moves the
+      point by her facing × speed. The point snaps to the trajectory and then, in xz, to a 46-point Catmull-Rom curve
+      about her segment, and she turns toward the curve by one 0.09 step (`0x47f430`). The hold `+0x278` and the time
+      count down; the arrows ramp the side and height, the jump button the boost (1 .. 1.25, sounds 0x53 / 0x54). Her
+      feet sit off the curve by the side and up by the height and the hop. The wall test `0x414e10` gives the crash
+      (white flash, request 0x3d / 0x43 / 0x47, sounds), else the animation (0x38 .. 0x3c, 0x45, 0x46, 0x4c) and the
+      side sounds' rand().
+    - **Her facing.** `0x479b70` keeps only the facing's x and z. Her start `0x4513c0` runs after the init script's
+      335, facing her along minus her `+0x40` axis (the ctor's `+0x414`) when no Way snaps her; the viewer's
+      `player_begin` now starts from that, not from (0, 0, 0).
+    - **The forks** (type 330, `0x45dad0`, `0x45db10`, `0x45ddb0`). 395 starts the choice: her speed to 400 over 1 s,
+      the side picks the branch, the overlay `0x45de60`. 396 [fork, a, b] starts the way: her hold 3 s
+      (`0x454b30(3)`), her side ± t × 400, the black fade `0x45e260`, and at 2 s her point at the branch's object.
+      397 sets the picture.
+    - **The HUD.** The ring `0x4908b0` (eight sprites 44, turning in 5 s, sized and coloured by the boost), the timer
+      `0x458b30` (minutes:seconds, pulsing red under 15 s), the bar `0x47f9b0` with its marker, `0x4598f0`'s time-over
+      text, the forks' overlay. These are sprites 44 and 68–77 of the table.
+    - **The VarInterpolators.** Message 1100 [var, from, to, kind, n], sent or sent now (`0x44adcb` → `0x472ba0`): 64
+      CCactusInterpolators that ramp a script variable, stepped each frame by `0x472ca0` (Game::Frame `0x4032c6`). The
+      scripts drive the ride's speed with them.
+    - **Ported.** `src/ride.c` / `ride.h` (new), `src/hud.c` (`ring`, `timer`, `hud_ride_draw`, `hud_fork_draw`),
+      `src/camera.c` (`cam_interp_start`, `cam_interp_step`), `src/text.c` (`text_font_cell`), and `src/view.c` (the
+      messages, the hosts, `ride_tick`, `vip_start`, the MG and FORK lines).
+    - **Tools.** `tools/mgcmp.py`: a break on `0x47e2f0` logs the ride, her feet, facing and animation, the HUD's
+      ring and the forks (list `0x55866c`) in the original, and compares them with the viewer's MG and FORK lines.
+    - **Checked.** MG_01 for 30 s: the speeds within a tick, her point 33 ahead from the original's first frames,
+      the time within 0.005. MG_01 with keys: side within 2.3, height within 3, boost within 0.0013, the same
+      animations. MG_06 for 60 s: the first fork's states within 3 ticks, the time 161.892 / 161.941 at 50 s.
+      MG_03 for 40 s: within 7 through the first stop and the restart, at most 68 later at speed 2000. MG_05 for 40 s:
+      the stop, the restart and the turns, with the script about 10 ticks earlier in the viewer. The ring's centre
+      differs where the camera does (kind 6 is not ported). The viewer's logs are byte-equal to the last build's on
+      Level_01–08, MG_02 and Garden.
+    - **Not done.** The mini-games' camera; the seeds dropped in a crash; MG_05's hit objects; the engine's, sides'
+      and hits' sounds; the wake's particles; `0x451ce0`'s outfit sync.

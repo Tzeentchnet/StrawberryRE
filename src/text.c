@@ -257,6 +257,7 @@ static const uint8_t *glyph_of(const TextFont *f, uint16_t code)   /* 0x428980 (
 
 static float cell_h(const TextFont *f) { return (fabsf(f->b->M) * 2 + f->extra + f->b->H) * f->k; }   /* 0x428a50 */
 static float line_h(const TextFont *f) { return (f->extra + f->b->H) * f->k; }                        /* 0x428a30 */
+float text_font_cell(const TextFont *f) { return cell_h(f); }
 
 /* 0x428a70: *x += the advance, *y = the line's height; a new line (4000) moves *y down and *x to 0. The glyph, or
  * NULL */

@@ -91,6 +91,14 @@ static int ip_step(CamInterp *ip, float dt, float out[3])
     return ip->state;
 }
 
+/* for the scripts' VarInterpolators (message 1100, 0x472ba0) */
+void cam_interp_start(CamInterp *ip, float len, int fn, const float from[3], const float *to, int by_speed)
+{
+    if (by_speed) ip_start_speed(ip, len, fn, from, to);
+    else ip_start(ip, len, fn, from, to);
+}
+int cam_interp_step(CamInterp *ip, float dt, float out[3]) { return ip_step(ip, dt, out); }
+
 /* ---- the quaternion helpers ---- */
 
 /* the 3 x 3 of 0x40f660 for q (x, y, z, w): conjugated, then scaled by 2 / |q|^2 (q need not be a unit); out[3i + j]

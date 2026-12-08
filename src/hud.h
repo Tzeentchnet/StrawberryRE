@@ -27,6 +27,10 @@ typedef struct {
     float spin_d, spin2_d, wheel_d;
     uint8_t vm8;       /* the VM's +8: message 1172 sets it, 1173 clears it (0x44adf3, 0x44ae00) */
     uint8_t vm10;      /* the VM's +0x10: 1150 sets it, 1151 clears it (0x44aaea, 0x44aadd) */
+    /* the mini-games' ring 0x4908b0 (docs/MINIGAME.md §2): +0 its alpha (the boost's, the ride sets it), +4 its
+     * period 5 s (0x490890), +0xc its clock, +0x10 / +0x14 its centre (her feet on the screen) */
+    float ring_a, ring_p, ring_t, ring_x, ring_y;
+    float ring_d;      /* the clock the frame draws with */
 } Hud;
 
 /* what the HUD reads of the game */
@@ -38,6 +42,11 @@ typedef struct {
     const uint8_t *owned;   /* her +0xbdc..+0xbe0, NULL = none */
     uint8_t be1;            /* her +0xbe1 */
     float *gauge;           /* her +0xbac; the change's third step adds 1 (at most 1) */
+    float mg_time;          /* her +0xb84: the mini-game's time (0x458b30) */
+    float game_clock;       /* [0x50d174]+0x20: the timer's blink */
+    /* the ride's own 2D (0x47f9b0, 0x4598f0), drawn by her frame before the HUD's: */
+    uint8_t ride;           /* her frame ran the ride this tick */
+    float ride_dist, ride_len;   /* the distance along the trajectory, +0xb88 */
 } HudIn;
 
 void hud_init(Hud *h);
@@ -62,6 +71,12 @@ void hud_tool_given(Hud *h, int32_t tool);
 int hud_shown(const Hud *h);
 /* 0x458da0's state for one frame of dt: the clocks, the change, the gauge's fill, the wheel's turn */
 void hud_tick(Hud *h, const HudIn *in, float dt);
+/* the ride's progress bar 0x47f9b0 and, at time 0, 0x4598f0's text; her frame draws them before the HUD */
+void hud_ride_draw(TextList *l, TextFont *f, const TextBank *b, const HudIn *in);
+/* type 330's choice 0x45de60 at height y (blink, right: +0x191, +0x190; pic the level image of message 397) and its
+ * black quad 0x45e260 (alpha < 0: none) */
+void hud_fork_draw(TextList *l, TextFont *f, const TextBank *b, const TextBank *lb, float y, int blink, int right,
+                   uint32_t pic, int overlay, float alpha);
 /* 0x458da0's quads, from the state hud_tick left */
 void hud_draw(const Hud *h, TextList *l, TextFont *f, const TextBank *b, const HudIn *in);
 

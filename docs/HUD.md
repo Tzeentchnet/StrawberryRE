@@ -26,14 +26,14 @@ index `i` (`App+0x3f0`, docs/VM.md §9.1):
 
 | step | when | what |
 |---|---|---|
-| `0x4908b0` | i = 1, 5, 10, 12 (MG_01, MG_03, MG_05, MG_06) | the mini-games' own HUD; not ported |
+| `0x4908b0` | i = 1, 5, 10, 12 (MG_01, MG_03, MG_05, MG_06) | the mini-games' ring about her (MINIGAME.md §2) |
 | `0x472d80(0)` | always | the dashboard's particles, group 0 (§7) |
 | `0x457f70` | not MG_04 | the outfit icon (§3) |
 | `0x459250` | difficulty `App+0x3f4` = 0 | the KeyFinder (§7) |
 | (return) | i = 15, 16, 17 | the menu |
 | `0x458000` | not MG_04 nor MG_02 | the collection panel (§4) |
 | `0x4590f0`, `0x458540`, `0x458290` | the story levels: not Garden (14) nor a mini-game (1, 3, 5, 8, 10, 12) | the tool's change (§5), the gauge (§6.1), the wheel (§6.2) |
-| `0x458b30` | MG_01, MG_03, MG_05, MG_06 | not ported |
+| `0x458b30` | MG_01, MG_03, MG_05, MG_06 | the mini-games' timer (MINIGAME.md §2) |
 
 ## 2. The sprites
 
@@ -182,7 +182,8 @@ So the held tool is the big one in the middle (i = 2), with the one before it on
   original's pictures and are not FVF `0x144` quads.
 - The KeyFinder `0x459250` (difficulty 0): an arrow (entries 70, 71) to the key object `0x467cc0` finds, with its
   distance in the debug log ("KeyFinder KeyDist:%f"). While there is no key object it is in state 2 and draws nothing.
-- The mini-games' HUD (`0x4908b0`, `0x458b30`).
+- The mini-games' HUD (`0x4908b0`, `0x458b30`), the bar their player draws (`0x47f9b0`) and the forks' overlay
+  (`0x45de60`) are ported since 2026-12-08 (MINIGAME.md). Their ring's centre needs the mini-games' camera.
 - What changes the outfit and the gauge in play: `+0xba4`, her use of the tools. The viewer keeps −1, and the gauge
   changes only through the tool's change and the energy pickups (COLLECT.md §4). The count follows the seeds she takes
   (COLLECT.md §3) since 2026-12-05.

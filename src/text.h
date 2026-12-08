@@ -88,6 +88,7 @@ void text_font_init(TextFont *f, const TextBank *b, float out_w, float out_h);
 void text_font_size(TextFont *f, float size);   /* 0x428b40 */
 void text_font_measure(const TextFont *f, const uint16_t *s, float *w, float *h);   /* 0x428c10 */
 void text_font_draw(TextFont *f, TextList *l, float *x, float *y, const uint16_t *s);   /* 0x446bb0 */
+float text_font_cell(const TextFont *f);   /* 0x428a50: the cell height */
 
 /* ---- the text box App+0x8c ---- */
 typedef struct {

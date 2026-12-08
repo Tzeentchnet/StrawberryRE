@@ -27,6 +27,7 @@ static const HudSprite k_sprite[] = {
     [38] = { 11, 0, 0, 63, 63 },       /* the panel's sprite that turns (0x4cdf90), added */
     [39] = { 81, 0, 0, 63, 63 },       /* the gauge's (0x4cdfa4), added */
     [40] = { 0, 0, 0, 1, 1 },          /* 0x4cdfb8: tool 3's flash (0x48c960), image 0 */
+    [44] = { 103, 0, 0, 255, 255 },    /* 0x4ce008: the mini-games' ring (0x4908b0), added */
     [48] = { 82, 0, 0, 63, 63 },       /* 0x4cdfd8..: tool 3's backdrop by outfit (0x48c340: 48 + 0..5) */
     [49] = { 82, 64, 0, 127, 63 },
     [50] = { 82, 128, 0, 191, 63 },
@@ -47,6 +48,15 @@ static const HudSprite k_sprite[] = {
     [65] = { 104, 1, 64, 1, 91 },
     [66] = { 104, 1, 93, 1, 126 },
     [67] = { 104, 65, 65, 126, 126 },  /* the spirals' other sparkles (0x48ca00) */
+    [68] = { 0, 0, 1, 255, 255 },      /* 0x4ce1e8: the fork's picture, its image message 397's (0x45de60) */
+    [69] = { 117, 1, 427, 62, 511 },   /* its arrows, left and right (mirrored) */
+    [70] = { 117, 62, 427, 1, 511 },
+    [72] = { 127, 1, 1, 63, 63 },      /* 0x4ce238..: the progress bar's marker (0x47f9b0: 72, MG_03 73, MG_05 74) */
+    [73] = { 127, 64, 1, 127, 63 },
+    [74] = { 127, 1, 64, 63, 127 },
+    [75] = { 127, 96, 96, 127, 128 },  /* its bottom, its top (76) and its middle (77) */
+    [76] = { 127, 96, 64, 127, 95 },
+    [77] = { 127, 64, 64, 95, 127 },
     [78] = { 129, 0, 0, 127, 127 },    /* 0x4ce350..: the sequence's keys (0x48d250: 81, 79, 78, 80 for keys 0..3) */
     [79] = { 129, 128, 128, 255, 255 },
     [81] = { 129, 0, 128, 127, 255 },
@@ -89,6 +99,7 @@ void hud_init(Hud *h)
     h->wheel_t = 10;      /* the ctor 0x457ae0 */
     h->wheel_d = 10;
     h->alpha = h->scale = 1;
+    h->ring_p = 5;        /* 0x490890 */
 }
 
 int hud_msg(Hud *h, uint32_t id)
@@ -193,9 +204,17 @@ static void wheel_tick(Hud *h, const HudIn *in, int n, float dt)
     if (n >= 1 && h->wheel_t < 0.2f) h->wheel_t += dt;   /* 0x4bbde4 */
 }
 
+static int mg_timed(int lv) { return lv == 1 || lv == 5 || lv == 10 || lv == 12; }   /* MG_01, 03, 05, 06 */
+
 void hud_tick(Hud *h, const HudIn *in, float dt)
 {
-    if (!hud_shown(h) || menu(in->level)) return;
+    if (!hud_shown(h)) return;
+    if (mg_timed(in->level)) {   /* 0x4908b0's clock, after its draw */
+        h->ring_d = h->ring_t;
+        h->ring_t = (float)((double)h->ring_t + dt);
+        if (h->ring_t > h->ring_p) h->ring_t = 0;
+    }
+    if (menu(in->level)) return;
     if (in->level != 8 && in->level != 3) {   /* 0x458000's clock after its draw */
         h->spin_d = h->spin;
         if (h->spin > 2.0f) h->spin = 0;   /* 0x4bbdc0 */
@@ -314,6 +333,161 @@ static void digits(uint16_t *out, int32_t n, const uint16_t *d)
     while (n && k < 15);
     while (k) out[m++] = d[(int)tmp[--k]];
     out[m] = 0;
+}
+
+/* 0x4908b0, MG_01, 03, 05, 06: eight sprites 44 about her feet on the screen, added, turning once in the period, as
+ * big as the boost is small and coloured by it */
+static void ring(const Hud *h, TextList *l, const TextBank *b)
+{
+    float a = h->ring_a, rr = h->ring_d / h->ring_p;
+    float k = (float)((1.0 - a) * 3.0 + 2.5);   /* 0x4bb288, 0x4bd784 */
+    int32_t R, G, B;
+    if (a > 0.5f) {
+        R = (int32_t)lrintf((float)(((double)a - 0.5) * 510.0));            /* 0x4bf050 */
+        B = (int32_t)lrintf((float)((2.0 - ((double)a + a)) * 55.0 + 200.0));   /* 0x4bd4a4, 0x4bbd90 */
+    } else R = 0, B = (int32_t)lrintf((float)((double)a * 510.0));
+    G = (int32_t)lrintf((float)((double)a * 102.0));   /* 0x4bd4f0 */
+    uint32_t c = (((((uint32_t)R | 0xffffff00u) << 8) | (uint32_t)G) << 8) | (uint32_t)B;
+    int32_t ang = (int32_t)lrintf((float)((double)rr * 512.0));
+    float rad = (float)((double)k * 110.0);   /* 0x4beb84 */
+    int ia = ang & 0x1ff, iq = (ang - 0x80) & 0x1ff;
+    float A = g_cos[ia] * rad, B2 = g_sin[ia] * rad, C = g_cos[iq] * rad, D = g_sin[iq] * rad, X = h->ring_x,
+          Y = h->ring_y;
+    const float xy[8][2] = {
+        { X - A - C, D + Y + B2 }, { X - A + C, B2 + Y - D }, { C + X + A, Y - B2 - D }, { A + X - C, Y - B2 + D },
+        { X - B2 - D, C + Y + A }, { X - B2 + D, A + Y - C }, { D + X + B2, Y - A - C }, { B2 + X - D, Y - A + C },
+    };
+    const int32_t an[8] = { ang, ang + 0x80, ang + 0x100, ang + 0x180, 0x100 - ang, 0x80 - ang, -ang, 0x180 - ang };
+    for (int i = 0; i < 8; i++) sprite_turned(l, b, xy[i][0], xy[i][1], &k_sprite[44], an[i], k, k, c, 0x207);
+}
+
+/* 0x458b30, MG_01, 03, 05, 06: her time +0xb84 as minutes:seconds at the top, in the common font; under 15 s it
+ * pulses red twice a 0.6 s */
+static void timer(TextList *l, TextFont *f, const TextBank *b, const HudIn *in)
+{
+    if (!f) return;
+    int32_t v = (int32_t)in->mg_time, mins = v / 60, secs = v % 60;   /* _ftol */
+    float S = 40, X = 320, Y = 40, k = 10;   /* 0x42200000, 0x43a00000, 0x41200000 */
+    uint32_t c;
+    if (v < 15) {
+        int32_t p = (int32_t)lrintf((float)((double)in->game_clock * 100.0)) % 60;   /* 0x4bb258 */
+        double g = p < 30 ? p * 0.01f + 1.0 : 1.3f - (p - 30) * 0.01f;   /* 0x4bb28c, 0x4bd4c8 */
+        c = p > 15 && p < 45 ? 0xffff3333u : 0xffffffffu;
+        S = (float)(g * 40.0), k = (float)(g * 10.0);   /* 0x4bd2c4, 0x4bb238 */
+        X = (float)(320.0 - k);
+    } else c = 0xaaff66ccu;
+    text_font_size(f, S);
+    Y = (float)((double)Y - S * 0.5);
+    const uint16_t *dg = text_string(b, 0x20000), *colon = text_string(b, 0x20012);
+    if (!dg || !colon) return;
+    uint16_t s[32], t[16];
+    float w = 0, hh = 0, sx, sy;
+    digits(s, mins, dg);
+    text_font_measure(f, s, &w, &hh);
+    X = (float)((double)X - ((double)w + k));
+    sx = X + 2, sy = Y + 2;   /* 0x4bbdc0 */
+    f->colour = 0xc8330033u;
+    text_font_draw(f, l, &sx, &sy, s);
+    f->colour = c;
+    text_font_draw(f, l, &X, &Y, s);
+    X = (float)((double)k + X), sx = X + 2, sy = Y + 2;
+    f->colour = 0xc8330033u;
+    text_font_draw(f, l, &sx, &sy, colon);
+    f->colour = c;
+    text_font_draw(f, l, &X, &Y, colon);
+    if (secs < 10) {   /* 0x4288f0(0), then the digit appended (0x428840) */
+        digits(s, 0, dg);
+        digits(t, secs, dg);
+        int n = 0;
+        while (s[n]) n++;
+        for (int i = 0; t[i] && n < 31; i++) s[n++] = t[i];
+        s[n] = 0;
+    } else digits(s, secs, dg);
+    X = (float)((double)k + X), sx = X + 2, sy = Y + 2;
+    f->colour = 0xc8330033u;
+    text_font_draw(f, l, &sx, &sy, s);
+    f->colour = c;
+    text_font_draw(f, l, &X, &Y, s);
+}
+
+void hud_ride_draw(TextList *l, TextFont *f, const TextBank *b, const HudIn *in)
+{
+    if (!in->ride) return;
+    /* 0x47f9b0: the bar at x 606 from y 46 down, its marker by the distance */
+    float y = (float)(k_sprite[76].y1 - k_sprite[76].y0) + 46.0f;   /* 0x4bedcc */
+    sprite_centred(l, b, 606, 46, &k_sprite[76], 1, 1, 0xfe808080u, 0x107);   /* 0x44178000, 0x42380000 */
+    float h77 = (float)(k_sprite[77].y1 - k_sprite[77].y0);
+    for (int i = 0; i < 4; i++) {
+        sprite_centred(l, b, 606, y, &k_sprite[77], 1, 1, 0xfe808080u, 0x107);
+        y = (float)((double)h77 + y);
+    }
+    y = (float)((double)y - h77 * 0.5);
+    sprite_centred(l, b, 606, y, &k_sprite[75], 1, 1, 0xfe808080u, 0x107);
+    double fr = in->ride_len != 0 ? (double)in->ride_dist / in->ride_len : 0;
+    float xo = 0;
+    uint32_t sh = 0xfe000000u;
+    if (in->level == 1 || in->level == 12) fr *= 1.6393442f, xo = -10;   /* 0x4bedc8 */
+    if (in->level == 5) fr *= 1.0362694f, sh = 0;                      /* 0x4bedc4 */
+    if (fr < 0) fr = 0;
+    else if (fr > 1) fr = 1;
+    float my = (float)((46.0 - y) * fr + y);
+    int e = in->level == 5 ? 73 : in->level == 10 ? 74 : 72;
+    float mx = (float)(606.0 + xo);
+    sprite_centred(l, b, (float)(mx - 1.0), (float)(my - 1.0), &k_sprite[e], 1, 1, sh + 0x303030u, 0x107);
+    sprite_centred(l, b, mx, my, &k_sprite[e], 1, 1, 0xfe808080u, 0x107);
+    if ((int32_t)in->mg_time > 0 || !f) return;
+    /* 0x4598f0: string 0x2001c at size 22 by the clock picture (common image 26, 31 x 31 at (576, 16)) */
+    const uint16_t *s = text_string(b, 0x2001c);
+    if (!s) return;
+    text_font_size(f, 22);
+    float w = 0, hh = 0;
+    text_font_measure(f, s, &w, &hh);
+    float ty = (float)(32.0 - text_font_cell(f) * 0.5);   /* 0x4bd4fc */
+    float tx = (float)((608.0 - w) - 32.0 - 5.0);          /* 0x4bd4f8, 0x4bbdd4 */
+    float sx = tx + 2, sy = ty + 2;
+    f->colour = 0xfe000000u;
+    text_font_draw(f, l, &sx, &sy, s);
+    f->colour = 0xfe808080u;
+    text_font_draw(f, l, &tx, &ty, s);
+    uint32_t cc[4];
+    quad4(cc, 0xfe808080u);
+    text_quad_int(l, b, 26, 576, 16, 31, 31, 0, 0, 31, 31, cc, 0x107);
+}
+
+void hud_fork_draw(TextList *l, TextFont *f, const TextBank *b, const TextBank *lb, float y, int blink, int right,
+                   uint32_t pic, int overlay, float alpha)
+{
+    if (overlay) {   /* 0x45de60 */
+        if (lb) {
+            HudSprite p = k_sprite[68];
+            p.img = (int)(pic & 0xffff);
+            sprite_centred(l, lb, 320, y, &p, 1, 1, 0xff808080u, 0x107);
+        }
+        sprite_centred(l, b, 220, y, &k_sprite[69], 1.2f, 1.2f, 0xff808080u, 0x207);
+        if (blink && !right) sprite_centred(l, b, 220, y, &k_sprite[69], 1.2f, 1.2f, 0xff808080u, 0x207);
+        sprite_centred(l, b, 420, y, &k_sprite[70], 1.2f, 1.2f, 0xff808080u, 0x207);
+        if (blink && right) sprite_centred(l, b, 420, y, &k_sprite[70], 1.2f, 1.2f, 0xff808080u, 0x207);
+        if (f) {   /* strings 0x200fb..0x200fd at size 30, centred, 30 apart from y + 70 */
+            text_font_size(f, 30);
+            for (int k = 0; k < 3; k++) {
+                const uint16_t *s = text_string(b, 0x200fbu + (uint32_t)k);
+                if (!s) continue;
+                float w = 0, hh = 0;
+                text_font_measure(f, s, &w, &hh);
+                float x = (float)(320.0 - w * 0.5), ty = (float)((double)k * 30.0 + y + 70.0);
+                float sx = x + 2, sy = ty + 2;
+                f->colour = 0xc8330033u;
+                text_font_draw(f, l, &sx, &sy, s);
+                f->colour = 0xaaff66ccu;
+                text_font_draw(f, l, &x, &ty, s);
+            }
+        }
+    }
+    if (alpha >= 0) {   /* 0x45e260: the screen black at alpha x 255 */
+        uint32_t cc[4];
+        quad4(cc, (uint32_t)lrintf((float)((double)alpha * 255.0)) << 24);
+        text_quad_int(l, text_white_bank(), 0, 0, 0, 640, 480, 0, 0, 0, 0, cc, 0x107);
+    }
 }
 
 /* 0x458000: the collection panel */
@@ -435,7 +609,8 @@ void hud_draw(const Hud *h, TextList *l, TextFont *f, const TextBank *b, const H
 {
     if (!hud_shown(h)) return;
     int lv = in->level;
-    /* 0x4908b0 on MG_01, MG_03, MG_05, MG_06 and 0x472d80(0), the dashboard's particles: not ported */
+    if (mg_timed(lv)) ring(h, l, b);   /* 0x4908b0 */
+    /* 0x472d80(0), the dashboard's particles: not ported */
     if (lv != 8) {   /* 0x457f70: the outfit's icon */
         int k = in->outfit + 1;
         sprite_int(l, b, 15, 5, &k_sprite[k >= 0 && k <= 5 ? 21 + k : 27], 1, 1, 0xff808080u, 0x107);
@@ -443,7 +618,10 @@ void hud_draw(const Hud *h, TextList *l, TextFont *f, const TextBank *b, const H
     /* 0x459250 at difficulty 0, the KeyFinder: not ported */
     if (menu(lv)) return;
     if (lv != 8 && lv != 3) panel(h, l, f, b, in);
-    if (!story(lv)) return;   /* the mini-games' 0x458b30: not ported */
+    if (!story(lv)) {
+        if (mg_timed(lv)) timer(l, f, b, in);   /* 0x458b30 */
+        return;
+    }
     int n = tools_owned(in);
     if (n < 1) return;
     gauge(h, l, b, n);

@@ -1,0 +1,178 @@
+# The mini-games' ride
+
+MG_01, MG_03, MG_05 and MG_06 (level indices 1, 5, 10 and 12, docs/VM.md §9.1) put the player on a trajectory. She
+follows its curve at the speed the script gives her. The arrows move her across the curve and up and down, the jump
+button speeds her up, and she crashes into the walls. MG_01 and MG_06 have forks (type 330) that slow her down to a
+choice of two branches. The HUD adds a ring about her, a timer and a progress bar.
+
+The port: `src/ride.c` (the ride and the forks), `src/hud.c` (the ring, the timer, the bar, the forks' overlay) and
+`src/view.c` (the messages, the hosts, the VarInterpolators of §5). `tools/mgcmp.py` compares it with the original
+(§7).
+
+## 1. Her ride mode
+
+Message 335 [player, inst] (`0x4545a9`) stores the instance's trajectory (`inst+0x8c`, FORMAT_INS.md §4) in her
+`+0xa78` and calls `0x47dea0`. From then on her update `0x451e10` sets the HUD's `+0x58` to 1, runs `0x47e2f0` (unless
+`+0x800` is set) and `0x451ce0`, and returns: nothing else of her frame runs.
+
+Her other messages in the ride:
+
+| id | args | handler | what |
+|---|---|---|---|
+| 336 | [player, n] | `0x4545d7` | the speed `+0xa90` = n; the scripts send it every tick, often from a VarInterpolator (§5) |
+| 337 | [player] | `0x45480d` → `0x47f750` | the hop (§1.3) |
+| 349 | [player, n] | `0x454599` | the time `+0xb84` = n seconds |
+| 310 | [player, n] | `0x4547f2` | the hold `+0x278` = n / 100 s, forced (the scripts start with 0x3b9ac9ff) |
+
+### 1.1 The start `0x47dea0`
+
+- Her point `+0xa80` = trajectory point 3 + 200 × the unit vector from point 3 to point 4. Her feet go there, and
+  `0x479b70` faces her along that vector. That function is the steering's facing setter: it keeps only x and z,
+  normalised, and (1, 0, 0) if they are shorter than 0.01. So her facing `S+0x10` is always flat, also in the frame.
+- The speed is 900, the side's limit `+0xb24` −200, the ramps `+0xb50` and `+0xb60` 0.2, the boost `+0xa94` 1.
+- Per level:
+
+| level | side speed `+0xb4c` | height speed `+0xb5c` | height `+0xb20` .. `+0xb1c` | wall test radius / up `+0xb34`, `+0xb38` | probe `+0xb28` | request | scale `+0x58` |
+|---|---|---|---|---|---|---|---|
+| MG_03 | 500 | 500 | −125 .. 100 | 80 / 50 | (0, −20, 0) | 0x38 | 0.2 |
+| MG_05 | 1000 | 0 | −400 (side limit −400 too) | 50 / 125 | 0 | 0x44 | 1 |
+| MG_01, MG_06 | 500 | 500 | −240 .. 50 | 50 / 125 | 0 | 0x3e | 0.1 |
+
+- The height `+0xadc` starts at its minimum. The length `+0xb88` is the sum of the lengths of segments 0 .. n − 2. The
+  time `+0xb84` = length / 900 (the script's 349 replaces it).
+- The engine's loop sound (`0x45ef40` on samples 0x67, 0x50, 0x56 of `[0x54515c]`) is not ported.
+
+In the original, her start `0x4513c0` runs after the init script's messages. So right after 335 she is faced again
+along her `+0x414`. With no Way to snap to, that is the constructor's value: minus her `+0x40` axis (`0x4507c5`), which
+is (0, 0, −1) on MG_01 and MG_05 and (0, 0, 1) on MG_03 and MG_06. From there, the ride's turn (§1.2, step 5) brings her onto the curve in about 0.1 s. Her
+start also sets the hold to 0.5 s and her scale to 1, which the ride's first frame replaces.
+
+### 1.2 The frame `0x47e2f0`
+
+In order:
+
+1. Her scale `+0x58..+0x60` (0.1, 0.2 or 1, above), then the hop's step `0x47f7b0`.
+2. s = 1 while held (`+0x278` > 0), else the boost. A fork in state 1 or 2 forces her speed (§3): f.
+3. Unless held with no fork forcing her, the HUD's ring: the fov is 80 × max(s, 1) (`0x40bf80`), her feet through
+   `0x413790` onto the screen, the ring's centre `[0x54519c]+0x10/+0x14` = (x × 640, y × 480 − 50), its alpha `+0` =
+   (s − 1) × 4. While held it is 0.
+4. s ×= the speed, the crash's wait `+0xb40` −= dt, each fork's `+0x194` = s (`0x45e1b0`), s = f if forced. Her point
+   moves by her facing × s × dt.
+5. The point snaps to the trajectory (`poly_nearest`). Three Catmull-Rom spans of 16 points, about the segment it is on
+   (the indices clamped to the ends), make the 46-point curve `+0xa7c`, and the point is snapped to it in xz. Her
+   facing turns toward the curve's direction there (30 points ahead on MG_05) by one step of 0.09 (`0x47f430`, a
+   quaternion turn of min(1.5 × t, 1) of the angle). The turn clock `+0xa8c` counts in steps of 0.002 s, but the loop
+   writes its target, so only its first step turns.
+6. The hold counts down. While it is not above 0 the time counts down (not below 0), and:
+   - left and right (actions 0, 1) move the side `+0xa98` by value × side speed × dt within ± the limit, MG_05 scaling
+     the value by its ramp time `+0xb44`/`+0xb48` over 0.2; the ramp times decay at 2/s;
+   - up and down (2, 3) move the height the same way, within its range (not on MG_05);
+   - the jump button (6) raises the boost by 0.2/s up to 1.25 (unless a fork forces her speed), else it falls by 0.15/s,
+     or 0.5/s with action 5 held, down to 1. On MG_01 and MG_06 sounds 0x53 and 0x54 mark the change, at most every
+     1.5 s by the game clock.
+7. Her feet = the point + (−dir.z, 0, dir.x) normalised × (side + a fork's side, §3) + (0, height + hop, 0).
+8. The wall test `0x414e10` at her feet + the probe, with her radius and up. A hit, with no wait, s > 10 and no hop, is
+   a crash: `0x401e20(0.5, 0x80ffffff)` (a white flash), the seeds she drops (`0x465b70`, not ported), boost 1, wait 1,
+   then:
+   - MG_03: request 0x3d and sound 0x42 + rand() % 6;
+   - MG_01, MG_06: request 0x43 and sound 0x55;
+   - MG_05: the camera's shake `0x489570` (not ported), her controller reset, request 0x47 (the hit object's test
+     `0x4353f0` and its sounds are not ported).
+9. Otherwise her animation request: 0x3a/0x39 (MG_05: 0x46/0x45, while the side sound's wait is out) when left/right is
+   pressed, 0x3b/0x3c while up/down is held, 0x4c on MG_05 under speed 10, else 0x38. None while hopping or held.
+10. On a fresh left or right press, with no hop and no hold, a side sound once the wait `+0xb74` is out: MG_05 sample
+    rand() % 4 + 11 and 0.1 s (and the frame ends there), MG_01 and MG_06 rand() % 4 + 15 and 1.5 s. The samples are
+    not ported; their rand() is.
+
+The wake's particles (`0x49b930`, MG_01 and MG_06) and the engine's pitch are not ported.
+
+### 1.3 The hop `0x47f750`, `0x47f7b0`
+
+Message 337 starts it: state 1, her blender's fade 0.2 (`0x442390`), her controller reset, request 0x48, sound 0x51.
+With T = 1000 / speed: state 1 rises over T to 300 (1 − (1 − t/T)² × 300); state 2 stays at 300 for 600 of the way,
+then request 0x4a; state 3 comes down over T, then request 0x4b and sound 0x52.
+
+### 1.4 The bar `0x47f9b0`
+
+Her frame also draws the progress bar at x 606: sprite 76 at y 46, four 77 below it, 75 at the bottom. The marker (72;
+73 on MG_03, 74 on MG_05) sits at the distance along the trajectory over its length, scaled by 1.6393442 and moved 10
+left on MG_01 and MG_06, or by 1.0362694 with no shadow on MG_03, clamped to the bar. The distance is the sum of the
+segments before hers and her share of hers. At time 0, `0x4598f0` draws string 0x2001c at size 22 by common image
+26 (the clock, 31 × 31 at (576, 16)).
+
+## 2. The HUD `0x4908b0`, `0x458b30`
+
+- **The ring `0x4908b0`.** Eight sprites 44 (common image 103) about the centre, added (flag 0x207). They turn once in
+  5 s (`0x490890`; the HUD's clock `+0xc`). Their radius is (1 − a) × 3 + 2.5 times 110, and their size is (1 − a) × 3 +
+  2.5. The colour comes from a: red (a − 0.5) × 510 and blue (2 − 2a) × 55 + 200 above 0.5; below it red 0 and blue
+  a × 510; green a × 102. With the boost at 1 the alpha is 0 and the ring draws nothing.
+- **The timer `0x458b30`.** The time `+0xb84` as minutes:seconds at the top centre in the common font, size 40, colour
+  0xaaff66cc with a shadow 0xc8330033 2 down and right. Under 15 s it pulses: the game clock × 100 % 60 picks the size
+  (1 .. 1.3 × 40) and, between 15 and 45, red 0xffff3333.
+
+The HUD's other steps run as on the story levels (HUD.md §1). `0x458b30` takes the place of the tools' steps.
+
+## 3. The forks (type 330)
+
+Vtable `0x4bb44c`. Init `0x45dad0` lists the fork in `0x55866c` (count `0x558694`), right `+0x190` = 1. The tick
+`0x45db10` runs from Game::Frame (`0x45e2c0`). The handler `0x45ddb0` takes:
+
+- 395 [fork]: state `+0x16c` 1, its clock `+0x18c` and the blink `+0x198`, `+0x191` 0.
+- 396 [fork, a, b]: the branches `+0x180`, `+0x184`, then `0x45e0c0`. From state 1 it goes to state 2 with clock 0,
+  snaps the camera (`0x40ca00`, not ported) and holds her for 3 s, forced (`0x454b30` → `0x4541d0(3, 1)`): her time
+  stops.
+- 397 [fork, img]: the picture `+0x188` (from the level's bank).
+
+The states:
+
+1. The choice. The clock runs, right = her side > 0 (`0x47f930`), and the blink toggles every 0.2 s. Her speed goes
+   from her own (`+0x194`) to 400 over 1 s (`0x45e1e0`). The overlay `0x45de60` comes down from y −200 to 150 in
+   0.5 s: the picture at x 320; arrows 69 (left, x 220) and 70 (right, x 420) at 1.2, the chosen one drawn twice
+   while blinking; strings 0x200fb..0x200fd at size 30 from y + 70.
+2. The way. Her speed is 400, her side ± clock × 400 toward the choice (`0x45e150`). The overlay goes back up in
+   0.5 s, and from 1 s the screen goes black (`0x45e260`, alpha (clock − 1) × 255). Past 2 s her point moves to the
+   chosen branch's object (`0x47f950`), her side, height and boost reset (`0x47f980`), the camera snaps (`0x40c800`,
+   not ported), and state 3 starts.
+3. The black fades out over 1 s, then state 4 (done).
+
+## 4. The animations
+
+The requests go to her controller's slot 4 (FORMAT_ANI.md). In the comparisons below, clips 1000 (0x38), 1001/1002
+(0x39/0x3a), 1003/1004 (0x3b/0x3c), 1005 (the hop's 0x48) and 1009 (MG_05's 0x47 and 0x4c) are chosen on the same
+ticks as in the original.
+
+## 5. The VarInterpolators (message 1100)
+
+The scripts ramp the speed with message 1100 [var, from, to, kind, n], sent or sent now (SENDNOW): `0x44aab0`'s case
+1100 (`0x44adcb`) calls `0x472ba0` on `[0x5349b4]+0x12c`. That is a pool of 64 entries of 0x48 bytes: on +0, the target
++4, var +0x10 and a CCactusInterpolator +0x14 (CAMERA.md §3.1). An entry is taken ("Error : No more VarInterpolator !!!"
+when none is free) and var is set to from at once. Kind 0 runs at n a second; kinds 1..3 run over n / 100 s with the
+function kind − 1. Each frame `0x472ca0` (from `0x44baf0`, Game::Frame `0x4032c6`, with the game's dt) steps every
+entry and sets var to the value truncated. The entry is freed when the step answers 0. MG_01's script, for example,
+takes the speed from 1000 to 0 over 3.5 s, and MG_05's from 2000 to 0 over 2 s.
+
+## 6. Not ported
+
+- The camera: the fork's snaps (`0x40ca00`, `0x40c800`), the shake, and the kinds the mini-games' scripts use (kind 6
+  on MG_01, CAMERA.md §9). Without them the viewer's camera does not follow her, and the ring's projection (§1.2 step
+  3) is not the original's.
+- The seeds she drops in a crash (`0x465b70`, `0x465dd0`), MG_05's hit objects (`0x4353f0`) and their sounds.
+- The engine's loop and pitch, the side samples (`0x4711e0`), the wake's particles (`0x49b930`).
+- `0x451ce0`'s outfit sync.
+
+## 7. The checks
+
+`tools/mgcmp.py LEVEL [--keys ...]` breaks on `0x47e2f0` in the original (under `tools/vmtrace.py`'s level warp). It
+logs the ride's fields, her feet and facing, her animation, the HUD's ring and the forks, and compares them with the
+viewer's MG and FORK lines tick by tick (2026-12-08, ENG, difficulty 0):
+
+| run | ticks | result |
+|---|---|---|
+| MG_01, 30 s | 2942 | speeds from the script's ramps within one tick; her point 33 ahead from the start (the original's first frames after the load, dt 0.1 and 0.056, run the VM ahead of the ride), unchanged through the stop and the restart; time within 0.005 after the hold |
+| MG_01, keys from 25 s (left, right, jump, up, down) | 3064 | side within 2.3, height within 3, boost within 0.0013, the same animations on the same ticks |
+| MG_06, 60 s | 5963 | the first fork's states at 4205/4204 (1), 4781/4778 (2), 4982/4979 (3), 5082/5080 (4); the time 161.892 / 161.941 at 50 s, with the 3 s hold |
+| MG_03, 40 s | 3974 | the falling, curving path within 7 through the first stop and the restart's first 2.5 s; later at most 68 on the curves at speed 2000 (0.034 s of the way); her facing flat in both |
+| MG_05, 40 s | 3970 | the stop at −5352 / −5368, the restart, the turns; the script runs about 10 ticks earlier in the viewer (the original's first frame jumps the VM from 0 to 10), so her point leads by up to 0.3 s of the way |
+
+The ring's alpha matches (0 with the boost at 1). Its centre's y does not, because the camera differs (§6). The viewer's
+logs are byte-equal to the last build's on Level_01–08, MG_02 and Garden.

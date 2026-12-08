@@ -110,6 +110,9 @@ typedef struct {
 } CamHost;
 
 void cam_init(Camera *c);
+/* CCactusInterpolator for others: 0x4134e0 (a length) or 0x413540 (by_speed: a speed), and 0x413620 */
+void cam_interp_start(CamInterp *ip, float len, int fn, const float from[3], const float *to, int by_speed);
+int cam_interp_step(CamInterp *ip, float dt, float out[3]);
 /* messages 500..564 for camera 0 (0x40d260): 1 = handled */
 int cam_msg(Camera *c, const CamHost *h, uint32_t id, const uint32_t *args, int nargs);
 /* 0x44bc40 for a player, before the cameras run: her facing (S+0x10), +0x29f, her steering's +0x134 */
