@@ -43,10 +43,14 @@ typedef struct {
 void hud_init(Hud *h);
 /* the 512-step cosine table 0x5cc814 (0x4895f0), also read by the menus' panel (src/menu.c) */
 const float *hud_cos_table(void);
+/* and its sine table 0x5cb804 */
+const float *hud_sin_table(void);
 /* 0x457c10(x, y, sprite, sx, sy, colour, flag, 0): an entry of the sprite table 0x4cdc98 centred on (x, y), its size
  * the source's times (sx, sy), through 0x421ed0; also page 0x20's characters (21..27) */
 void hud_sprite(TextList *l, const TextBank *b, float x, float y, int sprite, float sx, float sy, uint32_t colour,
                 int flag);
+/* the sprite table's entry: its common image and x0, y0, x1, y1 in texels; 0 = not in the table */
+int hud_sprite_rect(int sprite, int *img, int r[4]);
 /* 0x457b50(x, y, sprite, sx, sy, colour, flag): the same entry with its top left corner at (x, y), its size rounded
  * (fistp), through 0x421a20; menu page 0x27's picture (20) */
 void hud_sprite_at(TextList *l, const TextBank *b, int x, int y, int sprite, float sx, float sy, uint32_t colour, int flag);

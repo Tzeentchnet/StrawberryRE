@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "player.h"
+#include "wandhud.h"
 
 /* One dream convertible object (0xf4 bytes at 0x534d48 + 0xf4 i; 0x455b20 adds them, at most 256, "Too many
  * DreamConvertibleObject"). The rest of its sub-object +0x10 (0x48dfc0) is the glow drawn around it (sprites through
@@ -63,6 +64,7 @@ typedef struct {
     float (*fov)(void *ctx);                              /* 0x40c190(0): the selected holder's +4 */
     void (*set_fov)(void *ctx, float fov);                /* 0x40bf80(0, fov): its +8 (message 501's) */
     int32_t (*rand)(void *ctx);                           /* 0x49ec88 */
+    WandHud *hud;                                         /* the HUD of states 2..8 (0x48c340 ..), NULL = none */
 } WandHost;
 
 void wand_reset(WandList *l);

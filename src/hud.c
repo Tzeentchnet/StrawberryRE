@@ -26,7 +26,31 @@ static const HudSprite k_sprite[] = {
     [36] = { 47, 63, 63, 0, 0 },       /* its basket (0x4cdf68), mirrored both ways */
     [38] = { 11, 0, 0, 63, 63 },       /* the panel's sprite that turns (0x4cdf90), added */
     [39] = { 81, 0, 0, 63, 63 },       /* the gauge's (0x4cdfa4), added */
-    [80] = { 129, 128, 0, 255, 128 },  /* 0x4ce2d8: type 320's icon above her (0x45da70) */
+    [40] = { 0, 0, 0, 1, 1 },          /* 0x4cdfb8: tool 3's flash (0x48c960), image 0 */
+    [48] = { 82, 0, 0, 63, 63 },       /* 0x4cdfd8..: tool 3's backdrop by outfit (0x48c340: 48 + 0..5) */
+    [49] = { 82, 64, 0, 127, 63 },
+    [50] = { 82, 128, 0, 191, 63 },
+    [51] = { 82, 192, 0, 255, 63 },
+    [52] = { 82, 0, 64, 63, 127 },
+    [53] = { 82, 64, 64, 127, 127 },
+    [54] = { 82, 0, 129, 127, 254 },   /* 0x4ce0d0: its ring (0x48c3c0) */
+    [55] = { 82, 128, 65, 191, 127 },  /* its spirals' sparkles by outfit (0x48d120: 55 + 0..5) */
+    [56] = { 82, 192, 65, 254, 126 },
+    [57] = { 82, 128, 128, 191, 191 },
+    [58] = { 82, 192, 128, 255, 191 },
+    [59] = { 82, 128, 193, 191, 254 },
+    [60] = { 82, 192, 192, 254, 254 },
+    [61] = { 104, 1, 1, 1, 30 },       /* 0x4ce15c: its spirals by outfit (0x48ca00: 61 + 0..5), a column of texels */
+    [62] = { 104, 1, 32, 1, 63 },
+    [63] = { 104, 65, 0, 65, 31 },
+    [64] = { 104, 65, 32, 65, 63 },
+    [65] = { 104, 1, 64, 1, 91 },
+    [66] = { 104, 1, 93, 1, 126 },
+    [67] = { 104, 65, 65, 126, 126 },  /* the spirals' other sparkles (0x48ca00) */
+    [78] = { 129, 0, 0, 127, 127 },    /* 0x4ce350..: the sequence's keys (0x48d250: 81, 79, 78, 80 for keys 0..3) */
+    [79] = { 129, 128, 128, 255, 255 },
+    [81] = { 129, 0, 128, 127, 255 },
+    [80] = { 129, 128, 0, 255, 128 },  /* 0x4ce2d8: type 320's icon above her (0x45da70); key 3 of tool 3 */
 };
 
 /* the tables 0x4895f0 fills at start: 512 steps of 0x4bef94 = 2 pi / 512 */
@@ -49,6 +73,12 @@ const float *hud_cos_table(void)
 {
     trig_init();
     return g_cos;
+}
+
+const float *hud_sin_table(void)
+{
+    trig_init();
+    return g_sin;
 }
 
 void hud_init(Hud *h)
@@ -222,16 +252,33 @@ static void sprite_centred(TextList *l, const TextBank *b, float x, float y, con
     text_quad_virtual(l, b, s->img, x - w * 0.5f, y - hh * 0.5f, w, hh, (float)s->x0, (float)s->y0, du, dv, cc, flag);
 }
 
+/* an entry of k_sprite that is set (entry 40's image is 0) */
+static const HudSprite *sprite_of(int sprite)
+{
+    if (sprite < 0 || sprite >= (int)(sizeof k_sprite / sizeof k_sprite[0])) return NULL;
+    const HudSprite *s = &k_sprite[sprite];
+    return s->img || s->x1 || s->y1 ? s : NULL;
+}
+
+int hud_sprite_rect(int sprite, int *img, int r[4])
+{
+    const HudSprite *s = sprite_of(sprite);
+    if (!s) return 0;
+    *img = s->img;
+    r[0] = s->x0, r[1] = s->y0, r[2] = s->x1, r[3] = s->y1;
+    return 1;
+}
+
 void hud_sprite(TextList *l, const TextBank *b, float x, float y, int sprite, float sx, float sy, uint32_t colour,
                 int flag)
 {
-    if (sprite < 0 || sprite >= (int)(sizeof k_sprite / sizeof k_sprite[0]) || !k_sprite[sprite].img) return;
+    if (!sprite_of(sprite)) return;
     sprite_centred(l, b, x, y, &k_sprite[sprite], sx, sy, colour, flag);
 }
 
 void hud_sprite_at(TextList *l, const TextBank *b, int x, int y, int sprite, float sx, float sy, uint32_t colour, int flag)
 {
-    if (sprite < 0 || sprite >= (int)(sizeof k_sprite / sizeof k_sprite[0]) || !k_sprite[sprite].img) return;
+    if (!sprite_of(sprite)) return;
     sprite_int(l, b, x, y, &k_sprite[sprite], sx, sy, colour, flag);
 }
 

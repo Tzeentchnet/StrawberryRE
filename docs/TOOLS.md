@@ -459,7 +459,7 @@ npccmp (Level_07, 08), plantcmp, animcmp and blendcmp Level_02 give the same num
 ## 9. Tool 3 in use: the dream wand
 
 Ported in `src/wand.c` (the table, its tick, the use) and `src/view.c` (the host: positions, fades, the fov, the
-hiding); checked with `tools/wandcmp.py` (§9.5). Written 2026-12-07.
+hiding); checked with `tools/wandcmp.py` (§9.6). Written 2026-12-07.
 
 ### 9.1 The table `0x534d48`
 
@@ -532,13 +532,64 @@ pressed (`0x449b70`), `+0x54` = id. Anything else, or not on the ground: the old
 scripts' `COL_ACTOR_*` tests wake on them: Level_07's object 12 sends message 338 (her big jump) when she lands on it.
 Ported in `player_move` (`src/view.c`); the loader keeps the collision ids (`src/level/ins.c`).
 
-### 9.4 Not ported
+### 9.4 The HUD of states 2..8 (`0x48c340` .. `0x48d5d0`)
 
-The HUD's part (`0x48c340` .. `0x48d5d0`, camera-facing sprites of `0x4cdc98`), the glows and sparks (the particle
-pool `0x5cd0cc`, `0x48dfc0`, `0x48f6d0`), her blender's layer (anim 1016) during a direct use (`0x4423c0`), what a
-converted NPC (slot 63) or type 326 does after, and the class words of replacement types not seen on Level_07/08.
+The use draws the sequence's pictures itself, each tick, in 640 × 480 units. A depth makes some of them quads in the
+world, placed in the camera's view. Ported in `src/wandhud.c` (tick side) and `draw_wand_hud` (`src/view.c`, frame
+side).
 
-### 9.5 Checked
+- **The camera cache** `0x48c4a0(fov)`, called at the top of the use with −1 and again by the zooms of states 4 and 6
+  with the fov they set: tan(fov / 2) → `0x5cd0a8` (fov across, in degrees; −1 reads the selected holder's), the
+  screen's height / width → `0x5cd0bc`, her outfit `+0xba4` + 1 = 0..5 → index 0, 5, 1, 2, 4, 3 → `0x5cd0c4`.
+- **Screen to world** `0x48c5a0(x, y, d)`: eye + F·d + R·(tan·d·(1.01 − x·0.00315625)) + U·(tan·asp·d·(1.01 −
+  y·0.0042083)). Eye `0x55a118`, the axes R `0x55a0dc`, U `0x55a0e8`, F `0x55a0f4`. R is the *unmirrored* right,
+  the view matrix's column 0 negated; without that, the port drew the HUD mirrored. Each quad `0x48c670` goes into
+  the renderer's list 4 (`[0x4efea8]+0x474`: 64-byte entries, +0x10 the texture record, +0x34 the vertex count,
+  +0x3c 24-byte vertices of FVF 0x142). The instance pass draws them as EFFECT_BLEND, depth-sorted. `0x422e80`
+  links an entry into its list only when the next one is taken, so the newest (`[R+0x450]`) is still pending
+  when a tick ends.
+- **The ring** `0x48c3c0(k, flat, pulse)`: sprite 54 (image 82). Its centre is lerp(her screen point, (320, 240), k),
+  where her screen point is `0x48d060`: her feet + (0, 100, 0) through the camera. Size (k·1800 + 200) / 128, plus
+  sin(clock·−2π)·0.4 when it pulses; its clock `0x5cd08c` advances by dt and wraps at 1. With flat set it is a 2D
+  sprite (`0x457c10`, flag 0x107); otherwise it is a quad 9000 ahead.
+- **The spirals** `0x48cfc0(k)`: a0 = the game clock `[0x50d174]+0x20` × 2.512. For i = 0..4:
+  - `0x48ca00(i·1.256 + a0, …)` builds a strip of 39 quads 9500 ahead (sprite 61 + idx, colour 0x80808080), with a
+    spark at j = 0, 3, …, 39 (sprite 67, scale j/39·4.5 + 0.7, colour 0x40808080);
+  - then `0x48d120((i + ½)·1.256 + a0)` adds sparkles at j = 3, 8, …, 38 (sprite 55 + idx, 9800 ahead, scale
+    u·4 + 0.7).
+
+  Angles go through the 512-entry tables (`hud_sin_table`).
+- **The backdrop** `0x48c340`: sprite 48 + idx at (320, 240), 10000 ahead, scale 640 / (w + 1).
+- **The flash** `0x48c960(a)`: sprite 40 (image 0), a 2D additive sprite (flag 0x207) of 1280 × 960, colour
+  0xff000000 | aaa with a = fistp(a·128). State 7's last frame gives −1, colour 0xfd7f7f80.
+- **The keys** `0x48d250(keys, n)`: the row `0x5cd0a4` slides toward n at 4 per second. Four cases set each key's
+  offset, scale and alpha. The asked key blinks every 0.2 s (`0x5cd0c0`, `0x5cd094`) and is drawn through
+  `0x45da70` at scale × 0.7. Sprites 81, 79, 78, 80 are keys 0..3.
+- **The reset** `0x48d5d0` at state 4's end: the clocks back to 0.
+
+Per state, in the use's order:
+
+| State | Calls |
+|---|---|
+| 2 | ring(1 − t, flat) |
+| 3 | ring(1); t −= dt; flash(t·3.333) while t > 0 |
+| 4 | zoom; at the end reset and keys; ring(s), spiral(s), backdrop |
+| 5 | keys while n < 4 and t > 0; spiral(0), ring(0, pulse), backdrop |
+| 6 | zoom; ring(1 − s), spiral(1 − s), backdrop |
+| 7 | ring(1), flash(1 − max(t·3.333, 0)) |
+| 8 | ring(t·1.667, flat) while it runs |
+
+The 2D pieces go to the frame's 2D list (`draw_2d`, before the swarm's icon). The 3D quads are drawn farthest first
+(10000, 9800, 9500, 9000) as EFFECT_BLEND before the models. The other objects are hidden in states 3..7
+(`wand_frozen`).
+
+### 9.5 Not ported
+
+The glows and sparks (the particle pool `0x5cd0cc`, `0x48dfc0`, `0x48f6d0`), her blender's layer (anim 1016) during
+a direct use (`0x4423c0`), what a converted NPC (slot 63) or type 326 does after, and the class words of replacement
+types not seen on Level_07/08.
+
+### 9.6 Checked
 
 `tools/wandcmp.py LEVEL --keys ... [--set-pos T:X,Y,Z]` breaks just after the use (`0x47de59`) and logs the state,
 `+0xcf8`, the keys asked and given, gauge, hold, fov, her target and the entry's object and replacement (cell, `+0x78`,
@@ -556,6 +607,44 @@ move her feet (`+0xc`, `+0x240`) beside one at 5 s with `--set-pos` and she fall
   1266 attached 14.94 / 14.96, 59 detached 15.19 / 15.21, 1266 grown 15.94 / 15.97; the fov within 1.95 (the drift),
   the scale within 0.025, the fade within 0.03. The keys drawn differ (1 0 1 0 / 0 0 1 1, both set B): the shuffle's
   rand() state is not the original's at that point.
+
+**The HUD** (§9.4): `tools/wandhudcmp.py [LEVEL] [--keys ...] [--set-pos ...] [--view-only] [--all-quads] [-v]`. The
+defaults are object 59's run above, 16 s.
+
+How the original's side is read:
+
+- `0x457c10` breaks, filtered to the HUD's callers (`0x48c340` .. `0x48d5d0`, `0x45da70` .. `0x45dac0`), give the
+  2D sprites.
+- At `0x47de59` it reads list 4 (reversed) and the pending entry `[R+0x450]` (kind 0, stride 0x18, images 82 and
+  104).
+- Each vertex is turned back into 640 × 480 and a depth through `0x55a118`, `0x55a0dc`, `0x5cd0a8` and `0x5cd0bc`.
+
+The viewer writes the same pieces to `--anim-log` (WHG, WH3, WH2 lines). It runs twice: on its own clock, then with
+the original's game clock replayed (`--wand-hud-replay`, from the WHG lines' clock=). The original's game clock leads
+the VM's time by 0.011–0.108 s (mean 0.021), since it counts frames and the VM counts 100 Hz ticks. The spirals turn
+with that clock.
+
+Level_07 (2026-12-07): the HUD on 441 ticks of the original and 714 of the viewer (7.82 .. 14.97 s). On 429 of the
+common ticks, both are in the same state with the same pictures (images, colours, counts); 3 have other pictures and
+7 are in another state.
+
+With the clock replayed:
+
+- The backdrop matches exactly, and the 3D ring of states 3 and 7 is within 0.01.
+- The 2D ring of state 2 is within 0.81 (median 0.27).
+- The keys of state 5 have a median of 0, are within 1 for 98 % and within 1.3 at worst.
+- The spirals, sparks and sparkles of state 5 have a median of 0 and are within 1 for 99–99.7 %. The worst cases
+  (15.4, 9.3, 8.9) are a single step of the 512-entry angle table.
+- In states 4 and 6 the medians are 0.8–1.3. The ring is within 19 (state 4) and 53 (state 6), and state 8's 2D ring
+  within 5.2. The flashes' colours are a step apart. All of these follow the states' own progress, which the original
+  counts in frame dt.
+
+On its own clock, the viewer's spirals are off by a median of 19 (up to 244). The ring's pulse, the keys' slide and
+the blink drift for the same reason: the original advances them by the frame's dt and the port by 0.01. The keys
+drawn differ by the shuffle's rand() state, as above.
+
+The 3D quads are depth-tested 9000–10000 ahead and drawn before the models, so a model farther away than that could
+cover them. This is rare, since the other objects are hidden in states 3..7.
 
 ## 10. Tool 4 in use: the butterfly
 
@@ -637,8 +726,8 @@ box's, the wand's and the plant's keys).
 ## 11. Open
 
 - The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the
-  outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's HUD and glows
-  (§9.4); tool 4's particles (§10.4).
+  outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's glows
+  (§9.5); tool 4's particles (§10.4). Tool 3's HUD timed by the frames' dt, as the original's (§9.6).
 - The hurt's other kinds: who sends kinds 1, 3, 4; the stars and the rumble; `+0xd2c`'s conversion (§6.2).
 - Type 325's sparkles and screen effect (`0x490350`, `0x495cf0`), and its return checked against the original (§6.4).
 - The rest of the dynamic list (§7.4).

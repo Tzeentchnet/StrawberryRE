@@ -75,7 +75,7 @@ def set_pos_xyz(a):
     return [float(v) for v in a.set_pos.split(':')[1].split(',')]
 
 
-def run_original(a, path):
+def run_original(a, path, extra=None):
     st = {'lvl': False, 'done': False, 'p': 0}
     out = open(path, 'w')
     keys, seq = split_keys(a.keys)
@@ -163,6 +163,8 @@ def run_original(a, path):
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
         dbg.pre_bps[BP_USED] = on_used
         dbg.pre_bps[vmtrace.BP_KEYPOLL] = on_poll
+        if extra:   # another tool's breakpoints on top (tools/wandhudcmp.py)
+            extra(dbg, st)
 
     argv = [a.gamedir, '--level', a.level, '--seconds', str(a.seconds + 90), '--quiet-ticks',
             '--out', os.path.join(a.out, 'trace_wand_%s.txt' % a.level), '--keys-vm']

@@ -1446,3 +1446,51 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       original steps only listed NPCs (NPC.md §7). The viewer's lines byte-equal to the last build's on Level_01–08,
       MG_02, Garden (30 s), the swarm's and the wade's runs and Level_07's ride, box, wand and plant keys.
     - **Not done.** The stars and the rumble; the NPCs' phase when unlisted.
+77. ~~Tool 3's HUD (Phase 5).~~ Done 2026-12-07 ([docs/TOOLS.md](TOOLS.md) §9.4, §9.6):
+    - **The pieces.** The use `0x454fb0` draws its states 2..8 through `0x48c340` .. `0x48d5d0`:
+      - the camera cache `0x48c4a0` (tan(fov / 2), the screen's aspect, the outfit's index);
+      - the ring `0x48c3c0`, as a 2D sprite or a quad 9000 ahead, between her screen point `0x48d060` and the centre,
+        with its 1 s pulse;
+      - the five spirals `0x48cfc0` → `0x48ca00` (39-quad strips 9500 ahead with sparks), with their sparkles
+        `0x48d120` 9800 ahead;
+      - the outfit's backdrop `0x48c340` 10000 ahead;
+      - the additive flash `0x48c960`;
+      - the keys' row `0x48d250` with the asked key's blink (`0x45da70`);
+      - the reset `0x48d5d0`.
+
+      The screen to world `0x48c5a0` uses the camera's eye and axes `0x55a0dc` / `0x55a0e8` / `0x55a0f4`.
+    - **Ported.** `src/wandhud.c` (the tick builds the pieces in 640 × 480 and a depth) and `src/wand.c` (the calls in
+      the use's order; `zoom` returns the fov it sets, for `0x48c4a0`). The sprite table's entries 40, 48–67, 78, 79
+      and 81 are added (`src/hud.c`, `hud_sprite_rect`, `hud_sin_table`). In `src/view.c`:
+      - `wand_hud_in` projects her point through camera 0's holder, as `--time` draws no frame;
+      - `draw_wand_hud` draws the quads as EFFECT_BLEND before the models, farthest first;
+      - `draw_2d` draws the 2D sprites;
+      - `--wand-hud-replay` is a test that replays the original's game clock.
+    - **Found.**
+      - `0x55a0dc` is the unmirrored right (the view matrix's column 0 negated). Without that, the port drew the HUD
+        mirrored.
+      - The quads go into the renderer's list 4 (`[0x4efea8]+0x474`). `0x422e80` links an entry only when the next
+        one is taken, so the newest (`[R+0x450]`) is pending when a tick ends. Reading only the list makes the
+        backdrop look missing.
+      - The original's game clock (`[0x50d174]+0x20`) leads the VM's time by 0.011–0.108 s, since it counts frames
+        and the VM counts 100 Hz ticks. The spirals turn with it.
+    - **Tools.** `tools/wandhudcmp.py` (breaks `0x457c10` filtered to the HUD's callers, and `0x47de59` reading list 4
+      and the pending entry, turned back into 640 × 480 through the camera's globals). The viewer's WHG, WH3 and WH2
+      lines. `tools/wandcmp.py` `run_original(..., extra)`.
+    - **Checked.** Level_07, object 59's sequence (7.82 .. 14.97 s): 429 of the common ticks have the same state and
+      pictures. With the original's clock replayed:
+      - the backdrop matches exactly;
+      - the 3D ring of states 3 and 7 is within 0.01, and the 2D ring within 0.81;
+      - the keys have a median of 0 (1.3 at worst);
+      - state 5's spirals, sparks and sparkles have a median of 0 and are within 1 for 99 %, with a worst case of one
+        step of the angle table;
+      - states 4, 6 and 8 and the flashes follow the original's frame-dt progress (ring within 19 and 53).
+
+      The viewer's other lines are byte-equal to the last build's on Level_01–08, MG_02, Garden (30 s), and
+      Level_07's wand runs (object 59, the bush 1105).
+    - **Not done.**
+      - The glows and sparks (`0x5cd0cc`, `0x48dfc0`, `0x48f6d0`).
+      - Her blend layer in a direct use.
+      - The pulse, slide and blink are timed by the frame's dt.
+      - A live screenshot of the HUD. In a live `--view` run, the camera stays on the level's opening view after
+        `--set-pos`, even with `--cam`, so the sequence never starts.

@@ -259,6 +259,9 @@ typedef struct {
     int nlock;
     /* tool 3 (docs/TOOLS.md §9): the dream convertible objects 0x534d48, and whether the sequence hides the rest */
     WandList wand;
+    WandHud whud;           /* tool 3's HUD of the last tick (src/wandhud.c), drawn by the frame */
+    float aspect_hw;        /* the render size's height / width ([0x4ec378]+8 / +4), for 0x48c4a0 */
+    float whud_eye[3];      /* --anim-log's WH lines: the frame's camera the HUD was turned into the world with */
     Swarm swarm;            /* type 320 (src/swarm.c), one at most */
     float sw_now;           /* the clock its tick and her catch run with ([0x50d174]+0x20) */
     Mat4 frame_vp;          /* the frame's view x projection, for the swarm's icon (0x45da10) */
@@ -280,6 +283,8 @@ typedef struct {
     int32_t wand_log_spark;  /* the WAND lines: 1 + the last direct use's entry (+0xd14), 0 = none */
     double setpos_t;         /* --set-pos: the VM time (s) at which her feet are moved to setpos, once; -1 = none */
     float setpos[3];
+    struct { int32_t t; float clock, x, y; } *whrep;   /* --wand-hud-replay: the original's clocks (wandhudcmp) */
+    int nwhrep;
     FILE *seedrep;           /* --seed-replay: the original's SEED lines (tools/seedcmp.py), their speeds used here */
     int wade_logged;         /* --anim-log: the last tick's WD line was written (her wade +0xd30 was above 0) */
     int give_seeds;          /* --give-seeds N: at the --set-pos time the first N attached seeds are put on the list */
@@ -567,6 +572,41 @@ static void draw_parallax(RhiDevice *dev, World *w, const Parallax *px)
         rhi_set_texture(dev, 0, w->tex[fi]);
         rhi_draw_immediate(dev, RHI_TRIANGLES, k->v, k->nvert, sizeof k->v[0]);
     }
+}
+
+/* tool 3's HUD quads (src/wandhud.c): the renderer's list 4, which the instance pass draws as EFFECT_BLEND among the
+ * blended packs, sorted by depth. They lie 9000..10000 ahead, behind nearly all else, so they are drawn here, before
+ * the objects, farthest first (the backdrop at 10000, then the sparkles at 9800, the spirals at 9500, the ring at
+ * 9000), each depth in the order they were made. Turned into the world with this frame's camera (0x48c5a0) */
+static RhiTexture *text_texture(RhiDevice *dev, World *w, int tex);
+static void draw_wand_hud(RhiDevice *dev, World *w, const float eye[3], float yaw, float pitch)
+{
+    const WandHud *h = &w->whud;
+    if (!h->nq || !w->have_text || w->paused) return;
+    float r[3], u[3], f[3];
+    camera_axes(yaw, pitch, r, u, f);   /* the view matrix's columns: right (the mirrored one), up, forward */
+    for (int k = 0; k < 3; k++) r[k] = -r[k];   /* 0x55a0dc is the unmirrored right (up x forward): x = 0 on the left */
+    memcpy(w->whud_eye, eye, sizeof w->whud_eye);
+    rhi_set_pipeline(dev, RHI_PIPE_EFFECT_BLEND);
+    static const float depth[4] = { 10000, 9800, 9500, 9000 };
+    StsVertex v[39 * 6];
+    for (int k = 0; k < 4; k++)
+        for (int i = 0; i < h->nq; i++) {
+            const WhQuad *q = &h->q[i];
+            if (!q->n || h->v[q->first].d != depth[k] || q->n > (int)(sizeof v / sizeof v[0])) continue;
+            RhiTexture *t = text_texture(dev, w, q->img);
+            if (!t) continue;
+            for (int j = 0; j < q->n; j++) {
+                const WhVert *a = &h->v[q->first + j];
+                float p[3];
+                wandhud_world(h, a, eye, r, u, f, p);
+                v[j].x = p[0], v[j].y = p[1], v[j].z = p[2];
+                v[j].color = a->c;
+                v[j].u = a->u, v[j].v = a->v;
+            }
+            rhi_set_texture(dev, 0, t);
+            rhi_draw_immediate(dev, RHI_TRIANGLES, v, (uint32_t)q->n, sizeof v[0]);
+        }
 }
 
 /* the packets as text, in the form of the shim's "px" lines (src/shim/shot.c), for tools/pxcmp.py */
@@ -2883,11 +2923,91 @@ static float wh_fov(void *c) { return cam_fov(&((World *)c)->camera); }
 static void wh_set_fov(void *c, float f) { cam_set_fov(&((World *)c)->camera, f); }
 static int32_t wh_rand(void *c) { (void)c; return (int32_t)crt_rand(); }
 
+/* --wand-hud-replay, a test: tools/wandhudcmp.py's WHG lines of the original; at each of their ticks the HUD takes the
+ * original's clock (its frame's, [0x50d174]+0x20, 0.01 to 0.1 s ahead of the VM's), which turns the spirals */
+static int wand_hud_replay_load(World *w, const wchar_t *path)
+{
+    FILE *f = _wfopen(path, L"r");
+    if (!f) return -1;
+    char ln[8192];
+    int cap = 0;
+    while (fgets(ln, sizeof ln, f)) {
+        int32_t t;
+        const char *c = strstr(ln, " clock="), *q = strstr(ln, " herq=");
+        if (strncmp(ln, "WHG ", 4) || sscanf(ln + 4, "%d", &t) != 1 || !c || !q) continue;
+        if (w->nwhrep == cap) {
+            cap = cap ? cap * 2 : 256;
+            void *n = realloc(w->whrep, (size_t)cap * sizeof *w->whrep);
+            if (!n) break;
+            w->whrep = n;
+        }
+        w->whrep[w->nwhrep].t = t;
+        w->whrep[w->nwhrep].clock = (float)atof(c + 7);
+        if (sscanf(q + 6, "%f,%f", &w->whrep[w->nwhrep].x, &w->whrep[w->nwhrep].y) == 2) w->nwhrep++;
+    }
+    fclose(f);
+    return 0;
+}
+
+/* what tool 3's HUD reads of the frame (0x48d060, [0x50d174]+0x20, [0x55a110], [0x4ec378]); its lists emptied */
+static void wand_hud_in(World *w, float now, int32_t t)
+{
+    WandHud *h = &w->whud;
+    wandhud_clear(h);
+    h->bank = w->have_text ? &w->bank : NULL;
+    h->clock = now;
+    h->dt = 0.01f;
+    h->screen_aspect = w->aspect_hw > 0 ? w->aspect_hw : 0.75f;
+    for (int i = w->nwhrep - 1; i >= 0; i--)   /* the last frame of the tick, as the original's lines keep */
+        if (w->whrep[i].t == t) {
+            h->clock = w->whrep[i].clock;
+            break;
+        }
+    /* her feet +0x240 (slot 38), 100 up, through 0x413790 to 640 x 480: camera 0's holder, as the frame will draw
+     * it (--time runs its ticks before any frame) */
+    if (!cam_live(&w->camera)) return;
+    const CamHolder *ch = cam_cur(&w->camera);
+    const float *f = w->player.pos;
+    float d[3] = { f[0] - ch->eye[0], (float)((double)f[1] + 100.0) - ch->eye[1], f[2] - ch->eye[2] };
+    float r[3], u[3], fw[3];
+    camera_axes(atan2f(ch->f[0], ch->f[2]), asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]), r, u, fw);
+    float x = d[0] * r[0] + d[1] * r[1] + d[2] * r[2], y = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
+    float z = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2];
+    float tx = tanf(ch->fov * 3.14159265f / 360), ty = tx * h->screen_aspect;
+    if (z > 0 && tx > 0) h->her[0] = (x / (z * tx) + 1) * 320, h->her[1] = (1 - y / (z * ty)) * 240;
+}
+
+/* --anim-log: the HUD's pictures of the tick, as tools/wandhudcmp.py reads the original's lists (WH3: a quad of list
+ * 4 in 640 x 480 and depth, its image, vertex count and colour, then x,y,d,u,v of each vertex; WH2: a 2D sprite,
+ * 0x457c10's arguments) */
+static void wand_hud_log(World *w, int32_t t)
+{
+    const WandHud *h = &w->whud;
+    if (!h->nq && !h->ns) return;
+    fprintf(w->animlog, "WHG %d idx=%d tan=%.5f asp=%.5f pulse=%.4f slide=%.4f blink=%.4f on=%d st=%d clock=%.4f her=%.2f,%.2f\n",
+            t, h->idx, h->tanh, h->aspect, h->pulse, h->slide, h->blink, h->blink_on, w->player.wand_state, h->clock,
+            h->her[0], h->her[1]);
+    for (int i = 0; i < h->nq; i++) {
+        const WhQuad *q = &h->q[i];
+        fprintf(w->animlog, "WH3 %d %d img=%d n=%d c=%08x", t, i, q->img, q->n, q->n ? h->v[q->first].c : 0);
+        for (int k = 0; k < q->n; k++) {
+            const WhVert *v = &h->v[q->first + k];
+            fprintf(w->animlog, " %.2f,%.2f,%.0f,%.4f,%.4f", v->x, v->y, v->d, v->u, v->v);
+        }
+        fputc('\n', w->animlog);
+    }
+    for (int i = 0; i < h->ns; i++) {
+        const WhSprite *s = &h->s[i];
+        fprintf(w->animlog, "WH2 %d %d sprite=%d x=%.2f y=%.2f sx=%.4f sy=%.4f c=%08x flag=%x\n", t, i, s->sprite, s->x,
+                s->y, s->sx, s->sy, s->c, s->flag);
+    }
+}
+
 static WandHost wand_host(World *w)
 {
     WandHost h = { w, wh_pos, wh_attached, wh_clear, wh_posed, wh_kind, wh_scale, wh_detach, wh_appear, wh_grown,
                    wh_gone, wh_npc_convert, wh_tip, wh_clip_len, wh_post, wh_blend, wh_sound, wh_sound_stop, wh_fov,
-                   wh_set_fov, wh_rand };
+                   wh_set_fov, wh_rand, NULL };
     return h;
 }
 
@@ -3400,7 +3520,10 @@ static void class_tick(World *w, float now, int npc_only)
                             wi.down[k] = (uint8_t)(input_active(it, act[k]) && fabsf(input_value(it, act[k])) > 0.9f);
                         WandHost wh = wand_host(w);
                         w->wand_now = now;
+                        wand_hud_in(w, now, t);
+                        wh.hud = &w->whud;
                         tool_wand(&w->player, &w->wand, &wh, &wi, 0.01f);
+                        if (w->animlog) wand_hud_log(w, t);
                     }
                     {   /* 0x47de5b: tool 4, the butterfly (src/tool.c tool_ride) */
                         RideHost rh = { &tc, rh_have, rh_len, tc_post, tc_sound, rh_sound_stop, rh_mount, rh_leave,
@@ -5210,6 +5333,11 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
      * App::StateMachine's 0x458da0(.., 2), on page 0 (0x408069) */
     for (int i = 0; i < w->nscreen; i++) menu_draw_screen(&w->q2d, w->screen[i]);   /* queued by the VM's frame */
     w->nscreen = 0;
+    if (!w->paused)   /* tool 3's 2D sprites (0x457c10 from its use, in the objects' walk) */
+        for (int i = 0; i < w->whud.ns; i++) {
+            const WhSprite *s = &w->whud.s[i];
+            hud_sprite(&w->q2d, &w->bank, s->x, s->y, s->sprite, s->sx, s->sy, s->c, s->flag);
+        }
     if (w->swarm.icon && w->have_vp && !w->paused) {   /* 0x45da10 from Game::Frame, before the HUD's quads */
         const float *c = w->swarm.icon_at;
         const Mat4 *vp = &w->frame_vp;
@@ -5694,6 +5822,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     double setpos_t = -1;    /* --set-pos */
     int give_n = 0;          /* --give-seeds */
     const wchar_t *seedrep = NULL;   /* --seed-replay */
+    const wchar_t *whrep = NULL;     /* --wand-hud-replay */
     float setpos[3] = { 0, 0, 0 };
     Press press[MAX_PRESS];
     double run_t = 0;   /* seconds of the run, over every level: --press's clock */
@@ -5751,6 +5880,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             if (swscanf(argv[++i], L"%lf:%f,%f,%f", &setpos_t, &setpos[0], &setpos[1], &setpos[2]) != 4) setpos_t = -1;
         }
         else if (!wcscmp(a, L"--seed-replay") && i + 1 < argc) seedrep = argv[++i];   /* a test */
+        else if (!wcscmp(a, L"--wand-hud-replay") && i + 1 < argc) whrep = argv[++i];   /* a test */
         else if (!wcscmp(a, L"--give-seeds") && i + 1 < argc) give_n = _wtoi(argv[++i]);   /* a test, with --set-pos */
         else if (!wcscmp(a, L"--npc-speed") && i + 1 < argc) npc_speed = (float)_wtof(argv[++i]);   /* a test */
         else if (!wcscmp(a, L"--difficulty") && i + 1 < argc) {   /* 0..4, what the scripts ask with 1181 */
@@ -6067,6 +6197,10 @@ next_level:
     w.setpos_t = setpos_t;
     w.give_seeds = give_n;
     memcpy(w.setpos, setpos, sizeof setpos);
+    if (whrep && wand_hud_replay_load(&w, whrep) < 0) {
+        say_err(L"%ls: cannot read\n", whrep);
+        return 1;
+    }
     if (seedrep && !(w.seedrep = _wfopen(seedrep, L"r"))) {
         say_err(L"%ls: cannot read\n", seedrep);
         return 1;
@@ -6202,6 +6336,7 @@ next_level:
         if (w.wallrep) fclose(w.wallrep);
         if (w.rayrep) fclose(w.rayrep);
         if (w.seedrep) fclose(w.seedrep);
+        free(w.whrep);
         say(L"%ls written (%.2f s of the level's code)\n", animlog, sc.vm ? sc.vm->time * 0.01f : 0);
         script_free(&sc);
         snd_shutdown();
@@ -6428,6 +6563,7 @@ next_level:
         } else fov = fov_free;
 
         /* near 6 cm as measured; the far plane covers the whole level (the original's is about 700 m) */
+        w.aspect_hw = (float)rh / (float)rw;   /* [0x4ec378]+8 / +4, read by tool 3's HUD (0x48c4a0) */
         Mat4 v = view_matrix(eye, yaw, pitch), p = proj_matrix(fov * 3.14159265f / 180, (float)rw / rh, 6,
                                                                size * 2 > 70000 ? size * 2 : 70000);
         Mat4 vp = mul(&v, &p);
@@ -6471,6 +6607,7 @@ next_level:
         npc_unlisted(&w);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
         FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
         light_place(&w, eye, yaw, pitch);
+        draw_wand_hud(dev, &w, eye, yaw, pitch);
         if (show_models)
             draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd);
         if (sd) fclose(sd);

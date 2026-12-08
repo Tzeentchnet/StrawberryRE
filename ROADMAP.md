@@ -230,14 +230,14 @@ graphics API directly.
       level requests with App::Frame's level change, Continue and the save pages, the end of a level, the end of the
       game, the bonus area, all 44 menu pages, the game camera, the level's first frame and the input's action
       tables with the keyboard ([docs/INPUT.md](docs/INPUT.md)), the four tools in use (tool 4, the butterfly
-      ride: [docs/TOOLS.md](docs/TOOLS.md) §10), type 320's swarm with her catch mode and the hurt (§6), the seeds
+      ride: [docs/TOOLS.md](docs/TOOLS.md) §10), type 320's swarm with her catch mode and the hurt (§6), tool 3's HUD (§9.4), the seeds
       she drops and their flight ([docs/COLLECT.md](docs/COLLECT.md) §3.1), the contacts' hurt (§6.2) and the NPCs'
       ([docs/NPC.md](docs/NPC.md) §5.2), her
       press-collision events and the ray ([docs/RAY.md](docs/RAY.md)) are done; see workdone.md Phase 5 and steps
-      23–57, 60, 62–67, 70–76).
+      23–57, 60, 62–67, 70–77).
       Left:
       - the reset list, the pickups' sparkles, the mini-games' seeds (`0x465bd0`, `0x465dd0`)
-      - tool 3's HUD and glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.4, §10.4); the hurt's stars
+      - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4); the hurt's stars
         and rumble, type 325's take on contact (§6.2)
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the camera's other motions (kinds 3–7 and 9: messages 522–527 and 530, mostly in the mini-games) and the
@@ -328,10 +328,10 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–76 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–77 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. Tool 3's HUD (`0x48c340`..`0x48d5d0`) and her blend layer in a direct use ([docs/TOOLS.md](docs/TOOLS.md) §9.4);
-   the hurt's stars and rumble (`0x48b690`, `0x454b80`).
+1. The hurt's stars and rumble (`0x48b690`, `0x454b80`); tool 3's glows and her blend layer in a direct use
+   ([docs/TOOLS.md](docs/TOOLS.md) §9.5).
 2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
 3. The camera's other motions (kinds 3–7 and 9, mostly the mini-games') and the stick's part in the follow camera
    ([docs/CAMERA.md](docs/CAMERA.md) §9).

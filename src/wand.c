@@ -175,13 +175,15 @@ static double ease(float u)
 }
 
 /* the zooms of states 1, 4, 6 and 8: 0x40bf80(0, (ease * 0.3 + 0.7) x the fov at the use) once t < 0.5 */
-static void zoom(Player *p, const WandHost *h, double t, int out)
+static float zoom(Player *p, const WandHost *h, double t, int out)
 {
-    if (!(t < 0.5)) return;
+    if (!(t < 0.5)) return -1;
     double u = t + t;   /* states 1 and 6 store it as a float first, 4 and 8 take 1 - u on the FPU */
     if (u < 0) u = 0;
     float e = out ? (float)(1.0 - u) : (float)u;
-    h->set_fov(h->ctx, (float)((ease(e) * 0.30000001192092896 + 0.699999988079071) * p->wand_fov));
+    float f = (float)((ease(e) * 0.30000001192092896 + 0.699999988079071) * p->wand_fov);
+    h->set_fov(h->ctx, f);
+    return f;   /* states 4 and 6 hand it to the HUD too (0x48c4a0) */
 }
 
 void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, float dt)
@@ -191,7 +193,11 @@ void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, floa
         p->wand_near = -1;
         return;
     }
-    /* 0x48c4a0(-1): the HUD's camera and the outfit's pictures (not ported) */
+    WandHud *hud = h->hud;
+    if (hud) {   /* 0x48c4a0(-1): the HUD's camera (the selected holder's fov) and the outfit's pictures */
+        wandhud_clear(hud);
+        wandhud_begin(hud, h->fov(h->ctx), in->outfit);
+    }
     double t = (double)p->wand_t - dt;   /* each state's countdown, kept on the FPU before its store */
     switch (p->wand_state) {
     case 0: {   /* 0x455011; +0x800 is taken as 0; the catch mode +0xd18 blocks the use (0x4550ac) */
@@ -236,14 +242,17 @@ void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, floa
         if (!(p->wand_t > 0)) p->wand_t = 1, p->wand_state = 2;
         h->post(h->ctx, 36);
         return;
-    case 2:   /* 0x455366: the HUD comes in (0x48c3c0(1 - t, 1, 0)) */
+    case 2:   /* 0x455366: the HUD comes in */
         p->wand_t = (float)t;
+        if (hud) wandhud_ring(hud, (float)(1.0 - (p->wand_t < 0 ? 0.0 : (double)p->wand_t)), 1, 0);
         if (!(p->wand_t > 0)) p->wand_state = 3, p->wand_t = 0.3f;
         h->post(h->ctx, 36);
         return;
-    case 3:   /* 0x4553df: its flash, 0x48c960(t x 3.33) */
+    case 3:   /* 0x4553df: its flash */
+        if (hud) wandhud_ring(hud, 1, 0, 0);
         p->wand_t = (float)t;
         if (p->wand_t > 0) {
+            if (hud) wandhud_flash(hud, (float)(t * 3.3333332538604736));
             h->post(h->ctx, 36);
             return;
         }
@@ -254,10 +263,13 @@ void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, floa
         return;
     case 4: {   /* 0x455472: zoom out, then the keys */
         p->wand_t = (float)t;
-        zoom(p, h, t, 1);   /* and 0x48c4a0(fov) */
+        float s = t < 0 ? 0.0f : (float)t;   /* [esp+0x10] */
+        float zf = zoom(p, h, t, 1);
+        if (hud && zf >= 0) wandhud_begin(hud, zf, in->outfit);   /* 0x48c4a0(the zoom's fov) */
         if (!(p->wand_t > 0)) {
             p->wand_t = 12.0f;
             p->wand_state = 5;
+            if (hud) wandhud_reset(hud);
             /* 0x48d5d0: the HUD's keys reset; the four keys from the outfit's set (+0xba4 + 1: 0x455a54) */
             static const int32_t A[4] = { 0, 1, 2, 3 }, B[4] = { 0, 1, 0, 1 }, C[4] = { 0, 1, 2, 0 };
             static const int32_t *const set[6] = { B, A, B, C, A, C };
@@ -274,7 +286,12 @@ void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, floa
             p->wand_n = 0;
             p->wand_ok = 0;
         }
-        h->post(h->ctx, 38);   /* the HUD: 0x48c3c0(s, 0, 0), 0x48cfc0(s), 0x48c340 */
+        if (hud) {
+            wandhud_ring(hud, s, 0, 0);
+            wandhud_spiral(hud, s);
+            wandhud_backdrop(hud);
+        }
+        h->post(h->ctx, 38);
         return;
     }
     case 5: {   /* 0x45562c: the keys, 12 s (not while +0x800) */
@@ -286,19 +303,27 @@ void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, floa
             p->wand_n++;
             h->sound(h->ctx, 0x5e);
         }
-        if (p->wand_n < 4 && p->wand_t > 0)
-            h->post(h->ctx, 38);   /* 0x48d250(the keys, n) */
-        else {
+        if (p->wand_n < 4 && p->wand_t > 0) {
+            if (hud) wandhud_keys(hud, p->wand_seq, p->wand_n);
+            h->post(h->ctx, 38);
+        } else {
             p->wand_ok = p->wand_t > 0;
             p->wand_t = 1;
             p->wand_state = 6;
             h->post(h->ctx, 39);
         }
-        return;   /* the HUD: 0x48cfc0(0), 0x48c3c0(0, 0, 1), 0x48c340 */
+        if (hud) {
+            wandhud_spiral(hud, 0);
+            wandhud_ring(hud, 0, 0, 1);
+            wandhud_backdrop(hud);
+        }
+        return;
     }
-    case 6:   /* 0x455784: zoom in */
+    case 6: {   /* 0x455784: zoom in */
         p->wand_t = (float)t;
-        zoom(p, h, t, 0);   /* and 0x48c4a0(fov) */
+        float s = t < 0 ? 0.0f : (float)t;   /* [esp+0x10] */
+        float zf = zoom(p, h, t, 0);
+        if (hud && zf >= 0) wandhud_begin(hud, zf, in->outfit);   /* 0x48c4a0(the zoom's fov) */
         if (!(p->wand_t > 0)) {
             p->wand_t = 0.3f;
             p->wand_state = 7;
@@ -307,10 +332,23 @@ void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, floa
             h->sound(h->ctx, 0x5d);
         } else
             h->post(h->ctx, 36);
-        return;   /* the HUD fades: 0x48c3c0(1 - s, 0, 0), 0x48cfc0(1 - s), 0x48c340 */
-    case 7:   /* 0x4558a9: the flash, 0x48c960(1 - 3.33 t) */
+        if (hud) {   /* the HUD goes back to the centre */
+            float k = (float)(1.0 - s);
+            wandhud_ring(hud, k, 0, 0);
+            wandhud_spiral(hud, k);
+            wandhud_backdrop(hud);
+        }
+        return;
+    }
+    case 7:   /* 0x4558a9: the flash */
         p->wand_t = (float)t;
         if (!(p->wand_t > 0)) p->wand_t = 0.6f, p->wand_state = 8;
+        if (hud) {
+            float a = (float)((double)p->wand_t * 3.3333332538604736);
+            if (a < 0) a = 0;
+            wandhud_ring(hud, 1, 0, 0);
+            wandhud_flash(hud, (float)(1.0 - a));   /* -1 on its last frame (t = 0.6) */
+        }
         return;
     case 8:   /* 0x45592f: zoom out, then the conversion */
         p->wand_t = (float)t;
@@ -324,7 +362,8 @@ void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, floa
                 if (h->rand(h->ctx) % 3 == 0) h->sound(h->ctx, 0x70);
             }
         }
-        return;   /* 0x48c3c0(1.67 t, 1, 0) while it runs */
+        if (hud && p->wand_state == 8) wandhud_ring(hud, (float)((double)p->wand_t * 1.6666666269302368), 1, 0);
+        return;
     default:
         return;
     }
