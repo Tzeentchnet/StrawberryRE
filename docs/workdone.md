@@ -1367,3 +1367,22 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       Level_07 (box, wand, plant keys).
     - **Not done.** The seeds' flight after the drop (`0x465630`, `0x465830`), the stars `0x48b690` and the rumble
       `0x454b80`, the contacts' kind 2 hurt.
+73. ~~The seeds she drops and their flight (Phase 5).~~ Done 2026-12-07 ([docs/COLLECT.md](COLLECT.md) §3.1, §5):
+    - **The drop** `0x465540` (from the hurt's `0x454cc0(5, 0)`, 85 above her feet): the nearest Way's point and
+      direction (`0x46ec10`, its return not tested), the floor under that point (`0x4169e0`), then the last n seeds
+      taken thrown from there with `+0x190` = i % 5 (the doc had i / 5: the `idiv`'s remainder is kept).
+    - **The throw** `0x465630` (`src/collect.c` `seed_throw`): forward or back along the Way (`rand() % 2`), up by
+      `rand() / 32767 x 4`, normalized, x 380; the bounce `+0x194` from its fall to that floor; re-celled, shown at once,
+      on the dynamic list, `+0x17c` cleared (the doc said the flight set it), the sparkle's 3 rand().
+    - **The flight** `0x465830` (`seed_fly`, from `src/view.c` `seed_tick`): the clock `+0x18c` (the fade from 1 s
+      left, detached at 0), the fall at 900, the ray: stays, y turned over, a wall (|ny| < 0.3) turns it back, a floor
+      gives the bounce; every fifth frame back on the Way and along it. Retaken from 0.5 s (`+0x18c` <= 4.5).
+    - **Tools.** `tools/seedcmp.py` (SEED, SEEDFLY lines; breaks at `0x465540`, `0x465816`, `0x452110`); the viewer's
+      `--give-seeds N` and `--seed-replay FILE` (tests).
+    - **Checked.** Level_02, her feet in volume 484 at 5 s, 5 seeds: starts within 0.008, |v| 380 on the Way's line,
+      the original's bounces equal the formula; with the original's speeds the tracks within a median of 2.7–4.4 and
+      at most 20 (frame dt), the distances within 3.3, the fade from 4.02 / 4.01 s, the end at 5.00 s in both; seed
+      738 taken again and dropped at 10.34 / 10.35 and 12.33 / 12.35 in both. The viewer's other lines byte-equal to
+      the last build's on Level_01–04, 08, MG_02, Garden, Level_07 and the swarm's Level_02 run.
+    - **Not done.** The mini-games' throw and flight (`0x465bd0`, `0x465dd0`), the long fall's drop (`0x451e10` →
+      `0x454cc0`), the sparkles, the reset list.

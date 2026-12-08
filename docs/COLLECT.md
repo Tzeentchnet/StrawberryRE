@@ -57,7 +57,7 @@ except for a seed she has just dropped (§3.1), which starts at 5. Then:
    sounds a step higher. `[0x5593c4]` = the clock (`[0x50d174]+0x20`).
 3. `0x456790` puts the seed on the reset list ("Liste des instances de jeu a reseter trop petite").
 4. Slot 33 (`0x466410`) clears `+0x174` and detaches it (`0x413b10`).
-5. Unless `+0x17c` is set (the dropped seeds' flight sets it), the burst `0x4954f0(pos, 0x1000b)` plays and, when it
+5. Unless `+0x17c` is set (the throw `0x465630` clears it; nothing seen sets it), the burst `0x4954f0(pos, 0x1000b)` plays and, when it
    has a volume, she leaves its first one at once (`0x44cab0(0)` is the player; `0x449b30`): the detached seed is no
    longer tested, so the leave would not come otherwise. The original's trace shows `pvolleave` right after the 300.
 
@@ -73,18 +73,42 @@ not traced yet.
 
 Two callers take the last n seeds off the list (n no more than the count) and throw them out again:
 
-- `0x454cc0` (from the player's `0x451e10` and `0x453c70`) → `0x465540(n, position)`. Each seed is put at the
-  position (`0x465630`): `+0x18c` = 5, a random direction (`0x41ffc0`, `0x41fff0`) scaled to 380, an upward speed
-  from the height of the floor under it (`0x46ec10`, −1800, 900), `+0x190` = its index / 5, `+0xac` = −1, `+0x178`
-  = 1, and it is attached again. Its flight is `0x465830`.
+- `0x454cc0(n, dy)` (from the player's `0x451e10` and `0x453c70`) → `0x465540(n, her feet + (0, slot 40 × 0.5 +
+  dy, 0))`, that is 85 + dy above her feet.
 - `0x47e2f0` (`0x47ef44`) → `0x465b70(difficulty × 3 + 5, ..., position)` → `0x465bd0` per seed; its flight is
-  `0x465dd0` (the mini-games).
+  `0x465dd0` (the mini-games). Not ported.
 
-The flight counts `+0x18c` down until the seed can be taken again. Documented in outline, not ported.
+**The drop** `0x465540(n, pos)`. n is cut to the count. The Way query `0x46ec10(pos, dir, 1, point, 0)`
+([PLAYER_MOVE.md](PLAYER_MOVE.md) §2) gives the Way's point nearest pos and its direction there (forward, flat,
+normalized); the return is not tested, so with no Way the start and the direction are what the stack held (the port:
+pos and no direction). The start is that point at pos's height; the floor query `0x4169e0` there gives the floor's
+height. Then seed i (0..n−1) = list[count − 1 − i], the last taken first: `0x465630(start, dir, floor)` and `+0x190`
+= i **% 5** (the `idiv`'s remainder). The count drops by n.
 
-The hurt's drop (`0x453c70` → `0x454cc0(5, 0)`, at her feet + (0, 85, 0)) is ported to the count only
-(`src/view.c` `seeds_drop`, [TOOLS.md](TOOLS.md) §6.2): the count drops by 5 (at most to 0); the seeds are not put
-back out.
+**The throw** `0x465630(at, dir, floor)`: `+0xc` = at and re-celled (`0x413ab0(0)`), `+0x17c` = 0, `+0x18c` = 5;
+the speed `+0x180` = dir, turned back when `0x41ffc0(2)` > 0, with y = `0x41fff0` × 4 (rand() / 32767 × 4),
+normalized (`0x40e8a0`'s code inline) and × 380 (`0x4bdb2c`): forward or back along the Way, up at 0..76°. The
+bounce `+0x194`: from y + v t − 450 t² = floor (disc = vy² + 1800 (y − floor), `0x4bdb28`), t = (vy − √disc) / 900,
+or (vy + √disc) / 900 when that is below 0, and `+0x194` = 900 t − vy, the speed it reaches the floor with, upward;
+left as it was when disc < 0. Then `+8` |= 0x20 (the dynamic list), `+0xac` = −1, `+0x178` = 1, slot 29 (0, 1)
+(`0x4568c0`: `+0x158` = `+0x78` = 0, shown at once) and the sparkle `0x495270(pos, this)` (3 particles, `rand() %
+0x200` each).
+
+**The flight** `0x465830`, from the tick while `+0x178` is set (`0x465dd0` instead when `[0x5593e4]`):
+
+1. `+0x18c` −= dt. Passing below 1: slot 28 (1) (`0x4065d0`: the fade's rate `+0x15c`) and slot 29 (1, 0): it fades
+   out in 1 s. At 0 or below: slot 33 (`0x466410`: `+0x174` = 0, detached) and `+0x178` = 0; the rest still runs.
+2. vy −= 900 dt (`0x4bd7c0`); b = pos + v dt; the ray `0x416410(pos, b, −1)` ([RAY.md](RAY.md)). On a hit (type 2 or
+   3) the seed stays at pos and v = (w · v) w − (0, vy, 0) with w = (−vx, 0, −vz) normalized: its xz kept, its y
+   turned over. Then a wall (|plane y| `0x4ec1e4` < 0.3) turns it back in xz; a floor sets vy = `+0x194`, so it
+   bounces as high as it was thrown from, every time. `+0xc` = b (not re-celled).
+3. `+0x190` −= 1; at 0 it is back to 5 and the Way query at the new position gives a point and a direction (again
+   not tested): the direction, turned to the side v goes (d · v < 0), times v's length in xz is the new vx, vz, and the
+   seed's x and z are the point's. So every fifth frame it is put back on the Way and runs along it.
+
+The take (slot 34) needs `+0x18c` ≤ 4.5, so a dropped seed can be taken again from 0.5 s, and is gone after 5 s.
+Ported in `src/collect.c` (`seed_throw`, `seed_fly`, with the ray and the Way as the caller's queries) and
+`src/view.c` (`seeds_drop`, `seed_tick`): the hurt's drop ([TOOLS.md](TOOLS.md) §6.2); checked in §5.
 
 ## 4. The energy pickups (types 21 and 23)
 
@@ -123,5 +147,23 @@ Checked (2026-12-05, ENG, difficulty 0):
   type 20. The viewer's player does not move on them (the mini-games' controls are Phase 7), so it takes none.
 - **Types 21 and 23**: none is taken in the references; ported from the code, not checked against the original.
 
-The sounds play since 2026-12-06 ([SOUND.md](SOUND.md) §3). Not ported: the sparkles and bursts; the seeds she drops
-when hurt and their flight (§3.1); the reset list.
+The sounds play since 2026-12-06 ([SOUND.md](SOUND.md) §3). Not ported: the sparkles and bursts; the mini-games'
+throw and flight (`0x465bd0`, `0x465dd0`); the reset list.
+
+**The seeds she drops** (2026-12-07): `tools/seedcmp.py [LEVEL] --set-pos T:X,Y,Z --seeds N` gives both the same N
+seeds at T (the viewer's `--give-seeds N`: the first N attached type-20 slots; the original gets those objects
+written into the list and the count) and lets the swarm hurt her; it logs `SEEDSDROP time n count`, `SEED time slot
+x y z vx vy vz bounce` (at `0x465816`) and `SEEDFLY time slot x y z left` (each frame, at `0x452110`). The viewer runs
+once on its own and once with `--seed-replay` (the original's speeds and bounces: their sign and height follow the
+CRT rand, which the viewer does not draw in step with the original there). Level_02, her feet in volume 484 at 5 s,
+5 seeds (734..738):
+
+- the drop at 8.33 / 8.35 (the hurt's tick); each start within 0.008 of the original's, |v| = 380 and its xz on the
+  same line (|cos| 0.9998); the original's bounces equal the formula above for its own speeds;
+- with the original's speeds: the tracks within a median of 2.7–4.4 and at most 20 (the original's frame dt; the
+  steer every fifth frame), the same distance travelled (1025.9 / 1022.6, 704.5 / 701.8, 486.5 / 487.1, 525.4 /
+  525.9), the bounces' heights within 5, the fade from 4.02 / 4.01 s and the end at 5.00 s in both;
+- seed 738, thrown low, comes back past her: taken again and dropped by the next hurts at 10.34 / 10.35 and 12.33 /
+  12.35 in both.
+
+The original also drops 0 seeds at 8.90: object 1393's contact hurt ([TOOLS.md](TOOLS.md) §6.2), not ported.

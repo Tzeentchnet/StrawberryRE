@@ -230,11 +230,11 @@ graphics API directly.
       level requests with App::Frame's level change, Continue and the save pages, the end of a level, the end of the
       game, the bonus area, all 44 menu pages, the game camera, the level's first frame and the input's action
       tables with the keyboard ([docs/INPUT.md](docs/INPUT.md)), the four tools in use (tool 4, the butterfly
-      ride: [docs/TOOLS.md](docs/TOOLS.md) §10), type 320's swarm with her catch mode and the hurt (§6), her
-      press-collision events and the ray ([docs/RAY.md](docs/RAY.md)) are done; see workdone.md Phase 5 and steps
-      23–57, 60, 62–67, 70–72).
+      ride: [docs/TOOLS.md](docs/TOOLS.md) §10), type 320's swarm with her catch mode and the hurt (§6), the seeds
+      she drops and their flight ([docs/COLLECT.md](docs/COLLECT.md) §3.1), her press-collision events and the ray
+      ([docs/RAY.md](docs/RAY.md)) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–73).
       Left:
-      - the seeds' flight when she drops them, the reset list, the pickups' sparkles ([docs/COLLECT.md](docs/COLLECT.md))
+      - the reset list, the pickups' sparkles, the mini-games' seeds (`0x465bd0`, `0x465dd0`)
       - tool 3's HUD and glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.4, §10.4); the hurt's
         contacts (kind 2), stars and rumble (§6.2)
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8

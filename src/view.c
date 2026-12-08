@@ -171,8 +171,8 @@ typedef struct {
     Npc *npc;                /* types 100 and 101: their walk along an NpcPath (src/npc.c); NULL = none */
     NpcPoint *npts;          /* type 50, an NpcPath: its records per trajectory point (+0x16c, message 304) */
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
-    float pick_clock;        /* type 20: +0x18c, the retake delay of a dropped seed (0 here); types 21 and 23: +0x17c,
-                              * the respawn clock (src/collect.c) */
+    float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c) */
+    SeedFly seed;            /* type 20: a dropped seed's throw and flight; seed.left (+0x18c) is its retake delay */
     uint32_t mask;           /* +0x150: the draw skips the .hsm packs whose field4 has none of these bits (0x44283f);
                               * 0xffffffff from the base ctor 0x434600, type 60 picks its outfit's variant */
 } Obj;
@@ -273,6 +273,8 @@ typedef struct {
     int32_t wand_log_spark;  /* the WAND lines: 1 + the last direct use's entry (+0xd14), 0 = none */
     double setpos_t;         /* --set-pos: the VM time (s) at which her feet are moved to setpos, once; -1 = none */
     float setpos[3];
+    FILE *seedrep;           /* --seed-replay: the original's SEED lines (tools/seedcmp.py), their speeds used here */
+    int give_seeds;          /* --give-seeds N: at the --set-pos time the first N attached seeds are put on the list */
     FILE *rayrep;            /* --ray-replay: the original's RAY lines (tools/raycmp.py), asked again here */
     int player_started;      /* her start (0x450c40) is done: the Ways exist then */
     int early_save;      /* her tool starts at 0 (0x4509c9: level index <= 2 at difficulty 0, or --early-save) */
@@ -1917,6 +1919,7 @@ static void class_start(World *w, Obj *o)
     if (o->type == 100 || o->type == 101 || o->type == 326)
         wand_register(w, (int32_t)(o - w->obj), o->type == 326 ? 2 : 0, -1);
     o->pick_clock = 0;   /* types 20, 21, 23: zeroed memory; type 20's reset 0x465350 and 21/23's 0x465f40 clear it */
+    memset(&o->seed, 0, sizeof o->seed);
     if (o->type == 20) collect_made(&w->coll);   /* the ctor 0x465240 */
     if (o->type == 150) {   /* the StrawberryBox lock: its ctor 0x46d470 lists it (0x559858, 16) at radius 1000 */
         int k = 0;
@@ -2872,14 +2875,128 @@ static void ride_end(World *w)
     snd_event_stop(1, NULL);
 }
 
-/* 0x454cc0(n, dy) -> 0x465540(n, her feet + (0, 85 + dy, 0)): the last n seeds taken (at most the count) go back out.
- * The count drops by n here. Their flight from there (0x465630, 0x465830: thrown 380 out, retaken from 0.5 s, gone
- * after 5 s) is not ported: they stay detached */
-static void seeds_drop(World *w, int32_t n)
+/* [0x5593e4], which the seeds' ctor sets on the levels 1, 5, 10 and 12 (MG_01, MG_03, MG_05, MG_06) */
+static int mini_game(int level) { return level == 1 || level == 5 || level == 10 || level == 12; }
+
+/* The queries of a dropped seed's flight (src/collect.c seed_fly) */
+typedef struct { World *w; float now; } SeedCtx;
+
+static int seed_ray(void *user, const float a[3], const float b[3], float *ny)
+{
+    SeedCtx *c = user;
+    GelRay r;
+    ray_test(c->w, a, b, c->now, &r);
+    *ny = r.plane[1];   /* 0x4ec1e4 */
+    return r.type == 2 || r.type == 3;
+}
+
+static int seed_way(void *user, float pos[3], float dir[3], float point[3])
+{
+    SeedCtx *c = user;
+    return way_query(&c->w->ways, pos, dir, 1, point, NULL);
+}
+
+/* the seed's rows: its .ins axes, its position +0xc in column 3 */
+static void seed_place(World *w, Obj *o)
+{
+    if (!o->placed) instance_rows(&w->ins.model[o->model].inst[o->inst], o->rows);
+    o->placed = 1;
+    for (int r = 0; r < 3; r++) o->rows[r][3] = o->seed.pos[r];
+}
+
+/* --seed-replay, a test: the original's next SEED line for this slot ("SEED t slot x y z vx vy vz bounce", from
+ * tools/seedcmp.py) gives the thrown seed its speed and bounce, which follow the CRT rand the viewer does not draw
+ * as the original does */
+static void seed_replay(World *w, int32_t slot, SeedFly *s)
+{
+    char ln[256];
+    long at = ftell(w->seedrep);
+    while (fgets(ln, sizeof ln, w->seedrep)) {
+        int t, k;
+        float x, y, z, v[3], b;
+        if (sscanf(ln, "SEED %d %d %f %f %f %f %f %f %f", &t, &k, &x, &y, &z, &v[0], &v[1], &v[2], &b) != 9) continue;
+        if (k != slot) continue;
+        memcpy(s->v, v, sizeof s->v);
+        s->bounce = b;
+        return;
+    }
+    fseek(w->seedrep, at, SEEK_SET);
+}
+
+/* 0x454cc0(n, dy) -> 0x465540(n, her feet + (0, 85 + dy, 0)): the last n seeds taken (at most the count) go back out
+ * and the count drops by n. The Way nearest that point (0x46ec10, forward) gives where they start, at the point's
+ * height, and their direction; with no Way the original reads its stack, the port starts them at the point with no
+ * direction. The floor under the start (0x4169e0) gives their bounce. Each seed, the last taken first, is thrown
+ * (0x465630, seed_throw) with its index % 5 as the steer's count, attached there (0x413ab0) and shown at once
+ * (+0x78 = 0); +8 bit 0x20 puts it on the dynamic list; its sparkle 0x495270 draws 3 rand(). --anim-log: SEEDSDROP
+ * time n count, then SEED time slot x y z vx vy vz bounce per seed (tools/seedcmp.py) */
+static void seeds_drop(World *w, int32_t n, float now)
 {
     if (n > w->coll.count) n = w->coll.count;
+    Player *p = &w->player;
+    float at[3] = { p->pos[0], (float)((double)p->pos[1] + PLAYER_HALF), p->pos[2] };
+    float q[3] = { at[0], at[1], at[2] }, dir[3] = { 0, 0, 0 }, pt[3];
+    if (!way_query(&w->ways, q, dir, 1, pt, NULL)) memcpy(pt, at, sizeof pt);
+    pt[1] = at[1];
+    GelFloor f;
+    if (w->floor_stamp) floor_query(w, pt, now, &f);
+    else f.height = pt[1];
+    if (w->animlog) fprintf(w->animlog, "SEEDSDROP %d %d %d\n", w->vm ? w->vm->time : 0, n, w->coll.count - n);
+    for (int32_t i = 0; i < n; i++) {
+        int32_t k = w->coll.count - 1 - i;
+        int32_t slot = k < COLLECT_MAX ? w->coll.list[k] : -1;
+        if (slot < 0 || (uint32_t)slot >= w->ins.nslots || w->obj[slot].model < 0) {
+            for (int j = 0; j < 5; j++) crt_rand();
+            continue;
+        }
+        Obj *o = &w->obj[slot];
+        obj_detach(w, (uint32_t)slot);   /* 0x413ab0(0) */
+        memcpy(o->seed.pos, pt, sizeof pt);
+        seed_place(w, o);
+        obj_attach(w, (uint32_t)slot);
+        seed_throw(&o->seed, pt, dir, f.height);
+        if (w->seedrep) seed_replay(w, slot, &o->seed);
+        o->seed.step = i % 5;
+        o->clear = o->clear_to = 0;   /* slot 29 (0, 1) */
+        o->moves = 1;
+        for (int j = 0; j < 3; j++) crt_rand();   /* 0x495270: 3 particles, rand() % 0x200 each */
+        if (w->animlog)
+            fprintf(w->animlog, "SEED %d %d %.3f %.3f %.3f %.3f %.3f %.3f %.3f\n", w->vm ? w->vm->time : 0, slot,
+                    pt[0], pt[1], pt[2], o->seed.v[0], o->seed.v[1], o->seed.v[2], o->seed.bounce);
+    }
     w->coll.count -= n;
-    if (w->animlog) fprintf(w->animlog, "SEEDSDROP %d %d %d\n", w->vm ? w->vm->time : 0, n, w->coll.count);
+}
+
+/* --give-seeds N, a test (tools/seedcmp.py): the first N attached seeds, by slot, put on the taken list as they are
+ * (not detached), so that a hurt has seeds to drop; the tool writes the same objects into the original's list.
+ * --anim-log: GIVE time n slot... */
+static void give_seeds(World *w)
+{
+    if (w->animlog) fprintf(w->animlog, "GIVE %d %d", w->vm ? w->vm->time : 0, w->give_seeds);
+    for (uint32_t i = 0; i < w->ins.nslots && w->give_seeds > 0 && w->coll.count < COLLECT_MAX; i++) {
+        const Obj *o = &w->obj[i];
+        if (o->type != 20 || o->model < 0 || o->sector < 0) continue;
+        w->coll.list[w->coll.count++] = (int32_t)i;
+        w->give_seeds--;
+        if (w->animlog) fprintf(w->animlog, " %u", i);
+    }
+    if (w->animlog) fprintf(w->animlog, "\n");
+}
+
+/* type 20's tick 0x465400 while it flies (+0x178, not on the mini-games): 0x465830 (seed_fly); at 1 s left it fades
+ * out in 1 s (slot 28 (1), slot 29 (1, 0)), at 0 it is detached (slot 33). Not re-celled as it moves.
+ * --anim-log: SEEDFLY time slot x y z left */
+static void seed_tick(World *w, Obj *o, float now, float dt)
+{
+    SeedCtx c = { w, now };
+    SeedHost h = { &c, seed_ray, seed_way };
+    int r = seed_fly(&o->seed, dt, &h);
+    if (r & SEED_FADE) o->clear_rate = 1.0f, o->clear_to = 1.0f;
+    if (r & SEED_END) obj_detach(w, (uint32_t)(o - w->obj));
+    seed_place(w, o);
+    if (w->animlog)
+        fprintf(w->animlog, "SEEDFLY %d %d %.3f %.3f %.3f %.3f\n", (int)lroundf(now * 100), (int)(o - w->obj),
+                o->seed.pos[0], o->seed.pos[1], o->seed.pos[2], o->seed.left);
 }
 
 /* her slot 36, 0x453c70(hit) with the swarm's hit {obj 0, kind 0}: refused in state 2 (+0x25c), while a push runs
@@ -2903,7 +3020,7 @@ static void player_hurt(World *w)
     me->ctl->nreq = 0, me->ctl->hold = 0, me->ctl->cur = -1;   /* slot 6 */
     anim_ctl_post(me->ctl, 28);
     for (int k = 0; k < 32; k++) crt_rand();   /* 0x48b690's draws */
-    seeds_drop(w, 5);
+    seeds_drop(w, 5, w->vm ? w->vm->time * 0.01f : 0.0f);
     ride_end(w);
     player_hurt_lock(p, (float)((double)p->push_t + 0.1f), 0);
     p->gait = -1;
@@ -3029,6 +3146,7 @@ static void class_tick(World *w, float now, int npc_only)
         const InsModel *md = &w->ins.model[o->model];
         int me = o->type == 1 && (int32_t)i == w->player_slot;
         int32_t t = (int32_t)lroundf(now * 100);
+        if (o->type == 20 && o->seed.fly && o->sector >= 0 && !mini_game(w->level_index)) seed_tick(w, o, now, 0.01f);
         if ((o->type == 21 || o->type == 23) && o->pick_clock > 0 && o->sector >= 0 && w->player_slot >= 0) {
             /* slot 6 0x465f60: the respawn clock; back (0x465f40 -> 0x456840) once she is 130 away */
             const float *p = md->inst[o->inst].pos, *f = w->player.pos;
@@ -3122,6 +3240,7 @@ static void class_tick(World *w, float now, int npc_only)
                     /* --set-pos, a test: as tools/wandcmp.py writes +0xc and +0x240 after the use (0x47de59) */
                     memcpy(w->player.pos, w->setpos, sizeof w->setpos);
                     w->setpos_t = -1;
+                    if (w->give_seeds > 0) give_seeds(w);
                     if (w->animlog) fprintf(w->animlog, "SETPOS %d %.3f %.3f %.3f\n", w->vm->time, w->setpos[0],
                                             w->setpos[1], w->setpos[2]);
                 }
@@ -3651,7 +3770,7 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
     float now = sc->vm->time * 0.01f;
     int taken = 0;
     if (o->type == 20) {
-        if ((taken = collect_take(&w->coll, (int32_t)slot, o->pick_clock, now))) {
+        if ((taken = collect_take(&w->coll, (int32_t)slot, o->seed.left, now))) {
             snd_event(0x20 + w->coll.seq, NULL, NULL);   /* 0x4654cc: 2D */
             obj_detach(w, slot);
             if (o->model >= 0) {
@@ -5374,6 +5493,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int menu_page_set = 0, raw_page = -1, npress = 0, next_press = 0;
     int press_vm = 0;        /* --press-vm: --press counts the level's VM time */
     double setpos_t = -1;    /* --set-pos */
+    int give_n = 0;          /* --give-seeds */
+    const wchar_t *seedrep = NULL;   /* --seed-replay */
     float setpos[3] = { 0, 0, 0 };
     Press press[MAX_PRESS];
     double run_t = 0;   /* seconds of the run, over every level: --press's clock */
@@ -5430,6 +5551,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--set-pos") && i + 1 < argc) {   /* T:X,Y,Z, a test: her feet moved at VM time T s */
             if (swscanf(argv[++i], L"%lf:%f,%f,%f", &setpos_t, &setpos[0], &setpos[1], &setpos[2]) != 4) setpos_t = -1;
         }
+        else if (!wcscmp(a, L"--seed-replay") && i + 1 < argc) seedrep = argv[++i];   /* a test */
+        else if (!wcscmp(a, L"--give-seeds") && i + 1 < argc) give_n = _wtoi(argv[++i]);   /* a test, with --set-pos */
         else if (!wcscmp(a, L"--npc-speed") && i + 1 < argc) npc_speed = (float)_wtof(argv[++i]);   /* a test */
         else if (!wcscmp(a, L"--difficulty") && i + 1 < argc) {   /* 0..4, what the scripts ask with 1181 */
             difficulty = _wtoi(argv[++i]);
@@ -5743,7 +5866,12 @@ next_level:
         return 1;
     }
     w.setpos_t = setpos_t;
+    w.give_seeds = give_n;
     memcpy(w.setpos, setpos, sizeof setpos);
+    if (seedrep && !(w.seedrep = _wfopen(seedrep, L"r"))) {
+        say_err(L"%ls: cannot read\n", seedrep);
+        return 1;
+    }
     if (rayrep && !(w.rayrep = _wfopen(rayrep, L"r"))) {
         say_err(L"%ls: cannot read\n", rayrep);
         return 1;
@@ -5874,6 +6002,7 @@ next_level:
         g_facelog = NULL;
         if (w.wallrep) fclose(w.wallrep);
         if (w.rayrep) fclose(w.rayrep);
+        if (w.seedrep) fclose(w.seedrep);
         say(L"%ls written (%.2f s of the level's code)\n", animlog, sc.vm ? sc.vm->time * 0.01f : 0);
         script_free(&sc);
         snd_shutdown();

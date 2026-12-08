@@ -166,8 +166,8 @@ sequence on (`+0xcf0`). Kind 0 (the swarm's):
   table's column 0, `0x4d11d4`), its direction her facing negated (normalized; (0, −1, 0) if under 0.01), S`+0x110`
   = clip 28's length; then the controller reset and request 28 ([PLAYER_MOVE.md](PLAYER_MOVE.md) §13);
 - the stars `0x48b690` (8 particles, 4 rand each: drawn, not shown), the pad's rumble `0x454b80` (not ported);
-- `0x454cc0(5, 0)` → `0x465540(5, feet + (0, 85, 0))`: the last 5 seeds taken go back out, the count drops by 5
-  ([COLLECT.md](COLLECT.md) §3.1); their flight (`0x465630`, `0x465830`) is not ported;
+- `0x454cc0(5, 0)` → `0x465540(5, feet + (0, 85, 0))`: the last 5 seeds taken go back out along the nearest Way,
+  bounce and can be taken again from 0.5 s to 5 s; the count drops by 5 ([COLLECT.md](COLLECT.md) §3.1);
 - the ride's end `0x480210` (the butterfly detached, `+0xbfc` = `+0x280` = 0, the jumper reset and dropped, sound 1
   stopped);
 - the lock `+0x2f8` = max(`+0x2f8`, the push's length + 0.1) (`0x454200`), `+0x7f4` = −1, tool 1's use cut
@@ -562,7 +562,7 @@ box's, the wand's and the plant's keys).
 
 ## 11. Open
 
-- The seeds' flight (kind 2's `+0x28`, and the hurt's drop: `0x465630`, `0x465830`), kind 0's particles; the
+- The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the
   outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's HUD and glows
   (§9.4); tool 4's particles (§10.4).
 - The hurt's other kinds: the contacts' kind 2 (§6.2), and who sends kinds 1, 3, 4; the stars and the rumble.
