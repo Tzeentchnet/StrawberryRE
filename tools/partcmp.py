@@ -145,6 +145,8 @@ def load(path):
             bursts.append(dict(t=int(p[1]), at=fl(d['at']), r=fl(d['r']), u=fl(d['u']), f=fl(d['f'])))
         elif p[0] == 'PART':
             d = kv(p[3:])
+            if int(d['fn']) not in (1, 2):   # the stars' only (tools/wandpartcmp.py reads the others)
+                continue
             e = dict(i=int(p[2]), fn=int(d['fn']), t=float(d['t']), pos=fl(d['pos']), size=float(d['size']),
                      ang=int(d['ang']), rgba=d['rgba'], kind=int(d['kind']))
             if 'org' in d:

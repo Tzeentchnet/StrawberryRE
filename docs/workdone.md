@@ -1535,3 +1535,32 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - Lists T, V and M, and the pool's other users: tool 3's glows and sparks, the wade's sparkles, the seeds'
         sparkle, the tools' and the menus' particles.
       - Cameras 1..3.
+79. ~~Tool 3's glows, spark and bursts (Phase 5).~~ Done 2026-12-07 ([docs/PARTICLE.md](PARTICLE.md) §5–7, §9;
+    [TOOLS.md](TOOLS.md) §9.1, §9.6):
+    - **The glow** `0x48dfc0`, at each dream entry's `+0x10`: one rand() at registration (its phase), two rings
+      (images 44 and 45, list 5, turning opposite ways and pulsing by their clocks) and a disc (46, list 4) 50 toward
+      the eye above the object, brightening toward 0.6 while she targets it, and for a simple object a swaying sign
+      (112). Its tick `0x48e080` runs from the table's tick, which keeps an entry going for 200 frames after it was
+      last posed (`0x455ede`; the doc's "5 frames" was wrong).
+    - **The spark** `0x48e6c0`: a list T timer of life distance × 0.00125 (the flight) flying a corkscrew on an arc to
+      the object, dropping sparkles (66) every 0.015 s and glows (15) every 0.05 s, each with a thrown-away rand().
+    - **The bursts** `0x48f6d0` → `0x48eb30`: a direct use's 20 petals, alternately in list B (image 12) and list M
+      (image 13, its own turning matrix, quad `0x485d50`), spiralling up and out and fading after 0.6; a simple
+      object's 20 smoke of image 82 cut to her outfit's rect (uvs 6) and 20 added smoke (11), again 0.4 s later by a
+      T timer. List M is ported (`0x48de20`, `0x4862f0`); the pool's draws skip while the sequence is frozen.
+    - **Ported.** `src/particle.c` (lists T and M, the spark, the bursts, uvs 6), `src/wand.c` (the glow, `posed_at`,
+      the spark's flight from the pool), `src/view.c` (the pool's host, the glows' quads sorted with the pool's,
+      PARTT / PART / PARTM / GLOW / GLOWQ lines).
+    - **Tools.** `tools/wandpartcmp.py --run bush|seq` (Level_07's two wand runs, with the glow's state, its quads
+      from the renderer's lists and the pool's lists T, B, M just after the walk); `tools/partcmp.py` reads only the
+      stars' PART lines.
+    - **Checked.**
+      - bush: glows within 0.04, the spark at 7.10 in both, 10 + 10 petals at 7.28 / 7.29 from the same point, the
+        viewer's petals on the original's lines within 0.22 (B) and 0.15 (M);
+      - seq: the glow within 0.015 over 851 ticks, ending at 15.42 in both, its quads within 0.77; the smoke at
+        14.97 / 14.96 and 15.37 in both, sides within 0.006;
+      - the registration's rand() changes only the viewer's rand()-driven lines (POS, CAM, NPC unchanged; Garden
+        equal), and the sequence's keys are now drawn as the original's (1 0 1 0); without it the build is
+        byte-equal to the last one's on Level_01–08, MG_02, Garden and the swarm's run.
+    - **Not done.** List V; the box locks' glow; the wade's, seeds', tools' and menus' particles; her blend layer in
+      a direct use.

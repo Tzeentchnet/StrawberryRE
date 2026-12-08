@@ -328,11 +328,10 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–78 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–79 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. Tool 3's glows and sparks (`0x48dfc0`, `0x48f6d0`) on the particle pool's other lists
-   ([docs/PARTICLE.md](docs/PARTICLE.md) §7), and her blend layer in a direct use
-   ([docs/TOOLS.md](docs/TOOLS.md) §9.5).
+1. Her blend layer (anim 1016) in tool 3's direct use (`0x4423c0`, [docs/TOOLS.md](docs/TOOLS.md) §9.5), which puts
+   the spark's start at the wand's tip.
 2. The mini-games' player and HUD (`0x4908b0`, `0x458b30`), where the original takes 39–125 seeds in its traces.
 3. The camera's other motions (kinds 3–7 and 9, mostly the mini-games') and the stick's part in the follow camera
    ([docs/CAMERA.md](docs/CAMERA.md) §9).

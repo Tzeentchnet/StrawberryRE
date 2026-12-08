@@ -471,6 +471,7 @@ The dream convertible objects: at most 256 entries of 0xf4 bytes, the count at `
 - message **1111 [obj, a, other]** (1110: no other), the NPCs' init (types 100 and 101, `0x462230`, a = 0) and type
   326's init (`0x460640`, a = 2);
 - entry `+0` obj, `+4` other (what replaces it), `+8` a, `+0xe0` the spark's flight (−1);
+- its glow at `+0x10` (`0x48dfc0`, [PARTICLE.md](PARTICLE.md) §5), whose init takes one rand();
 - the replacement is detached; its scale `+0x58..+0x60` is kept at `+0xe8` and set to 0.01 until it grows;
 - **`+0xc`, simple** = `0x456100(other)`: 0 with no replacement; else 1 when its class word (slot 8) is none (the
   plain instances' slot 8 `0x472f20` returns 0), class 0 sub 0, or class 4 sub `0x40`. Read in the original's table at
@@ -480,9 +481,11 @@ The dream convertible objects: at most 256 entries of 0xf4 bytes, the count at `
 
 **The tick** `0x455ed0` (from `0x455c80` at the top of the use, every frame, for every entry): the replacement grows
 for 2 s after the conversion, scale (a + 0.2 sin(12.56 a)) × the kept scale with a = 1 − g / 2, then the kept scale.
-Then, for an object attached (or with a, or not faded out) and posed within the last frames: the converted object's
-fade (`0x48e080`: after `fade_wait`, 0 if simple, else 0.6 s, `+0x78` climbs by 4 dt; at 1 it is detached; not
-during states 3..7), and the spark's flight, whose end converts.
+Then, for an object attached (or with a, or not faded out) whose `+0x64` is at least the frame count − 200 (once past
+frame 200, else − 5; `0x455ede`), that is posed within the last 200 frames: its glow (PARTICLE.md §5), the converted
+object's fade (`0x48e080`: after `fade_wait`, 0 if simple, else 0.6 s, `+0x78` climbs by 4 dt; at 1 it is detached; not
+during states 3..7), and the spark's flight (`0x48e6c0`, a timer in the pool's list T, PARTICLE.md §6), whose end converts. The
+conversion's bursts are `0x48f6d0` (PARTICLE.md §7).
 
 **The search** `0x455c90(her feet)`: the nearest entry within 600 (d² < 360000) whose object is attached, `+0x78` < 1
 and not yet sparked (`+0xd`). Her target `+0xbe8`.
@@ -587,9 +590,7 @@ The 2D pieces go to the frame's 2D list (`draw_2d`, before the swarm's icon). Th
 
 ### 9.5 Not ported
 
-The glows and sparks (`0x48dfc0`, `0x48f6d0`: the particle pool's lists, [PARTICLE.md](PARTICLE.md); only list B
-and the hurt's stars are ported), her blender's layer (anim 1016) during
-a direct use (`0x4423c0`), what a converted NPC (slot 63) or type 326 does after, and the class words of replacement
+Her blender's layer (anim 1016) during a direct use (`0x4423c0`), what a converted NPC (slot 63) or type 326 does after, and the class words of replacement
 types not seen on Level_07/08.
 
 ### 9.6 Checked
@@ -608,8 +609,8 @@ move her feet (`+0xc`, `+0x240`) beside one at 5 s with `--set-pos` and she fall
   at 7.00, 7.81, 8.81 / 8.82, 9.11 / 9.13, 10.11 / 10.14, 13.03, 14.03 / 14.04, 14.33 / 14.35, back to 0 at 14.94 /
   14.96 (the original's states count its frames' dt, a little over 0.01); four keys given at 13.00–13.02, in time;
   1266 attached 14.94 / 14.96, 59 detached 15.19 / 15.21, 1266 grown 15.94 / 15.97; the fov within 1.95 (the drift),
-  the scale within 0.025, the fade within 0.03. The keys drawn differ (1 0 1 0 / 0 0 1 1, both set B): the shuffle's
-  rand() state is not the original's at that point.
+  the scale within 0.025, the fade within 0.03. The keys drawn were 1 0 1 0 / 0 0 1 1 (both set B) until the
+  glows' registration rand() was ported; now both draw 1 0 1 0.
 
 **The HUD** (§9.4): `tools/wandhudcmp.py [LEVEL] [--keys ...] [--set-pos ...] [--view-only] [--all-quads] [-v]`. The
 defaults are object 59's run above, 16 s.
@@ -643,8 +644,10 @@ With the clock replayed:
   counts in frame dt.
 
 On its own clock, the viewer's spirals are off by a median of 19 (up to 244). The ring's pulse, the keys' slide and
-the blink drift for the same reason: the original advances them by the frame's dt and the port by 0.01. The keys
-drawn differ by the shuffle's rand() state, as above.
+the blink drift for the same reason: the original advances them by the frame's dt and the port by 0.01. With the keys now
+drawn the same (above), their pictures match but for 4 colours at 13.00.
+
+The glows, the spark and the bursts are checked by `tools/wandpartcmp.py` (PARTICLE.md §9).
 
 The 3D quads are depth-tested 9000–10000 ahead and drawn before the models, so a model farther away than that could
 cover them. This is rare, since the other objects are hidden in states 3..7.

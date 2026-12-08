@@ -1,9 +1,10 @@
-# The particle pool and the hurt's stars
+# The particle pool, the hurt's stars and tool 3's glows
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe keeps its particles, how it puts
-them into the renderer's lists, and how the hurt's stars (`0x48b690`) use them. Ported in `src/particle.c` (list B,
-the stars), with the tick and the draw in `src/view.c` (`--view`). Checked against the original with
-`tools/partcmp.py` (§6). Written for ROADMAP Phase 5 (2026-12-07).
+them into the renderer's lists, and how the hurt's stars (`0x48b690`) and tool 3's glows, spark and bursts use them.
+Ported in `src/particle.c` (lists T, B and M, the stars, the spark, the bursts), `src/wand.c` (the glow) and
+`src/view.c` (the tick and the draw, `--view`). Checked against the original with `tools/partcmp.py` and
+`tools/wandpartcmp.py` (§9). Written for ROADMAP Phase 5 (2026-12-07).
 
 ## 1. The pool
 
@@ -13,10 +14,10 @@ replaced by the last one (`0x48de70(list, i)`, a copy):
 
 | List | Entry | At | Count | Most | Taken by | What |
 |---|---|---|---|---|---|---|
-| T (0) | 0x58 | `+0` | `+0x70cb0` | 1000 | `0x48dd80` (25 callers) | timers: an update `+0x4c`, one per camera `+0x50`, an end `+0x54`; nothing drawn |
+| T (0) | 0x58 | `+0` | `+0x70cb0` | 1000 | `0x48dd80` (25 callers) | timers: an update `+0x4c`, one per camera `+0x50`, an end `+0x54`; nothing drawn (§6) |
 | B (1) | 0x94 | `+0x157c0` | `+0x70cb4` | 1000 | `0x48ddc0` (41 callers) | billboards (§2) |
 | V (2) | 0x90 | `+0x399e0` | `+0x70cb8` | — | — | quads drawn through `0x485880` (not read further) |
-| M (3) | 0xa4 | `+0x5cc60` | `+0x70cbc` | 500 | `0x48de20` (`0x48eb30`, `0x49c570`) | not read further |
+| M (3) | 0xa4 | `+0x5cc60` | `+0x70cbc` | 500 | `0x48de20` (`0x48eb30`, `0x49c570`) | quads by their own matrix (§7) |
 
 **The frame.** Game::Frame calls `0x487a70` at `0x4032ef`, after the VM's tick and before the HUD's `0x402d10`. It
 sets the pool's dt `[0x55a110]` to the game's dt (`[0x50d174]+0x28`), or to 0 when Game`+0x190` bit 3 is set
@@ -25,6 +26,11 @@ sets the pool's dt `[0x55a110]` to the game's dt (`[0x50d174]+0x28`), or to 0 wh
 
 - if its age `+4` is below its life `+0`: `+8` = age / life; then its updates (below); then age += dt;
 - else its end (T `+0x54`, B `+0x90`, V `+0x68`) and it is taken out, so the walk looks at the same index again.
+
+`0x48dd80` clears a T entry's `+4`, `+0x4c`, `+0x50`, `+0x54` and `+0x18`; `0x48de20` clears an M entry's `+4`,
+`+0x98`, `+0x9c`, `+0xa0`, `+0x18` and `+0x64`. A live M entry gets its update `+0x98`, then, unless `+0x64` is set,
+its quad `0x485d50` and its draw `0x4862f0` → `0x422b40`. Both draws (`0x486600`, `0x4862f0`) skip the quad while
+`App+0x190` bit `0x40` is set (tool 3's sequence frozen, states 3..7, TOOLS.md §9.2).
 
 The updates of a live B entry:
 
@@ -49,7 +55,7 @@ left there.
 | `+0x20` | the turn, in steps of the 512-step tables (`0x5cc814` cos, `0x5cb804` sin) |
 | `+0x24` | the side (with `+0x3c` = 1: `+0x28` across, `+0x2c` up) |
 | `+0x30` | a texture record (the common bank's `[0x50ba1c]` + 0x138 n) |
-| `+0x34` | the corners' uvs: 0..3 (below), 6 from `+0x40..+0x4c` |
+| `+0x34` | the corners' uvs: 0..3 (below), 6 from the rect `+0x40..+0x4c` (u0, v0, u1, v1) |
 | `+0x38` | the renderer's list (§3) |
 | `+0x50` | no quad |
 | `+0x54` | the cameras' mask (bit i: camera i) |
@@ -67,6 +73,7 @@ v1 = C − P + Q, v2 = C + P + Q and v3 = C + P − Q. Their uvs, by `+0x34`:
 | 1 | (0, 1) | (0, 0) | (1, 0) | (1, 1) |
 | 2 | (1, 0) | (1, 1) | (0, 1) | (0, 0) |
 | 3 | (1, 1) | (1, 0) | (0, 0) | (0, 1) |
+| 6 | (u0, v0) | (u0, v1) | (u1, v1) | (u1, v0) |
 
 The colour is D3DCOLOR (B, G, R, A in memory). `0x486600` puts the 6 vertices v0 v1 v2 v0 v2 v3 into an entry of the
 renderer's list `+0x38`: entry `+0x10` the texture, `+0x14` the camera's bit, `+0x18` the centre (for the sort),
@@ -123,21 +130,96 @@ update's long fall (`0x4523d4`, with `+0x234`, `+0x238`) and by `0x47ef92`. In s
 calls slot 2 of the pad `[0x559fd8 + 4·+0x180]`, the DirectInput pad that `0x484a70` makes, with vtable `0x4bee94`.
 That slot is `0x484ec0`, a bare `ret 8`, so **the PC has no rumble**.
 
-## 5. The port
+## 5. Tool 3's glow `0x48dfc0`
 
-- `src/particle.c`: list B (`part_take`, `part_frame`), the stars (`part_stars`), their updates, the quad
-  (`part_quad`) and the streak (`part_streak`).
+Each entry of the dream table (TOOLS.md §9.1) has a glow at `+0x10`. Its init `0x48dfc0(obj, a, simple)`, called by
+the registration, takes **one rand()**: the phase `+0x9c` = r·512. It sets the clocks `+0xa0`, `+0xa4` to 0, the
+pulse `+0xa8` to 0.1, the light `+0xac` to 0, the height `+0xb8` to 30 (type 326 sets 150 through `0x48e680` in
+`0x460640`), the base side `+0xbc` to 150, the timer `+0xc0` to 0 and `+0xb5` = simple. `+0xb0` with flag `+0xb4`
+forces the light (`0x48e660`, the box locks only). Its quads are a B-shaped struct at `+8`, drawn by
+`0x486d90(B, cam, centre)` without a pool entry.
+
+**Its tick** `0x48e080`, from the table's tick (`0x455ed0`; an entry ticks while its object was posed in the last
+200 frames, `0x455ede`):
+
+1. Nothing when she has no target here, the light and the forced light are 0 and it is not fading; nothing while
+   frozen (`0x455ab0`).
+2. The clocks: `+0xa0` += dt, `+0xa4` += dt·0.5, both wrapping at 1.
+3. The centre: the object's position + (0, height, 0), moved 50 toward the eye `[0x55a118]`.
+4. Dim: pulse target 0.1, speed 80, light target 0. Bright (she targets it, or the timer, counting down, is ≥ 0):
+   0.4, 160, 0.6. A forced light replaces the target.
+5. The phase += dt·speed, wrapping at 512; the turn is fistp(phase). The pulse moves to its target at 2/s, the light
+   at 3/s.
+6. The quads:
+   - ring, image 44, list 5, rgb fistp(light·128), side (sin[fistp(clk1·512)]·pulse + 1)·base;
+   - ring, image 45, the turn negated, by clk2;
+   - disc, image 46, list 4, rgb 0x80, alpha fistp(light·255), side 195;
+   - when simple and v = light·1.6667 > 0: a sign, image 112, 140 higher, alpha fistp(v·255), side 100, uvs 2, turn
+     fistp(sin[fistp(clock·512)]·48.9172) by the game clock `[0x50d174]+0x20`.
+
+## 6. The spark `0x48e6c0` (list T)
+
+`0x48e6c0(tip, &obj+0xc, flag, entry)` takes a T entry with life = distance·0.00125 and returns that life as the
+flight (0 when the list is full); its end sets the flag, which converts (TOOLS.md §9.1). Its update `0x48e760`, with
+d = target − start:
+
+- the angle += dt·50, wrapping at 6.28;
+- V = normalize(dz, 0, −dx), W = normalize(d × V);
+- P = start + d·t + W·45 cos(angle) + V·45 sin(angle) + W·150 sin(3.14 t): a corkscrew on an arc;
+- every 0.015 s a sparkle at P (image 66, side 50, list 5, life 1);
+- every 0.05 s a glow at start + d·t + W·150 sin(3.14 t) (image 15, side 70).
+
+Both use the update `0x48ead0`: side += 60 dt, v = fistp((1 − t)·255), rgb = v >> 1 in list 5, else alpha = v. Each
+takes rand() % 512 (`0x41ffc0`), throws it away and sets the turn to 256.
+
+## 7. The bursts `0x48f6d0` (lists B and M)
+
+At the conversion (`0x455de0`), `0x48f6d0(entry)` takes the object's position (+100 in y when a = 2) and calls
+`0x48eb30(at, a == 0, simple)`. When simple it also adds a T entry of 0.4 s whose end (`0x48f770`) calls
+`0x48eb30(at, 0, 1)`. `0x48eb30(at, A, B)` has two paths. `0x41b850` only registers debug tweaks, so their static
+values are the ones used.
+
+**Petals** (A and B clear): 20, i = 0..19, odd ones in list M (image 13, update `0x48f2d0`), even ones in list B
+(image 12, update `0x48f590`). Each: side 100, colour (80, 80, 80, 0), life 0.8, age −((r·0.02 + 0.02)·i), then
+φ = r·π, ω = r·5.5 + 0.5 and R = r·250 in that order; an M petal first takes three r·π for its matrix
+rotY · rotX · rotZ. With s = age·1.25, a petal is at (0, 200 s − 30, s R + 50) turned about y by θ = s ω π + φ
+(through the quaternion matrix `0x40f660`) from `at`; its alpha is 255, then _ftol((1 − (s − 0.6 s + 0.6))·255)
+once s > 0.6. An M petal also turns: rows 1 and 2 by s / 6, then M · Ry(0.5 cos[n] + (φ + ωπ) dt / 0.8). Its quad
+`0x485d50` uses its matrix `+0x40`'s rows 0 and 1 as N0, N1 (turned by rotZ(`+0x20`) first when that is not 0):
+v0 = C − hN0 + hN1, v1 = C − hN0 − hN1, v2 = C + hN0 − hN1, v3 = C + hN0 + hN1, uvs as list B's.
+
+**Smoke** (otherwise):
+
+- 25 of image 14, or with B 20 of image 82 by uvs 6, the rect of her outfit's index (table `0x4ce0e4`; outfit + 1
+  = 0..5 → 0, 5, 1, 2, 4, 3): life 0.8, list 4, side 50, update `0x48f150` (speed 200, growth 100, colour halved).
+  Each takes rand() % 512 and four r for its way (2r − 1, 0.7 r overwritten by 1.5 r, 2r − 1), normalized; it
+  starts at `at` + way·30;
+- 20 of image 11: life 1.1, list 5, side 20, update `0x48f210` (speed 250, growth 30, colour not halved). Each takes
+  rand() % 512, three r for its way and one for its start, `at` + way·(55 r + 5).
+
+So a direct use (a = 0, not simple) gives petals, and a sequence's object (a = 0, simple) gives image 82's smoke
+with image 11's, then the same again 0.4 s later.
+
+## 8. The port
+
+- `src/particle.c`: lists T, B and M (`part_frame`), the stars (`part_stars`), the spark (`part_spark`), the bursts
+  (`part_burst`, `part_convert`), their updates, the quads (`part_quad`, `part_mquad`) and the streak
+  (`part_streak`). The pool's host (`PartHost`) gives the bursts the object's position, her outfit and the common
+  bank's image width.
+- `src/wand.c`: the glow's fields in `WandObj`, its init in `wand_add` (the one rand()) and its tick (`sub_tick`),
+  which hands its quads to the view (`WandHost.glow`); the spark's flight from `part_spark`; `posed_at` for the
+  200-frame window.
 - In `src/view.c`:
   - `player_hurt` calls `part_stars` with camera 0's axes from its holder (`cam0_axes`; `--time` runs its ticks before
     any frame);
   - the tick runs `part_frame` with dt 0.01 after the dialog, before the HUD's clocks, as `0x4032ef`;
-  - `draw_particles` draws list 4's quads after the models (EFFECT_BLEND, farthest first), then the streaks and list
-    5 (EFFECT_ADD);
+  - `draw_particles` draws list 4's quads (lists B and M and the glows) after the models (EFFECT_BLEND, farthest
+    first), then the streaks and list 5 (EFFECT_ADD); none of the pool's while tool 3's sequence is frozen;
   - the pool is static (`g_part`) and cleared with the level.
-- `--anim-log` writes the STARS and PART lines (§6). The quads are made at draw time from the last tick's state, with
+- `--anim-log` writes the STARS, PARTT, PART, PARTM, GLOW and GLOWQ lines (§9). The quads are made at draw time from the last tick's state, with
   the frame's camera.
 
-## 6. Checked
+## 9. Checked
 
 `tools/partcmp.py [LEVEL] [--keys ...] [--set-pos T:X,Y,Z]` runs the original under `tools/vmtrace.py` with three
 breakpoints:
@@ -162,12 +244,31 @@ Level_02 with tools/swarmcmp.py's run (her feet in volume 484 at 5 s), 16 s, 202
 
 A screenshot (`--cam` in front of her at 8.45 s) shows the gold stars and their faint streaks about her middle.
 
-## 7. Not ported
+**Tool 3.** `tools/wandpartcmp.py --run bush|seq` runs tools/wandcmp.py's two Level_07 runs (TOOLS.md §9.6) with two
+more breakpoints: the glow's state at the use (the table entry's `+0x10`, GLOW lines) with its quads from the
+renderer's lists 4 and 5 and the pending entry (images 44, 45, 46, 112: GLOWQ), and just after the walk lists T, B
+(updates other than the stars') and M (PARTT, PART, PARTM). The viewer writes the same lines. 2026-12-07:
 
-- Lists T, V and M, and the other 40 users of `0x48ddc0`:
-  - tool 3's glows and sparks (`0x48dfc0`, `0x48f6d0`, TOOLS.md §9.5);
+- **bush** (a direct use): the glows' light and pulse per object within 0.04 (median 0), their quads' centres a
+  median 0 apart; the spark at 7.10 in both, life 0.162 / 0.186 (from the wand's tip, TOOLS.md §9.6); the petals,
+  10 in B and 10 in M, at 7.28 / 7.29 from the same point. The viewer's model on the original's lines (age = t·0.8)
+  gives the B petals within 0.22 and the M petals within 0.15; the M matrices stay orthonormal; the fades within 1.
+- **seq** (object 59, simple): the glow's light within 0.015 and pulse within 0.01 over 851 ticks, and it ends at
+  15.42 in both; its quads' centres within 0.77, sides within 6.5, alphas within 7. The smoke, 20 of image 82 and
+  20 of image 11, at 14.97 / 14.96 and again at 15.37 in both; the sides within 0.006, the burst point within 0.031.
+- The registration's rand() moves every later draw, so against the last build the viewer's rand()-driven lines
+  differ (FRAND, FACE, SPLAY, SQUEUE, PICK, the swarm, the keys' shuffle), but not its POS, CAM or NPC lines; Garden
+  is unchanged. A build without that rand() is byte-equal to the last build's on Level_01–08, MG_02, Garden and
+  the swarm's run, and in the wand runs differs only after the spark's and the bursts' draws. The sequence's timeline
+  is unchanged, and the keys drawn are now the original's (1 0 1 0).
+
+## 10. Not ported
+
+- List V, and the pool's other users:
+  - the box locks' glow (`0x46d470`, `0x46d6a0`, `0x46d6c0`) and its forced light;
   - the wade's sparkles `0x490350`;
   - the seeds' sparkle;
   - the tools' particles (`0x48a2f0`);
-  - the menus' particles (`0x49b710`).
+  - the menus' particles (`0x49b710`);
+  - list M's other user `0x49c570`.
 - Cameras 1..3 (the viewer has one).

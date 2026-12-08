@@ -611,23 +611,43 @@ static void draw_wand_hud(RhiDevice *dev, World *w, const float eye[3], float ya
         }
 }
 
-/* the pool's list B (src/particle.c) as the instance pass draws its lists (0x425bd0 -> 0x425c00, after the models):
- * kind 4 blended (EFFECT_BLEND, 0x425f81) then kind 5 added (EFFECT_ADD, ONE / ONE, 0x426178), each farthest first.
- * The quads face this frame's camera (0x486c40 with 0x55a0dc); a star's streak faces its eye (0x487330) */
+/* tool 3's glows of the tick (src/wand.c, 0x48e080 -> 0x486d90): camera 0's quads in the renderer's lists 4 and 5,
+ * made during her update; kept here for the frame, emptied before it */
+#define GLOW_MAX (WAND_MAX * 4)
+static Particle g_glowq[GLOW_MAX];
+static int g_nglow;
+
+/* the pool's lists B and M (src/particle.c) and the glows as the instance pass draws its lists (0x425bd0 -> 0x425c00,
+ * after the models): kind 4 blended (EFFECT_BLEND, 0x425f81) then kind 5 added (EFFECT_ADD, ONE / ONE, 0x426178),
+ * each farthest first. The quads face this frame's camera (0x486c40 with 0x55a0dc), list M's turn with their own
+ * matrix (0x485d50); a star's streak faces its eye (0x487330). The pool's quads are not drawn in tool 3's sequence
+ * (0x486600 and 0x4862f0 test App+0x190 bit 0x40) */
 static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float yaw, float pitch)
 {
     const ParticlePool *pp = w->part;
-    if (!pp || !pp->nb || !w->have_text || w->paused) return;
+    if (!pp || !w->have_text || w->paused) return;
+    int pool = !w->wand_hide;
+    int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, total = nb + nm + g_nglow;
+    if (!total) return;
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
-    static int order[PART_MAX];
-    static float depth[PART_MAX];
+    static int order[PART_MAX + PART_M_MAX + GLOW_MAX];
+    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX];
     int n = 0;
-    for (int i = 0; i < pp->nb; i++) {
-        const Particle *p = &pp->b[i];
-        if (p->hidden || !(p->mask & 1)) continue;
-        depth[i] = (p->pos[0] - eye[0]) * cam.f[0] + (p->pos[1] - eye[1]) * cam.f[1] + (p->pos[2] - eye[2]) * cam.f[2];
+    for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, then the glows */
+        const float *pos;
+        if (i < nb) {
+            const Particle *p = &pp->b[i];
+            if (p->hidden || !(p->mask & 1)) continue;
+            pos = p->pos;
+        } else if (i < nb + nm) {
+            const PartMat *m = &pp->m[i - nb];
+            if (m->hidden) continue;
+            pos = m->pos;
+        } else
+            pos = g_glowq[i - nb - nm].pos;
+        depth[i] = (pos[0] - eye[0]) * cam.f[0] + (pos[1] - eye[1]) * cam.f[1] + (pos[2] - eye[2]) * cam.f[2];
         int j = n++;
         while (j > 0 && depth[order[j - 1]] < depth[i]) order[j] = order[j - 1], j--;
         order[j] = i;
@@ -635,14 +655,21 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
     for (int pass = 0; pass < 2; pass++) {
         rhi_set_pipeline(dev, pass ? RHI_PIPE_EFFECT_ADD : RHI_PIPE_EFFECT_BLEND);
         for (int k = 0; k < n; k++) {
-            const Particle *p = &pp->b[order[k]];
-            RhiTexture *t = text_texture(dev, w, p->img);
-            if (!t) continue;
+            int i = order[k];
             PartVert pv[6];
             StsVertex v[6];
-            if (pass == 0 ? p->kind != 4 : !(p->kind == 5 || p->streak)) continue;
-            if (pass == 0 || p->kind == 5) part_quad(p, &cam, pv);
-            else part_streak(p, eye, pv);
+            RhiTexture *t;
+            if (i >= nb && i < nb + nm) {
+                const PartMat *m = &pp->m[i - nb];
+                if (m->kind != (pass ? 5 : 4) || !(t = text_texture(dev, w, m->img))) continue;
+                part_mquad(m, pv);
+            } else {
+                const Particle *p = i < nb ? &pp->b[i] : &g_glowq[i - nb - nm];
+                if (pass == 0 ? p->kind != 4 : !(p->kind == 5 || p->streak)) continue;
+                if (!(t = text_texture(dev, w, p->img))) continue;
+                if (pass == 0 || p->kind == 5) part_quad(p, &cam, pv);
+                else part_streak(p, eye, pv);
+            }
             for (int j = 0; j < 6; j++) {
                 v[j].x = pv[j].x, v[j].y = pv[j].y, v[j].z = pv[j].z;
                 v[j].color = pv[j].c;
@@ -3048,11 +3075,43 @@ static void wand_hud_log(World *w, int32_t t)
     }
 }
 
+/* --anim-log: the glows after tool 3's use (tools/wandpartcmp.py). GLOW: an entry lit or fading, its clocks, pulse and
+ * light. GLOWQ: the quads made, in order */
+static void glow_log(World *w, int32_t t)
+{
+    for (int i = 0; i < w->wand.n; i++) {
+        const WandObj *e = &w->wand.e[i];
+        if (!(e->glow > 0) && !e->fading && w->player.wand_near != i) continue;
+        fprintf(w->animlog, "GLOW %d %d obj=%d ph=%.4f c1=%.4f c2=%.4f pu=%.4f gl=%.4f tm=%.4f fd=%d fw=%.4f\n", t, i,
+                e->obj, e->phase, e->clk1, e->clk2, e->pulse, e->glow, e->timer, e->fading, e->fade_wait);
+    }
+    for (int k = 0; k < g_nglow; k++) {
+        const Particle *q = &g_glowq[k];
+        fprintf(w->animlog, "GLOWQ %d %d img=%d kind=%d pos=%.2f,%.2f,%.2f size=%.2f ang=%d rgba=%02x%02x%02x%02x uv=%d\n",
+                t, k, q->img, q->kind, q->pos[0], q->pos[1], q->pos[2], q->size, q->ang, q->rgba[0], q->rgba[1],
+                q->rgba[2], q->rgba[3], q->uv);
+    }
+}
+
+/* camera 0's eye [0x55a118] from its holder, as the frame will draw it (--time runs its ticks before any frame) */
+static int wh_eye(void *c, float out[3])
+{
+    World *w = c;
+    if (!cam_live(&w->camera)) return 0;
+    memcpy(out, cam_cur(&w->camera)->eye, 3 * sizeof *out);
+    return 1;
+}
+static void wh_glow(void *c, const Particle *q)
+{
+    (void)c;
+    if (g_nglow < GLOW_MAX) g_glowq[g_nglow++] = *q;
+}
+
 static WandHost wand_host(World *w)
 {
     WandHost h = { w, wh_pos, wh_attached, wh_clear, wh_posed, wh_kind, wh_scale, wh_detach, wh_appear, wh_grown,
                    wh_gone, wh_npc_convert, wh_tip, wh_clip_len, wh_post, wh_blend, wh_sound, wh_sound_stop, wh_fov,
-                   wh_set_fov, wh_rand, NULL };
+                   wh_set_fov, wh_rand, NULL, w->part, wh_eye, wh_glow, w->wand_now, w->vm ? w->vm->time : 0 };
     return h;
 }
 
@@ -3065,7 +3124,9 @@ static void wand_register(World *w, int32_t obj, int32_t a, int32_t other)
     WandHost h = wand_host(w);
     float s[3];
     wand_scale_of(w, other, s);
-    if (wand_add(&w->wand, &h, obj, a, other, wand_simple(w, other), s) < 0)
+    int i = wand_add(&w->wand, &h, obj, a, other, wand_simple(w, other), s);
+    if (i >= 0 && w->obj[obj].type == 326) w->wand.e[i].height = 150.0f;   /* 0x4606a0: 0x48e680(150) */
+    if (i < 0)
         fprintf(stderr, "Too many DreamConvertibleObject\n");
     else if (w->animlog)   /* as tools/wandcmp.py's TABLE lines of the original: index, object, other, a, simple */
         fprintf(w->animlog, "WANDADD %d %d %d %d %d\n", w->wand.n - 1, obj, other, a, w->wand.e[w->wand.n - 1].simple);
@@ -3335,20 +3396,50 @@ static void seed_tick(World *w, Obj *o, float now, float dt)
                 o->seed.pos[0], o->seed.pos[1], o->seed.pos[2], o->seed.left);
 }
 
-/* --anim-log: list B after the pool's frame (tools/partcmp.py): its index, update, t, centre, side, turn, colour, and
- * a star's start */
+/* --anim-log: the pool after its frame (tools/partcmp.py, tools/wandpartcmp.py). PART: list B's index, update, t,
+ * centre, side, turn, colour, list, image, age, and a star's start and way out or a petal's centre, radius, turn and
+ * speed or the smoke's way. PARTT: list T's timers. PARTM: list M with its matrix */
 static void part_log(World *w, int32_t t)
 {
     const ParticlePool *pp = w->part;
+    for (int i = 0; i < pp->nt; i++) {
+        const PartTimer *p = &pp->tl[i];
+        fprintf(w->animlog, "PARTT %d %d fn=%d t=%.4f life=%.4f age=%.4f pos=%.2f,%.2f,%.2f start=%.2f,%.2f,%.2f "
+                "target=%d na=%.4f ang=%.4f nb=%.4f\n", t, i, p->fn, p->t, p->life, p->age, p->pos[0], p->pos[1],
+                p->pos[2], p->start[0], p->start[1], p->start[2], p->target, p->next_a, p->ang, p->next_b);
+    }
     for (int i = 0; i < pp->nb; i++) {
         const Particle *p = &pp->b[i];
-        fprintf(w->animlog, "PART %d %d fn=%d t=%.4f pos=%.2f,%.2f,%.2f size=%.2f ang=%d rgba=%02x%02x%02x%02x kind=%d",
-                t, i, p->fn, p->t, p->pos[0], p->pos[1], p->pos[2], p->size, p->ang, p->rgba[0], p->rgba[1], p->rgba[2],
-                p->rgba[3], p->kind);
+        fprintf(w->animlog, "PART %d %d fn=%d t=%.4f pos=%.2f,%.2f,%.2f size=%.2f ang=%d rgba=%02x%02x%02x%02x kind=%d "
+                "img=%d age=%.4f", t, i, p->fn, p->t, p->pos[0], p->pos[1], p->pos[2], p->size, p->ang, p->rgba[0],
+                p->rgba[1], p->rgba[2], p->rgba[3], p->kind, p->img, p->age);
         if (p->fn == PART_STAR) fprintf(w->animlog, " org=%.2f,%.2f,%.2f dir=%.4f,%.4f,%.4f", p->org[0], p->org[1],
                                         p->org[2], p->dir[0], p->dir[1], p->dir[2]);
+        else if (p->fn == PART_PETAL)
+            fprintf(w->animlog, " org=%.2f,%.2f,%.2f pr=%.4f phi=%.4f om=%.4f", p->org[0], p->org[1], p->org[2],
+                    p->pr, p->phi, p->omega);
+        else if (p->fn == PART_SMOKE || p->fn == PART_SMOKE_ADD)
+            fprintf(w->animlog, " way=%.4f,%.4f,%.4f uv=%d", p->org[0], p->org[1], p->org[2], p->uv);
         fputc('\n', w->animlog);
     }
+    for (int i = 0; i < pp->nm; i++) {
+        const PartMat *p = &pp->m[i];
+        fprintf(w->animlog, "PARTM %d %d fn=%d t=%.4f pos=%.2f,%.2f,%.2f size=%.2f rgba=%02x%02x%02x%02x kind=%d img=%d "
+                "age=%.4f org=%.2f,%.2f,%.2f pr=%.4f phi=%.4f om=%.4f m=", t, i, p->fn, p->t, p->pos[0], p->pos[1],
+                p->pos[2], p->size, p->rgba[0], p->rgba[1], p->rgba[2], p->rgba[3], p->kind, p->img, p->age,
+                p->org[0], p->org[1], p->org[2], p->r, p->phi, p->omega);
+        for (int k = 0; k < 9; k++) fprintf(w->animlog, k ? ",%.4f" : "%.4f", p->m[k]);
+        fputc('\n', w->animlog);
+    }
+}
+
+/* the pool's host (src/particle.c): an object's +0xc, her outfit, a common texture record's width */
+static int ph_obj_pos(void *c, int32_t slot, float out[3]) { return wh_pos(c, slot, out); }
+static int ph_outfit(void *c) { return ((World *)c)->outfit; }
+static int ph_img_w(void *c, int img)
+{
+    World *w = c;
+    return w->have_text && img >= 0 && (uint32_t)img < w->bank.nimg ? w->bank.img[img].w : 256;
 }
 
 /* camera 0's axes 0x55a0dc / 0x55a0e8 / 0x55a0f4 (the unmirrored right, up, forward) from its holder, as the frame will
@@ -3589,6 +3680,7 @@ static void class_tick(World *w, float now, int npc_only)
             if (w->player.land > 0) w->player.land -= 0.01f;   /* 0x452019, before the tools and her state's frame */
             player_timers(&w->player, 0.01f);   /* 0x45204e, 0x45208f: +0x27c, +0x2f8 */
             player_params(&w->player);          /* 0x4520ef */
+            g_nglow = 0;   /* the renderer's lists of the frame: the glows are made again by tool 3's use */
             {   /* 0x4520f6: 0x47dc90, the tools: the switch, then tool 1's use (src/tool.c, src/plant.c) */
                 ToolIn ti = { w->level_index, w->hud.state != 0, (uint8_t)input_pressed(it, ACT_USE),
                               (uint8_t)input_pressed(it, ACT_NEXT), (uint8_t)input_pressed(it, ACT_PREV),
@@ -3604,12 +3696,12 @@ static void class_tick(World *w, float now, int npc_only)
                         WandIn wi = { ti.use, { 0 }, w->outfit };
                         for (int k = 0; k < 4; k++)
                             wi.down[k] = (uint8_t)(input_active(it, act[k]) && fabsf(input_value(it, act[k])) > 0.9f);
-                        WandHost wh = wand_host(w);
                         w->wand_now = now;
+                        WandHost wh = wand_host(w);
                         wand_hud_in(w, now, t);
                         wh.hud = &w->whud;
                         tool_wand(&w->player, &w->wand, &wh, &wi, 0.01f);
-                        if (w->animlog) wand_hud_log(w, t);
+                        if (w->animlog) wand_hud_log(w, t), glow_log(w, t);
                     }
                     {   /* 0x47de5b: tool 4, the butterfly (src/tool.c tool_ride) */
                         RideHost rh = { &tc, rh_have, rh_len, tc_post, tc_sound, rh_sound_stop, rh_mount, rh_leave,
@@ -6120,6 +6212,8 @@ next_level:
         static ParticlePool g_part;
         w.part = &g_part;   /* the pool's lists are emptied with the level (0x48d610 from 0x4879b0, in LoadLevel at 0x40679d) */
         part_clear(w.part);
+        w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w };
+        g_nglow = 0;
     }
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */
     w.cam.fov = 70;   /* until the window's camera sets it: --anim-log has none */

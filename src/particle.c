@@ -1,4 +1,5 @@
-/* particle.c - the particle pool's list B and the hurt's stars (docs/PARTICLE.md). See particle.h.
+/* particle.c - the particle pool's lists T, B and M, the hurt's stars and tool 3's spark and bursts (docs/PARTICLE.md).
+ * See particle.h.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include <math.h>
 #include <string.h>
@@ -9,7 +10,28 @@
 /* 0x41fff0: rand() / 32767 (fild, fdiv: kept in the x87's precision) */
 static double rand01(void) { return (double)crt_rand() / 32767.0; }
 
-void part_clear(ParticlePool *pp) { pp->nb = 0; }
+void part_clear(ParticlePool *pp) { pp->nt = pp->nb = pp->nm = 0; }   /* 0x48d610 */
+
+/* 0x48dd80: clears +4, +0x4c, +0x50, +0x54, +0x18 */
+static PartTimer *take_t(ParticlePool *pp)
+{
+    if (pp->nt >= PART_T_MAX) return NULL;
+    PartTimer *t = &pp->tl[pp->nt++];
+    t->age = 0;
+    t->fn = PART_T_NONE;
+    return t;
+}
+
+/* 0x48de20: clears +4, +0x98, +0x9c, +0xa0, +0x18, +0x64 */
+static PartMat *take_m(ParticlePool *pp)
+{
+    if (pp->nm >= PART_M_MAX) return NULL;
+    PartMat *m = &pp->m[pp->nm++];
+    m->age = 0;
+    m->fn = PART_M_NONE;
+    m->hidden = 0;
+    return m;
+}
 
 Particle *part_take(ParticlePool *pp)
 {
@@ -69,6 +91,52 @@ void part_stars(ParticlePool *pp, const float at[3], int32_t mask, const int cam
 /* fistp of a float stored first (fstp dword, then fistp): round to nearest, even on ties */
 static int32_t fistp_f(double v) { return (int32_t)lrintf((float)v); }
 
+/* 0x49e280 _ftol: towards 0 */
+static int32_t ftol(double v) { return (int32_t)v; }
+
+/* 0x40e8a0 */
+static void normalize(float v[3])
+{
+    double l = sqrt(((double)v[0] * v[0] + (double)v[1] * v[1]) + (double)v[2] * v[2]);
+    if (l > 0) {
+        double k = 1.0 / l;
+        for (int j = 0; j < 3; j++) v[j] = (float)(k * v[j]);
+    }
+}
+
+/* the 3 x 3 of 0x40f660 for q (x, y, z, w): conjugated, then scaled by 2 / |q|^2 (src/camera.c's quat_mat). A
+ * vector v turns as v'_j = sum_i v_i out[3i + j] */
+static void quat_mat(const float q[4], double out[9])
+{
+    double X = -q[0], Y = -q[1], Z = -q[2], W = q[3];
+    double n = W * W + Z * Z + Y * Y + X * X;
+    double k = n == 0 ? 1.0 : 2.0 / n;
+    double kX = (float)(k * X), kY = (float)(k * Y), kZ = k * Z;
+    double WkX = (float)(W * kX), WkY = (float)(W * kY), WkZ = (float)(W * kZ);
+    double XkX = (float)(kX * X), XkY = (float)(kY * X), XkZ = (float)(kZ * X);
+    double YkY = (float)(kY * Y), YkZ = (float)(kZ * Y), ZkZ = kZ * Z;
+    out[0] = (float)(1 - (ZkZ + YkY));
+    out[3] = (float)(XkY - WkZ);
+    out[6] = (float)(XkZ + WkY);
+    out[1] = (float)(XkY + WkZ);
+    out[4] = (float)(1 - (ZkZ + XkX));
+    out[7] = (float)(YkZ - WkX);
+    out[2] = (float)(XkZ - WkY);
+    out[5] = (float)(YkZ + WkX);
+    out[8] = (float)(1 - (XkX + YkY));
+}
+
+/* 0x40fb40(out, a, b): out = b a (rows), through a copy, so out may be a or b */
+static void mat_mul(float out[9], const float a[9], const float b[9])
+{
+    float r[9];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++)
+            r[3 * i + j] = (float)(((double)b[3 * i + 1] * a[3 + j] + (double)b[3 * i] * a[j]) +
+                                   (double)b[3 * i + 2] * a[6 + j]);
+    memcpy(out, r, sizeof r);
+}
+
 /* 0x48ba50: the glow grows to 175 and fades from 128 */
 static void star_glow(Particle *p)
 {
@@ -89,21 +157,337 @@ static void star(Particle *p)
     p->ang = p->flag ? fistp_f(v) : fistp_f(511 - v);
 }
 
+/* the fade of the sparkles and the smoke, fistp((1 - t) x 255): in an added list (5) the colour, halved or not, else
+ * the alpha */
+static void fade(Particle *p, int halve)
+{
+    uint8_t v = (uint8_t)fistp_f((1 - (double)p->t) * 255);
+    if (p->kind == 5) p->rgba[0] = p->rgba[1] = p->rgba[2] = (uint8_t)(halve ? v >> 1 : v);
+    else p->rgba[3] = v;
+}
+
+/* 0x48ead0: the spark's sparkles and glows grow by 60 a second and fade */
+static void trail(Particle *p, float dt)
+{
+    p->size = (float)((double)dt * 60.0f + p->size);
+    fade(p, 1);
+}
+
+/* 0x48f150 ("Smoke Speed" 200, "Smoke Size Speed" 100) and 0x48f210 ("Smoke additive Speed" 250, "Smoke additive Size
+ * Speed" 30, its colour not halved): out along its way, growing, fading. The speeds are debug tweaks (0x41b850 only
+ * lists them), so their values are the data's */
+static void smoke(Particle *p, float dt, float speed, float grow, int halve)
+{
+    double k = (double)dt * speed;
+    for (int j = 0; j < 3; j++) p->pos[j] = (float)(k * p->org[j] + p->pos[j]);
+    p->size = (float)((double)dt * grow + p->size);
+    fade(p, halve);
+}
+
+/* a petal's place, s = age x 1.25: (0, 200 s - 30, s r + 50) turned about y by th = s omega pi + phi (the
+ * quaternion (0, sin(-th/2), 0, cos(-th/2)) through 0x40f660), from its centre */
+static void petal_at(double s, double th, float pr, const float org[3], float pos[3])
+{
+    float Y = (float)(s * 200.0f - 30.0f);
+    float Z = (float)((double)(float)(s * pr) + 50.0f);
+    double h = -th * 0.5f;
+    const float q[4] = { 0, (float)sin(h), 0, (float)cos(h) };
+    double Q[9];
+    quat_mat(q, Q);
+    double x = Q[6] * Z + Q[3] * Y;
+    float y = (float)(Q[7] * Z + Q[4] * Y), z = (float)(Q[8] * Z + Q[5] * Y);
+    pos[0] = (float)(x + org[0]);
+    pos[1] = (float)((double)y + org[1]);
+    pos[2] = (float)((double)z + org[2]);
+}
+
+/* the alpha past s = 0.6: _ftol((1 - (s - 0.6 s + 0.6)) x 255), so it drops to 40 there and on to 0 at the end */
+static uint8_t petal_alpha(double s)
+{
+    return (uint8_t)ftol((1.0 - ((s - s * 0.6000000238418579) + 0.6000000238418579)) * 255.0);
+}
+
+/* 0x48f590: a facing petal (list B). Before its start (age < 0) it waits, flag set; at its start the alpha is 255 */
+static void petal(Particle *p)
+{
+    if (p->age < 0) {
+        p->flag = 1;
+        return;
+    }
+    if (p->flag) p->flag = 0, p->rgba[3] = 0xff;
+    double s = (double)p->age * 1.25f;
+    if (s > 0.6000000238418579) p->rgba[3] = petal_alpha(s);
+    petal_at(s, s * p->omega * 3.1415927410125732 + p->phi, p->pr, p->org, p->pos);
+}
+
+/* 0x48f2d0: a tumbling petal (list M): the petal's place, then its matrix's rows 1 and 2 turned by s / 6 and the
+ * whole turned about y by 0.5 cos(th) + (phi + omega pi) dt / 0.8 */
+static void petal_m(PartMat *p, float dt)
+{
+    if (p->age < 0) {
+        p->flag = 1;
+        return;
+    }
+    if (p->flag) p->flag = 0, p->rgba[3] = 0xff;
+    double se = (double)p->age * 1.25f;
+    float s = (float)se;
+    if (se > 0.6000000238418579) p->rgba[3] = petal_alpha(s);
+    float th = (float)((double)s * p->omega * 3.1415927410125732 + p->phi);
+    petal_at(s, th, p->r, p->org, p->pos);
+    float dl = (float)(((double)p->omega * 3.1415927410125732 + p->phi) / (0.800000011920929 / dt));
+    int32_t n = fistp_f((double)th * 0.31830987334251404 * 512.0f) & 0x1ff;
+    double cn = hud_cos_table()[n];
+    double be = (double)s * 0.1666666716337204;
+    float cb = (float)cos(be), msb = (float)-sin(be);
+    double sb = sin(be);
+    float *M = p->m;
+    float r[6] = {
+        (float)((double)msb * M[6] + (double)cb * M[3]), (float)((double)msb * M[7] + (double)cb * M[4]),
+        (float)((double)msb * M[8] + (double)cb * M[5]), (float)(sb * M[3] + (double)cb * M[6]),
+        (float)(sb * M[4] + (double)cb * M[7]), (float)(sb * M[5] + (double)cb * M[8]) };
+    memcpy(M + 3, r, sizeof r);
+    double g = cn * 0.5f + dl;
+    float cg = (float)cos(g), sg = (float)sin(g);
+    const float Ry[9] = { cg, 0, -sg, 0, 1, 0, sg, 0, cg };
+    mat_mul(M, Ry, M);
+}
+
+/* 0x48e760: the spark. d = the object's +0xc - its start. Its point runs along d by t, 45 about the way (V = up x d
+ * across, W = d x V) at the turn +0x30 (50 a second), and up W by sin(3.14 t) x 150; every 0.015 s a sparkle
+ * (image 66, 50) there, and every 0.05 s a glow (image 15, 70) on the way's arc, both added, 1 s, 0x48ead0 */
+static void spark(ParticlePool *pp, PartTimer *s, float dt)
+{
+    float to[3];
+    if (!pp->host.obj_pos || !pp->host.obj_pos(pp->host.ctx, s->target, to)) return;
+    float d[3];
+    for (int j = 0; j < 3; j++) d[j] = (float)((double)to[j] - s->start[j]);
+    double a = (double)dt * 50.0f + s->ang;
+    s->ang = (float)(a > 6.28000020980835 ? a - 6.28000020980835 : a);
+    double t = s->t;
+    float P[3], V[3] = { d[2], 0, -d[0] }, W[3];
+    for (int j = 0; j < 3; j++) P[j] = (float)(d[j] * t + s->start[j]);
+    normalize(V);
+    W[0] = (float)((double)V[2] * d[1] - (double)V[1] * d[2]);
+    W[1] = (float)((double)d[2] * V[0] - (double)V[2] * d[0]);
+    W[2] = (float)((double)V[1] * d[0] - (double)d[1] * V[0]);
+    normalize(W);
+    double c = cos(s->ang) * 45.0f, sn = sin(s->ang) * 45.0f, h = sin(t * 3.140000104904175) * 150.0f;
+    double pz = c * W[2] + P[2];
+    P[0] = (float)(c * W[0] + P[0]), P[1] = (float)(c * W[1] + P[1]);
+    P[0] = (float)(sn * V[0] + P[0]), P[1] = (float)(sn * V[1] + P[1]);
+    pz += V[2] * sn;
+    P[0] = (float)(h * W[0] + P[0]), P[1] = (float)(h * W[1] + P[1]);
+    P[2] = (float)(h * W[2] + pz);
+    double na = (double)s->next_a - dt;
+    s->next_a = (float)na;
+    if (!(na > 0)) {
+        s->next_a = (float)(na + 0.014999999664723873);
+        Particle *b = part_take(pp);
+        if (b) {
+            memcpy(b->pos, P, sizeof P);
+            b->age = 0, b->life = 1;
+            b->kind = 5, b->uv = 0;
+            crt_rand();   /* 0x41ffc0(0x200): its turn, overwritten */
+            b->ang = 0x100;
+            b->fn = PART_TRAIL;
+            b->size = 50, b->img = 66;
+            b->rgba[0] = b->rgba[1] = b->rgba[2] = 0x80, b->rgba[3] = 0xff;
+        }
+    }
+    float Q[3];
+    Q[0] = (float)(t * d[0] + s->start[0]), Q[1] = (float)(t * d[1] + s->start[1]);
+    double qz = t * d[2] + s->start[2];
+    Q[0] = (float)(h * W[0] + Q[0]), Q[1] = (float)(h * W[1] + Q[1]), Q[2] = (float)(h * W[2] + qz);
+    double nb = (double)s->next_b - dt;
+    s->next_b = (float)nb;
+    if (!(nb > 0)) {
+        s->next_b = (float)(nb + 0.05000000074505806);
+        Particle *b = part_take(pp);
+        if (b) {
+            memcpy(b->pos, Q, sizeof Q);
+            b->age = 0, b->life = 1;
+            b->kind = 5, b->uv = 0;
+            crt_rand();
+            b->ang = 0x100;
+            b->fn = PART_TRAIL;
+            b->size = 70, b->img = 15;
+            b->rgba[0] = b->rgba[1] = b->rgba[2] = 0x80, b->rgba[3] = 0xff;
+        }
+    }
+}
+
+float part_spark(ParticlePool *pp, const float start[3], int32_t target, const float to[3])
+{
+    PartTimer *s = take_t(pp);
+    if (!s) return 0;   /* 0x48e755: the 0 it was given */
+    memcpy(s->start, start, sizeof s->start);
+    s->target = target;
+    s->next_a = s->next_b = 0;
+    s->ang = 0;
+    double dx = (double)start[0] - to[0], dy = (double)start[1] - to[1], dz = (double)start[2] - to[2];
+    s->life = (float)(sqrt((dz * dz + dy * dy) + dx * dx) * 0.0012499999720603228);
+    s->fn = PART_T_SPARK;
+    return s->life;
+}
+
+/* a burst's way out: (r r - 1, r 0.7 [then r 1.5], r r - 1) normalized; n = 3 or 4 rand() */
+static void burst_way(float v[3], int four)
+{
+    v[0] = (float)(rand01() * 2 - 1);
+    v[1] = (float)(rand01() * 0.699999988079071);
+    if (four) v[1] = (float)(rand01() * 1.5);
+    double z = rand01() * 2 - 1;
+    v[2] = (float)z;
+    double l = sqrt(((double)v[0] * v[0] + (double)v[1] * v[1]) + z * z);
+    if (l > 0) {
+        double k = 1.0 / l;
+        v[0] = (float)(k * v[0]), v[1] = (float)(k * v[1]), v[2] = (float)(z * k);
+    }
+}
+
+void part_burst(ParticlePool *pp, const float at[3], int a, int b)
+{
+    if (!a && !b) {   /* 0x48eb55: 20 petals, the odd ones of list M */
+        for (int i = 0; i < 20; i++) {
+            float *org, *pr, *phi, *om, *age, *life;
+            if (i & 1) {
+                PartMat *m = take_m(pp);
+                if (!m) continue;
+                m->kind = 4, m->uv = 0, m->size = 100, m->ang = 0, m->img = 13;
+                m->rgba[0] = m->rgba[1] = m->rgba[2] = 0x80, m->rgba[3] = 0;
+                m->fn = PART_M_PETAL;
+                float A = (float)(rand01() * 3.1415927410125732), B = (float)(rand01() * 3.1415927410125732);
+                float C = (float)(rand01() * 3.1415927410125732);
+                float cA = (float)cos(A), sA = (float)sin(A), cB = (float)cos(B), sB = (float)sin(B);
+                float cC = (float)cos(C), sC = (float)sin(C);
+                float M1[9] = { cA, 0, -sA, 0, 1, 0, sA, 0, cA };   /* about y */
+                float M2[9] = { 1, 0, 0, 0, cB, -sB, 0, sB, cB };   /* about x */
+                const float M3[9] = { cC, -sC, 0, sC, cC, 0, 0, 0, 1 };   /* about z */
+                mat_mul(M2, M1, M2);
+                mat_mul(m->m, M2, M3);
+                org = m->org, pr = &m->r, phi = &m->phi, om = &m->omega, age = &m->age, life = &m->life;
+            } else {
+                Particle *e = part_take(pp);
+                if (!e) continue;
+                e->kind = 4, e->uv = 0, e->ang = 0, e->size = 100, e->img = 12;
+                e->rgba[0] = e->rgba[1] = e->rgba[2] = 0x80, e->rgba[3] = 0;
+                e->fn = PART_PETAL;
+                org = e->org, pr = &e->pr, phi = &e->phi, om = &e->omega, age = &e->age, life = &e->life;
+            }
+            *age = (float)-((rand01() * 0.019999997690320015 + 0.020000001415610313) * i);   /* its start */
+            *life = 0.8f;
+            memcpy(org, at, 3 * sizeof *org);
+            *phi = (float)(rand01() * 3.1415927410125732);
+            *om = (float)(rand01() * 5.5 + 0.5f);
+            *pr = (float)(rand01() * 250.0f);
+        }
+        return;
+    }
+    /* 0x48eddd: the outfit's picture (+0xba4 + 1 -> 0, 5, 1, 2, 4, 3: the table 0x4ce0e4 of image 82's corners) */
+    static const int idx_of[6] = { 0, 5, 1, 2, 4, 3 };
+    static const int32_t rect[6][4] = { { 128, 65, 191, 127 }, { 192, 65, 254, 126 }, { 128, 128, 191, 191 },
+                                        { 192, 128, 255, 191 }, { 128, 193, 191, 254 }, { 192, 192, 254, 254 } };
+    int o = pp->host.outfit ? pp->host.outfit(pp->host.ctx) + 1 : 0;
+    int idx = o >= 0 && o <= 5 ? idx_of[o] : 0;
+    int img = 14, n = 25;
+    float uvr[4] = { 0, 0, 0, 0 };
+    if (b) {
+        img = 82, n = 20;
+        double w = (pp->host.img_w ? pp->host.img_w(pp->host.ctx, 82) : 256) - 1.0f;
+        const int32_t *r = rect[idx];
+        uvr[0] = (float)(r[0] / w), uvr[3] = (float)(1.0f - r[1] / w);
+        uvr[2] = (float)(r[2] / w), uvr[1] = (float)(1.0f - r[3] / w);
+    }
+    for (int k = 0; k < n; k++) {   /* smoke, blended */
+        Particle *e = part_take(pp);
+        if (!e) continue;
+        e->age = 0, e->life = 0.8f;
+        e->kind = 4, e->uv = 0;
+        crt_rand();   /* 0x41ffc0(0x200): overwritten */
+        e->ang = 0x100;
+        e->fn = PART_SMOKE;
+        e->img = img, e->size = 50;
+        e->rgba[0] = e->rgba[1] = e->rgba[2] = 0x80, e->rgba[3] = 0xff;
+        if (b) e->uv = 6, memcpy(e->uvr, uvr, sizeof uvr);
+        burst_way(e->org, 1);
+        for (int j = 0; j < 3; j++) e->pos[j] = (float)((double)e->org[j] * 30.0f + at[j]);
+    }
+    for (int k = 0; k < 20; k++) {   /* smoke, added */
+        Particle *e = part_take(pp);
+        if (!e) continue;
+        e->age = 0, e->life = 1.1f;
+        e->kind = 5, e->uv = 0;
+        crt_rand();
+        e->ang = 0x100;
+        e->fn = PART_SMOKE_ADD;
+        e->img = 11, e->size = 20;
+        e->rgba[0] = e->rgba[1] = e->rgba[2] = 0x80, e->rgba[3] = 0xff;
+        burst_way(e->org, 0);
+        double r = rand01() * 55.0f + 5.0f;
+        for (int j = 0; j < 3; j++) e->pos[j] = (float)(r * e->org[j] + at[j]);
+    }
+}
+
+void part_convert(ParticlePool *pp, const float obj_pos[3], int32_t a, int simple)
+{
+    float at[3] = { obj_pos[0], obj_pos[1], obj_pos[2] };
+    if (a == 2) at[1] = (float)((double)at[1] + 100.0f);
+    part_burst(pp, at, a == 0, simple);
+    if (!simple) return;
+    PartTimer *t = take_t(pp);   /* 0x48f72b: 0.4 s, then 0x48f770 */
+    if (!t) return;
+    t->life = 0.4f;
+    t->fn = PART_T_BURST;
+    memcpy(t->pos, at, sizeof at);
+}
+
 void part_frame(ParticlePool *pp, float dt)
 {
-    for (int i = 0; i < pp->nb; i++) {
+    for (int i = 0; i < pp->nt; i++) {   /* list T */
+        PartTimer *t = &pp->tl[i];
+        if (t->age < t->life) {
+            t->t = t->age / t->life;
+            if (t->fn == PART_T_SPARK) spark(pp, t, dt);   /* +0x4c */
+            t->age = (float)((double)dt + t->age);
+        } else {
+            float at[3];
+            int end = t->fn == PART_T_BURST;   /* +0x54 */
+            memcpy(at, t->pos, sizeof at);
+            if (i != pp->nt - 1) *t = pp->tl[pp->nt - 1];
+            pp->nt--;
+            i--;
+            if (end) part_burst(pp, at, 0, 1);   /* 0x48f770; it adds to lists B only */
+        }
+    }
+    for (int i = 0; i < pp->nb; i++) {   /* list B */
         Particle *p = &pp->b[i];
         if (p->age < p->life) {
             p->t = p->age / p->life;
             switch (p->fn) {
             case PART_STAR_GLOW: star_glow(p); break;
             case PART_STAR: star(p); break;
+            case PART_TRAIL: trail(p, dt); break;
+            case PART_SMOKE: smoke(p, dt, 200.0f, 100.0f, 1); break;
+            case PART_SMOKE_ADD: smoke(p, dt, 250.0f, 30.0f, 0); break;
+            case PART_PETAL: petal(p); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);
         } else {   /* 0x48de70(1, i): the last one into its place, looked at next */
             if (i != pp->nb - 1) *p = pp->b[pp->nb - 1];
             pp->nb--;
+            i--;
+        }
+    }
+    for (int i = 0; i < pp->nm; i++) {   /* list M */
+        PartMat *m = &pp->m[i];
+        if (m->age < m->life) {
+            m->t = m->age / m->life;
+            if (m->fn == PART_M_PETAL) petal_m(m, dt);
+            m->age = (float)((double)dt + m->age);
+        } else {
+            if (i != pp->nm - 1) *m = pp->m[pp->nm - 1];
+            pp->nm--;
             i--;
         }
     }
@@ -136,6 +520,9 @@ void part_quad(const Particle *p, const PartAxes *cam, PartVert out[6])
         v[3][j] = (float)(P[j] + c - Q[j]);
     }
     const float (*uv)[2] = uvs[p->uv >= 0 && p->uv < 4 ? p->uv : 0];
+    const float r6[4][2] = { { p->uvr[0], p->uvr[1] }, { p->uvr[0], p->uvr[3] }, { p->uvr[2], p->uvr[3] },
+                             { p->uvr[2], p->uvr[1] } };   /* 0x485569 */
+    if (p->uv == 6) uv = r6;
     static const int tri[6] = { 0, 1, 2, 0, 2, 3 };   /* 0x486600 */
     uint32_t col = argb(p->rgba);
     for (int k = 0; k < 6; k++) {
@@ -174,5 +561,41 @@ void part_streak(const Particle *p, const float eye[3], PartVert out[6])
         out[k].x = v[m][0], out[k].y = v[m][1], out[k].z = v[m][2];
         out[k].c = col[m];
         out[k].u = uv[m][0], out[k].v = uv[m][1];
+    }
+}
+
+void part_mquad(const PartMat *p, PartVert out[6])
+{
+    static const float uvs[4][4][2] = {   /* 0x4862dc's cases 0..3, the same as list B's */
+        { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } },
+        { { 0, 1 }, { 0, 0 }, { 1, 0 }, { 1, 1 } },
+        { { 1, 0 }, { 1, 1 }, { 0, 1 }, { 0, 0 } },
+        { { 1, 1 }, { 1, 0 }, { 0, 0 }, { 0, 1 } },
+    };
+    float N[9];
+    memcpy(N, p->m, sizeof N);
+    if (p->ang) {   /* 0x485e94: the turn about the quad's normal first */
+        int a = p->ang & 0x1ff;
+        float c = hud_cos_table()[a], s = hud_sin_table()[a];
+        const float R[9] = { c, s, 0, -s, c, 0, 0, 0, 1 };
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++)
+                N[3 * i + j] = (float)(((double)R[3 * i + 2] * p->m[6 + j] + (double)R[3 * i + 1] * p->m[3 + j]) +
+                                       (double)R[3 * i] * p->m[j]);
+    }
+    double h = (double)p->size * 0.5f, k = (double)p->size * -0.5f;
+    const double ka[4] = { k, k, h, h }, kb[4] = { h, k, k, h };   /* along row 0, row 1 */
+    float v[4][3];
+    for (int n = 0; n < 4; n++)
+        for (int j = 0; j < 3; j++)
+            v[n][j] = (float)((double)p->pos[j] + (float)(kb[n] * N[3 + j] + ka[n] * N[j]));
+    const float (*uv)[2] = uvs[p->uv >= 0 && p->uv < 4 ? p->uv : 0];
+    static const int tri[6] = { 0, 1, 2, 0, 2, 3 };
+    uint32_t col = argb(p->rgba);
+    for (int q = 0; q < 6; q++) {
+        int n = tri[q];
+        out[q].x = v[n][0], out[q].y = v[n][1], out[q].z = v[n][2];
+        out[q].c = col;
+        out[q].u = uv[n][0], out[q].v = uv[n][1];
     }
 }
