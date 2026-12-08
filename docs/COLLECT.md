@@ -166,4 +166,4 @@ CRT rand, which the viewer does not draw in step with the original there). Level
 - seed 738, thrown low, comes back past her: taken again and dropped by the next hurts at 10.34 / 10.35 and 12.33 /
   12.35 in both.
 
-The original also drops 0 seeds at 8.90: object 1393's contact hurt ([TOOLS.md](TOOLS.md) §6.2), not ported.
+Both also drop 0 seeds at 8.91 / 8.92: object 1393's contact hurt ([TOOLS.md](TOOLS.md) §6.2), ported since.

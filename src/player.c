@@ -747,7 +747,8 @@ static void steer_input(Player *p, const Ways *w, const PlayerIn *in, float dt)
                 x = 0;
                 p->face[0] = p->face[1] = p->face[2] = 0;
             }
-            if (x != 0 && !(p->half_turn > 0)) memcpy(p->face_to, tan, sizeof p->face_to);   /* 0x47a6df, 0x47a716 */
+            /* 0x47a6df, 0x47a716: with the stick outside the half turn, and while a push runs (S+0x110, 0x47a703) */
+            if ((x != 0 && !(p->half_turn > 0)) || p->push_t > 0) memcpy(p->face_to, tan, sizeof p->face_to);
             if (p->walk)   /* 0x47a73a: a walk faces her the way she goes, the tangent turned by the speed's sign */
                 for (int i = 0; i < 3; i++)
                     p->face_to[i] = (p->speed > 0 && p->reverse) || (p->speed < 0 && !p->reverse) ? -tan[i] : tan[i];

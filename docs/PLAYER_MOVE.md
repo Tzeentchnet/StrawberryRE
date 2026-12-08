@@ -715,6 +715,10 @@ up 0.1 s, P`+0x54` down 0.5 s), set every frame by `0x47b8c0`.
 - **Its update** `0x47b350` (from `0x47b9a0`, after the slide `0x47b140`, before the move states): S`+0x110` −= dt;
   its direction is her facing negated, or on a Way the Way's walk direction negated (not negated with `+0x29f`); in
   mode 2 (falling) the target is 0 and the ramp stopped; then `ramp_update(dt, 1)`.
+- **Her facing** on a Way: the steering (`0x47a6df`..`0x47a716`) sets S`+0x1c` to the Way's tangent with the stick
+  outside the half turn, and also while S`+0x110` > 0 (`0x47a703`), so a push turns her to the Way and the
+  push's own direction then follows it (the port missed the second case until 2026-12-07: her facing stayed as
+  the set position left it).
 - **The velocity** `0x47b5c0`: while S`+0x110` > 0 the input's part is 0, and on a Way the push is projected onto
   it (its length sqrt(z² + x²), negated unless reversed, times the walk direction); V = (push + slide) + input, each
   sum stored as a float.
@@ -724,4 +728,5 @@ up 0.1 s, P`+0x54` down 0.5 s), set every frame by `0x47b8c0`.
 Her update also counts down the hurt's lock `+0x2f8` (`0x451820`, called at `0x45208f`) and the catch mode's lock
 `+0x27c` (`0x45204e`), both before the tools. Ported in `src/player.c` (`player_push`, `push_steer`,
 `player_timers`). Checked with `tools/swarmcmp.py` (TOOLS.md §6.3): the push's clock and the lock agree to the tick,
-her feet 344 back against the original's 339.
+the directions of the five pushes on Level_02 agree (to 4 decimals where she stands at the same place), her feet at
+rest after each within 1.4–6.4.

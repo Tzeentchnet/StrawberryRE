@@ -1386,3 +1386,26 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       the last build's on Level_01–04, 08, MG_02, Garden, Level_07 and the swarm's Level_02 run.
     - **Not done.** The mini-games' throw and flight (`0x465bd0`, `0x465dd0`), the long fall's drop (`0x451e10` →
       `0x454cc0`), the sparkles, the reset list.
+74. ~~The contacts' hurt, kind 2 (Phase 5).~~ Done 2026-12-07 ([docs/TOOLS.md](TOOLS.md) §6.2, §6.3;
+    [PLAYER_MOVE.md](PLAYER_MOVE.md) §13):
+    - **The contacts.** An object's share of the wall test (`0x439950`) keeps {object, press node} in the 16-entry
+      ring `[0x4efd80]+4` (`0x4a9b80`) for a node's first touching polygon and for a body inside the node, stamped
+      with `0x4c613c`, which the sweep bumps at its start; `src/view.c` `contact_push`, `contact_first`/`contact_next`
+      (`0x4a9a90`, `0x4a9ae0`: the newest first, one per object).
+    - **The walk** `0x479324`..`0x47945c` (`player_contacts`, right after the sweep in `player_move`, with her feet
+      `+0x240` set to the sweep's out as in the original): the first contact whose node has bit 8 ends it; type 325
+      (class word 5 | 0x60) would be taken (`0x466b20`, not ported), any other hurts her with kind 2 unless the lock
+      `+0x2f8` runs.
+    - **Kind 2** in the hurt `0x453c70` (`player_hurt(w, kind, obj)`): as kind 0 but the push back along the Way
+      (`+0x674` × −1 unless `+0x29f`), her facing negated off a Way. Found `+0xd2c` (`0x454e60`, type 26's
+      `0x46e170`): with it running the hurting object is converted by the wand's table instead; not ported.
+    - **Fixed.** Her steering turns her to the Way's tangent while a push runs (`0x47a703`); the port only did so with
+      the stick, so after the swarm's first push her later pushes went the wrong way (−x instead of along the Way).
+    - **Tools.** `tools/swarmcmp.py`: a breakpoint on `0x453c70` (HURT lines with kind and object, HURTDIR the push's
+      direction `+0x70c`); the viewer's HURT lines carry kind, object and direction.
+    - **Checked.** Level_02, her feet in volume 484 at 5 s: kind 2 by object 1393 at 8.91 / 8.92 with the same
+      direction (−0.0308, 0, −0.9995), the four kind 0 hurts within the frame dt, all five directions along the Way
+      (12.35 equal to 4 decimals, the others off by where she stands), her feet at rest within 1.4–6.4 after each
+      push. The viewer's lines byte-equal to the last build's (but HURT) on Level_01–04, 08, MG_02, Garden, Level_07
+      (with the wand's, ride's, box's and plant's keys) and the swarm's catch run.
+    - **Not done.** Type 325's take (`0x466b20`), `+0xd2c`, the stars and the rumble.

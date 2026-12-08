@@ -160,11 +160,15 @@ rescale's threshold 2.0), the half turn 53, a scripted walk 52.
 
 Her slot 36 with a hit {obj, …, 1.0, kind, index}. Refused in state 2 (`+0x25c`), while a push runs (S`+0x110` =
 `+0x75c` > 0, but for kind 4), with `[0x534cfb]` (a debug flag), while the lock `+0x2f8` runs or with tool 3's
-sequence on (`+0xcf0`). Kind 0 (the swarm's):
+sequence on (`+0xcf0`). With an object in the hit and `+0xd2c` running (a clock `0x454e60` sets, from type 26's
+`0x46e170`; not ported) the object is converted through the wand's table (`0x4560c0`, `0x455de0`, §9) and she is not
+hurt. Kinds 0 (the swarm's) and 2 (the contacts', below), the switch `0x454130`:
 
 - the push `0x479d10`: S`+0xd0` = S`+0xd4`, the ramp S`+0xc0` started (full 1000, up 0.1 s, down 0.5 s: the physics
-  table's column 0, `0x4d11d4`), its direction her facing negated (normalized; (0, −1, 0) if under 0.01), S`+0x110`
-  = clip 28's length; then the controller reset and request 28 ([PLAYER_MOVE.md](PLAYER_MOVE.md) §13);
+  table's column 0, `0x4d11d4`), S`+0x110` = clip 28's length; then the controller reset and request 28
+  ([PLAYER_MOVE.md](PLAYER_MOVE.md) §13). Its direction (normalized; (0, −1, 0) if under 0.01): kind 0 her facing
+  negated; kind 2 (`0x453d5c`) on a Way (S`+0x130`) the walk direction `+0x674` times −1 (`0x4bbd94`) unless `+0x29f`,
+  that is the Way's tangent negated either way, off a Way her facing negated;
 - the stars `0x48b690` (8 particles, 4 rand each: drawn, not shown), the pad's rumble `0x454b80` (not ported);
 - `0x454cc0(5, 0)` → `0x465540(5, feet + (0, 85, 0))`: the last 5 seeds taken go back out along the nearest Way,
   bounce and can be taken again from 0.5 s to 5 s; the count drops by 5 ([COLLECT.md](COLLECT.md) §3.1);
@@ -173,28 +177,41 @@ sequence on (`+0xcf0`). Kind 0 (the swarm's):
 - the lock `+0x2f8` = max(`+0x2f8`, the push's length + 0.1) (`0x454200`), `+0x7f4` = −1, tool 1's use cut
   (`+0xbb0` = 0, the hold forced to 0), sound 0x5c stopped and 0x42 + rand % 6 played.
 
-Found: her physics (`0x478f50`, `0x479324`..`0x47945c`) walks the sweep's contacts after it moved her; a plain
-instance whose collision primitive has bit 8 hurts her with kind 2 (hit {obj, …, 1.0, 2, contact}) once `+0x2f8` has
-run out, unless its slot 8 gives a seed (type 5, 0x60: `0x466b20`, taken). Level_02's object 1393 is one, behind
-volume 484: the swarm's push sends her into it. Not ported.
+**The contacts** (ported in `src/view.c`: `contact_push`, `player_contacts`). An object's share of the wall test
+(`0x439950`, [PLAYER_MOVE.md](PLAYER_MOVE.md) §9.3) keeps a contact {object, press node index} in the ring
+`[0x4efd80]+4` (`0x4a9b80`: 16 entries {stamp, object, node}, the next one in its first word) for the first polygon of
+a press node that touches the body (`[esp+0x60]`, once per node), and for a body inside the node (`0x43a05e`). Each
+entry carries the stamp `0x4c613c`, which the sweep `0x4b7490` bumps at its start (`0x4b74c1`; the wall test bumps it
+itself only when its fifth argument is set, which the sweep's is not), so the ring holds the contacts of the last
+sweep. After the sweep, her physics (`0x478f50`, `0x479324`..`0x47945c`) walks them, the newest first, one per object
+(`0x4a9a90`, `0x4a9ae0`; `0x4a9b70` gives the node): of a plain instance (`+8 & 0x1f` = 1), the first whose press node
+has bit 8 (N`+4`, the contact without a push) ends the walk. If its class word (slot 8) is 5 | 0x60, type 325
+(`0x466a60`, 20 instances), it is taken (`0x466b20`, not ported); else, unless the lock `+0x2f8` runs, she is hurt
+with kind 2, hit {obj, 0, …, 1.0, 2, slot} (slot 36 at `0x479456`). Level_02's object 1393 is one, past volume 484
+along the Way: the swarm's push sends her into it.
 
 ### 6.3 Checked
 
 `tools/swarmcmp.py [LEVEL] --keys ... --set-pos T:X,Y,Z` breaks after her catch (`0x452110`), moves her there at T
 in both and logs the swarm (state, left, clocks, blink, the objects' positions), her catch mode and clock, the push,
-the lock and her feet; `--view --anim-log` writes the same SW lines. Level_02, her feet set inside volume 484 at
-5 s (2026-12-07):
+the lock and her feet; `--view --anim-log` writes the same SW lines. A breakpoint on the hurt (`0x453c70`) writes a
+HURT line with its kind and object, and the next tick's HURTDIR the push's direction (S`+0xc0`, `+0x70c`); the
+viewer's HURT lines carry the same. Level_02, her feet set inside volume 484 at 5 s (2026-12-07):
 
-- no keys, 16 s: 417 at 5.33 / 5.34, state 2 and her catch mode 7.34 / 7.35, the hurts 8.35, 10.35, 12.34, 14.34
-  / 8.36, 10.36, 12.36, 14.36 (the original's frame dt); the push 0.4667 s and the lock 0.5667 s in both, her feet
-  344 back from the first (the original 339). The original has one more hurt, at 8.92: object 1393's kind 2 (§6.2).
+- no keys, 16 s: 417 at 5.33 / 5.34, state 2 and her catch mode 7.34 / 7.35, the hurts (original / viewer, the
+  original's frame dt) kind 0 at 8.34 / 8.35, kind 2 by object 1393 at 8.91 / 8.92 with the same direction
+  (−0.0308, 0, −0.9995), then kind 0 at 10.33 / 10.35, 12.34 / 12.35 and 14.34 / 14.35; the push 0.4667 s and the
+  lock 0.5667 s in both. The pushes follow the Way in both (her facing turns to the Way while a push runs,
+  PLAYER_MOVE.md §13): the later kind 0 directions (−0.1589 / −0.1703, −0.1654 / −0.1654, −0.0051 / −0.0113, 0,
+  −z) differ only by where she stands on the curve; her feet at rest after each push 1.4, 6.4, 5.7, 5.0 apart.
 - "7.8:UP 8.0:UP", 14 s: the catches at 7.80 and 8.00 in both, state 3 and her catch mode off at 8.00 in both, the
   swarm stopped at 11.00 in both.
 
 The objects' paths follow the CRT rand, which the original also draws elsewhere (the seeds' sparkles), so they
 differ; their mean distance from her agrees (state 2: 274 / 257, 329 / 341; state 1: 834 / 782). Her landing from
-the set position is 14.5 off in x before the swarm comes (her ground test, [RAY.md](RAY.md)). The viewer's other
-lines are byte-equal to the last build's on Level_01–04, 08, MG_02, Garden and Level_07 (box, wand, plant keys).
+the set position, before the swarm comes, is now 1.3 off in x (it was 14.5 before the ray, [RAY.md](RAY.md)). The
+viewer's other lines are byte-equal to the last build's on Level_01–04, 08, MG_02, Garden and Level_07 (box, wand,
+plant keys), and with the contacts on Level_02's catch run as well.
 
 ## 7. Tool 1 in use: the dream plant
 
@@ -565,6 +582,7 @@ box's, the wand's and the plant's keys).
 - The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the
   outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's HUD and glows
   (§9.4); tool 4's particles (§10.4).
-- The hurt's other kinds: the contacts' kind 2 (§6.2), and who sends kinds 1, 3, 4; the stars and the rumble.
+- The hurt's other kinds: who sends kinds 1, 3, 4; the stars and the rumble; `+0xd2c`'s conversion (§6.2); type
+  325's take on contact (`0x466b20`).
 - The rest of the dynamic list (§7.4).
 - Where her matrix's quaternion comes from (§4), and whether a slope tilts it.

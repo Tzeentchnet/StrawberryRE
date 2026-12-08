@@ -269,6 +269,10 @@ typedef struct {
     uint32_t *cell_stamp;    /* per .gel cell, the wall query whose flood reached it last (cell+4, 0x4ec21c) */
     int32_t *wall_cell;      /* the cells the wall query's flood listed (0x4ec210 / 0x4ec20c) */
     int32_t wall_inst;       /* 0x4ec204 after a wall hit of type 3: the object's slot */
+    struct { uint32_t stamp; int32_t slot, prim; } cring[16];   /* [0x4efd80]+4: the walls' contacts (0x4a9b80) */
+    uint32_t chead, cstamp;  /* the ring's next entry ([0x4efd80]+4's first word); its stamp 0x4c613c */
+    uint32_t cidx, cstart, nseen;   /* the walk 0x4a9a90 / 0x4a9ae0: 0x5d2ab0, 0x5d2ab4, 0x5d2a6c */
+    int32_t cseen[16];       /* 0x5d2a70: the objects the walk gave */
     FILE *wallrep;           /* --wall-replay: the original's WALL lines (tools/movecmp.py), asked again here */
     int32_t wand_log_spark;  /* the WAND lines: 1 + the last direct use's entry (+0xd14), 0 = none */
     double setpos_t;         /* --set-pos: the VM time (s) at which her feet are moved to setpos, once; -1 = none */
@@ -1169,6 +1173,40 @@ static void floor_query(World *w, const float p[3], float now, GelFloor *f)
     f->height = (float)((double)p[1] - f->dist);
 }
 
+/* 0x4a9b80 (inst, prim): the ring of the last 16 contacts the walls' objects gave, each stamped with 0x4c613c, which
+ * the sweep 0x4b7490 bumps at its start (0x4b74c1) */
+static void contact_push(World *w, int32_t slot, int32_t prim)
+{
+    w->cring[w->chead].stamp = w->cstamp;
+    w->cring[w->chead].slot = slot;
+    w->cring[w->chead].prim = prim;
+    w->chead = (w->chead + 1) & 15;
+}
+/* 0x4a9a90: the newest contact of this stamp, -1 = none; 0x4a9ae0: the next older one of an object not given yet,
+ * until the stamp changes or the walk comes round; 0x4a9b70: the contact's press node index */
+static int32_t contact_first(World *w)
+{
+    w->nseen = 0;
+    w->cidx = w->cstart = (w->chead - 1) & 15;
+    if (w->cring[w->cidx].stamp != w->cstamp) return -1;
+    w->nseen = 1;
+    return w->cseen[0] = w->cring[w->cidx].slot;
+}
+static int32_t contact_next(World *w)
+{
+    w->cidx = (w->cidx - 1) & 15;
+    while (w->cring[w->cidx].stamp == w->cstamp && w->cidx != w->cstart) {
+        uint32_t k = 0;
+        while (k < w->nseen && w->cseen[k] != w->cring[w->cidx].slot) k++;
+        if (k == w->nseen) {
+            if (w->nseen < 16) w->cseen[w->nseen++] = w->cring[w->cidx].slot;
+            return w->cring[w->cidx].slot;
+        }
+        w->cidx = (w->cidx - 1) & 15;
+    }
+    return -1;
+}
+
 /* 0x439950 (base slot 0x30), an instance's share of the wall query (docs/PLAYER_MOVE.md §9.3). Skipped as the floor's
  * 0x438bd0 is (detached, tested in this query, faded out, no press nodes, the phase mask). Per press node: unless out
  * of reach (farther in xz than its radius times the scale plus r, or its origin more than that plus up above c, or plus down
@@ -1210,6 +1248,7 @@ static int inst_wall(World *w, Obj *o, const float c[3], float r, float up, floa
             if (dy > (double)R + up) continue;
         } else if ((double)R + down < -dy) continue;
         uint32_t behind = 0;
+        int pushed = 0;   /* [esp+0x60], 1 per node (0x439a78) */
         for (uint32_t k = 0; k < n->npoly; k++) {
             const InsPoly *y = &n->poly[k];
             if (!y->n || y->n > 32) continue;
@@ -1239,6 +1278,10 @@ static int inst_wall(World *w, Obj *o, const float c[3], float r, float up, floa
             }
             float a1[3], a2[3];
             if (!gel_cyl_poly((const float (*)[3])v, y->n, pl, c, r, up, down, a1, a2)) continue;
+            if (!pushed) {   /* 0x439f0d: the node's first touching polygon is a contact */
+                pushed = 1;
+                contact_push(w, (int32_t)(ref & 0xffff), (int32_t)i);
+            }
             *type = 3;
             w->wall_inst = (int32_t)(ref & 0xffff);   /* 0x4ec204 */
             o->touched = 1;
@@ -1254,6 +1297,7 @@ static int inst_wall(World *w, Obj *o, const float c[3], float r, float up, floa
                 }
         }
         if (n->npoly && behind == n->npoly) {   /* 0x43a05e: c inside the node */
+            contact_push(w, (int32_t)(ref & 0xffff), (int32_t)i);
             *type = 3;
             w->wall_inst = (int32_t)(ref & 0xffff);
         }
@@ -1505,6 +1549,7 @@ static void player_drop(World *w, float now)
 static void player_sweep(World *w, float now, const float start[3], const float target[3], float out[3])
 {
     const double hh = PLAYER_HALF;
+    w->cstamp++;   /* 0x4b74c1: the contacts of this sweep */
     float S[3] = { start[0], (float)(hh + start[1]), start[2] };
     float ty = (float)(hh + target[1]);
     int mode = 0;
@@ -1582,6 +1627,29 @@ static double ray_meet(World *w, float now, const float pt[3], const float q[3],
     return frac;
 }
 
+static void player_hurt(World *w, int kind, int32_t obj);
+/* 0x479324..0x47945c, her physics after the sweep: its contacts, the newest first and one per object. The first whose
+ * press node has bit 8 (N+4) ends the walk: an object of class word 5 | 0x60 (type 325, 0x466a60) is taken through
+ * 0x466b20 (not ported), any other hurts her with kind 2 (hit {obj, ..., 1.0, 2, slot}) unless the lock +0x2f8 runs */
+static void player_contacts(World *w)
+{
+    Player *p = &w->player;
+    for (int32_t slot = contact_first(w); slot != -1; slot = contact_next(w)) {
+        if ((uint32_t)slot >= w->ins.nslots) continue;
+        const Obj *o = &w->obj[slot];
+        if (o->model < 0) continue;
+        const InsModel *md = &w->ins.model[o->model];
+        int32_t prim = w->cring[w->cidx].prim;
+        if (prim < 0 || (uint32_t)prim >= md->npress || !(md->node[md->press[prim] - 1].head0 & 8)) continue;
+        if (o->type == 325) {
+            if (w->animlog)
+                fprintf(w->animlog, "CONTACT %d take %d (0x466b20, not ported)\n", w->vm ? w->vm->time : 0, slot);
+        } else if (!(p->hurt_lock > 0))
+            player_hurt(w, 2, slot);
+        break;
+    }
+}
+
 /* Her physics 0x478f50: the sweep from her feet to feet + step, then the ground test 0x4b7210 (-1, feet + 43 n, 43,
  * n), n being the normal of the floor she stood on, or (0, 1, 0) once in the air (0x4b6aa0). It casts a ray from 43
  * along n down to 2.2 past her feet; a floor there puts her feet on it and she is on the ground (+0x26c), else she is
@@ -1600,6 +1668,8 @@ static void player_move(World *w, float now)
         return;
     }
     player_sweep(w, now, p->pos, t, s);
+    memcpy(p->pos, s, sizeof s);   /* the sweep's out is her feet +0x240; the ground test below moves them again */
+    player_contacts(w);
     float n[3] = { 0, 1, 0 };
     if (p->on_ground && (p->ground[0] || p->ground[1] || p->ground[2])) memcpy(n, p->ground, sizeof n);
     float pt[3], q[3];
@@ -2999,13 +3069,16 @@ static void seed_tick(World *w, Obj *o, float now, float dt)
                 o->seed.pos[0], o->seed.pos[1], o->seed.pos[2], o->seed.left);
 }
 
-/* her slot 36, 0x453c70(hit) with the swarm's hit {obj 0, kind 0}: refused in state 2 (+0x25c), while a push runs
- * (+0x75c), while the lock +0x2f8 runs or tool 3's sequence is on. Kind 0: pushed back from her facing for clip 28's
- * length (0x479d10) and request 28 after a reset; the stars 0x48b690 (8 particles, 4 rand() each: drawn here, not
- * shown); the pad's rumble 0x454b80 (not ported); 5 seeds dropped (0x454cc0); the ride's end; the lock = the push's
- * length + 0.1 (0x454200); +0x7f4 = -1; tool 1's use cut (+0xbb0, the hold +0x278 forced to 0); sound 0x5c stopped
- * and 0x42 + rand() % 6 */
-static void player_hurt(World *w)
+/* her slot 36, 0x453c70(hit {obj, ..., kind, index}): the swarm's {0, kind 0} (src/swarm.c) and her physics' contacts
+ * {obj, kind 2} (player_contacts). Refused in state 2 (+0x25c), while a push runs (+0x75c), while the lock +0x2f8 runs
+ * or tool 3's sequence is on. With an object and +0xd2c running (0x454e60, from type 26's 0x46e170; not ported, so 0)
+ * the object would be converted by the wand's table (0x4560c0, 0x455de0) in place of the hurt. Kinds 0 and 2: pushed
+ * for clip 28's length (0x479d10), kind 0 back from her facing, kind 2 back along the Way she is on (+0x674 negated
+ * unless +0x29f, that is the Way's tangent negated) or else from her facing; then request 28 after a reset; the
+ * stars 0x48b690 (8 particles, 4 rand() each: drawn here, not shown); the pad's rumble 0x454b80 (not ported); 5 seeds
+ * dropped (0x454cc0); the ride's end; the lock = the push's length + 0.1 (0x454200); +0x7f4 = -1; tool 1's use cut
+ * (+0xbb0, the hold +0x278 forced to 0); sound 0x5c stopped and 0x42 + rand() % 6 */
+static void player_hurt(World *w, int kind, int32_t obj)
 {
     Player *p = &w->player;
     if (w->player_slot < 0 || p->state == 2) return;
@@ -3016,6 +3089,8 @@ static void player_hurt(World *w)
     InsAnimState *st = &w->astate[me->model][me->inst];
     const InsModel *md = &w->ins.model[me->model];
     float back[3] = { (float)(p->face[0] * -1.0f), (float)(p->face[1] * -1.0f), (float)(p->face[2] * -1.0f) };
+    if (kind == 2 && p->on_way)   /* 0x453d6e: +0x674, times -1 (0x4bbd94) unless +0x29f */
+        for (int i = 0; i < 3; i++) back[i] = p->reverse ? p->walk_dir[i] : (float)(p->walk_dir[i] * -1.0f);
     player_push(p, back, (float)anim_ctl_len(me->ctl, st, md, 28, 0));
     me->ctl->nreq = 0, me->ctl->hold = 0, me->ctl->cur = -1;   /* slot 6 */
     anim_ctl_post(me->ctl, 28);
@@ -3028,10 +3103,11 @@ static void player_hurt(World *w)
     snd_event_stop(0x5c, NULL);
     snd_event(0x42 + (int32_t)(crt_rand() % 6), NULL, NULL);
     if (w->animlog)
-        fprintf(w->animlog, "HURT %d push=%.4f lock=%.4f pos=%.3f,%.3f,%.3f\n", w->vm ? w->vm->time : 0, p->push_t,
-                p->hurt_lock, p->pos[0], p->pos[1], p->pos[2]);
+        fprintf(w->animlog, "HURT %d kind=%d obj=%d push=%.4f lock=%.4f pos=%.3f,%.3f,%.3f dir=%.4f,%.4f,%.4f\n",
+                w->vm ? w->vm->time : 0, kind, obj, p->push_t, p->hurt_lock, p->pos[0], p->pos[1], p->pos[2],
+                p->push.dir[0], p->push.dir[1], p->push.dir[2]);
 }
-static void sw_hurt(void *c) { player_hurt(c); }
+static void sw_hurt(void *c) { player_hurt(c, 0, -1); }
 
 static SwarmHost swarm_host(World *w)
 {

@@ -17,7 +17,9 @@
 
 Lines (t in 1/100 s of VM time):
   SW t st=+0x3a4 left=+0x3a0 ht=+0x3a8 stt=+0x3ac blink=+0x3bc cm=+0xd18 ct=+0xd1c push=+0x75c lock=+0x2f8
-     cl=+0x27c pos=X,Y,Z (+0x240) then obj:X,Y,Z per listed object"""
+     cl=+0x27c pos=X,Y,Z (+0x240) then obj:X,Y,Z per listed object
+  HURT t kind=K obj=N pos=X,Y,Z: each call of the hurt 0x453c70 (the swarm's kind 0, the contacts' kind 2); the
+     original's HURTDIR t dir=X,Y,Z on the next tick is the push's direction it set (the viewer's HURT line has dir=)"""
 import argparse
 import math
 import os
@@ -31,6 +33,7 @@ import vmtrace  # noqa: E402
 import plantcmp  # noqa: E402
 
 BP_CAUGHT = 0x452110   # her update 0x451e10, after its call of 0x454d40 (ebp = the player)
+BP_HURT = 0x453c70     # her slot 36, the hurt (ecx = the player, [esp+4] = the hit {obj, ..., kind +0x24})
 SWARM = 0x558654       # the type 320 object, one at most
 
 
@@ -72,6 +75,9 @@ def run_original(a, path):
                 dbg.kill()
                 return
             p = ctx.Ebp
+            if st.get('hurt'):   # the push's direction S+0xc0 (+0x70c) the hurt set
+                st['hurt'] = False
+                out.write('HURTDIR %d dir=%.4f,%.4f,%.4f\n' % ((t,) + vec(p + 0x70c)))
             if a.set_pos and not st.get('moved') and t >= float(a.set_pos.split(':')[0]) * 100:
                 xyz = struct.pack('<3f', *[float(v) for v in a.set_pos.split(':')[1].split(',')])
                 dbg.write(p + 0xc, xyz)
@@ -94,7 +100,18 @@ def run_original(a, path):
                     out.write(' %d:%.2f,%.2f,%.2f' % ((dbg.u32(o + 4) & 0xffffff,) + vec(o + 0xc)))
             out.write('\n')
 
+        def on_hurt(ctx):
+            if not st['lvl'] or st['done']:
+                return
+            hit = dbg.u32(ctx.Esp + 4)
+            o = dbg.u32(hit)
+            out.write('HURT %d kind=%d obj=%d pos=%.3f,%.3f,%.3f\n' % (
+                (dbg.u32(vmtrace.VAR_TIME), i32(hit + 0x24), (dbg.u32(o + 4) & 0xffffff) if o else -1) +
+                vec(ctx.Ecx + 0x240)))
+            st['hurt'] = True
+
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
+        dbg.pre_bps[BP_HURT] = on_hurt
         dbg.pre_bps[BP_CAUGHT] = on_caught
 
     argv = [a.gamedir, '--level', a.level, '--seconds', str(a.seconds + 90), '--quiet-ticks',
@@ -123,6 +140,22 @@ def load(path):
                             blink=int(kv['blink']), cm=int(kv['cm']), ct=float(kv['ct']), push=float(kv['push']),
                             lock=float(kv['lock']), cl=float(kv['cl']),
                             pos=[float(x) for x in kv['pos'].split(',')], objs=objs)
+    return r
+
+
+def hurts(path):
+    """the HURT lines: (t, kind, obj) and, for the original, the HURTDIR that follows (the viewer's has dir=)"""
+    r, last = [], None
+    for ln in open(path):
+        p = ln.split()
+        if not p or p[0] not in ('HURT', 'HURTDIR'):
+            continue
+        kv = dict(x.split('=') for x in p[2:] if '=' in x)
+        if p[0] == 'HURT':
+            last = dict(t=int(p[1]), kind=int(kv['kind']), obj=int(kv['obj']), dir=None)
+            r.append(last)
+        if 'dir' in kv and last:
+            last['dir'] = [float(x) for x in kv['dir'].split(',')]
     return r
 
 
@@ -191,6 +224,11 @@ def main():
     eo, ev = events(o), events(v)
     print('  original: ' + '; '.join('%.2f %s' % (t / 100, w) for t, w in eo))
     print('  viewer:   ' + '; '.join('%.2f %s' % (t / 100, w) for t, w in ev))
+    ho, hv = hurts(orig), hurts(view)
+    for name, h in (('original', ho), ('viewer', hv)):
+        print('  %s hurts: ' % name + '; '.join('%.2f kind %d obj %d dir %s' % (
+            x['t'] / 100, x['kind'], x['obj'], ','.join('%.4f' % c for c in x['dir']) if x['dir'] else '?')
+            for x in h))
     gaps = {}
     for t in sorted(o):
         if t not in v:
