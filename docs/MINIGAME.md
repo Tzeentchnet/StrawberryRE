@@ -40,7 +40,10 @@ Her other messages in the ride:
 
 - The height `+0xadc` starts at its minimum. The length `+0xb88` is the sum of the lengths of segments 0 .. n − 2. The
   time `+0xb84` = length / 900 (the script's 349 replaces it).
-- The engine's loop sound (`0x45ef40` on samples 0x67, 0x50, 0x56 of `[0x54515c]`) is not ported.
+- The engine's loop: `0x45ef40(sample, volume × 0.01, pitch, −1)` (2D, group 0, looping) on the sample and volume
+  that the queue's table gives for event 0x67 (MG_03, pitch 0.4), 0x50 (MG_05, pitch 1) or 0x56 (MG_01, MG_06, pitch
+  0.8). The table is `[0x54515c]` vtable +0, and the volume is scaled by `0x4bb28c`. Its voice goes to `+0xb68`. Nothing
+  stops it but the level's end. The frame sets its pitch (§1.2).
 
 In the original, her start `0x4513c0` runs after the init script's messages. So right after 335 she is faced again
 along her `+0x414`. With no Way to snap to, that is the constructor's value: minus her `+0x40` axis (`0x4507c5`), which
@@ -56,8 +59,8 @@ In order:
 3. Unless held with no fork forcing her, the HUD's ring: the fov is 80 × max(s, 1) (`0x40bf80`), her feet through
    `0x413790` onto the screen, the ring's centre `[0x54519c]+0x10/+0x14` = (x × 640, y × 480 − 50), its alpha `+0` =
    (s − 1) × 4. While held it is 0.
-4. s ×= the speed, the crash's wait `+0xb40` −= dt, each fork's `+0x194` = s (`0x45e1b0`), s = f if forced. Her point
-   moves by her facing × s × dt.
+4. s ×= the speed, the crash's wait `+0xb40` −= dt, each fork's `+0x194` = s (`0x45e1b0`), s = f if forced. The
+   engine's pitch follows s (`0x47e489`, below). Her point moves by her facing × s × dt.
 5. The point snaps to the trajectory (`poly_nearest`). Three Catmull-Rom spans of 16 points, about the segment it is on
    (the indices clamped to the ends), make the 46-point curve `+0xa7c`, and the point is snapped to it in xz. Her
    facing turns toward the curve's direction there (30 points ahead on MG_05) by one step of 0.09 (`0x47f430`, a
@@ -86,8 +89,12 @@ In order:
 11. On a fresh left or right press, with no hop and no hold, a side sound once the wait `+0xb74` is out: MG_05 sample
     rand() % 4 + 11 and 0.1 s (and the frame ends there), MG_01 and MG_06 rand() % 4 + 15 and 1.5 s (§1.5).
 
-
-The engine's pitch is not ported.
+**The engine's pitch** (step 4) is set when the manager `[0x50bb88]` and the loop `+0xb68` are both set. With
+q = s / speed (s as forced in step 4; q = 1 when the speed is not above 0), the pitch is a + (q − 1) × b, with
+(a, b) = (0.4, 0.6) on MG_03, (0.8, 1.6) on MG_01 and MG_06, and (1, 1.5) on MG_05. It goes to the manager's slot 0x2c
+`0x42e8c0(voice, pitch, 0xff)`, which is `0x42e090`: `+0x50` = the pitch, `+0x5c` = `fistp(rate × pitch)`, `+0x34` =
+the length / pitch. On the next frame, `0x42ba60` → `0x42ef10` sets the channel's frequency, or the rate when that is
+0 or above 8 × the rate (SOUND.md §1.1). With the boost at 1.25 the pitch is 0.55, 1.2 or 1.375.
 
 ### 1.3 The hop `0x47f750`, `0x47f7b0`
 
@@ -184,8 +191,6 @@ takes the speed from 1000 to 0 over 3.5 s, and MG_05's from 2000 to 0 over 2 s.
 ## 6. Not ported
 
 - The camera's shake (`0x489570`, MG_05's crash).
-- The engine's loop and pitch. The wake and type 8's motes are ported ([PARTICLE.md](PARTICLE.md) §11), as are the
-  crash's seeds (COLLECT.md §3.2) and the samples (§1.5).
 - `0x451ce0`'s outfit sync.
 
 ## 7. The checks
@@ -210,6 +215,16 @@ the ride's `0x45ef00` (MGSMP: sample, volume, pitch) in both (2026-12-08):
 | MG_05, 40 s | the original crashes at 22.88 (slot 1013, flag 8: entry 2 at 0.6), 26.88 (slot 235, flag 4: entry 3) and 35.01 (slot 1017, flag 8), all into objects (type 3). The viewer crashes at 23.88 (slot 30, flag 2: entry 2) and 26.60 (slot 235, flag 4: entry 3), as its ride runs ahead (above). Each slot's flag matches the .ins data |
 | MG_01, keys at 25, 27, 29, 31 s | the side samples on the same ticks; entries 9, 7 and 6 alike, the fourth by rand(), which is not in step there |
 | MG_06, keys at 12, 14, 16 s | the same ticks; the entries by rand() |
+
+It also logs the engine's loop (MGLOOP: `0x45ef40` from the start) and its pitch on each frame (MGPITCH: the call at
+`0x47e522`), comparing the pitch on the ticks both runs have (2026-12-09, 30 s, the jump button held from 20 s):
+
+| run | result |
+|---|---|
+| MG_01 | the loop: sample 88, volume 0.70, pitch 0.8 in both. The pitch is the same on 2,932 of 2,933 ticks: the boost's ramp from 0.8 to 1.2 runs over 20.39..21.66 / 20.40..21.68 s. Both have a one-frame dip to 0.8 at 22.40 / 22.41 s |
+| MG_06 | the same loop; the pitch 0.8..1.2 in both, one tick apart at one frame |
+| MG_03 | sample 108, 0.70, 0.4; the pitch within 0.0009 on all 2,967 ticks, 0.4..0.55 |
+| MG_05 | sample 82, 0.50, 1; 1..1.375 in both. The boost starts about 8 ticks earlier in the viewer, and the crash that resets it comes at 23.47 s instead of 22.67 s, from the ride's lead above |
 
 The ring's alpha matches (0 with the boost at 1). Its centre follows the camera: with the mini-games' camera ported
 (CAMERA.md §3.3, 2026-12-08) the largest gap on MG_01's 30 s fell from 305.3 to 17.3 pixels. The viewer's logs are

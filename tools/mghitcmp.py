@@ -14,7 +14,10 @@
 Lines (t in 1/100 s of VM time):
   MGHIT t type slot found          the crash's test: the hit type, the object's slot (ref & 0xffffff, -1 none) and
                                    the first of the flags 2, 4, 8 its nodes hold (0 none)
-  MGSMP t sample vol pitch         0x45ef00 from the ride: the sample (-1 none) and its volume and pitch"""
+  MGSMP t sample vol pitch         0x45ef00 from the ride: the sample (-1 none) and its volume and pitch
+  MGLOOP t sample vol pitch        0x45ef40 from the ride's start 0x47dea0: the engine's loop
+  MGPITCH t pitch                  the frame's call of [0x50bb88]'s slot 0x2c (0x47e522): the engine's pitch; the
+                                   two runs' values are compared on the ticks both have"""
 import argparse
 import os
 import struct
@@ -30,6 +33,9 @@ BP_TEST = 0x47f041                  # the first 0x4353f0(out, 2, 2), ecx = edi =
 BP_AFTER = {0x47f046: 2, 0x47f07b: 4, 0x47f0cc: 8}
 BP_PLAY = 0x45ef00                  # 0x45ef00(sample, volume, pitch)
 RIDE = (0x47e2f0, 0x47f750)
+BP_LOOP = 0x45ef40                  # 0x45ef40(sample, volume, pitch, loop)
+START = (0x47dea0, 0x47e2f0)
+BP_PITCH = 0x47e522                 # call [edx + 0x2c](voice, pitch, 0xff)
 HIT_TYPE, HIT_REF, OBJS, OBJTAB = 0x4ec1f0, 0x4ec204, 0x4eb1b8, 0x40
 
 
@@ -86,7 +92,19 @@ def run_original(a, path):
             out.write('MGSMP %d %d %.2f %.2f\n' % (t_now(), s - (1 << 32) if s >> 31 else s, f32(ctx.Esp + 8),
                                                    f32(ctx.Esp + 0xc)))
 
+        def on_loop(ctx):
+            if not st['lvl'] or not START[0] <= dbg.u32(ctx.Esp) < START[1]:
+                return
+            out.write('MGLOOP %d %d %.2f %.2f\n' % (t_now(), dbg.u32(ctx.Esp + 4), f32(ctx.Esp + 8),
+                                                    f32(ctx.Esp + 0xc)))
+
+        def on_pitch(ctx):
+            if st['lvl']:
+                out.write('MGPITCH %d %.4f\n' %(t_now(), f32(ctx.Esp + 4)))
+
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
+        dbg.pre_bps[BP_LOOP] = on_loop
+        dbg.pre_bps[BP_PITCH] = on_pitch
         dbg.pre_bps[BP_TEST] = on_test
         for addr, mask in BP_AFTER.items():
             dbg.pre_bps[addr] = after(mask)
@@ -107,8 +125,17 @@ def load(path):
     r = []
     for ln in open(path):
         p = ln.split()
-        if p and p[0] in ('MGHIT', 'MGSMP'):
+        if p and p[0] in ('MGHIT', 'MGSMP', 'MGLOOP'):
             r.append((p[0], int(p[1]), p[2:]))
+    return r
+
+
+def pitches(path):
+    r = {}
+    for ln in open(path):
+        p = ln.split()
+        if p and p[0] == 'MGPITCH':
+            r[int(p[1])] = float(p[2])
     return r
 
 
@@ -145,6 +172,16 @@ def main():
         lv = '%s %d %s' % (v[i][0], v[i][1], ' '.join(v[i][2])) if i < len(v) else '-'
         same = i < len(o) and i < len(v) and o[i][0] == v[i][0] and o[i][2] == v[i][2]
         print('  %s %-40s %s' % ('=' if same else '!', lo, lv))
+    po, pv = pitches(orig), pitches(view)
+    both = sorted(set(po) & set(pv))
+    if both:
+        d = sorted(abs(po[t] - pv[t]) for t in both)
+        print('pitch: %d / %d ticks, %d in both; |diff| median %.4f, max %.4f at t %d' % (
+            len(po), len(pv), len(both), d[len(d) // 2], d[-1], max(both, key=lambda t: abs(po[t] - pv[t]))))
+        print('  range: original %.4f .. %.4f, viewer %.4f .. %.4f' % (min(po.values()), max(po.values()),
+                                                                     min(pv.values()), max(pv.values())))
+        for t in both[::max(1, len(both) // 12)]:
+            print('  t %6d  %.4f  %.4f' % (t, po[t], pv[t]))
 
 
 if __name__ == '__main__':

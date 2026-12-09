@@ -325,6 +325,16 @@ static void voice_gains(const Voice *v, float *gl, float *gr)
     *gl = g * l, *gr = g * r;
 }
 
+/* the channel's frequency: +0x5c = fistp(rate x pitch) (0x42dd00, 0x42e090); 0x42ef10 plays 0 or more than 8 x the
+ * rate at the rate */
+static double voice_rate(const Voice *v)
+{
+    if (v->pitch == 1) return (double)v->smp->rate;
+    long f = lrintf((float)(v->smp->rate * v->pitch));
+    if (f <= 0 || f > (long)v->smp->rate * 8) return (double)v->smp->rate;
+    return (double)f;
+}
+
 /* 0x42b430 for listener 0: the end (+0x30 + +0x58 + the play length against the clock; a loop of length 0 plays on),
  * the distance it is heard to (+0x84), the group (+0x2c against the manager's +8), the 1/60 s fades in and out */
 static void voice_tick(int i, float dt)
@@ -360,7 +370,7 @@ static void voice_tick(int i, float dt)
                     AudioChan *h = audio_chan(c);
                     h->on = 0;
                     h->pcm = v->smp->pcm, h->frames = v->smp->frames, h->channels = 1;
-                    h->rate = v->pitch != 1 ? (double)(float)(v->smp->rate * v->pitch) : (double)v->smp->rate;
+                    h->rate = voice_rate(v);
                     h->loop = (v->flags & 2) != 0;
                     h->pos = 0, h->paused = 0;
                     h->gl = h->gr = h->cl = h->cr = 0;
@@ -376,6 +386,7 @@ static void voice_tick(int i, float dt)
         audio_lock();
         AudioChan *h = audio_chan(v->chan);
         h->gl = gl, h->gr = gr;
+        h->rate = voice_rate(v);   /* 0x42ba60 -> 0x42ef10: the frequency +0x5c, each frame */
         int done = !h->on;
         audio_unlock();
         if (done && !(v->flags & 2)) v->ended = 1;
@@ -758,6 +769,17 @@ double snd_now(void) { return S.now; }
 int snd_output(void) { return S.out && audio_ok(); }
 
 uint32_t snd_event_sample(int32_t id) { return id >= 0 && id < NEV ? k_ev[id].smp : 0; }
+float snd_event_volume(int32_t id) { return id >= 0 && id < NEV ? k_ev[id].vol : 0; }
+
+/* 0x42e090 (the manager [0x50bb88]'s slot 0x2c, 0x42e8c0): +0x50 = the pitch, +0x34 = frames / rate / pitch; the
+ * frequency follows on the next frame */
+void snd_set_pitch(int h, float pitch)
+{
+    if (h < 0 || h >= NVOICE || !S.v[h].used) return;
+    Voice *v = &S.v[h];
+    v->pitch = pitch;
+    if (v->smp) v->dur = (float)((float)v->smp->frames / (float)v->smp->rate / pitch);
+}
 
 static void voice_pause(int on)   /* 0x42d610(0) / 0x42d6b0(0) */
 {

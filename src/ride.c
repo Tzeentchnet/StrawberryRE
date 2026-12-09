@@ -77,7 +77,11 @@ void ride_start(Ride *r, const float (*path)[3], int32_t n, int level, const MgH
         req = 0x3e, r->fov = 80;
     }
     if (h && h->post) h->post(h->ctx, req);
-    /* the engine's loop (0x45ef40 on samples 0x67, 0x50, 0x56 of [0x54515c]) is not ported */
+    /* the engine's loop: event 0x67 at pitch 0.4 (MG_03), 0x50 at 1 (MG_05), 0x56 at 0.8, from the queue's table
+     * ([0x54515c] vtable +0: the sample and its volume x 0.01, 0x4bb28c); stopped only with the level's sounds */
+    if (h && h->loop)
+        r->engine = h->loop(h->ctx, level == 5 ? 0x67 : level == 10 ? 0x50 : 0x56,
+                            level == 5 ? 0.4f : level == 10 ? 1.0f : 0.8f);   /* 0x3ecccccd, 0x3f4ccccd */
     r->height = r->hmin;
     double len = 0;
     for (int32_t i = 0; i < n - 1; i++) len = (float)(len + seg_len(path, n, i));
@@ -232,7 +236,13 @@ void ride_frame(Ride *r, Forks *fk, const MgHost *h, float dt, float *hold, floa
     r->wait = (float)((double)r->wait - dt);
     for (int i = 0; i < fk->n; i++) fk->f[i].speed_from = s;   /* 0x45e1b0 */
     if (forced) s = forced_v;
-    /* the engine's pitch (vtable +0x2c of [0x50bb88] on +0xb68) is not ported */
+    /* 0x47e489: the engine's pitch, a + (s / speed - 1) x b (s / speed = 1 when the speed is not above 0): MG_03
+     * 0.4, 0.6; MG_01 / MG_06 0.8, 1.6; else 1, 1.5 (0x4bd2bc, 0x4bd2c0, 0x4bd29c, 0x4bedbc, 0x4bbdec) */
+    if (r->engine && h->pitch) {
+        float q = r->speed > 0 ? (float)((double)s / r->speed) : 1.0f;
+        double a = m3 ? 0.4f : ma ? 0.8f : 1.0f, b = m3 ? 0.6f : ma ? 1.6f : 1.5f;
+        h->pitch(h->ctx, r->engine - 1, (float)(((double)q - 1.0) * b + a));
+    }
     float step = (float)((double)s * dt);
     for (int k = 0; k < 3; k++) r->pt[k] = (float)((double)face[k] * step + r->pt[k]);
     float p1[3];

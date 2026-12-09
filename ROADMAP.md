@@ -242,8 +242,7 @@ graphics API directly.
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the camera's other motions (kinds 3–7 and 9: messages 522–527 and 530, mostly in the mini-games) and the
         stick's part in the follow camera ([docs/CAMERA.md](docs/CAMERA.md) §9)
-      - the HUD's particles, the KeyFinder; the subtitles' button icons and portrait; the mini-games' crash seeds,
-        hit objects and sounds
+      - the HUD's particles, the KeyFinder; the subtitles' button icons and portrait; the mini-games' camera shake
       - cartoon outlines, the stencil shadow volumes (`0x429b90`), the shader-less paths of the non-skinned meshes
         (`0x444870`, `0x445a40`), particles
 - [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
@@ -270,7 +269,7 @@ graphics API directly.
       2026-12-06 ([docs/SOUND.md](docs/SOUND.md), `src/sound.c`): the manager's voices, the events, the play helpers,
       the scripts' 1120..1122 and 1701..1756, the music director, both streams with their ramps, the menus', the
       animation events', the pickups' and the voice lines' sounds, the pause, the NPCs' loop and chatter. Left: the
-      sounds of the classes not ported yet (the player's moves, the tools, the mini-games), the DirectSound 3D pan
+      sounds of the classes not ported yet (the player's moves, the tools), the DirectSound 3D pan
       (approximated)*
 - [x] Cinepak + MS-ADPCM AVI player (`Videos\%d.avi`), skippable. Same sequence as the original (`0x401f20`, Phase 1
       item 4): logos 0–3 until one is missing, then the story videos 10 and 20 later on, with an option to skip the logos.
@@ -329,11 +328,10 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–85 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–86 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The rest of the mini-games' ride: the engine's loop and pitch (`0x45ef40` on samples 0x67, 0x50, 0x56). The
-   seeds' sparkle and pickup burst (`0x495270`, `0x4954f0`) are the next rand() users on MG_01 and MG_06
+1. The camera's shake (`0x489570`, messages 540..542, the object at M+0x230) and the stick's part in the follow
+   camera ([docs/CAMERA.md](docs/CAMERA.md) §9).
+2. The seeds' sparkle and pickup burst (`0x495270`, `0x4954f0`), the next rand() users on MG_01 and MG_06
    ([docs/PARTICLE.md](docs/PARTICLE.md) §11.4). The stream cannot be in step with the original there, which spawns
    by its frame rate.
-2. The camera's shake (`0x489570`, messages 540..542, the object at M+0x230) and the stick's part in the follow
-   camera ([docs/CAMERA.md](docs/CAMERA.md) §9).

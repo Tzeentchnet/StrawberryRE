@@ -35,6 +35,7 @@ typedef struct {
     float vspeed;           /* +0xb5c: the height's speed */
     float vramp;            /* +0xb60: 0.2 */
     float fov;              /* +0xb64: 80, times the boost (0x40bf80) */
+    int32_t engine;         /* +0xb68: the engine's loop (0x45ef40), its voice + 1, 0 none */
     float snd_up, snd_down; /* +0xb6c, +0xb70: the game clock of the boost's last sounds (0x53, 0x54) */
     float side_t;           /* +0xb74: the side's sounds wait while above 0 */
     float hop;              /* +0xb78: the hop's height */
@@ -95,6 +96,10 @@ typedef struct {
     void (*play)(void *ctx, int32_t s, float vol, float pitch);   /* 0x45ef00(s, vol, pitch): 2D, group 0 */
     int (*hit)(void *ctx, uint32_t mask);                   /* 0x4353f0(out, mask, 2) on the object [0x4ec204] names:
                                                              * one of its mesh or marker nodes has N+0xc & mask */
+    /* 0x45ef40(sample, volume, pitch, -1) of event ev's sample at its volume x 0.01: 2D, group 0, looping; its voice
+     * + 1, 0 none */
+    int32_t (*loop)(void *ctx, int32_t ev, float pitch);
+    void (*pitch)(void *ctx, int32_t voice, float p);       /* [0x50bb88]'s slot 0x2c (0x42e090): the voice's pitch */
 } MgHost;
 
 /* the HUD's ring (0x4908b0's +0, +0x10, +0x14), which the frame sets */

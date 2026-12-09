@@ -60,9 +60,9 @@ then the streams (`0x42d110`, `0x42d750`), adds dt to the clock, and runs the lo
 | `+0x30` | the clock at the submit |
 | `+0x34` | the sample's length in seconds, the pitch included |
 | `+0x38` | how long it plays: the loop time, or the length of a one shot |
-| `+0x50` | the pitch ratio |
+| `+0x50` | the pitch ratio; `0x42e090` (the manager's slot 0x2c, MINIGAME.md §1.2) sets it on a playing voice |
 | `+0x58` | a delay before it starts |
-| `+0x5c` | the frequency |
+| `+0x5c` | the frequency, which `0x42ba60` → `0x42ef10` gives the channel every frame (the rate when it is 0 or above 8 × the rate) |
 | `+0x60` | a length to fit the sample into (the pitch from it) |
 | `+0x64` | the position (3D) |
 | `+0x7c`, `+0x80`, `+0x84` | the min distance, the max distance, the distance it is heard to |
@@ -443,7 +443,7 @@ slots compared; NPC.md §7):
 ## 11. Not ported
 
 - The callers of `0x456200` in the classes not ported yet: the player's moves (`0x451e10`, `0x453890`, `0x454d40`,
-  `0x454fb0`, `0x455de0`, `0x478f50`, `0x47d080` ..), the tools, the mini-games, the bonuses, the chatter of types
+  `0x454fb0`, `0x455de0`, `0x478f50`, `0x47d080` ..), the tools, the bonuses, the chatter of types
   320 (`0x45d610`) and 321 (`0x456fa0`).
 - The player's type-310 lock on footsteps (always off here).
 - The director's other modes: the player's 1 / 2, `0x4646e1`, `0x464aab`.

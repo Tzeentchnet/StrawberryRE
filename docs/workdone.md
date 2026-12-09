@@ -1734,3 +1734,24 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       and 06 (40 s). MG_05 changes from its first crash: the sounds and their two rand() draws.
     - **Not done.** The engine's loop and pitch; the camera's shake; the Level_02 type of `0x466130` / `0x4661a0`,
       which plays entries 5..9.
+86. ~~The mini-games' engine loop and pitch (Phase 5).~~ Done 2026-12-09 ([docs/MINIGAME.md](MINIGAME.md) §1.1, §1.2,
+    §7; [SOUND.md](SOUND.md) §1.1):
+    - **The loop.** The ride's start `0x47dea0` plays `0x45ef40(sample, volume × 0.01, pitch, −1)` on event 0x67
+      (MG_03, 0.4), 0x50 (MG_05, 1) or 0x56 (MG_01, MG_06, 0.8) of the queue's table, into `+0xb68`; only the
+      level's end stops it.
+    - **The pitch.** Each frame `0x47e489`: a + (s / speed − 1) × b with s as forced (1 when the speed is not above
+      0); (a, b) = (0.4, 0.6) on MG_03, (0.8, 1.6) on MG_01 / MG_06, (1, 1.5) on MG_05; through the manager's slot
+      0x2c `0x42e8c0` → `0x42e090` (+0x50, +0x5c = fistp(rate × pitch), +0x34). `0x42ba60` → `0x42ef10` gives the
+      channel that frequency every frame (the rate when it is 0 or above 8 × the rate).
+    - **Ported.** `src/ride.c` (`engine`, the host's `loop` and `pitch`), `src/sound.c` (`snd_set_pitch`,
+      `snd_event_volume`, `voice_rate`: the channel's rate set each tick), `src/view.c` (`mh_loop`, `mh_pitch`,
+      MGLOOP / MGPITCH lines).
+    - **Tools.** `tools/mghitcmp.py` also breaks on `0x45ef40` from the start and on `0x47e522`, and compares the
+      pitch tick by tick.
+    - **Checked** (30 s, the jump button held from 20 s). MG_01: the same loop (sample 88, 0.70, 0.8); the pitch equal
+      on 2,932 of 2,933 ticks, the ramp to 1.2 on the same ticks; the one other is a one-frame dip both have, a
+      tick apart. MG_06 the same. MG_03: sample 108 at 0.4, within 0.0009, up to 0.55. MG_05: sample 82 at 1, up
+      to 1.375 in both, the boost and crash times off by the ride's known lead. The viewer's logs are byte-equal to
+      the last build's on Level_01–08, MG_02 and Garden (60 s); on MG_01, 03, 05 and 06 (40 s) only the voices'
+      numbers on the SPLAY lines move, the loop holding one.
+    - **Not done.** The camera's shake; the seeds' sparkle and pickup burst.

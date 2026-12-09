@@ -3714,6 +3714,24 @@ static void mh_play(void *c, int32_t s, float vol, float pitch)
         fprintf(w->animlog, "MGSMP %d %d %.2f %.2f\n", w->vm ? w->vm->time : 0, s, vol, pitch);
     snd_play((uint32_t)s, NULL, 0, vol, pitch, 0, 0);
 }
+/* 0x45ef40(sample, vol, pitch, -1): event ev's sample at its volume x 0.01, 2D, group 0, looping. --anim-log: MGLOOP
+ * t sample vol pitch (tools/mghitcmp.py) */
+static int32_t mh_loop(void *c, int32_t ev, float pitch)
+{
+    World *w = c;
+    uint32_t s = snd_event_sample(ev);
+    float vol = (float)(snd_event_volume(ev) * 0.01f);
+    if (w->animlog)
+        fprintf(w->animlog, "MGLOOP %d %u %.2f %.2f\n", w->vm ? w->vm->time : 0, s, vol, pitch);
+    return snd_play(s, NULL, 0, vol, pitch, -1, 0) + 1;
+}
+/* [0x50bb88]'s slot 0x2c (0x42e090). --anim-log: MGPITCH t pitch, each frame */
+static void mh_pitch(void *c, int32_t v, float p)
+{
+    World *w = c;
+    if (w->animlog) fprintf(w->animlog, "MGPITCH %d %.4f\n", w->vm ? w->vm->time : 0, p);
+    snd_set_pitch(v, p);
+}
 /* 0x4353f0(out, mask, 2) on the object of the table [0x4ec204] names (0x47f01e): its mesh nodes (S+0x2c/0x30), then its
  * marker nodes (S+0x4c/0x50), the first whose N+0xc holds every bit of the mask answers 0 (and its point, which the
  * ride does not read). The walls' last object hit: a crash into the .gel's polygons alone would read the object of
@@ -3842,7 +3860,7 @@ static MgHost ride_host(World *w, float now)
 {
     MgHost h = { w, w->level_index, now, mh_down, mh_pressed, mh_value, mh_post, mh_reset, mh_sound, mh_sample,
                    mh_blend, mh_set_fov, mh_project, mh_wall, mh_crash, mh_shake, mh_rnd, mh_wake, mh_play,
-                   mh_hit };
+                   mh_hit, mh_loop, mh_pitch };
     return h;
 }
 
