@@ -60,6 +60,18 @@ void seed_throw(SeedFly *s, const float at[3], const float dir[3], float floor_y
 #define SEED_END  2
 int seed_fly(SeedFly *s, float dt, const SeedHost *h);
 
+/* The mini-games' throw 0x465bd0(feet, axes), one seed of 0x465b70 (COLLECT.md §3.2): its speed is a x her +0x34
+ * axis + b x her +0x40 axis (ax[0..2], ax[3..5]) with a = rand01 - 0.5 and b = -0.1 - rand01 x 0.4 (forward), on MG_05
+ * 0.8 + rand01 x 0.2 (back), its y replaced by 1 + rand01, normalized and scaled to 500 .. 600 (MG_05 twice that);
+ * rand01 = rand() / 32767 (0x41fff0), four of them. left = 5, fly = 1. Its position is not set: the caller attaches
+ * it where it is (0x413ab0(0)), shows it at once (slot 29 (0, 1)), sets +8 bit 0x20, +0xac = -1 and starts its
+ * sparkle at the feet (0x495270: 3 rand()) */
+void seed_mg_throw(SeedFly *s, const float ax[6], int mg05);
+/* 0x465dd0, a frame of its flight from its tick: the clock and SEED_FADE / SEED_END as seed_fly; the speed falls at
+ * 1000; pos = at + v x (1 - left x 0.2) x 5, at the +0xc of the object [0x50d110] the base tick 0x434950 last ran
+ * on, which is her (tools/mgseedcmp.py): the seeds spread out from her as she rides */
+int seed_mg_fly(SeedFly *s, float dt, const float at[3]);
+
 /* Types 21 and 23, slot 34 0x466070: taken when the respawn clock (+0x17c) is not above 0. Her gauge (+0xbac) goes
  * up by 1 (the ctor sets +0x178 for both types, so the 0.25 of 0x4660ac is never used), at most 1; the clock is set
  * to 4 s and the object hidden (+0x78 = 1). Returns 1 when taken */

@@ -1,8 +1,8 @@
 /* collect.c - what the player picks up (ROADMAP Phase 5, docs/COLLECT.md): the seeds (type 20) and the energy
  * pickups (types 21 and 23). The caller (src/view.c) detaches, hides and shows the objects.
- * The seeds she drops: their throw 0x465630 and flight 0x465830 (seed_throw, seed_fly).
- * Not ported: the seeds' sparkles (0x495090, 0x495270) and pickup burst (0x4954f0), the mini-games' throw and flight
- * (0x465bd0, 0x465dd0), the reset list (0x456790).
+ * The seeds she drops: their throw 0x465630 and flight 0x465830 (seed_throw, seed_fly), and on the mini-games
+ * 0x465bd0 and 0x465dd0 (seed_mg_throw, seed_mg_fly).
+ * Not ported: the seeds' sparkles (0x495090, 0x495270) and pickup burst (0x4954f0), the reset list (0x456790).
  * The x87 code keeps its sums at 53 bits between the stores; so do these, in double.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "collect.h"
@@ -88,6 +88,54 @@ int seed_fly(SeedFly *s, float dt, const SeedHost *h)
     v[2] = (float)(d[2] * hz);
     s->pos[0] = pt[0];
     s->pos[2] = pt[2];
+    return ret;
+}
+
+/* 0x41fff0: rand() / 32767 (0x4ca688) */
+static double rnd01(void) { return (double)crt_rand() / 32767.0; }
+
+void seed_mg_throw(SeedFly *s, const float ax[6], int mg05)
+{
+    float k = (float)(rnd01() * 100.0 + 500.0);   /* 0x4bb258, 0x4bd4f4 */
+    float a;
+    double b;
+    if (mg05) {
+        k = (float)((double)k + k);
+        a = (float)(rnd01() - 0.5);   /* 0x4bbd50 */
+        b = rnd01() * 0.19999998807907104 + 0.800000011920929;   /* 0x4bdb34, 0x4bd29c: back */
+    } else {
+        a = (float)(rnd01() - 0.5);
+        b = -0.10000000149011612 - rnd01() * 0.4000000059604645;   /* 0x4bc4e8, 0x4bdb30: forward */
+    }
+    float *v = s->v;
+    for (int i = 0; i < 3; i++) v[i] = (float)((double)a * ax[i] + 0.0);
+    for (int i = 0; i < 3; i++) v[i] = (float)(b * ax[3 + i] + v[i]);
+    v[1] = (float)(rnd01() + 1.0);   /* 0x4bb250 */
+    double l = sqrt((double)v[0] * v[0] + (double)v[1] * v[1] + (double)v[2] * v[2]);
+    if (l > 0) {
+        double inv = 1.0 / l;
+        for (int i = 0; i < 3; i++) v[i] = (float)(inv * v[i]);
+    }
+    s->left = 5.0f;   /* 0x40a00000 */
+    for (int i = 0; i < 3; i++) v[i] = (float)((double)k * v[i]);
+    s->fly = 1;
+}
+
+int seed_mg_fly(SeedFly *s, float dt, const float at[3])
+{
+    int ret = 0;
+    float a[3] = { at[0], at[1], at[2] };   /* read first: it may be the seed's own */
+    float old = s->left;
+    double nl = (double)old - dt;   /* compared before its store */
+    s->left = (float)nl;
+    if (nl < 1.0 && !(old < 1.0f)) ret |= SEED_FADE;
+    if (!(s->left > 0)) {
+        ret |= SEED_END;
+        s->fly = 0;
+    }
+    s->v[1] = (float)((double)s->v[1] - (double)dt * 1000.0);   /* 0x4bbe20 */
+    double f = (1.0 - (double)s->left * 0.20000000298023224) * 5.0;   /* 0x4bdb38, 0x4bbdd4 */
+    for (int i = 0; i < 3; i++) s->pos[i] = (float)(f * s->v[i] + a[i]);
     return ret;
 }
 

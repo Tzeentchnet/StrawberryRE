@@ -75,8 +75,8 @@ Two callers take the last n seeds off the list (n no more than the count) and th
 
 - `0x454cc0(n, dy)` (from the player's `0x451e10` and `0x453c70`) → `0x465540(n, her feet + (0, slot 40 × 0.5 +
   dy, 0))`, that is 85 + dy above her feet.
-- `0x47e2f0` (`0x47ef44`) → `0x465b70(difficulty × 3 + 5, ..., position)` → `0x465bd0` per seed; its flight is
-  `0x465dd0` (the mini-games). Not ported.
+- `0x47e2f0` (`0x47ef44`), the mini-games' crash → `0x465b70(difficulty × 3 + 5, her feet, her axes)` → `0x465bd0`
+  per seed; its flight is `0x465dd0` (§3.2).
 
 **The drop** `0x465540(n, pos)`. n is cut to the count. The Way query `0x46ec10(pos, dir, 1, point, 0)`
 ([PLAYER_MOVE.md](PLAYER_MOVE.md) §2) gives the Way's point nearest pos and its direction there (forward, flat,
@@ -109,6 +109,42 @@ left as it was when disc < 0. Then `+8` |= 0x20 (the dynamic list), `+0xac` = �
 The take (slot 34) needs `+0x18c` ≤ 4.5, so a dropped seed can be taken again from 0.5 s, and is gone after 5 s.
 Ported in `src/collect.c` (`seed_throw`, `seed_fly`, with the ray and the Way as the caller's queries) and
 `src/view.c` (`seeds_drop`, `seed_tick`): the hurt's drop ([TOOLS.md](TOOLS.md) §6.2); checked in §5.
+
+### 3.2 The seeds she drops in a mini-game crash
+
+**The drop** `0x465b70(n, feet, axes)`, from the ride's crash (MINIGAME.md §1.2, step 8) with n = difficulty × 3 + 5,
+her feet `+0x240` and her axes `+0x34`: n is cut to the count, and seed i (0..n−1) = list[count − 1 − i] is thrown by
+`0x465bd0(feet, axes)`. The count drops by n (the caller keeps it at least 0). Her axes are those of this frame
+(`0x453670` runs before the wall test): `+0x34` = (fz, 0, −fx), `+0x40` = −f.
+
+**The throw** `0x465bd0(feet, axes)`, with r = `0x41fff0` (rand() / 32767), four of them in this order:
+
+1. k = r × 100 + 500 (`0x4bb258`, `0x4bd4f4`), doubled on MG_05 (level 10).
+2. a = r − 0.5 (`0x4bbd50`).
+3. b = −0.1 − r × 0.4 (`0x4bc4e8`, `0x4bdb30`), forward along her `+0x40` axis; on MG_05 b = 0.8 + r × 0.2
+   (`0x4bd29c`, `0x4bdb34`), backward.
+4. v = a × `+0x34` + b × `+0x40`, then vy = r + 1, normalized (when longer than 0) and × k: `+0x180`.
+
+Its position `+0xc` is not set. It is re-celled where it is, which is where she took it (`0x413ab0(0)`). Then
+`+0x18c` = 5, `+0xac` = −1, `+0x178` = 1, `+8` |= 0x20, slot 29 (0, 1) (shown at once), and the sparkle
+`0x495270(feet, this)` (3 rand()).
+
+**The flight** `0x465dd0`, from the tick while `+0x178` is set and `[0x5593e4]`: A = the `+0xc` of `[0x50d110]`,
+the object the base tick `0x434950` (slot 3) last ran on. The trace shows that this is always her (slot 1) when the
+seeds tick. Then:
+
+1. `+0x18c` −= dt: passing below 1, slot 28 (1) and slot 29 (1, 0) (it fades out in 1 s); at 0 or below, slot 33
+   (detached) and `+0x178` = 0. The rest still runs.
+2. vy −= dt × 1000 (`0x4bbe20`).
+3. `+0xc` = A + v × (1 − `+0x18c` × 0.2) × 5 (`0x4bdb38`, `0x4bbdd4`).
+
+So the seeds start at her and spread out from her as she rides. No ray, no Way, no bounce: they rise and then fall
+far below the track (y about −22,000 after 5 s). The flight is a closed form of the clock and the speed it was
+thrown with. A volume of a re-celled seed holds her at once: the script sends 300, which the take refuses (`+0x18c`
+> 4.5), and she leaves it about 0.56 s later. So in practice the seeds are lost.
+
+Ported in `src/collect.c` (`seed_mg_throw`, `seed_mg_fly`) and `src/view.c` (`seeds_drop_mg` from the ride host's
+crash, `seed_mg_tick` in the class tick, anchored at her feet), checked in §5.
 
 ## 4. The energy pickups (types 21 and 23)
 
@@ -167,3 +203,22 @@ CRT rand, which the viewer does not draw in step with the original there). Level
   12.35 in both.
 
 Both also drop 0 seeds at 8.91 / 8.92: object 1393's contact hurt ([TOOLS.md](TOOLS.md) §6.2), ported since.
+
+**The mini-games' crash** (2026-12-08): `tools/mgseedcmp.py LEVEL [--seconds N]` breaks in the original on
+`0x465b70` (`MGDROP t n count feet axes`), on `0x465d93` (`MGSEED t slot x y z vx vy vz`) and at the end of
+`0x465dd0` (`MGFLY t slot x y z left anchor ax ay az`, the anchor being `[0x50d110]`'s slot and `+0xc`). The viewer
+logs the same lines. It runs once on its own and once with `--seed-replay` (the original's speeds, from its MGSEED
+lines).
+
+- MG_06, 25 s: the crash drops 5 of 5 at 18.87 / 18.86 s, the same seeds (591, 590, 589, 578, 510, the last taken
+  first), her feet within 0.34 and her axes within 0.0001, |v| 545..600 in both. The directions differ because the
+  CRT rand is not in step there (the wake's particles are not ported). The anchor is slot 1 (her) on every frame.
+  With the original's speeds, both tracks follow the closed form above (the original within 0.28, the viewer within
+  0.05: the float rounding of vy over the frames). The gap between them is the frame clock and her own position, a
+  median of 22. The end is at 23.87 / 23.85 s, after 5 s in both. Both enter the five seeds' volumes on the crash's
+  frame, send them 300 (refused) and leave them at 19.43..19.48 / 19.35..19.47 s.
+- MG_05, 30 s: the throws go backward (her `+0x40` axis, z > 0) at 1007..1188 / 1100..1175. The drops differ: the
+  viewer's ride crashes at 23.88 s where the original's crash comes at 22.88 s with no seeds, and the counts follow
+  from that (MINIGAME.md §7).
+- The viewer's logs are byte-equal to the last build's on Level_01–08, MG_02 and Garden (60 s). MG_01, 03, 05 and
+  06 change from their first crash: the seeds, their volumes and the rand() drawn after them.

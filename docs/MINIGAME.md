@@ -72,7 +72,7 @@ In order:
      1.5 s by the game clock.
 7. Her feet = the point + (−dir.z, 0, dir.x) normalised × (side + a fork's side, §3) + (0, height + hop, 0).
 8. The wall test `0x414e10` at her feet + the probe, with her radius and up. A hit, with no wait, s > 10 and no hop, is
-   a crash: `0x401e20(0.5, 0x80ffffff)` (a white flash), the seeds she drops (`0x465b70`, not ported), boost 1, wait 1,
+   a crash: `0x401e20(0.5, 0x80ffffff)` (a white flash), the seeds she drops (`0x465b70`, COLLECT.md §3.2), boost 1, wait 1,
    then:
    - MG_03: request 0x3d and sound 0x42 + rand() % 6;
    - MG_01, MG_06: request 0x43 and sound 0x55;
@@ -154,7 +154,7 @@ takes the speed from 1000 to 0 over 3.5 s, and MG_05's from 2000 to 0 over 2 s.
 ## 6. Not ported
 
 - The camera's shake (`0x489570`, MG_05's crash).
-- The seeds she drops in a crash (`0x465b70`, `0x465dd0`), MG_05's hit objects (`0x4353f0`) and their sounds.
+- MG_05's hit objects (`0x4353f0`) and their sounds. The seeds she drops in a crash are ported (COLLECT.md §3.2).
 - The engine's loop and pitch, the side samples (`0x4711e0`), the wake's particles (`0x49b930`).
 - `0x451ce0`'s outfit sync.
 

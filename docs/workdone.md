@@ -1658,3 +1658,27 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Not done.** The shake (`0x489570`, 540..542); kind 6's object pass-by and push (`0x40fcd0`, `0x415360`);
       kinds 4, 7, 8, 9; the second stick outside MG_02. Level_04, 05, 06 and 08 send their 522 / 523 later than
       the 60 s compared; those are not checked against the original yet.
+83. ~~The seeds she drops in a mini-game crash (Phase 5).~~ Done 2026-12-08 ([docs/COLLECT.md](COLLECT.md) §3.2, §5;
+    [MINIGAME.md](MINIGAME.md) §1.2, §6):
+    - **The drop** `0x465b70(difficulty × 3 + 5, her feet, her axes +0x34)` from the crash (`0x47ef44`): the last n
+      taken, the last first, each thrown by `0x465bd0`. The count drops by n.
+    - **The throw** `0x465bd0`: four rand() / 32767. The speed is 500..600 (doubled on MG_05), along a × her `+0x34`
+      + b × her `+0x40` with a in ±0.5 and b forward (−0.1 .. −0.5; on MG_05 backward, 0.8 .. 1), y = 1 .. 2, then
+      normalized. Its position is not set: it is re-celled where she took it, shown at once, with the sparkle's 3
+      rand().
+    - **The flight** `0x465dd0`: the clock, fade and end as the hurt's seeds; vy −= 1000 dt; `+0xc` = the anchor's
+      `+0xc` + v × (1 − left × 0.2) × 5. The anchor is `[0x50d110]`, the object the base tick `0x434950` last ran
+      on, which is always her in the original's trace. The seeds are not retaken: their volumes hold her at once and
+      the take refuses the 300 (left > 4.5).
+    - **Ported.** `src/collect.c` (`seed_mg_throw`, `seed_mg_fly`) and `src/view.c` (`seeds_drop_mg` from the ride
+      host's crash, `seed_mg_tick`, `--seed-replay` reading MGSEED lines too).
+    - **Tools.** `tools/mgseedcmp.py`: MGDROP / MGSEED / MGFLY in both, and a replay run with the original's speeds.
+    - **Checked.** MG_06 25 s: the same 5 seeds dropped at 18.87 / 18.86, feet within 0.34, axes within 0.0001,
+      |v| 545..600 in both (the directions follow the CRT rand, which is not in step there). The anchor is her on
+      every frame. With the original's speeds, both follow the closed form (within 0.28 / 0.05). The end is at
+      23.87 / 23.85. The same five volumes are entered on the crash's frame and left at 19.43..19.48 /
+      19.35..19.47. MG_05: backward throws at 1000..1200 in both; its drops differ with the ride (the viewer's extra
+      crash at 23.88 s). The viewer's logs are byte-equal to the last build's on Level_01–08, MG_02 and Garden (60
+      s); MG_01, 03, 05 and 06 change from their first crash.
+    - **Not done.** The seeds' sparkle `0x495270` (its rand() is drawn); the wake's particles, whose rand() would put
+      the throws' directions in step.

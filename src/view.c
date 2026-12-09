@@ -3328,8 +3328,8 @@ static void seed_place(World *w, Obj *o)
 }
 
 /* --seed-replay, a test: the original's next SEED line for this slot ("SEED t slot x y z vx vy vz bounce", from
- * tools/seedcmp.py) gives the thrown seed its speed and bounce, which follow the CRT rand the viewer does not draw
- * as the original does */
+ * tools/seedcmp.py; on the mini-games "MGSEED t slot x y z vx vy vz", tools/mgseedcmp.py) gives the thrown seed its
+ * speed and bounce, which follow the CRT rand the viewer does not draw as the original does */
 static void seed_replay(World *w, int32_t slot, SeedFly *s)
 {
     char ln[256];
@@ -3337,7 +3337,9 @@ static void seed_replay(World *w, int32_t slot, SeedFly *s)
     while (fgets(ln, sizeof ln, w->seedrep)) {
         int t, k;
         float x, y, z, v[3], b;
-        if (sscanf(ln, "SEED %d %d %f %f %f %f %f %f %f", &t, &k, &x, &y, &z, &v[0], &v[1], &v[2], &b) != 9) continue;
+        if (sscanf(ln, "SEED %d %d %f %f %f %f %f %f %f", &t, &k, &x, &y, &z, &v[0], &v[1], &v[2], &b) != 9 &&
+            (b = s->bounce, sscanf(ln, "MGSEED %d %d %f %f %f %f %f %f", &t, &k, &x, &y, &z, &v[0], &v[1], &v[2])) != 8)
+            continue;
         if (k != slot) continue;
         memcpy(s->v, v, sizeof s->v);
         s->bounce = b;
@@ -3420,6 +3422,23 @@ static void seed_tick(World *w, Obj *o, float now, float dt)
     if (w->animlog)
         fprintf(w->animlog, "SEEDFLY %d %d %.3f %.3f %.3f %.3f\n", (int)lroundf(now * 100), (int)(o - w->obj),
                 o->seed.pos[0], o->seed.pos[1], o->seed.pos[2], o->seed.left);
+}
+
+/* type 20's tick 0x465400 while it flies on the mini-games: 0x465dd0 (seed_mg_fly) from her +0xc, the object the
+ * base tick last ran on ([0x50d110]; tools/mgseedcmp.py's anchor), its fade and end as seed_tick's.
+ * --anim-log: MGFLY t slot x y z left anchor ax ay az */
+static void seed_mg_tick(World *w, Obj *o, float now, float dt)
+{
+    const float *at = w->player_slot >= 0 ? w->player.pos : o->seed.pos;
+    float a[3] = { at[0], at[1], at[2] };
+    int r = seed_mg_fly(&o->seed, dt, a);
+    if (r & SEED_FADE) o->clear_rate = 1.0f, o->clear_to = 1.0f;
+    if (r & SEED_END) obj_detach(w, (uint32_t)(o - w->obj));
+    seed_place(w, o);
+    if (w->animlog)
+        fprintf(w->animlog, "MGFLY %d %d %.3f %.3f %.3f %.4f %d %.3f %.3f %.3f\n", (int)lroundf(now * 100),
+                (int)(o - w->obj), o->seed.pos[0], o->seed.pos[1], o->seed.pos[2], o->seed.left, w->player_slot, a[0],
+                a[1], a[2]);
 }
 
 /* --anim-log: the pool after its frame (tools/partcmp.py, tools/wandpartcmp.py). PART: list B's index, update, t,
@@ -3684,9 +3703,51 @@ static int mh_wall(void *c, const float p[3], float r, float up)
     float push[3];
     return wall_test(w, p, r, up, 0, w->cam_now, push);
 }
-static void mh_crash(void *c)   /* 0x401e20(0.5, 0x80ffffff); the seeds she drops (0x465b70) are not ported */
+/* 0x465b70(difficulty x 3 + 5, her feet +0x240, her axes +0x34) from the crash (0x47ef44): the last n seeds taken
+ * (n at most the count), the last first, are thrown by 0x465bd0 (seed_mg_throw) from where they are: attached there
+ * (0x413ab0(0)), shown at once (slot 29 (0, 1)), their sparkle at her feet (0x495270: 3 rand()). The count drops by n
+ * (0x47ef49 keeps it at least 0). Her axes are her matrix of this frame (0x453670 ran before the wall test):
+ * +0x34 = (fz, 0, -fx), +0x40 = -f. --anim-log: MGDROP t n count feet axes, MGSEED t slot x y z vx vy vz
+ * (tools/mgseedcmp.py) */
+static void seeds_drop_mg(World *w)
 {
-    menu_fade_in(&((World *)c)->menu, 0.5f, 0x80ffffffu);
+    int32_t n = w->difficulty * 3 + 5, c = w->coll.count;
+    if (n > c) n = c;
+    const Player *p = &w->player;
+    const float *f = p->face;
+    const float ax[6] = { f[2], 0.0f, -f[0], -f[0], -0.0f, -f[2] };
+    int32_t t = w->vm ? w->vm->time : 0;
+    if (w->animlog)
+        fprintf(w->animlog, "MGDROP %d %d %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f\n", t, n, c, p->pos[0],
+                p->pos[1], p->pos[2], ax[0], ax[1], ax[2], ax[3], ax[4], ax[5]);
+    for (int32_t i = 0; i < n; i++) {
+        int32_t k = c - 1 - i;
+        int32_t slot = k < COLLECT_MAX ? w->coll.list[k] : -1;
+        Obj *o = slot >= 0 && (uint32_t)slot < w->ins.nslots ? &w->obj[slot] : NULL;
+        if (!o || o->model < 0) {
+            for (int j = 0; j < 7; j++) crt_rand();
+            continue;
+        }
+        seed_mg_throw(&o->seed, ax, w->level_index == 10);
+        if (w->seedrep) seed_replay(w, slot, &o->seed);
+        for (int r = 0; r < 3; r++)   /* +0xc as it was: where she took it, or where its last flight left it */
+            o->seed.pos[r] = o->placed ? o->rows[r][3] : w->ins.model[o->model].inst[o->inst].pos[r];
+        obj_attach(w, (uint32_t)slot);   /* 0x413ab0(0) */
+        o->clear = o->clear_to = 0;   /* slot 29 (0, 1) */
+        o->moves = 1;
+        for (int j = 0; j < 3; j++) crt_rand();   /* 0x495270: 3 particles, rand() % 0x200 each */
+        if (w->animlog)
+            fprintf(w->animlog, "MGSEED %d %d %.3f %.3f %.3f %.3f %.3f %.3f\n", t, slot, o->seed.pos[0],
+                    o->seed.pos[1], o->seed.pos[2], o->seed.v[0], o->seed.v[1], o->seed.v[2]);
+    }
+    w->coll.count = c - n < 0 ? 0 : c - n;
+}
+
+static void mh_crash(void *c)   /* 0x401e20(0.5, 0x80ffffff), then the seeds she drops (0x465b70) */
+{
+    World *w = c;
+    menu_fade_in(&w->menu, 0.5f, 0x80ffffffu);
+    seeds_drop_mg(w);
 }
 static void mh_shake(void *c) { (void)c; }   /* 0x489570: the camera's shake, not ported */
 
@@ -3745,7 +3806,10 @@ static void class_tick(World *w, float now, int npc_only)
         const InsModel *md = &w->ins.model[o->model];
         int me = o->type == 1 && (int32_t)i == w->player_slot;
         int32_t t = (int32_t)lroundf(now * 100);
-        if (o->type == 20 && o->seed.fly && o->sector >= 0 && !mini_game(w->level_index)) seed_tick(w, o, now, 0.01f);
+        if (o->type == 20 && o->seed.fly && o->sector >= 0) {
+            if (!mini_game(w->level_index)) seed_tick(w, o, now, 0.01f);
+            else seed_mg_tick(w, o, now, 0.01f);
+        }
         if (o->type == 325 && o->sector >= 0 && o->stamp == w->stamp) wade_tick(w, o, 0.01f);
         if ((o->type == 21 || o->type == 23) && o->pick_clock > 0 && o->sector >= 0 && w->player_slot >= 0) {
             /* slot 6 0x465f60: the respawn clock; back (0x465f40 -> 0x456840) once she is 130 away */
