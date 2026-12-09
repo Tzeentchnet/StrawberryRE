@@ -186,6 +186,13 @@ at the path's height, and glides over c s when the segment changes. MG_02 sends 
 **The setter** `0x40c800(cam, v, dir, init)` keeps the vector in M+0x148 and, with init, runs `0x40fc70`. Message 526
 [cam, inst] gives dir = the selected holder's eye (`0x40c070`) − the instance's vector, normalized.
 
+MG_05 sends 526 [0, player] in its init code (traced 2026-12-09, a breakpoint at `0x40d5fb`). The load has reset
+every holder (`0x40bed0`: kind 0, eye (0, 0, 0)), and her vector `+0x2d0` is still the ctor's, her `.ins` position
+(−46.29, 411.0, −26.33; PLAYER_MOVE.md §4), since her start runs after the init script. So dir = −that, the angle
+0.51719, and the first eye (−4617.07, 498.89, 2825.44) once her ride's frame has put the vector on the rail. The
+viewer had her vector at (0, 0, 0) there, so dir was 0 and the angle π/2: the eye 300 off for the first 0.5 s
+(camcmp's median over 0..0.49 s 301.7, now 0.000, max 17.1 between the two sides' frames).
+
 **The init `0x40fc70`** (on M+0x148): M+0x14c = 0, the height M+0x160 = 0, the radius M+0x164 and the object's `+4`
 = 300 (`0x4c5fe8`), the tilt M+0x168 = 0, the free turn M+0x16c = π/2, the turn M+0x170 = 4π, the bytes M+0x15c =
 M+0x15e = 0 and M+0x15f = 1 (the ray), M+0x174 = 0, and the angle `+8` = the yaw of dir (`0x4474e0`, (cos a, 0, sin a)
@@ -442,7 +449,7 @@ The mini-games (2026-12-08, without `--shift`: the rides were compared unshifted
 | MG_01, 40 s | kind 2, then kind 6 from 24.5 s | the circle's angle from 1.2015 / 1.2081 to 1.57109 in both, radius 300, the same bytes; eye within 6–30 through the ride (median 6.2), the look-at the same (her point's lead, MINIGAME.md §7); forward median 0.027° |
 | MG_06, 60 s | kind 6, the first fork's hold at 47.8 s, kind 6 again at 49.8 s | the hold's eye within 3.4; kind 6 within 18–35 (median 25.3), 43–60 after the fork (the look-at the same: her point's lead); 8,315 frames, forward median 0.000° |
 | MG_03, 40 s | kind 3 at 6.1 and 14.1 s, kind 6 from 18.5 s | 5,968 frames: eye median 6.3, max 100.2 at speed 2000 (her point); kind 3 within 8.5 and 10.4 |
-| MG_05, 40 s, `--shift 0.09` | kind 6, kind 2, kind 3 from 4.8 s, kind 6 from 16.5 s | kind 3 median 8.2; kind 6 with the target's y 298.885 in both, then her point's lead (about 390 at 2000 a second, the script's 10 ticks, MINIGAME.md §7). The first 0.5 s differ: 526 is in MG_05's init code, and its angle comes from the eye the holder kept from the level before |
+| MG_05, 40 s, `--shift 0.09` | kind 6, kind 2, kind 3 from 4.8 s, kind 6 from 16.5 s | kind 3 median 8.2; kind 6 with the target's y 298.885 in both, then her point's lead (about 390 at 2000 a second, the script's 10 ticks, MINIGAME.md §7). The first 0.5 s differed: 526 is in MG_05's init code (fixed 2026-12-09, §3.4) |
 | MG_02, 60 s | kind 5 at 4.1 and 31 s, kind 6 from 46 s | kind 5 within 30–35 at 4–8 s (6–10 with `--shift 0.1`; the look-at the same), exact from 31 s; kind 6 exact after its first 0.4 s (angle π, radius 800, tilt 0.2, height 200, look-at +280); 7,592 frames, eye median 0.000 |
 
 **The first frame (2026-12-09).** The viewer's VM ticks at 0 after a 0.1 s walk, then at 10 (VM.md §5). The same

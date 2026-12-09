@@ -331,11 +331,8 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–95 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–96 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. MG_05's start: the kind-6 camera's first eye is about 300 from the original's (the ride's start circle,
-   [docs/CAMERA.md](docs/CAMERA.md)), and her anim 1009 comes a tick late on the rides under page 0x20, whose
-   first frame is now the original's ([docs/VM.md](docs/VM.md) §5, the page's frames).
-2. The original's stalls: the music's start (0.06 to 0.11 s under the tracer, [docs/SOUND.md](docs/SOUND.md) §5)
+1. The original's stalls: the music's start (0.06 to 0.11 s under the tracer, [docs/SOUND.md](docs/SOUND.md) §5)
    delays the threads that wait for a time inside it. A compare tool could read the original's ticks from its
    trace and skip the same VM times in the viewer, so the comparisons after it line up.

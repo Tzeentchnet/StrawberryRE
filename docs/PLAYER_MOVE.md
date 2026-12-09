@@ -120,9 +120,15 @@ under `+0x204` = 0.71), and she slides down it (§10).
 
 - **The start** (slot 2: `0x451680` → `0x4513c0`). It calls `0x451690` (pos, `+0x414`): two forward Way queries,
   the second from the first's point, and pos = the second's point. Then it sets the facing from `+0x414`
-  (`0x479b70`, `0x451457`) and `+0x29f` = 0 (`0x4514fe`).
-- **After the init script.** `0x44b6a0` → `0x44b760`/`0x450cb0` runs the start again, then the reset `0x450c40`:
-  pos = the `.ins` position (`+0x3fc`), `0x451690` again, now with every Way, then `0x479910`.
+  (`0x479b70`, `0x451457`) and `+0x29f` = 0 (`0x4514fe`). It also resets her animation controller (`+0x7dc`'s slot 6
+  `0x4359d0` at `0x45146f`: no pending request, no pause, none playing) and sets the camera vector `+0x2d0` = `+0x240`
+  (`0x4514f8`).
+- **Before it**, the ctor's `0x4506d0` sets `+0x240` and the camera vector `+0x2d0` to the instance's `+0xc`, the
+  `.ins` position (`0x450725`, `0x450854`). That is what an init script's message 526 reads (MG_05: CAMERA.md §3.4).
+- **After the init script.** `0x44b6a0` → `0x44b760`/`0x450cb0` runs the start again, then the reset `0x450c40`
+  (whose slot 2 `0x451680` is the start once more): pos = the `.ins` position (`+0x3fc`), `0x451690` again, now with
+  every Way, then `0x479910`. So the requests posted before (the creation's 0, MG_05's ride start 0x44) are dropped,
+  and her first request is the first frame's (2026-12-09; the viewer's `player_begin`).
 - **The drop** `0x479910`. Her y goes up by `+0x184` (43; the port used 85 until the jump was ported, which gave the
   same floors on the levels compared). The floor query (§5) runs from there and y goes down by its dist. With no floor
   at all, dist is 0 and she stays 43 higher. `+0x26c` = 1, `+0x264` = her feet, and the jumper is reset (`0x44cb40`:

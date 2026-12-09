@@ -2014,3 +2014,26 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Not done.** Her anim 1009 on MG_05's ride comes a tick late (1000 at 10). The kind-6 eye at MG_05's start
       is about 300 from the original's in both builds. The dialogs' tick and the HUD's under the page are not
       traced. The stall of the music's start is not modelled.
+96. ~~MG_05's start (Phase 5).~~ Done 2026-12-09 ([docs/CAMERA.md](CAMERA.md) §3.4, §8;
+    [PLAYER_MOVE.md](PLAYER_MOVE.md) §4):
+    - **The kind-6 eye.** A breakpoint in 526's handler (`0x40d5fb`) on the original: the warp loads LvlMenu twice,
+      then MG_05, whose init code sends 526 [0, player]. Every holder is reset by the load (kind 0, eye (0, 0, 0)), and
+      her vector `+0x2d0` is the ctor's (`0x4506d0`: `+0x240` and `+0x2d0` = the instance's `+0xc`), her `.ins`
+      position (−46.29, 411.0, −26.33), since her start runs after the init script. dir = −that gives the original's
+      angle 0.51719. The viewer set `cam_target` only from her first slot 4, so dir was 0 and the angle π/2.
+      Ported: `cam_target` = her `.ins` position at her creation.
+    - **Her anim 1009.** Her start (`0x4513c0`, slot 2 `0x451680`, which the reset `0x450c40` calls after the init
+      script) resets her controller (`+0x7dc`'s slot 6 at `0x45146f`). The viewer kept the creation's request 0 and
+      the ride start's 0x44, and entry 0's priority (1100) beat the ride's 0x4c (1009, 1020) in the frame that closes
+      page 0x20. Ported: `player_begin` empties her controller.
+    - **Checked** against the saved originals: camcmp MG_05 over 0..0.49 s eye median 301.7 → 0.000 (max 17.1, the
+      two sides' frames), the first eye the original's (−4617.067, 498.885, 2825.440); over 40 s the forward median
+      0.112° → 0.062°, max 49.5° → 10.5°. MG_05's anim 1009 at 10 as in the original (REQ at tick 9, the closing
+      frame). The viewer's logs (60 s) are byte-equal to the last build's on the Garden, Level_01..08, MG_02 and
+      MG_04; MG_03's first request comes at 9 (56) instead of 0 then 56 at 10; on MG_01 and MG_06 her first request
+      is the ride's 56 (sync) where it was 0, which moves the wake's first particles (45 lines, 0.02 .. 0.45 s;
+      wakecmp, mgcmp, camcmp unchanged); MG_05 changes from the camera on. MG_05's rand() stream moved (her clips'
+      events with the new requests): the crash's entry at 26.88 s is now 4 where the original has 3 (rand() % 2,
+      which matched by chance), and the seeds' velocities there differ as before (the stream is not in step,
+      MINIGAME.md §7).
+    - **Not done.** The stall of the music's start is not modelled (ROADMAP §7).

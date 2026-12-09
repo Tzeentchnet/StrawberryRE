@@ -1171,6 +1171,10 @@ static void player_begin(World *w)
     player_way_snap(&w->ways, w->player.pos, dir);
     player_face(&w->player, dir);
     w->player.reverse = 0;   /* 0x4514fe */
+    /* 0x45146f: her controller's slot 6 (+0x7dc, 0x4359d0) drops what was posted before her start: the creation's
+     * request 0 and the init's (MG_05's ride start 0x44), so the ride's first 0x4c (1009) wins in the frame that
+     * closes page 0x20 */
+    if (o->ctl) o->ctl->nreq = 0, o->ctl->hold = 0, o->ctl->cur = -1;
     player_drop(w, 0);
     w->player_started = 1;
 }
@@ -2301,6 +2305,8 @@ static void class_start(World *w, Obj *o)
         w->player_id = in->id;
         memcpy(w->player.pos, in->pos, sizeof w->player.pos);   /* +0x240; her start snaps it to a Way when there is
                                                                   * one, none yet at this point (0x451690) */
+        memcpy(w->cam_target, in->pos, sizeof w->cam_target);   /* 0x450854: her +0x2d0 too, which the init's
+                                                                  * 526 reads before her start (MG_05) */
         w->player_started = 0;
     } else
         anim_ctl_init(o->ctl, flyer_anims, sizeof flyer_anims / sizeof flyer_anims[0]);
