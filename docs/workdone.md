@@ -1873,3 +1873,26 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Not done.** Level_04's camera has no motion at the walk at time 0, so all 31 NPCs step there once. The order
       within a sector; the objects made at run time. The other ticks that the original runs for the listed objects
       only (the fades, the plants, the soft presses, the tools) still run for every attached one.
+91. ~~The rides' first frames (Phase 5).~~ Done 2026-12-09 ([docs/VM.md](VM.md) §5; [MINIGAME.md](MINIGAME.md) §1,
+    §7; [CAMERA.md](CAMERA.md) §2, §8; [PLAYER_MOVE.md](PLAYER_MOVE.md) §4):
+    - **The first frame.** The original's first frame after the load is always 0.1 s (the dt cap): it walks the
+      objects with the init's state, then the VM ticks at 0 and its time becomes 10. Times 1..9 never tick. The rides'
+      logs show it: MG_01's frame at VM 0 has dt 0.1, the start's hold 0.5 and time 305.2, and 310 / 349 / 336 come
+      at 10. The second frame (0.007 to 0.056 s under the debugger) is the machine's.
+    - **Ported.** `src/view.c` `script_run`: ticks 1..9 walk without the VM; the tick at 0 runs at 10 (time 0 for the
+      tick, 10 for the drain), then the tick at 10; the cameras run once in that frame (at 9, dt 0.09: the 2DCAMERA
+      turns once a frame); type 200's slot 6 in that frame only for the listed objects (its list is the original's).
+      The preroll without `--time` runs to 11 (the visibility pairs). Message 311 ends with `0x47f950` (the ride's
+      point at the target) and resets her box (`+0xc10` slot 2).
+    - **Checked** against the saved original traces, the last build (with `--shift 0.1` where the tools have it)
+      against this one: MG_05's ride exact from 10 to 20.7 s, the restart at 20.70 s within 15 until 24 s (before: 353
+      off); Level_02's walk lag −9 → +1 tick, Level_07's −10 → −1; camcmp on Level_02/04/06/07, MG_03/05 and a new
+      Level_08 trace (eye median 0.11: the last build's kind-2 eye glided from (0, 0, 0)); blendcmp Level_02 −0.07..−0.09
+      → +0.00..+0.02 s; voicecmp Level_02 −0.10 → ±0.01 s, Garden −0.18 → −0.09 s; dialcmp −0.18..−0.25 → −0.09..−0.16
+      s (Garden, Level_06); npccmp Level_07 / 08 +0.09 s ahead → 0.00..0.01; toolcmp Level_07 her hand −4 → 0 ticks;
+      facecmp's CSTM events within 0.02 s on Level_02, 04, 07, MG_02. All 15 levels run 60 s.
+    - **Not done.** MG_01 and MG_06 keep the original's second frame (33 and 27 units of her point). On Level_04 the
+      viewer's list at time 0 holds every NPC (NPC.md §7), so slot 35's face shuts in the first frame until 6.46 s;
+      Level_08's slot 1838 fires a clip event at 0.05 s the original does not. MG_05's crash into slot 1013 at 22.7 s
+      (an animated model 37) does not happen in the viewer. The rest of the first frame (her update, the rides, the
+      NPCs) runs as nine ticks of 0.01 s, not one of 0.1 s.

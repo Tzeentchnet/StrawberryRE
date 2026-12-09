@@ -23,6 +23,7 @@ Her other messages in the ride:
 | 337 | [player] | `0x45480d` → `0x47f750` | the hop (§1.3) |
 | 349 | [player, n] | `0x454599` | the time `+0xb84` = n seconds |
 | 310 | [player, n] | `0x4547f2` | the hold `+0x278` = n / 100 s, forced (the scripts start with 0x3b9ac9ff) |
+| 311 | [player, inst, mode] | `0x45464c` | the teleport (PLAYER_MOVE.md §4), which ends with `0x47f950`: her point `+0xa80` = the instance's place. The next frame snaps it to the trajectory. MG_05's restart at 20.70 s (311 [1, 1417, 1]) puts her back 353 units this way |
 
 ### 1.1 The start `0x47dea0`
 
@@ -224,6 +225,24 @@ It also logs the engine's loop (MGLOOP: `0x45ef40` from the start) and its pitch
 | MG_06 | the same loop; the pitch 0.8..1.2 in both, one tick apart at one frame |
 | MG_03 | sample 108, 0.70, 0.4; the pitch within 0.0009 on all 2,967 ticks, 0.4..0.55 |
 | MG_05 | sample 82, 0.50, 1; 1..1.375 in both. The boost starts about 8 ticks earlier in the viewer, and the crash that resets it comes at 23.47 s instead of 22.67 s, from the ride's lead above |
+
+**The first frames (2026-12-09).** The original's first frame after the load is 0.1 s long and walks before the
+VM's tick at 0. Its ride frame runs with the start's hold (0.5 → 0.4) and time (length / 900), and the VM then jumps
+from 0 to 10 (VM.md §5). The viewer now does the same, and its 311 moves her point (§1). The same original logs
+(`tools/mgcmp.py --view-only`), her point's gap, the last build against this one:
+
+| run | before | after |
+|---|---|---|
+| MG_05, 40 s | median 192; 15.5 from 10 s (the stop at −5368 / −5352); 450..630 after the restart | median 9.4; 0.0 from 10 to 20.7 s (the stop at −5352.6 in both); 2 to 15 through 24 s, then 13..80 |
+| MG_01, 30 s; MG_06, 60 s | median 33.1; 27.0 | the same |
+| MG_03, 40 s | median 5.6 | the same |
+
+MG_01's and MG_06's lead is the original's second frame, between the ticks at 0 and 10: 0.056 or 0.046 s on MG_01 and
+0.037 s on MG_06 under the debugger, against 0.007 s on MG_03 and MG_05. 336 [1, 700] comes at 10 in both, so the
+original moves 700 × that dt less. It is the machine's, not the game's, so it is not ported. On MG_05 the original
+still crashes at 22.67 / 22.88 s into slot 1013 (model 37, flag 8, 350 units off her line, with one animation), and
+the viewer passes it and crashes at 24.16 s into slot 30 (`tools/mghitcmp.py`). Its crash into slot 235 is at 26.88
+against 26.65 s in the original.
 
 The ring's alpha matches (0 with the boost at 1). Its centre follows the camera: with the mini-games' camera ported
 (CAMERA.md §3.3, 2026-12-08) the largest gap on MG_01's 30 s fell from 305.3 to 17.3 pixels. The viewer's logs are

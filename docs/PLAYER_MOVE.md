@@ -140,6 +140,9 @@ under `+0x204` = 0.71), and she slides down it (§10).
   - `+0x29f` = 1 when its dir · S`+0x10` < 0, so she walks the Way backwards when it runs against her new facing;
   - the drop `0x479910` unless mode 2 (which calls `0x453650` instead).
 
+  Then `0x47f950` puts the ride's point `+0xa80` at the target, ride or not (MINIGAME.md §1), and the box she carries
+  (`+0xc10`, TOOLS.md §8.1) is reset through its slot 2 (`0x45f930`).
+
   On MG_02 the target's marker turns her to (−0.927, 0, −0.375). The Way there runs the other way, so she walks it in
   reverse at speed −400.
 
@@ -199,7 +202,7 @@ the lag in ticks.
 
 | Level | Result |
 |---|---|
-| Level_02 | 417 of 418 ticks of 4.5 s on the path, within 0.53 off it. The start matches exactly (732.7747, 264.8806); the lag is a steady −9 ticks (the original's first frames). The bumper flight (§7) follows the original's curve within 0.3 and lands on the same point (1553.71, −1064.49, 190.73); her facing agrees within 0.3° through it; then the walk along the next Way |
+| Level_02 | 417 of 418 ticks of 4.5 s on the path, within 0.53 off it. The start matches exactly (732.7747, 264.8806); the lag was a steady −9 ticks (the original's first frame, VM.md §5); since the viewer ports that frame (2026-12-09) it is +0.5 to +1.4 ticks, and on Level_07 −0.7 to −1 (−10 before), within 4 of the original at 1 s (58 before). The bumper flight (§7) follows the original's curve within 0.3 and lands on the same point (1553.71, −1064.49, 190.73); her facing agrees within 0.3° through it; then the walk along the next Way |
 | Level_04 | 547 of 549 ticks of 6 s: the bumper at 2.6 s flies her on the original's path (0.00 off it) and lands her on its point (−35586.67, 0.22, −359.03). The one tick off is the flight's first, logged before the update |
 | MG_02 | 1,946 of 1,949 ticks of 20 s within 1 unit since the slide (§10; 1,534 before it against the same run, 1,505 before the sweep of §8.3), with the teleport's facing and reverse (§4). The 3 off are the teleport's first frames. Before the slide, the 45° slope at 3.8 s left her about 12 off the path until 8 s, and from 13 s a volume she reached at another time started a scripted run (331 at 600) late |
 | Level_03 | 4 s: the path within 0.73 through three jumps, a bumper and the walk after it; the jumps start and land at the original's heights, on the soft presses (§8.4) |

@@ -187,6 +187,17 @@ while the queued SENDs of pass 1 are thrown away. The scripts use it 434 times, 
 The first frame after the level's "confirm" screen ticks again at time 0, after its objects' walk. That is the tick
 where the volumes first fire (CAMERA.md §2).
 
+**The first frame's length.** The load makes that frame's dt longer than the cap, so it is always 0.1 s
+(`[0x4bb240]`, ANALYSE.md). Its walk runs over 0.1 s with the init's state, the VM ticks at 0, and step 3 below sets
+the time to 10 (`vmtrace`: `TICK time=0`, then `time=10`, on every level). Times 1..9 never tick, so a thread behind
+`DELAY 1` resumes at 10, and what tick 0 starts begins at 0.1 s of the clock. The second frame's dt is the machine's:
+under the debugger 0.007 s on MG_03 and MG_05, 0.037 to 0.056 s on MG_01 and MG_06 (the rides' logs, `+0x3ec`).
+
+The viewer (`script_run`, 2026-12-09) walks ticks 1..9 without the VM, then runs the tick at 0 (with the time at 0,
+then 10 for the drain) and the tick at 10. Its cameras run once in that frame, at 9 with dt 0.09, since the 2DCAMERA
+turns once a frame (CAMERA.md §4.2). The second frame is a tick. Before this the viewer ticked at 1..9 and ran about
+0.09 s ahead of the original in every comparison (the `--shift 0.1` of CAMERA.md §8).
+
 **Frame.** `Game::VMFrame` (`0x402600`) runs these steps:
 
 1. `VM::Tick` (`0x447880`):

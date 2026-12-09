@@ -339,6 +339,7 @@ typedef struct {
     uint32_t screen[8];  /* the scripts' 1082 / 1085 of this frame: 0x401ee0's full-screen quads, drawn first */
     int nscreen;
     int preroll;         /* --time's ticks before the first frame: App's fades move by the ticks, nothing is drawn */
+    int first_frame;     /* ticks 1..9, the level's first frame of 0.1 s, before the VM's tick at 0 (script_run) */
     float pre_eye[3];    /* the eye the preroll lists the objects from without the game camera (--cam, --vis-pos) */
     int pre_eye_fixed;   /* --vis-pos: pre_eye even with the game camera, as the frame's cull uses it */
     /* App::RequestLevel (0x407910): +0x150 / +0x158 pending, +0x154 the time left, +0x15c the level, +0x160 the mode,
@@ -920,7 +921,8 @@ typedef struct {
     int difficulty;          /* [0x534cf0]+0x3f4: 0..4 (0x407b74 caps it at 4) */
     EkoMsg defer[MAX_DEFER];
     int ndefer;
-    int ticked0;             /* the first tick at time 0 has run */
+    int ticked0;             /* the first frame's walk at time 0 has run */
+    int tick0_due;           /* its VM tick at 0 is still to run (at time 10, before that tick) */
 } Script;
 
 static Obj *msg_obj(World *w, uint32_t arg)   /* the object an instance argument names, NULL = none */
@@ -2827,14 +2829,18 @@ static int tc_box_room(void *c)
     return r.type == 0;
 }
 
-static void tc_box_take(void *c)   /* the box's slot 2 0x45f930 */
+static void box_reset(World *w)   /* the box's slot 2 0x45f930 */
 {
-    World *w = ((ToolCtx *)c)->w;
     Obj *o = &w->obj[w->sbox];
     obj_detach(w, (uint32_t)w->sbox);
     o->gone = 0;   /* the base reset 0x456840 */
     w->box_fall = w->box_ground = 0;
     w->box_vy = w->box_slide = 0;
+}
+
+static void tc_box_take(void *c)
+{
+    box_reset(((ToolCtx *)c)->w);
 }
 
 static void tc_box_fade(void *c, float dt)   /* 0x483812 */
@@ -4035,8 +4041,12 @@ static void class_tick(World *w, float now, int npc_only)
             }
         }
         if (!o->ctl) {   /* type 200's tick (slot 6, 0x462080): the base's 0x456920, then its face 0x47bf60; the
-                          * original ticks the frame's listed objects (0x402990), the viewer every attached one */
-            if (o->type == 200 && o->face && o->sector >= 0) {
+                          * original ticks the frame's listed objects (0x402990), the viewer every attached one (its
+                          * lists lack the friends in the dialogs) but in the first frame, whose list (the "confirm"
+                          * screen's last) is the original's: Level_02's 1166 is attached until the tick at 0 and out
+                          * of view, and its first blink is at 3.12 s */
+            if (o->type == 200 && o->face && o->sector >= 0 &&
+                (!w->first_frame || !w->stamp || o->stamp == w->stamp)) {
                 int a;
                 float f;
                 face_tick(o->face, 0.01f, st->slot[0]);
@@ -5050,8 +5060,12 @@ static void script_drain(World *w, Script *sc)
                 b->model >= 0) {
                 float face[3];
                 if (obj_marker_dir(w, b, vm->time * 0.01f, face)) player_face(&w->player, face);   /* 0x4546f9 */
-                player_place(w, w->ins.model[b->model].inst[b->inst].pos, m->args[2] != 2, vm->time * 0.01f);
+                const float *to = w->ins.model[b->model].inst[b->inst].pos;
+                player_place(w, to, m->args[2] != 2, vm->time * 0.01f);
                 eko_actor_leave_all(vm, w->player_id);
+                memcpy(w->ride.pt, to, sizeof w->ride.pt);   /* 0x47f950: the ride's point +0xa80, ride or not (MG_05's
+                                                              * restart at 20.70 s puts it back at 1417) */
+                if (w->sbox >= 0) box_reset(w);   /* +0xc10's slot 2 (0x4547d4) */
             }
             break;
         case 338:   /* [player, kind] (0x4542c0, START_JUMPER): the scripts make her jump (src/player.c) */
@@ -5438,12 +5452,13 @@ static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wcha
 }
 
 /* the ticks up to time t (1/100 s) */
+#define VM_FIRST_JUMP 10   /* the VM's first tick after time 0: the first frame's dt, 0.1 s, times 100 */
 static void tick_list(World *w);
 static void script_run(World *w, Script *sc, int32_t t)
 {
     if (!sc->vm) return;
     if (t - sc->vm->time > 1000) t = sc->vm->time + 1000;   /* a long stall: catch up a little at a time */
-    if (!sc->ticked0 && sc->vm->time == 0 && t > 0) {   /* the level's first frame ticks the VM before its clock moves
+    if (!sc->ticked0 && sc->vm->time == 0 && t > 0) {   /* the level's first frame ticks the VM at 0 after its walk
                                                          * (vmtrace: TICK time=0, then 10): what a volume starts there
                                                          * comes a tick before the threads that wait for time 1 */
         sc->ticked0 = 1;
@@ -5457,8 +5472,7 @@ static void script_run(World *w, Script *sc, int32_t t)
          * not ported (her first frames, PLAYER_MOVE.md) */
         if (w->preroll) tick_list(w);   /* the "confirm" screen's last list (docs/NPC.md §6.1, step 4) */
         class_tick(w, 0.0f, 1);
-        eko_tick(sc->vm);
-        script_drain(w, sc);
+        sc->tick0_due = w->first_frame = 1;   /* the VM's tick at 0 comes after that frame's walk: below, at 10 */
     }
     while (sc->vm->time < t) {
         if (w->preroll && w->npress) {   /* --press in --time's ticks: an input frame (0x403e90) before each tick */
@@ -5475,8 +5489,26 @@ static void script_run(World *w, Script *sc, int32_t t)
         sc->vm->time++;
         g_facetime = sc->vm->time;
         snd_set_time(sc->vm->time);
-        eko_tick(sc->vm);
-        script_drain(w, sc);
+        if (sc->vm->time >= VM_FIRST_JUMP) {   /* the original's first frame after the "confirm" screen is held to
+                                                * 0.1 s (the load, [0x4bb240]): it walks the objects, then the VM
+                                                * ticks at 0 and sets its time to 10, the clock (vmtrace: TICK time=0,
+                                                * then 10). So times 1..9 never tick, the walk of 1..9 here is that
+                                                * frame's, what tick 0 starts begins at 0.1 s, and the threads behind
+                                                * DELAY 1 resume at 10. The second frame (between the ticks at 0 and
+                                                * 10) is the machine's: 0.007 to 0.056 s under the debugger, none here
+                                                * (docs/VM.md §5) */
+            if (sc->tick0_due) {
+                sc->tick0_due = w->first_frame = 0;
+                int32_t now = sc->vm->time;
+                sc->vm->time = 0;
+                eko_tick(sc->vm);
+                sc->vm->time = now;   /* Game::VMFrame sets the next tick's time before it drains (0x402600) */
+                script_drain(w, sc);
+                dyn_list(w);
+            }
+            eko_tick(sc->vm);
+            script_drain(w, sc);
+        }
         dyn_list(w);
         class_tick(w, sc->vm->time * 0.01f, 0);
         for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)   /* 0x402990 after her update: type 8's slot 6 */
@@ -5487,8 +5519,11 @@ static void script_run(World *w, Script *sc, int32_t t)
                     fprintf(w->animlog, "MOTE %d %u idx=%d n=%d phase=%.4f seed=%u\n", sc->vm->time, i,
                             w->obj[i].mote.idx, w->nmote, w->obj[i].mote.phase, crt_rand_seed());
             }
-        {   /* 0x4025d0 after the player's update 0x4028b0, which ends with her slot 4 (the +0x2d0 the cameras
-             * read): 0x44bc40 feeds the follow camera her facing, then 0x40c300 runs the cameras */
+        if (sc->vm->time >= VM_FIRST_JUMP - 1) {   /* 0x4025d0 after the player's update 0x4028b0, which ends
+             * with her slot 4 (the +0x2d0 the cameras read): 0x44bc40 feeds the follow camera her facing, then
+             * 0x40c300 runs the cameras. Ticks 1..9 are the original's first frame (above), so the cameras run
+             * once, at 9, over its 0.09 s: the 2DCAMERA turns once a frame, whatever its length (CAMERA.md §4.2) */
+            const float cdt = sc->vm->time < VM_FIRST_JUMP ? (VM_FIRST_JUMP - 1) * 0.01f : 0.01f;
             CamHost ch = cam_host(w);
             player_cam_target(w, sc->vm->time * 0.01f, 1);   /* her slot 4 from 0x4028b0, after her update */
             if (w->player_slot >= 0) {
@@ -5497,11 +5532,11 @@ static void script_run(World *w, Script *sc, int32_t t)
                 float st[4];
                 for (int k = 0; k < 4; k++)   /* 0x4841d0 then 0x4842a0 of 0x16..0x19 */
                     st[k] = input_active(&w->in, ACT_RSTICK + k) ? input_value(&w->in, ACT_RSTICK + k) : 0;
-                cam_feed(&w->camera, 0.01f, p->face, p->reverse, p->half_turn, ax, st, w->cam_stick);   /* +0x134 */
+                cam_feed(&w->camera, cdt, p->face, p->reverse, p->half_turn, ax, st, w->cam_stick);   /* +0x134 */
             }
             cam_refresh(w, &w->camera);
             w->cam_now = sc->vm->time * 0.01f;
-            cam_tick(&w->camera, &ch, 0.01f);
+            cam_tick(&w->camera, &ch, cdt);
             if (w->animlog) {
                 cam_log(&w->camera, w->animlog, sc->vm->time);
                 if (w->cam_stick != w->cam_stick_log)   /* STICK t on: the feed's +0x78, when it changes */
@@ -7149,7 +7184,7 @@ next_level:
         else {
             w.preroll = 1;
             w.press = press, w.npress = npress;   /* --press in the ticks of --time */
-            script_run(&w, &sc, 3);   /* the first three ticks open the visibility pairs */
+            script_run(&w, &sc, VM_FIRST_JUMP + 1);   /* the first ticks (0, 10, 11) open the visibility pairs */
             if (w.have_vis)
                 say(L"%ls: %u .gel groups, %u sectors; the level's code opens %d group pairs\n", level, w.gel.ngroup,
                     w.gel.nsect, sc.vis_applied);

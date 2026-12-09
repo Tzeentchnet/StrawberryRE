@@ -92,6 +92,10 @@ her slot 4 of the next frame.
 A first tick at time 1 runs both in one tick. 550 comes first in that tick, and the volume's 500 then takes holder B
 back.
 
+The first frame is 0.1 s long and walks before the tick at 0 (VM.md §5): the cameras run once in it, and what that
+tick sends (521, 528, 560) takes effect at 0.1 s of the clock. On Level_08 the kind-2 eye then glides from the
+instance's posed vector, not from (0, 0, 0) (§8).
+
 ## 3. The motions
 
 The motion manager runs its kind's update through `0x40df10` → motion(dt, ctx, M, out). Every setter calls it once
@@ -418,7 +422,8 @@ holder B.
 
 These are `tools/camcmp.py --shift 0.1` results. The original's first frame takes 0.10 s of VM time, and voicecmp,
 facecmp and blendcmp show the same −0.10 s. Each level's largest gap is in its first frame, before the original's
-first long tick (Level_02 191.8 units, Level_07 115.3).
+first long tick (Level_02 191.8 units, Level_07 115.3). Since the first frame is ported (VM.md §5, 2026-12-09) the
+comparisons run without `--shift`; see the table after this one.
 
 | Level | What | Result |
 |---|---|---|
@@ -437,6 +442,23 @@ The mini-games (2026-12-08, without `--shift`: the rides were compared unshifted
 | MG_03, 40 s | kind 3 at 6.1 and 14.1 s, kind 6 from 18.5 s | 5,968 frames: eye median 6.3, max 100.2 at speed 2000 (her point); kind 3 within 8.5 and 10.4 |
 | MG_05, 40 s, `--shift 0.09` | kind 6, kind 2, kind 3 from 4.8 s, kind 6 from 16.5 s | kind 3 median 8.2; kind 6 with the target's y 298.885 in both, then her point's lead (about 390 at 2000 a second, the script's 10 ticks, MINIGAME.md §7). The first 0.5 s differ: 526 is in MG_05's init code, and its angle comes from the eye the holder kept from the level before |
 | MG_02, 60 s | kind 5 at 4.1 and 31 s, kind 6 from 46 s | kind 5 within 30–35 at 4–8 s (6–10 with `--shift 0.1`; the look-at the same), exact from 31 s; kind 6 exact after its first 0.4 s (angle π, radius 800, tilt 0.2, height 200, look-at +280); 7,592 frames, eye median 0.000 |
+
+**The first frame (2026-12-09).** The viewer's VM ticks at 0 after a 0.1 s walk, then at 10 (VM.md §5). The same
+original traces, the last build with `--shift 0.1` against this one without:
+
+| Level | Before (`--shift 0.1`) | After (no shift) |
+|---|---|---|
+| Level_02, 10 s | eye median 6.09, look-at 2.40; the shake at 2.40 s, the stick at 3.61 (original 2.48, 3.69) | 6.04, 1.73; the shake at 2.49, the stick at 3.70 |
+| Level_04, 10 s | 795 frames with the same holder and kind, eye max 1,484; the shake at 1.01 (1.10) | 1,089 frames, 948; the shake at 1.10 |
+| Level_06, 20 s | 2,503 frames with the same holder and kind | 2,767 |
+| Level_07, 10 s | eye median 2.37 | 2.58 (unshifted, the last build: 13.35) |
+| Level_08, 6 s (a new trace) | — (the last build's kind-2 eye glides from (0, 0, 0)) | 932 frames: eye median 0.11, max 5.4 |
+| MG_03, 40 s | eye median 18.0, max 2,366; kind 3 at 6.20 (6.10) | 1.88, 532; kind 3 at 6.10 |
+| MG_05, 40 s | eye median 11.2, max 5,636; kinds 2 and 3 at 0.51, 4.82 (0.50, 4.81) | 10.1, 393; at 0.50, 4.81 |
+| Garden, 8 s | eye median 3.854 | 3.854 |
+
+On Level_07 the first frame's one turn matters: with nine (one a tick) d crosses the 0.81° of `turn_toward`'s
+blend at 1.39 s instead of 6.54 s, and the eye ends 29 units off.
 
 **Her vector's frame (2026-12-08).** Until then the viewer set `cam_target` after the cameras, one tick late (§2
 has the original's order). The same traces with the build before and after:

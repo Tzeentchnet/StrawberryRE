@@ -331,13 +331,15 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–90 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–91 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The rides' first frames: the original's first frames after the load run the VM ahead of the ride, so the
-   viewer's point leads by 12 to 33 units on MG_01 / MG_06 and by the script's 10 ticks on MG_05
-   ([docs/MINIGAME.md](docs/MINIGAME.md) §7), which the camera now shows in full ([docs/CAMERA.md](docs/CAMERA.md)
-   §8).
+1. MG_05's moving obstacles: the original crashes at 22.7 s into slot 1013 (model 37, flag 8, one animation, 350
+   units off her line), which the viewer passes ([docs/MINIGAME.md](docs/MINIGAME.md) §7). Its pose at that time
+   and the wall test against animated objects decide it.
 2. The order within a sector: the clock `0x4438a0` relinks each object it poses to its sector's head (`0x413ab0`),
    in the list's cull and in the walk's slot 3, so the objects in view keep reordering their sectors' lists
    ([docs/FORMAT_INS.md](docs/FORMAT_INS.md), the sector lists' order). The order of the pickups' throws (Level_01
    at 46 s) and of the NPCs' steps follows it.
+3. The rest of the first frame: the viewer walks it as nine ticks of 0.01 s, the original as one of 0.1 s with
+   the frame's list ([docs/VM.md](docs/VM.md) §5). Only the cameras and type 200's faces run it as the original
+   does; what else counts frames (the ride's turn, her facing) is not checked there.
