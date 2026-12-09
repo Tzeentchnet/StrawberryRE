@@ -202,9 +202,25 @@ frame is depends on how the level was asked for (MENU.md, `0x408f96` and `0x4085
   (`0x487a70`). The frame that closes the page is the first to tick the VM: its walk and its game's dt are the
   machine's (0.0071 s, or 0.046 s with more breakpoints), the VM ticks at 0, and the time becomes 10, the clock's
   0.1 s. So on these levels what counts the game's dt is 0.1 s behind the VM's time (less that first frame's dt),
-  where on the Garden, MG_01 and MG_06 it is with it. What the page's walks move (they step no NPC, NPC.md §6.1)
-  is not traced. `tools/vmtrace.py`'s warp confirms the page at 12.0 s, about
+  where on the Garden, MG_01 and MG_06 it is with it. `tools/vmtrace.py`'s warp confirms the page at 12.0 s, about
   1.5 s after the load. The frame that ticks at 10 is the machine's too (0.007 s on MG_03 and MG_05).
+
+**The page's frames** (traced 2026-12-09 on MG_03 and Level_07: Game::Frame's flags, dt, the eye, her position and
+the sparkles' throws per frame). App::StateMachine runs Game::Frame `0x403000` under the page with `App+0x190` bit 8,
+which Game::Frame copies to `[0x545160]`: the fades' tick `0x456920`, the NPCs' step `0x463a90`, type 60's `0x46ca10`,
+`0x46f610`, `0x4701e0`, `0x4710f0` and her update's moves (`0x451e10`'s "not paused" 0) do nothing, the cameras and
+`0x44cac0` run with dt 0, the game's dt is 0, the VM's frame, `0x45a010` and `0x44baf0` are skipped. What moves:
+
+- **The load's frame** (the page's first, 0.1 s): the cameras take their place (Level_07's eye 922.23, 197.55,
+  970.18 from its default; MG_03's 11035.60, −375.47, 36745.90), the list is built from that eye, and the pickups'
+  slot 6 throws every sparkle of the first frame there (MG_03's 16: 834 .. 841, 843 .. 845, 992, 833 .. 830 in that
+  order; Level_07's 1003 .. 1005). On a ride her update calls the ride's frame `0x47e2f0` whatever the pause: it runs
+  here over the 0.1 s (MG_03's and MG_05's wait −0.1 and hold 0.4 at 10, her facing's one turn) and puts her on the
+  rail (MG_03: from 10637.9, −7316.3, 32684.2 to 10577.6, −515.8, 37812.6).
+- **The page's later frames** (about 240 to 300 under the tracer, the machine's dt): nothing traced moves: the eye,
+  her, the throws, the ride (no call of `0x47e2f0` before 10).
+- **The frame that closes it** (App+0 1, bit 8 clear, the machine's dt: 0.0061 s on MG_03, 0.0084 s on Level_07): the
+  first unpaused frame. Its cameras move (Level_07's eye to 832.44, 197.55, 1040.44), then the VM ticks at 0.
 
 The music director (SOUND.md §5) shows it: it counts the game's dt from LoadLevel's 0.5 s, so MG_01's music starts
 at 0.50 s of the VM's time and Level_01's and Level_07's at 0.59 and 0.60 s.
@@ -215,8 +231,11 @@ turns once a frame (CAMERA.md §4.2). The second frame is a tick. Before this th
 0.09 s ahead of the original in every comparison (the `--shift 0.1` of CAMERA.md §8). The sound step of that frame
 (`0x402b50`: the director and the event queue) runs once, after the tick at 0's drain and before the tick at 10,
 with the load's 0.1 s, or a tick's 0.01 s under page 0x20 (`World.page20`; 2026-12-09). Under page 0x20 the ambience
-(`0x45b9d0`, which reads the last frame's game dt) skips ticks 1..9. The rest of ticks 1..9 still runs as the load
-frame's walk on every level, which is the original's only on the Garden, MG_01 and MG_06.
+(`0x45b9d0`, which reads the last frame's game dt) skips ticks 1..9. On the Garden, MG_01 and MG_06 ticks 1..9 run as
+the load frame's walk. Under page 0x20 (2026-12-09) tick 1 is the page's first frame: the dynamic list, the ride's
+frame over 0.1 s, the cameras with dt 0, the list, the pickups' sphere test and throws, the voice lines and the text
+box with dt 0, nothing else; ticks 2..8 are the page's later frames and run nothing; tick 9 is the frame that closes
+the page, a whole tick (its cameras with 0.01 s, no ride frame), before the VM's tick at 0.
 
 **A tick's order in the viewer** (since 2026-12-09) is the VM's tick and its drain (the end of the original's last
 frame), then `Game::Frame`'s: the frame count (`App::UpdateTime`), the dynamic list, her update with her volume query,

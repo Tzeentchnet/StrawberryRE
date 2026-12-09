@@ -1986,3 +1986,31 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       viewer's logs (60 s) against the last build's on all 15 levels: only the music's start and the first
       frame's queued sounds (tick 1 → 10) and the channels after them change.
     - **Not done.** The rest of the first frame under page 0x20 (ROADMAP §7). The stall is not modelled.
+95. ~~The rest of the first frame (Phase 5).~~ Done 2026-12-09 ([docs/VM.md](VM.md) §5, the page's frames):
+    - **Traced.** A scratch probe on `tools/vmtrace.py` (breakpoints on Game::Frame `0x403000`, her update
+      `0x451e10`, the sparkles' spawns, VM::Tick and `0x4032f4`) logs each frame's `App+0`, `App+0x190`, dt, the
+      game's clock, the eye and her position on MG_03 and Level_07. Under page 0x20 Game::Frame runs every frame with
+      bit 8, so `[0x545160]` is set and the game's dt is 0. The load's frame (0.1 s) is the only one that moves
+      anything: the cameras take a place with dt 0 (Level_07's eye 922.23, 197.55, 970.18), the list is built from
+      that eye and every sparkle of the first frame is thrown there (MG_03's 16 in the order 834 .. 841, 843 .. 845,
+      992, 833 .. 830); on a ride the ride's frame `0x47e2f0` runs over its 0.1 s (her update calls it whatever the
+      pause) and puts her on the rail. The page's later frames (240 to 300 under the tracer) move nothing. The
+      frame that closes it (App+0 1, the machine's dt) is the first unpaused one: its cameras move (Level_07's eye to
+      832.44), then the VM ticks at 0. The ride's frame is not called again before 10.
+    - **Ported** (`src/view.c`, `script_run`). Under page 0x20 tick 1 is the load's frame, paused: the dynamic list,
+      the ride's frame with dt 0.1 (`ride_tick` takes a dt), the cameras with dt 0 (`cam_frame`'s `paused`), the
+      list, the pickups' sphere test and throws, the voice lines and the text box with dt 0. Ticks 2..8 run nothing.
+      Tick 9 is the frame that closes the page: a whole tick with the cameras over 0.01 s and no ride frame.
+    - **Checked** against the original: MG_03 throws the original's 16 in its order at tick 1 and none other (were 15
+      at 1, five of them never thrown by the original, and six at 9); Level_07's eye at 1 and 9 is the original's of
+      the load's frame and of the closing one (922.231 / 832.450). The compare tools on the saved originals against
+      the last build: camcmp eye median Level_01 0.066 → 0.053, Level_02 6.04 → 5.76, Level_07 2.58 → 2.37, MG_05
+      8.29 → 9.04 (over 5..10 s 5.2 → 2.0, over 10..20 s 7.3 → 9.0, the kind-3 motion's history while she stands);
+      movecmp her feet at 10 the original's on Level_03 (y 2.02 off before); mgcmp MG_05 wait −0.10 at 10 as in the
+      original and her facing at the original's 0.2403 / 0.4485 in the two frames after, the ride 5.8 .. 14 off
+      over 1..5.5 s (9.6 .. 18); soundcmp Level_01 69 → 70 of 90, Level_07 159 → 162 of 197; toolcmp Level_07 the
+      tool's track median 0.435 → 0.360, its axis 1.51 → 0.43 deg; facecmp's counts move with the CRT's draws
+      (MG_02 33 of 33). The viewer's logs (60 s) are byte-equal to the last build's on the Garden, MG_01 and MG_06.
+    - **Not done.** Her anim 1009 on MG_05's ride comes a tick late (1000 at 10). The kind-6 eye at MG_05's start
+      is about 300 from the original's in both builds. The dialogs' tick and the HUD's under the page are not
+      traced. The stall of the music's start is not modelled.

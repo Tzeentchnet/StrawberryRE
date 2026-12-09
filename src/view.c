@@ -3956,7 +3956,7 @@ static MgHost ride_host(World *w, float now)
 }
 
 /* her update 0x451e10 while +0xa78 is set: the HUD's +0x58 = 1, 0x47e2f0 (unless +0x800), 0x451ce0 */
-static void ride_tick(World *w, int32_t t, float now)
+static void ride_tick(World *w, int32_t t, float now, float dt)
 {
     Ride *r = &w->ride;
     Player *p = &w->player;
@@ -3967,7 +3967,7 @@ static void ride_tick(World *w, int32_t t, float now)
                 r->side, r->height, r->hop, r->hop_state, r->hop_t, w->mg_time, r->wait, p->land, p->pos[0], p->pos[1],
                 p->pos[2], p->face[0], p->face[1], p->face[2],
                 w->astate ? w->astate[w->obj[w->player_slot].model][w->obj[w->player_slot].inst].slot[0] : -1,
-                r->lt, r->rt, r->ut, r->dn, w->hud.ring_a, w->hud.ring_x, w->hud.ring_y, w->hud.ring_t, 0.01f,
+                r->lt, r->rt, r->ut, r->dn, w->hud.ring_a, w->hud.ring_x, w->hud.ring_y, w->hud.ring_t, dt,
                 w->ride_scale[0]);
         for (int k = 0; k < w->forks.n; k++) {
             const Fork *f = &w->forks.f[k];
@@ -3977,7 +3977,7 @@ static void ride_tick(World *w, int32_t t, float now)
     }
     MgHost h = ride_host(w, now);
     RideRing ring = { w->hud.ring_a, w->hud.ring_x, w->hud.ring_y };
-    ride_frame(r, &w->forks, &h, 0.01f, &p->land, p->pos, p->face, w->ride_scale, &w->mg_time, &ring);
+    ride_frame(r, &w->forks, &h, dt, &p->land, p->pos, p->face, w->ride_scale, &w->mg_time, &ring);
     memcpy(w->part->ride_dir, r->fx_dir, sizeof r->fx_dir);   /* [0x559aa0], [0x559ac0] */
     memcpy(w->part->ride_pt, r->fx_pt, sizeof r->fx_pt);
     w->hud.ring_a = ring.alpha, w->hud.ring_x = ring.x, w->hud.ring_y = ring.y;
@@ -4096,7 +4096,7 @@ static void class_tick(World *w, float now, int mode)
         int32_t picked = me ? w->player.picked : -1;
         if (me && w->ride.on) {
             if (o->face) face_tick(o->face, 0.01f, st->slot[0]);   /* 0x451e48 */
-            ride_tick(w, t, now);
+            if (!(w->page20 && w->first_frame)) ride_tick(w, t, now, 0.01f);   /* under page 0x20: script_run */
         } else if (me) {
             if (o->face) face_tick(o->face, 0.01f, st->slot[0]);   /* 0x451e48: first in her update */
             if (w->animlog)   /* her feet and this frame's walk as her update finds them (tools/movecmp.py) */
@@ -5575,14 +5575,17 @@ static void walk_pose(World *w, float now)
     }
 }
 
-/* The cameras' step of a frame (0x4025d0, after the players' update and before the list): see script_run */
-static void cam_frame(World *w, Script *sc)
+/* The cameras' step of a frame (0x4025d0, after the players' update and before the list): see script_run. paused:
+ * a frame under page 0x20 (App+0x190 bit 8), whose cameras run with dt 0 (docs/VM.md §5) */
+static void cam_frame(World *w, Script *sc, int paused)
 {
-    if (sc->vm->time >= VM_FIRST_JUMP - 1) {   /* 0x4025d0 after the player's update 0x4028b0, which ends
+    if (paused || sc->vm->time >= VM_FIRST_JUMP - 1) {   /* 0x4025d0 after the player's update 0x4028b0, which ends
          * with her slot 4 (the +0x2d0 the cameras read): 0x44bc40 feeds the follow camera her facing, then
          * 0x40c300 runs the cameras. Ticks 1..9 are the original's first frame (above), so the cameras run
-         * once, at 9, over its 0.09 s: the 2DCAMERA turns once a frame, whatever its length (CAMERA.md §4.2) */
-        const float cdt = sc->vm->time < VM_FIRST_JUMP ? (VM_FIRST_JUMP - 1) * 0.01f : 0.01f;
+         * once, at 9, over its 0.09 s: the 2DCAMERA turns once a frame, whatever its length (CAMERA.md §4.2).
+         * Under page 0x20 tick 9 is the frame that closes the page, the machine's (a tick) */
+        const float cdt = paused ? 0.0f : sc->vm->time < VM_FIRST_JUMP && !w->page20 ? (VM_FIRST_JUMP - 1) * 0.01f
+                                                                                      : 0.01f;
         CamHost ch = cam_host(w);
         player_cam_target(w, sc->vm->time * 0.01f, 1);   /* her slot 4 from 0x4028b0, after her update */
         if (w->player_slot >= 0) {
@@ -5640,6 +5643,35 @@ static void script_run(World *w, Script *sc, int32_t t)
         sc->vm->time++;
         g_facetime = sc->vm->time;
         snd_set_time(sc->vm->time);
+        if (w->page20 && w->first_frame && sc->vm->time < VM_FIRST_JUMP - 1) {
+            /* under page 0x20 the load's 0.1 s frame is the page's first (docs/VM.md §5): App::StateMachine runs
+             * Game::Frame with App+0x190 bit 8, so [0x545160] is set (the fades' tick 0x456920, the NPCs' step
+             * 0x463a90, type 60's 0x46ca10 do nothing), her update has "not paused" 0, the cameras run with dt 0,
+             * the game's dt [0x55a110] is 0 (the particles, the faces) and the VM does not tick. Traced on MG_03
+             * and Level_07: in that frame her update puts her on her start, the cameras take their place, and
+             * the list built from that eye throws every sparkle of the first frame (MG_03's 834 .. 845, 992,
+             * 833 .. 830); the page's later frames (about 1.5 s under the tracer) move nothing. Tick 1 is that
+             * frame, ticks 2..8 the page's, and tick 9 the frame that closes the page (below) */
+            if (sc->vm->time == 1) {
+                w->pose_gen++;
+                dyn_list(w);
+                /* her update 0x451e10 on a ride (+0xa78) calls the ride's frame 0x47e2f0 whatever the pause: once
+                 * before the VM's time is 10, in this frame and over its 0.1 s (MG_03's and MG_05's wait -0.1 and
+                 * hold 0.4 at 10, and the one turn of her facing); not in the page's later frames nor in the one
+                 * that closes it */
+                if (w->ride.on && w->player_slot >= 0) ride_tick(w, 0, 0.0f, VM_FIRST_JUMP * 0.01f);
+                cam_frame(w, sc, 1);
+                if (w->preroll) tick_list(w);
+                pick_fx_tick(w, sc->vm->time);
+                {   /* 0x402d10's 0x44cac0 under the page, with dt 0: the voice lines (VIDLE at 0.00 s) */
+                    VoiceHost vh = voice_host(w);
+                    voice_tick(&w->voice, &vh, 0.0f);
+                    if (w->have_text) textbox_tick(&w->box, &w->font, 0.0f, voice_get_var, w);
+                }
+                if (w->preroll) w->nscreen = 0;
+            }
+            continue;
+        }
         if (sc->vm->time >= VM_FIRST_JUMP) {   /* the original's first frame after the "confirm" screen is held to
                                                 * 0.1 s (the load, [0x4bb240]): it walks the objects, then the VM
                                                 * ticks at 0 and sets its time to 10, the clock (vmtrace: TICK time=0,
@@ -5676,7 +5708,7 @@ static void script_run(World *w, Script *sc, int32_t t)
         dyn_list(w);
         class_tick(w, sc->vm->time * 0.01f, CT_HER);
         player_volumes(w, sc->vm, sc->vm->time * 0.01f);   /* 0x479700 in her update; the VM's next tick has them */
-        cam_frame(w, sc);
+        cam_frame(w, sc, 0);
         if (w->preroll) tick_list(w);
         class_tick(w, sc->vm->time * 0.01f, CT_WALK);
         for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)   /* 0x402990 after her update: type 8's slot 6 */
