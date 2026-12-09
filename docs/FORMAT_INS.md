@@ -370,13 +370,23 @@ listed: leave (`0x449b30`). A detached owner (`+0x1c` = −1) is skipped, and th
 stale (`+0x64` against `[[0x50d174]]`).
 
 **Who asks.** The player's update calls `0x479700(71)` (`0x452332`, `0x479640`, `0x47ee51`): the point is her feet
-`+0x240` plus 71 up, sent to `0x43cf50`. That looks up the sector under the point (`0x414330`) and calls slot 20 on
-each object of the sector's volume list (`+0x40/+0x44`, slots `& 0xffff`) whose `+8 & 0x1f` is 1, then on the
-objects of the global list `0x4eb1d4` (count `0x4ec214`); a stamp `+0x20` keeps each to one call a frame. So the engine
-reports her volumes once a frame (the `pvolenter`/`pvolin`/`pvolleave` events of `tools/vmtrace.py`).
+`+0x240` plus 71 up, sent to `0x43cf50`. That looks up the `.gel` cell under the point (`0x414330`; `gel+0x20`) and
+calls slot 20 on each object of the cell's `.col` refs (`+0x40/+0x44`, FORMAT_COL_VIS_LIT.md §1, `& 0xffff`, no phase
+mask) whose `+8 & 0x1f` is 1, then on the objects of the dynamic list `0x4eb1d4` (count `0x4ec214`). A stamp `+0x20`
+(bumped in `0x4eb190`) keeps each to one call a query. So the engine reports her volumes once a frame (the
+`pvolenter`/`pvolin`/`pvolleave` events of `tools/vmtrace.py`). The pickup classes (types 20, 21, 23..26) have their
+own slot 20 `0x464f40`, which poses them through the clock `0x4438a0` when stale. That is the only pose they get
+before the NPCs' walk (their slot 3 is a stub), so an NPC's volume test (slot 19, [NPC.md](NPC.md) §5.3) reads the
+right matrices only for the pickups her cell lists.
 
-**In the viewer** (`player_volumes` in `src/view.c`) every attached instance with volume nodes is tested against her
-point, after init (her first frame is on the "confirm" screen, before the VM's first tick) and after each tick. She
+**In the viewer** (`player_volumes` in `src/view.c`) the objects of the cell under her point and of the dynamic list
+are tested, each once (`Obj.vstamp`; every attached instance with volume nodes until 2026-12-09). Against the last
+build, over 60 s, the change gives the same events on all 15 levels, apart from two kinds of difference. Some
+events come in another order within a tick (the cell's ref order, as in the original). On MG_03 (13 entries
+at four ticks) and MG_06 (3 at one tick), entries into large volumes come one tick later: the owner is not in her cell's list until she crosses into the next
+cell. On MG_03 the original enters 0x3000015 at its second frame of tick 2766, at x = 3664.7 (the viewer: 2767, at x
+3663.9; the last build: 2766, at x 3677). The tests run after init (her first frame is on the "confirm" screen,
+before the VM's first tick) and after each tick. She
 stands where the `.ins` puts her, dropped onto the `.gel` floor below (`gel_floor_group`): the original also snaps her
 start to the nearest "Way" path (`0x451690` → `0x46ec10`), 15 units away on Level_07, and the viewer does not move
 her. On Level_07 that gives the opening's volume 297, whose script then makes her run (331) as in the original; it also

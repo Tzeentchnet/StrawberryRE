@@ -1896,3 +1896,30 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       Level_08's slot 1838 fires a clip event at 0.05 s the original does not. MG_05's crash into slot 1013 at 22.7 s
       (an animated model 37) does not happen in the viewer. The rest of the first frame (her update, the rides, the
       NPCs) runs as nine ticks of 0.01 s, not one of 0.1 s.
+92. ~~MG_05's moving obstacles (Phase 5).~~ Done 2026-12-09 ([docs/NPC.md](NPC.md) §5.3; [MINIGAME.md](MINIGAME.md) §7;
+    [FORMAT_INS.md](FORMAT_INS.md) §10):
+    - **The obstacle.** `tools/mghitcmp.py --obj 1013` in the original: slot 1013 (model 37, its one 7.5 s animation)
+      has played it to its end by 22 s, and two press nodes stand on her line. 3 [1013, 0, 1, 150] starts it at 16.14
+      s, sent when slot 431 enters volume 0x3000196. Slot 431 is a type-101 NPC that runs ahead of her with sub-id 48
+      [1] (`+0x2fc`), and its volumes were not ported.
+    - **The NPCs' volumes** (`0x4625b7` → `0x43ced0` → slot 19 `0x437df0`): the point 71 above the NPC, the `.gel`
+      cell under it, that cell's `.col` refs, and the test of FORMAT_INS.md §10. It fires the volume events
+      `0x449950` / `0x4499c0` / `0x449a20` at once, with the NPC's id. A hide skips it. The pickup classes (types 20,
+      21, 23..26) have a stub slot 3, so slot 19 reads them with whatever matrices the frame's pool holds at their
+      `+0x68`. Those are their own only when the player's query posed them in that frame (`tools/mghitcmp.py
+      --npc-vol`: NVQ, NVT, NVM).
+    - **The player's query** `0x43cf50` as the original asks it: the cell under her point, its `.col` refs, then the
+      dynamic list, each object once. It used to test every instance.
+    - **Ported.** `src/view.c`: `obj_volume`, `player_volumes`, `npc_volumes` (from `npc_tick`), `Obj.vstamp`,
+      `World.vol_gen`; NVOL lines in `--anim-log`.
+    - **Checked.** The NPCs' events against the original's `volenter` / `volleave`, one for one: MG_05 31 of 31 over
+      40 s (−1..+2 ticks), Level_07 150 of 150 over 60 s (147 within 2 ticks), MG_02 11 of 11 (0..−4), Level_01 4 and
+      Level_08 1 at time 0. MG_05's crashes are those of the original: slot 1013 flag 8 at 22.88 s, 235 at 26.88 /
+      26.89, 1017 at 35.00 / 35.01. The shakes come at the same times (`tools/camcmp.py`), and so do the seeds she
+      drops, with the same slots (`tools/mgseedcmp.py`). Level_07's 1108 and 1110 and MG_02's 160, 198, 199 and 205
+      stop stepping after their volumes, as in the original (`tools/npccmp.py --view-only` Level_07: 6 of 6 within 1).
+      MG_02's player events now match the original's. Against the last build, over 60 s, Garden, Level_02, 03, 06 and
+      MG_04 are byte-equal. Level_04, 05, MG_01 change only in the order of volume events within a tick; MG_03 and
+      MG_06 have entries one tick later, at the cell's edge, as the original's positions show.
+    - **Not done.** Level_07's 1110 and MG_02's 160 walk 0.04..0.10 s ahead of the original, so their events do too.
+      The original's stale matrices are not modelled: a pickup the player's query did not reach counts as outside.

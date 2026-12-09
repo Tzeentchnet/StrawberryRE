@@ -152,6 +152,8 @@ typedef struct {
     uint32_t type;           /* the last message 1200's type, 0xFFFFFFFF = none (an .ins instance, vtable 0x4bc270) */
     uint32_t stamp;          /* +0x20: the frame that listed it */
     uint32_t fstamp;         /* +0x20 as the floor query uses it: the query (World.floor_gen) that tested it */
+    uint32_t vstamp;         /* +0x20 as the player's volumes use it (0x43cf50): her query (World.vol_gen) that asked it,
+                              * which also posed it (slot 20); an NPC's test reads that pose (obj_volumes) */
     int cut;                 /* +0x118: message 94, the distance cut of 0x435590 */
     float center[3], radius; /* +0xb0, +0xbc: the bounding sphere 0x435590 computed last */
     float fade;              /* +0x7c: 0, or how far into the last 400 units before the cut */
@@ -281,6 +283,7 @@ typedef struct {
     Ways ways;           /* the WAY_2D objects (type 5) in the order messages 1200 made them (src/way.c) */
     uint32_t *floor_stamp;   /* per .gel polygon, the floor query that tested it last (poly+4) */
     uint32_t floor_gen;      /* 0x4ec268 */
+    uint32_t vol_gen;        /* 0x4eb190 as the player's volume query 0x43cf50 bumps it (Obj.vstamp) */
     uint32_t *cell_stamp;    /* per .gel cell, the wall query whose flood reached it last (cell+4, 0x4ec21c) */
     int32_t *wall_cell;      /* the cells the wall query's flood listed (0x4ec210 / 0x4ec20c) */
     int32_t wall_inst;       /* 0x4ec204 after a wall hit of type 3: the object's slot */
@@ -1166,6 +1169,7 @@ static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame)
 static int mat34_inverse(const Mat34 *a, Mat34 *o);
 static void obj_base(const World *w, const Obj *o, Mat34 *base);
 static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame);
+static void npc_volumes(World *w, Obj *o, float now);
 
 /* 0x4372c0 (mask 1, the first match), as the teleport 311 asks it of its target (0x4546b8): the first of the
  * model's marker nodes whose N+8 holds the mask, its points through the node's matrix; dir = the second minus the
@@ -2418,6 +2422,7 @@ static void npc_tick(World *w, Obj *o, float now, int32_t t)
         npc_recell(w, o, n->flying ? 12.5f : 20.0f);
         npc_rows(w, o, 1);
         if (cam_sees(w, n->pos, 2 * NPC_RADIUS)) npc_contact(w, o);   /* 0x46257e; else +8 &= 0x7f */
+        npc_volumes(w, o, now);   /* 0x4625b7; a hide jumps past it (0x462565) */
     }
     /* 0x4625fb, after the hide too: the loop and the chatter. Only a listed NPC steps (class_tick), and slot 18
      * (npc_unlisted) stops the loop of one that leaves the list */
@@ -4454,12 +4459,6 @@ static void soft_tick_all(World *w, float dt)
     }
 }
 
-/* The player's volumes (0x479700 from her update): the point 71 units above her feet (+0x240) goes to 0x43cf50, which
- * calls slot 20 (0x437fd0) of every volume owner listed in the sector under the point. That moves the point into the
- * frame of each volume node (the inverse of the node's posed matrix, 0x4a9e60) and counts the faces it is behind
- * (distance <= 0, stopping at the first it is in front of); behind all of them is inside. Inside and not yet listed in
- * the VM's volume: enter; inside and listed: in; outside and listed: leave (0x449ab0, 0x449af0, 0x449b30). Detached
- * owners are skipped (+0x1c = -1). The viewer tests every attached instance with volume nodes */
 static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame);
 
 static int mat34_inverse(const Mat34 *a, Mat34 *o)
@@ -4486,36 +4485,102 @@ static int mat34_inverse(const Mat34 *a, Mat34 *o)
     return 0;
 }
 
-static void player_volumes(World *w, EkoVM *vm, float now)
+/* One owner's volumes about pt for an actor: the player's slot 20 (0x437fd0, or 0x464f40 for the pickup classes; perso:
+ * the player's events, VOL lines) or an NPC's slot 19 (0x437df0, from 0x43ced0: the volume events 101 / 103 / 102
+ * through 0x449840, NVOL lines). Each refreshes a stale pose first and takes the same test: pt in the frame of each
+ * volume node (the inverse of its posed matrix, 0x4a9e60), behind every face (distance <= 0, stopping at the first it
+ * is in front of) is inside. Inside and not listed in the VM's volume (0x449570): enter; inside and listed: in; outside
+ * and listed: leave. Slot 19 refreshes through the owner's slot 3, which the pickup classes (types 20, 21, 23..26)
+ * have as a stub (0x402ff0, ret 4): it then reads the matrices at the frame's pool + its +0x68 as they are, its own
+ * only when something posed it in this frame, which before an NPC's step is the player's query (0x464f40, Obj.vstamp);
+ * else another object's, or with +0x68 = -1 (never posed) the pool's first. The port takes those as outside */
+static void obj_volume(World *w, EkoVM *vm, Obj *o, const float pt[3], uint32_t actor, int perso, float now)
 {
-    if (!vm || !w->obj || !w->pose || !w->astate || w->player_slot < 0) return;
-    float pt[3] = { w->player.pos[0], w->player.pos[1] + 71.0f, w->player.pos[2] };   /* 0x428e0000 */
-    for (uint32_t i = 0; i < w->ins.nslots; i++) {
-        Obj *o = &w->obj[i];
-        if (o->model < 0 || o->sector < 0) continue;
-        const InsModel *md = &w->ins.model[o->model];
-        const InsInstance *in = &md->inst[o->inst];
-        if (!md->nvol || !in->vol) continue;
+    if (o->model < 0 || o->sector < 0) return;   /* +0x1c = -1 */
+    const InsModel *md = &w->ins.model[o->model];
+    const InsInstance *in = &md->inst[o->inst];
+    if (!md->nvol || !in->vol) return;
+    int stale = !perso && ((o->type >= 20 && o->type <= 26 && o->type != 22) && o->vstamp != w->vol_gen);
+    if (!stale) {
         int anim;
         float frame;
         obj_pose(w, o, now, &anim, &frame);
-        for (uint32_t v = 0; v < md->nvol; v++) {
-            const InsNode *n = &md->node[md->volnode[v] - 1];
-            Mat34 inv;
+    }
+    for (uint32_t v = 0; v < md->nvol; v++) {
+        const InsNode *n = &md->node[md->volnode[v] - 1];
+        Mat34 inv;
+        int inside = 0;
+        if (!stale) {
             if (mat34_inverse(&w->pose[md->volnode[v]], &inv)) continue;
             float q[3];
             for (int r = 0; r < 3; r++)
                 q[r] = inv.m[r][0] * pt[0] + inv.m[r][1] * pt[1] + inv.m[r][2] * pt[2] + inv.m[r][3];
             uint32_t k = 0;
-            while (k < n->nface && !(n->face[k][0] * q[0] + n->face[k][1] * q[1] + n->face[k][2] * q[2] + n->face[k][3] > 0))
+            while (k < n->nface &&
+                   !(n->face[k][0] * q[0] + n->face[k][1] * q[1] + n->face[k][2] * q[2] + n->face[k][3] > 0))
                 k++;
-            int inside = k == n->nface, had = eko_vol_has_actor_f1(vm, in->vol[v], w->player_id);
-            if (inside && had) eko_vol_perso_in(vm, in->vol[v], w->player_id);
-            else if (inside) eko_vol_perso_enter(vm, in->vol[v], w->player_id);
-            else if (had) eko_vol_perso_leave(vm, in->vol[v], w->player_id);
-            if (w->animlog && inside != had)
-                fprintf(w->animlog, "VOL %d %s %u\n", (int)lroundf(now * 100), inside ? "enter" : "leave", in->vol[v]);
+            inside = k == n->nface;
         }
+        int had = eko_vol_has_actor_f1(vm, in->vol[v], actor);
+        if (perso) {
+            if (inside && had) eko_vol_perso_in(vm, in->vol[v], actor);
+            else if (inside) eko_vol_perso_enter(vm, in->vol[v], actor);
+            else if (had) eko_vol_perso_leave(vm, in->vol[v], actor);
+        } else {   /* 0x437f41: 0x449570, then 0x449840(0x65 / 0x67 / 0x66, its id, the volume, the actor's id, 0) */
+            if (inside && had) eko_vol_in(vm, in->vol[v], actor);
+            else if (inside) eko_vol_enter(vm, in->vol[v], actor);
+            else if (had) eko_vol_leave(vm, in->vol[v], actor);
+        }
+        if (w->animlog && inside != had) {
+            if (perso)
+                fprintf(w->animlog, "VOL %d %s %u\n", (int)lroundf(now * 100), inside ? "enter" : "leave", in->vol[v]);
+            else
+                fprintf(w->animlog, "NVOL %d %s %u %u\n", (int)lroundf(now * 100), inside ? "enter" : "leave",
+                        in->vol[v], actor);
+        }
+    }
+}
+
+/* The player's volumes (0x479700 from her update): the point 71 above her feet (+0x240) goes to 0x43cf50, which bumps
+ * the stamp 0x4eb190 and asks slot 20 of each object the .gel cell under the point lists (0x414330, its .col refs
+ * & 0xffff, no phase mask), then of the frame's dynamic list (0x4eb1d4, dyn_list): each once (+0x20), kind 1 */
+static void player_volumes(World *w, EkoVM *vm, float now)
+{
+    if (!vm || !w->obj || !w->pose || !w->astate || w->player_slot < 0) return;
+    float pt[3] = { w->player.pos[0], w->player.pos[1] + 71.0f, w->player.pos[2] };   /* 0x428e0000 */
+    uint32_t gen = ++w->vol_gen;
+    int32_t cell = gel_cell_at(&w->gel, pt);
+    const GelCell *cl = cell >= 0 && (uint32_t)cell < w->gel.ncell ? &w->gel.cell[cell] : NULL;
+    for (uint32_t k = 0; cl && k < cl->nref; k++) {
+        uint32_t i = cl->ref[k] & 0xffff;
+        if (i >= w->ins.nslots || w->obj[i].vstamp == gen) continue;
+        w->obj[i].vstamp = gen;
+        obj_volume(w, vm, &w->obj[i], pt, w->player_id, 1, now);
+    }
+    for (uint32_t k = 0; k < w->ndyn; k++) {
+        Obj *o = &w->obj[w->dyn[k]];
+        if (o->vstamp == gen) continue;
+        o->vstamp = gen;
+        obj_volume(w, vm, o, pt, w->player_id, 1, now);
+    }
+}
+
+/* 0x4625b7, in an NPC's step after the camera's test: with +0x2fc (sub-id 48 [1]) 0x43ced0(its +0xc + (0, 71, 0), -1,
+ * itself) asks slot 19 of each kind-1 object the .gel cell under that point lists (0x414330, its .col refs & 0xffff),
+ * with no stamp and no dynamic list, the NPC's id as the actor. MG_05's slot 431 runs ahead of her this way and its
+ * volumes start the obstacles' animations (docs/NPC.md §5, MINIGAME.md §7) */
+static void npc_volumes(World *w, Obj *o, float now)
+{
+    if (!o->npc->volumes || !w->vm || !w->obj || !w->pose || !w->astate) return;
+    const float *p = o->npc->pos;
+    float pt[3] = { p[0], (float)((double)p[1] + 71.0f), p[2] };   /* 0x4bb270 */
+    int32_t cell = gel_cell_at(&w->gel, pt);   /* 0x43cee6: 0x414330 */
+    if (cell < 0 || (uint32_t)cell >= w->gel.ncell) return;
+    const GelCell *cl = &w->gel.cell[cell];
+    uint32_t id = w->ins.model[o->model].inst[o->inst].id;
+    for (uint32_t k = 0; k < cl->nref; k++) {
+        uint32_t i = cl->ref[k] & 0xffff;
+        if (i < w->ins.nslots) obj_volume(w, w->vm, &w->obj[i], pt, id, 0, now);
     }
 }
 

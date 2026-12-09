@@ -331,15 +331,16 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–91 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–92 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. MG_05's moving obstacles: the original crashes at 22.7 s into slot 1013 (model 37, flag 8, one animation, 350
-   units off her line), which the viewer passes ([docs/MINIGAME.md](docs/MINIGAME.md) §7). Its pose at that time
-   and the wall test against animated objects decide it.
-2. The order within a sector: the clock `0x4438a0` relinks each object it poses to its sector's head (`0x413ab0`),
+1. The order within a sector: the clock `0x4438a0` relinks each object it poses to its sector's head (`0x413ab0`),
    in the list's cull and in the walk's slot 3, so the objects in view keep reordering their sectors' lists
    ([docs/FORMAT_INS.md](docs/FORMAT_INS.md), the sector lists' order). The order of the pickups' throws (Level_01
-   at 46 s) and of the NPCs' steps follows it.
+   at 46 s) and of the NPCs' steps follows it, and with it the order of the NPCs' volume events within a tick
+   (Level_07 at 0.10 and 3.38 s, [docs/NPC.md](docs/NPC.md) §5.3).
+2. The NPCs that walk ahead: Level_07's 1110 runs 0.09..0.10 s ahead of the original and MG_02's 160 about 0.04 s,
+   so their volume events come up to 8 ticks early ([docs/NPC.md](docs/NPC.md) §5.3, §7). Level_07's other five
+   NPCs are within 0.01 s.
 3. The rest of the first frame: the viewer walks it as nine ticks of 0.01 s, the original as one of 0.1 s with
    the frame's list ([docs/VM.md](docs/VM.md) §5). Only the cameras and type 200's faces run it as the original
    does; what else counts frames (the ride's turn, her facing) is not checked there.

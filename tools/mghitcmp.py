@@ -17,7 +17,19 @@ Lines (t in 1/100 s of VM time):
   MGSMP t sample vol pitch         0x45ef00 from the ride: the sample (-1 none) and its volume and pitch
   MGLOOP t sample vol pitch        0x45ef40 from the ride's start 0x47dea0: the engine's loop
   MGPITCH t pitch                  the frame's call of [0x50bb88]'s slot 0x2c (0x47e522): the engine's pitch; the
-                                   two runs' values are compared on the ticks both have"""
+                                   two runs' values are compared on the ticks both have
+The original's run only (2026-12-09, ROADMAP step 92):
+  --obj SLOT [--obj-from T --obj-to T] [--obj-mats [--obj-node N]]
+  MGOBJ ride|hit t slot fl= sect= posed= now= anim= pos= speed= start= ph= dyn= node:x,y,z ..
+                                   at each ride frame (and each crash test) the object's +8, +0x1c, its pose's frame
+                                   +0x64 and the frame's count, its clock (+0xd4, +0xd0, +0xc4, +0xcc), its phase bit
+                                   +0xfc, whether it is on the dynamic list, and its press nodes' origins from the
+                                   frame's matrices ([0x50d174]+0x2c, 0x30 a node, its first at +0x68)
+  MGMAT t node base= m0..m11       one node's matrix as stored there (the first press node, or --obj-node)
+  --npc-vol
+  NVQ t npc x y z                  0x43ced0: an NPC's volume query (+0x2fc), the point 71 above it
+  NVT t slot fl= sect= posed= base= vt=   0x437df0 (slot 19) from it: each owner asked, before its pose's refresh
+  NVM t slot posed= base= node= m0..m11   0x437e16, after the refresh: the first volume node's matrix the test reads"""
 import argparse
 import os
 import struct
@@ -37,6 +49,8 @@ BP_LOOP = 0x45ef40                  # 0x45ef40(sample, volume, pitch, loop)
 START = (0x47dea0, 0x47e2f0)
 BP_PITCH = 0x47e522                 # call [edx + 0x2c](voice, pitch, 0xff)
 HIT_TYPE, HIT_REF, OBJS, OBJTAB = 0x4ec1f0, 0x4ec204, 0x4eb1b8, 0x40
+FRAME = 0x50d174                    # the frame: +0 its count, +0x2c the node matrices
+DYN, DYN_N = 0x4eb1d4, 0x4ec214     # the dynamic list (0x402780) and its count
 
 
 def run_original(a, path):
@@ -62,6 +76,66 @@ def run_original(a, path):
                 dbg.kill()
             return t
 
+        def obj_line(tag):
+            # MGOBJ: the object a.obj's clock and its press nodes' origins, from the frame's matrices
+            # ([0x50d174]+0x2c, 0x30 a node, the object's first at +0x68), as they were last posed (+0x64)
+            t = t_now()
+            if a.obj is None or not a.obj_from <= t <= a.obj_to:
+                return
+            tab = dbg.u32(dbg.u32(OBJS) + OBJTAB)
+            o = dbg.u32(tab + 4 * a.obj) if tab else 0
+            if not o:
+                return
+            s = dbg.u32(o + 0x14c)
+            mats = dbg.u32(dbg.u32(FRAME) + 0x2c)
+            nd = dbg.read(dbg.u32(s + 0x58), 4 * dbg.u32(s + 0x54)) if s else b''
+            dyn = [dbg.u32(DYN + 4 * k) for k in range(min(dbg.u32(DYN_N), 1023))]
+            parts = []
+            for (n,) in struct.iter_unpack('<I', nd):
+                m = struct.unpack('<12f', dbg.read(mats + 0x30 * (n + dbg.u32(o + 0x68) - 1), 0x30))
+                parts.append('%d:%.1f,%.1f,%.1f' % (n, m[9], m[10], m[11]))
+            out.write('MGOBJ %s %d %d fl=%x sect=%d posed=%d now=%d anim=%d pos=%.4f speed=%.4f start=%.4f '
+                      'ph=%x dyn=%d %s\n' % (tag, t, a.obj, dbg.u32(o + 8), dbg.u32(o + 0x1c) - (
+                          1 << 32 if dbg.u32(o + 0x1c) >> 31 else 0), dbg.u32(o + 0x64), dbg.u32(dbg.u32(FRAME)),
+                          dbg.u32(o + 0xd4) - (1 << 32 if dbg.u32(o + 0xd4) >> 31 else 0), f32(o + 0xd0),
+                          f32(o + 0xc4), f32(o + 0xcc), dbg.u32(o + 0xfc), o in dyn, ' '.join(parts)))
+            if a.obj_mats:
+                n = a.obj_node or (struct.unpack('<I', nd[:4])[0] if nd else 1)
+                raw = dbg.read((mats + 0x30 * (n + dbg.u32(o + 0x68) - 1)) & 0xffffffff, 0x30)
+                out.write('MGMAT %d %d base=%d %s\n' % (t, n, dbg.u32(o + 0x68), ' '.join(
+                    '%.4f' % x for x in struct.unpack('<12f', raw)) if len(raw) == 0x30 else '-'))
+
+        def on_nvq(ctx):
+            # 0x43ced0(point, -1, actor): an NPC's volumes (+0x2fc), the point 71 above it
+            if not st['lvl'] or not a.npc_vol:
+                return
+            p = struct.unpack('<3f', dbg.read(dbg.u32(ctx.Esp + 4), 12))
+            out.write('NVQ %d %d %.3f %.3f %.3f\n' % (t_now(), dbg.u32(dbg.u32(ctx.Esp + 0xc) + 4) & 0xffffff, *p))
+
+        def on_nvt(ctx):
+            # 0x437df0 (slot 19) from 0x43ced0: the owner asked, its +8 and +0x1c
+            if not st['lvl'] or not a.npc_vol or dbg.u32(ctx.Esp) != 0x43cf40:
+                return
+            o = ctx.Ecx
+            out.write('NVT %d %d fl=%x sect=%d posed=%d base=%d vt=%x\n' % (
+                t_now(), dbg.u32(o + 4) & 0xffffff, dbg.u32(o + 8),
+                dbg.u32(o + 0x1c) - (1 << 32 if dbg.u32(o + 0x1c) >> 31 else 0), dbg.u32(o + 0x64), dbg.u32(o + 0x68),
+                dbg.u32(o)))
+            st['nvt'] = o
+
+        def on_nvm(ctx):
+            # 0x437e16, after the pose: the matrices the test reads (first volume node)
+            o = st.pop('nvt', None)
+            if not st['lvl'] or not a.npc_vol or o is None or ctx.Edi != o:
+                return
+            s = dbg.u32(o + 0x14c)
+            n = dbg.u32(dbg.u32(s + 0x48))
+            base = dbg.u32(o + 0x68)
+            raw = dbg.read((dbg.u32(dbg.u32(FRAME) + 0x2c) + 0x30 * (n + base - 1)) & 0xffffffff, 0x30)
+            out.write('NVM %d %d posed=%d base=%d node=%d %s\n' % (
+                t_now(), dbg.u32(o + 4) & 0xffffff, dbg.u32(o + 0x64), base, n,
+                ' '.join('%.3f' % x for x in struct.unpack('<12f', raw)) if len(raw) == 0x30 else '-'))
+
         def on_test(ctx):
             if not st['lvl']:
                 return
@@ -69,6 +143,7 @@ def run_original(a, path):
             o = ctx.Ecx
             slot = (dbg.u32(o + 4) & 0xffffff) if o else -1
             st['hit'] = [t_now(), dbg.u32(HIT_TYPE), slot, ref & 0xffffff, 0]
+            obj_line('hit')
 
         def after(mask):
             def f(ctx):
@@ -109,7 +184,11 @@ def run_original(a, path):
         for addr, mask in BP_AFTER.items():
             dbg.pre_bps[addr] = after(mask)
         dbg.pre_bps[BP_PLAY] = on_play
-        dbg.pre_bps[RIDE[0]] = lambda ctx: st['lvl'] and t_now()   # each ride frame, to end the run in time
+        if a.npc_vol:
+            dbg.pre_bps[0x43ced0] = on_nvq
+            dbg.pre_bps[0x437df0] = on_nvt
+            dbg.pre_bps[0x437e16] = on_nvm
+        dbg.pre_bps[RIDE[0]] = lambda ctx: st['lvl'] and (t_now(), obj_line('ride'))   # each ride frame
 
     argv = [a.gamedir, '--level', a.level, '--seconds', str(a.seconds + 90), '--quiet-ticks',
             '--out', os.path.join(a.out, 'trace_mghit_%s.txt' % a.level)]
@@ -149,6 +228,12 @@ def main():
     ap.add_argument('--exe')
     ap.add_argument('--keys', default='')
     ap.add_argument('--view-only', action='store_true')
+    ap.add_argument('--obj', type=int, help='log this slot each ride frame (MGOBJ) from --obj-from to --obj-to')
+    ap.add_argument('--obj-from', type=int, default=0, help='VM time (1/100 s)')
+    ap.add_argument('--obj-to', type=int, default=1 << 30)
+    ap.add_argument('--obj-mats', action='store_true', help='also its first press node\'s matrix (MGMAT)')
+    ap.add_argument('--npc-vol', action='store_true', help='log the NPCs\' volume queries (NVQ, NVT)')
+    ap.add_argument('--obj-node', type=int, default=0, help='MGMAT: this node (1-based), not the first press node')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     orig = os.path.join(a.out, 'mghit_orig_%s.txt' % a.level)

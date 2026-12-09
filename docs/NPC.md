@@ -36,7 +36,7 @@ SetTypeInstance runs slot 1 (the init), then slot 2 (the reset), then attaches t
 | `+0x2f8` | flying (sub-id 43) |
 | `+0x2f9` | hidden once the path has gone round (sub-id 47) |
 | `+0x2fa` | the butterfly mode (slot 63 `0x462c80`, from the player's code `0x455de0`): not ported |
-| `+0x2fc` | it enters the volumes (sub-id 48; `0x43ced0` at 71 above it): not ported |
+| `+0x2fc` | it enters the volumes (sub-id 48; `0x43ced0` at 71 above it, §5.3) |
 | `+0x2fd` | it keeps the init's facing (sub-id 49) |
 | `+0x300`, `+0x310` | the object it carries and a spread (sub-id 44): the butterfly mode's mesh |
 | `+0x330`, `+0x344` | a list of objects (sub-id 50), which the path's kinds 7 and 8 call on (`0x461d10`, `0x461d80`): not ported |
@@ -106,8 +106,9 @@ For a listed (shown) NPC the tick `0x463a90` runs the step:
    12.5 above.
 6. The sounds (§5.1), also after a hide.
 7. The camera's test (`0x46257e`): the sphere at its position, of twice its radius `+0x1b0`, in the view of the
-   camera `[0x4efea8]` (`0x423610`); in view, slot 62, the contact with the players (§5.2); else `+8` &= 0x7f. Not
-   ported: the volumes, the shadow (`0x463c40`).
+   camera `[0x4efea8]` (`0x423610`); in view, slot 62, the contact with the players (§5.2); else `+8` &= 0x7f.
+8. With `+0x2fc`, the volumes (`0x4625b7`, §5.3). A hide (steps 4, 6) jumps past steps 7 and 8 (`0x462565`). Not
+   ported: the shadow (`0x463c40`).
 
 The matrix's second axis is minus the direction of b: a model faces −Y. An NPC with no path and no `+0x2fd` ends
 up turned half round from its `.ins` placement after its first step, as the reset turned b to face0's heading. With
@@ -169,6 +170,60 @@ the original does, so only those make sounds. `--time`'s ticks build a list each
 and one before the walk at time 0 (§6.1). Before the first list (the camera has no motion yet, as on Level_04 at time
 0) it steps every attached NPC. Slot 18 stops the loop of every NPC that is out of the list with its loop on, which
 covers the ones started before the first list.
+
+### 5.3 The volumes (`+0x2fc`, `0x43ced0`)
+
+With sub-id 48 [1], the step calls `0x43ced0`(its `+0xc` + (0, 71, 0), −1, itself) (`0x4625b7`; 71 is `0x4bb270`).
+It takes the `.gel` cell under the point (`0x414330`). For each of the cell's `.col` refs (`+0x40/+0x44`, `& 0xffff`,
+no phase mask) whose object is of kind 1 (`+8 & 0x1f`) and has volume nodes (S`+0x44`), it calls slot 19 `0x437df0`
+(point, the NPC). There is no stamp and no dynamic list, unlike the player's `0x43cf50` (FORMAT_INS.md §10).
+
+Slot 19 is the base class's for every class. It skips a detached owner (`+0x1c` = −1) and refreshes a stale pose
+(`+0x64`) through the owner's slot 3. It then takes the test of FORMAT_INS.md §10, and calls `0x449570`(volume, the
+NPC's id) and `0x449840`(event, owner's id, volume, NPC's id, 0) at once:
+
+| listed | inside | event |
+|---|---|---|
+| no | yes | 0x65, the volume enter `0x449950` (callback 101) |
+| yes | yes | 0x67, in `0x4499c0` (103) |
+| yes | no | 0x66, leave `0x449a20` (102) |
+
+These are `tools/vmtrace.py`'s `volenter` / `volin` / `volleave` (the player's are `pvol…`).
+
+**The pickups' stale matrices.** The pickup classes (types 20, 21, 23, 24, 25, 26) have a stub for slot 3
+(`0x402ff0`, `ret 4`). So slot 19 does not pose them: it reads the frame's matrix pool
+(`[0x50d174]+0x2c`) at `+0x68` + node − 1 as it finds it. That is the pickup's own pose only when something posed it
+earlier in the same frame. Before the NPCs' walk, the only thing that does is the player's volume query (their slot
+20 `0x464f40` poses them through the clock `0x4438a0`), which reaches the pickups her own cell lists. Otherwise the
+test reads another object's matrices, or the pool's first when `+0x68` is still −1 (never posed). Logged on MG_05
+(`tools/mghitcmp.py --npc-vol`): at 0.10 s, seeds 422..430 have `+0x64` = `+0x68` = −1, and slot 19 reads matrix 0,
+a scaled matrix at (−13955, 751, −24020). At 15.0 s she has seeds 1475 and 1476 in her cell, they are posed in that
+frame, and NPC 431 enters their volumes.
+
+**The port** (`npc_volumes`, `obj_volume`, `player_volumes` in `src/view.c`) walks the same cell's refs. A pickup
+that the player's last query did not ask (`Obj.vstamp`, which now follows her cell's refs and the dynamic list as
+`0x43cf50` does) counts as outside. NVOL lines in `--anim-log`: `NVOL t enter|leave volume actor`.
+
+**MG_05.** Its slot 431 (type 101, path 432, speed 2000, sub-id 48 [1]) runs ahead of her and opens the obstacles
+with its volumes. At 16.14 s (16.13 in the viewer) it enters 0x3000196 (slot 1014's), and the script sends 3 [1013,
+0, 1, 150]: slot 1013 (model 37) plays its one animation over 1.5 s and ends with two press nodes on her line. That
+is the obstacle she crashes into at 22.88 s (MINIGAME.md §7). Its slot 1022 does the same from 30.69 s.
+
+**Checked** (2026-12-09) against the original's `volenter` / `volleave` lines, one for one by owner, volume and actor:
+
+| level | events | timing |
+|---|---|---|
+| MG_05, 40 s (431, 1022) | 31 of 31 | −1..+2 ticks |
+| Level_07, 60 s (605, 611, 613, 1108, 1110, 1113) | 150 of 150 | 147 within 2 ticks; 1110's three 6..8 early, as its walk runs 0.09 s ahead |
+| MG_02, 60 s (160, 199) | 11 of 11 | 0..−4 ticks; 160 runs ahead |
+| Level_01, Level_08 (time 0) | 4 of 4, 1 of 1 | the same ticks |
+
+Without them the last build had none of these events. Level_07's 1108 and 1110 and MG_02's 160, 198, 199 and 205 now
+leave the frame's list after their scripts' volumes (the last build stepped them for the whole 60 s). The original
+stops stepping them there too: Level_07's samples end at 4.50 and 3.50 s (`tools/npccmp.py --view-only`: 6 of 6
+within 1 unit), and MG_02's mask events at 7.70 and 22.55 s (the viewer's last steps are at 7.69 and 22.53 s). MG_02's
+player volume events now match the original's: the leave at 13.10 s, the enter at 17.20 s and the leave at 25.25 s
+(viewer: 13.03, 17.19 and 25.10 s), which the last build did not have.
 
 ## 6. Init and reset
 
@@ -271,7 +326,7 @@ once before its first list.
 1. Type 102 (`0x4631a0`, `0x4634c0`, `0x463600`: message 302 sub-id 100 and message 436).
 2. The butterfly mode (`+0x2fa`, `0x462c80`, `0x462e10`), which the player's code starts.
 3. The list (sub-id 50) and the path kinds 7 and 8; kind 2's object; the second table (kinds 5 and 6).
-4. The volumes (`+0x2fc`).
+4. ~~The volumes (`+0x2fc`).~~ Ported 2026-12-09 (§5.3).
 5. Why the "confirm" screen's walks step no NPC (§6.1, step 4); MainLoad's own tick at time 0, quiet on Level_01,
    is not run by the viewer.
 6. The follower's `+0x19` before a path is whatever the heap left (§6.1): an NPC with sub-id 47 and no path hides at

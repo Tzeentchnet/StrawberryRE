@@ -36,7 +36,7 @@ typedef struct {
     float turn_rate;         /* +0x1d0: 6.28 per second */
     uint8_t flying;          /* +0x2f8: sub-id 43 [1] */
     uint8_t hide_end;        /* +0x2f9: sub-id 47 [1]: hidden once the path has gone round */
-    uint8_t volumes;         /* +0x2fc: sub-id 48 [1]: it enters the volumes (0x43ced0, not ported) */
+    uint8_t volumes;         /* +0x2fc: sub-id 48 [1]: it enters the volumes (0x43ced0: npc_volumes in src/view.c) */
     uint8_t keep_face;       /* +0x2fd: sub-id 49 [1]: it keeps facing away from face0 */
     NpcTurn turn;
     /* the follower (+0x2e8) */

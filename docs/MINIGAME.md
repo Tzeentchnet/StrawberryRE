@@ -239,10 +239,26 @@ from 0 to 10 (VM.md §5). The viewer now does the same, and its 311 moves her po
 
 MG_01's and MG_06's lead is the original's second frame, between the ticks at 0 and 10: 0.056 or 0.046 s on MG_01 and
 0.037 s on MG_06 under the debugger, against 0.007 s on MG_03 and MG_05. 336 [1, 700] comes at 10 in both, so the
-original moves 700 × that dt less. It is the machine's, not the game's, so it is not ported. On MG_05 the original
-still crashes at 22.67 / 22.88 s into slot 1013 (model 37, flag 8, 350 units off her line, with one animation), and
-the viewer passes it and crashes at 24.16 s into slot 30 (`tools/mghitcmp.py`). Its crash into slot 235 is at 26.88
-against 26.65 s in the original.
+original moves 700 × that dt less. It is the machine's, not the game's, so it is not ported.
+
+**The moving obstacles (2026-12-09).** On MG_05 the original crashes at 22.67 or 22.88 s (two runs) into slot 1013:
+model 37, flag 8, placed 350 units off her line, with one animation of 7.5 s. `tools/mghitcmp.py --obj 1013` logs
+its clock and press nodes in the original. From 22 s it holds anim 0 at its end (+0xd0 = 7.5, speed 0, started at
+clock 16.15 s), and press nodes 21 and 33 sit at x = 33 on her line (z −8143 and −7733). Her own volumes do not
+start it. The script starts it on a volume event from slot 431, a type-101 NPC with sub-id 48 [1]. That NPC runs
+ahead of her along its path and enters volumes as she does: 3 [1013, 0, 1, 150] at 16.14 s, after it enters
+0x3000196.
+The viewer did not port the NPCs' volumes ([NPC.md](NPC.md) §5.3), so it never started the animation and posed the
+obstacle as placed. With them (`tools/mghitcmp.py`, 40 s, the same run of the original):
+
+| | original | viewer |
+|---|---|---|
+| crashes | 22.88 s slot 1013 flag 8; 26.89 s 235 flag 4; 35.01 s 1017 flag 8 | 22.88 s 1013 flag 8; 26.88 s 235 flag 4; 35.00 s 1017 flag 8 (the last build: none by 23 s) |
+| sounds | entry 2 at 0.6; entry 3; entry 2 at 0.6 | the same but entry 4 at 26.88 s (rand() % 2 + 3, not in step) |
+| shakes (`tools/camcmp.py`) | 3.40, 22.88, 26.89, 33.62, 35.01 s | 3.40, 22.88, 26.88, 33.62, 35.00 s; the forward axes within 0.0019 / 0.0005 deg of the closed form |
+| seeds dropped (`tools/mgseedcmp.py`) | none at 22.89 (none taken yet), 426..430 at 26.89, 538, 539, 541..543 at 35.02 s | the same slots at 22.88, 26.88, 35.00 s; feet within 3.5 |
+
+Her point is the same as in the last build (a crash resets the boost, which is at 1 here).
 
 The ring's alpha matches (0 with the boost at 1). Its centre follows the camera: with the mini-games' camera ported
 (CAMERA.md §3.3, 2026-12-08) the largest gap on MG_01's 30 s fell from 305.3 to 17.3 pixels. The viewer's logs are
