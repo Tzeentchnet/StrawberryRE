@@ -119,7 +119,8 @@ typedef struct {
     float w[3];         /* M+0x180: minus the player's facing (0x44c7a4) */
     uint8_t bwd;        /* M+0x18c: her +0x29f */
     float r190;         /* M+0x190: the side distance's factor, 1 from the follow's init */
-    float r194;         /* M+0x194: the camera height's factor; the stick moves it, it drifts back to 1 */
+    float r194;         /* M+0x194: the camera height's factor; the second stick raises it to at most twice the
+                         * distance x 0.00125, and it drifts back to 1 (the feed, 0x44c5ba) */
     CamSlide slide;     /* kind 3 */
     CamRail rail;       /* kind 5 */
     CamCircle circ;     /* kind 6 */
@@ -146,6 +147,12 @@ typedef struct {
     int32_t look_mode;  /* +0x1620 */
     uint8_t zoom;       /* +0x1624: message 505 */
     float zoom_w;       /* +0x1628 */
+    float shake_len;    /* +0x162c: the shake's length, seconds (0x40e720) */
+    float shake_t;      /* +0x1630: its clock */
+    float shake_dt;     /* +0x1634: the step its timer left (0x40e750); the holder's next frame takes it */
+    float shake_amp;    /* +0x1638: its size, a fraction of the look-at's distance */
+    float shake_y;      /* what it added to the look-at's y in the last frame (the original does not keep it) */
+    uint8_t shake_on;   /* that frame took a step within the length (for the log) */
     float up[3];        /* +0x163c */
 } CamHolder;
 
@@ -182,9 +189,15 @@ int cam_interp_step(CamInterp *ip, float dt, float out[3]);
 /* messages 500..564 for camera 0 (0x40d260): 1 = handled */
 int cam_msg(Camera *c, const CamHost *h, uint32_t id, const uint32_t *args, int nargs);
 /* 0x44bc40 for a player, before the cameras run: her facing (S+0x10), +0x29f, her steering's +0x134, her +0x40 axis
- * (minus her facing), the second stick's values (actions 0x16..0x19, 0 when not down) */
+ * (minus her facing), the second stick's values (actions 0x16..0x19, 0 when not down), and the feed's +0x78: the
+ * stick may raise the follow camera (1 from the level's start, message 1105 [0 / 1]) */
 void cam_feed(Camera *c, float dt, const float face[3], uint8_t reverse, float turn134, const float axis40[3],
-              const float stick[4]);
+              const float stick[4], int stick_on);
+/* 0x40e720 on camera 0's scripts' holder: the shake's length and size, its clock at 0 (0x489570, 0x489530) */
+void cam_shake(Camera *c, float len, float amp);
+/* 0x40dbf0 -> 0x40e750 on that holder: the step the shake's timer (the particle pool's list T, 0x4895d0) leaves in
+ * each frame it lives; the holder's next frame adds it to the clock */
+void cam_shake_step(Camera *c, float dt);
 /* the forks (0x45e0c0, message 396): kind 2 at a point that stays where the eye is (the fork's +0x170 = 0x55a118) */
 void cam_hold(Camera *c);
 /* 0x40c800(cam, ref, dir, 1) from the forks' state 2 (0x45dcc4): kind 6 about the instance, its angle dir's */
@@ -199,7 +212,7 @@ void cam_set_fov(Camera *c, float f);
 const CamHolder *cam_cur(const Camera *c);
 /* 1 once a script has given the selected holder a motion, or selected the cinematic one */
 int cam_live(const Camera *c);
-/* tools/camcmp.py's CAM and FOL lines */
+/* tools/camcmp.py's CAM, FOL, CIR and SHK lines */
 void cam_log(const Camera *c, FILE *f, int32_t t);
 
 #endif

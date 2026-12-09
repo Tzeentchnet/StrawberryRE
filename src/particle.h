@@ -10,9 +10,10 @@
 #define PARTICLE_H
 #include <stdint.h>
 
-/* list B's updates +0x88: 0x48ba50, 0x48b940, 0x48ead0, 0x48f150, 0x48f210, 0x48f590, 0x49b8b0, 0x46e600, 0x46e810 */
+/* list B's updates +0x88: 0x48ba50, 0x48b940, 0x48ead0, 0x48f150, 0x48f210, 0x48f590, 0x49b8b0, 0x46e600, 0x46e810,
+ * 0x495350 / 0x495b20 (a pickup's sparkle), 0x495430 / 0x495a70 (its fade), 0x495620 (the take's burst) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
-       PART_MOTE_ADD };
+       PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -31,14 +32,20 @@ typedef struct {
     float pr, phi, omega;   /* +0x64, +0x68, +0x6c in a petal: its radius, its turn at the start, its speed */
     uint8_t flag;           /* +0x70, a star turns forwards (else backwards); a petal waits for its start */
     int8_t follow;          /* +0x58 in a wake's: which of the pool's wake points (0x5ceb18, 0x5ceb24) it follows */
-    float phase;            /* +0x58 in type 8's: its turn about her facing (x 0.5) */
+    float phase;            /* +0x58 in type 8's: its turn about her facing (x 0.5); +0x5c in a pickup's sparkle: its
+                             * turn about the pickup, in steps of the 512-step tables */
+    int32_t owner;          /* +0x58 in a pickup's sparkle: the pickup (its +0xc and +0x174 are read each frame) */
+    uint8_t held;           /* a seed's sparkle turns about the seed's +0xc of the frame, an energy pickup's about org */
+    float delay;            /* +0x84 in the take's burst: the wait before its start */
+    int32_t launch;         /* +0x5c there: 1 (a seed) or 2 on its first particle, which starts the dashboard's */
     int fn;                 /* +0x88 */
     /* the streak 0x487330 a star's update adds to list 5 (from org to pos), kept for the frame */
     uint8_t streak;
 } Particle;
 
 /* list T (0x58 bytes, 1000 at +0, the count +0x70cb0; 0x48dd80): timers */
-enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST };   /* the update +0x4c 0x48e760; the end +0x54 0x48f770 */
+/* the update +0x4c 0x48e760; the end +0x54 0x48f770; the update 0x4895d0 (the camera's shake) */
+enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -47,6 +54,7 @@ typedef struct {
     float next_a;           /* +0x2c: the time to the next sparkle */
     float ang;              /* +0x30: its turn about the way, 0..6.28 */
     float next_b;           /* +0x38: the time to the next glow */
+    int32_t cam;            /* +0x1c in the shake's: the camera */
     int fn;                 /* PART_T_* */
 } PartTimer;
 
@@ -75,6 +83,10 @@ typedef struct {
     int (*obj_pos)(void *ctx, int32_t slot, float out[3]);   /* an object's +0xc; 0 = none */
     int (*outfit)(void *ctx);                                /* player 0's +0xba4 (-1 her own) */
     int (*img_w)(void *ctx, int img);                        /* a common texture record's +0: its width */
+    void (*shake)(void *ctx, int32_t cam, float dt);         /* 0x40dbf0(cam, dt): the step of that camera's shake */
+    int (*obj_seen)(void *ctx, int32_t slot);                /* a pickup's +0x174 (the sphere tick 0x466390) */
+    int (*frozen)(void *ctx);                                /* App+0x190 bit 0x40: tool 3's sequence */
+    void (*launch)(void *ctx, int kind);                     /* 0x494190 (1) / 0x4943a0 (2) at her place on the screen */
 } PartHost;
 
 #define PART_MAX 1000
@@ -114,6 +126,10 @@ void part_burst(ParticlePool *pp, const float at[3], int a, int b);
 /* 0x48f6d0(entry): the conversion's burst at the object (+100 up for a = 2): 0x48eb30(at, a == 0, simple), and for a
  * simple one a timer of 0.4 s that ends in 0x48eb30(at, 0, 1) */
 void part_convert(ParticlePool *pp, const float obj_pos[3], int32_t a, int simple);
+/* the timer of a camera's shake (0x489570, 0x489530): an entry of list T that lives life seconds; its update 0x4895d0
+ * hands the pool's dt to that camera's scripts' holder each frame (the host's shake), so the shake stands still
+ * while the pool does. 0 with no room (the original then starts no shake) */
+int part_shake(ParticlePool *pp, int32_t cam, float life);
 /* 0x49b930(her, v) from the ride (0x47f304, MG_01 and MG_06; v = her new facing x the speed): the clock [0x5ceb30]
  * counts dt down; with both points (her model's markers 0 and 1, 0x4372c0(0, out, 0 / 1); have = 0: "No vector in
  * the boat for the FX", nothing else) they are kept, and when the clock is out it is set to 0.5 and one billboard
@@ -130,6 +146,24 @@ void part_wake_state(float *clock, int *side);   /* [0x5ceb30], [0x4d23d0] (the 
  * point to 2000 behind, turning about her facing at 700..1225 (docs/PARTICLE.md §11) */
 typedef struct { float phase, clock; int32_t idx; } PartMote;
 void part_mote_tick(ParticlePool *pp, PartMote *m, int32_t n, float dt);
+
+/* 0x495270(at, seed) / 0x495bf0(at, pickup), when the pickup comes into view (and for a seed she drops): three
+ * sparkles of list B (image 11 / 81, list 5, side 100, grey 0x80, one rand() % 512 each: the turn), a third of a
+ * circle apart. Their update 0x495350 / 0x495b20 holds the age at 0 and turns them at 400 steps a second, 35 / 55 out
+ * in the xz plane, about the seed's +0xc of the frame / about at; black in tool 3's sequence. Once the pickup's
+ * +0x174 is clear they fade out in 0.3 s (0x495430 / 0x495a70: grey _ftol((1 - age / 0.3) x 128)), still turning */
+void part_orbit(ParticlePool *pp, const float at[3], int32_t owner, int energy);
+/* 0x4954f0(at, id), the take's burst (a seed 0x1000b, an energy pickup 0x10051 through 0x495cd0): ten sparkles of
+ * list B (image id & 0xffff, list 5, side 100, black), three rand() each: the turn, the speed 1 + r x 0.5, the wait
+ * r x 0.3 added to the life 0.4. Its update 0x495620 after the wait, u = (age - wait) x 2.5: grey _ftol((1 - u) x
+ * 128), at (0, 100 u - 30, 100 (1 - u) + 10) turned about y by i x 1.3 - 4 u speed, from at: a ring of 110 that
+ * closes in while it rises 100. The first one, at u >= 0.2, starts the dashboard's particle (the host's launch) */
+void part_pickburst(ParticlePool *pp, const float at[3], int img, int launch);
+/* 0x495090(at, a) (kind 0, a seed) / 0x495860(at, a, flag) (kind 1 with flag, 2 without): a pickup's two quads of the
+ * frame through 0x486d90, a = 1 - its +0x78. out[0]: the glow (image 9 / 49, list 5, side 230, grey fistp(a x 255)),
+ * sorted by sort = at pushed 200 away from the eye; out[1]: its picture (image 47 / 48 / 55, list 4, side 55 / 90,
+ * grey 0x80, that alpha). The energy pickups' are turned by 256 steps. Not made in tool 3's sequence */
+void part_pick_glow(const float at[3], const float eye[3], float a, int kind, Particle out[2], float sort[3]);
 
 /* the quad of one (0x485450, 0x486c40) facing a camera: 6 vertices (two triangles), with the colour as D3DCOLOR */
 typedef struct { float x, y, z; uint32_t c; float u, v; } PartVert;

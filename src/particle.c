@@ -441,8 +441,136 @@ void part_convert(ParticlePool *pp, const float obj_pos[3], int32_t a, int simpl
     memcpy(t->pos, at, sizeof at);
 }
 
+int part_shake(ParticlePool *pp, int32_t cam, float life)
+{
+    PartTimer *t = take_t(pp);   /* 0x489576 / 0x489536 */
+    if (!t) return 0;
+    t->life = life;
+    t->fn = PART_T_SHAKE;
+    t->cam = cam;
+    return 1;
+}
+
 static void wake(const ParticlePool *pp, Particle *p);
 static void mote(const ParticlePool *pp, Particle *p, float dt, int glow);
+
+void part_orbit(ParticlePool *pp, const float at[3], int32_t owner, int energy)
+{
+    for (int k = 0; k < 0x1fe; k += 0xaa) {
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        p->age = 0, p->life = 1.0f;
+        p->fn = PART_ORBIT;
+        p->img = energy ? 81 : 11, p->kind = 5, p->uv = 0;   /* the common bank's + 0x62b8 / + 0xd68 */
+        p->ang = crt_rand() % 0x200;                         /* 0x41ffc0(0x200) */
+        p->size = 100.0f;
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+        memcpy(p->org, at, sizeof p->org);   /* +0x64 */
+        p->pr = energy ? 55.0f : 35.0f;      /* +0x60 */
+        p->phase = (float)k;                 /* +0x5c */
+        p->owner = owner;                    /* +0x58 */
+        p->held = !energy;
+    }
+}
+
+/* 0x495350 / 0x495b20 (fade = 0) and 0x495430 / 0x495a70 (fade = 1) */
+static void orbit(const ParticlePool *pp, Particle *p, float dt, int fade)
+{
+    const PartHost *h = &pp->host;
+    float f = (float)((double)p->age * 3.3333332538604736);
+    if (!fade) p->age = 0;
+    p->phase = (float)((double)dt * 400.0f + p->phase);
+    int32_t k = fistp_f(p->phase) & 0x1ff;
+    if (p->held && h->obj_pos) h->obj_pos(h->ctx, p->owner, p->org);   /* the seed's +0xc now */
+    float x = (float)((double)hud_sin_table()[k] * p->pr + p->org[0]);
+    p->pos[2] = (float)((double)hud_cos_table()[k] * p->pr + p->org[2]);
+    p->pos[0] = x, p->pos[1] = p->org[1];
+    if (fade) {
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = (uint8_t)ftol((1.0 - f) * 128.0f);
+        return;
+    }
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = h->frozen && h->frozen(h->ctx) ? 0 : 0x80;
+    if (!(h->obj_seen && h->obj_seen(h->ctx, p->owner))) p->life = 0.30000001192092896f, p->fn = PART_ORBIT_FADE;
+}
+
+void part_pickburst(ParticlePool *pp, const float at[3], int img, int launch)
+{
+    for (int i = 0; i < 10; i++) {
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        p->age = 0, p->life = 0.4000000059604645f;
+        p->fn = PART_PICKBURST;
+        p->img = img, p->kind = 5, p->uv = 0;
+        p->ang = crt_rand() % 0x200;   /* 0x41ffc0(0x200) */
+        p->size = 100.0f;
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0, p->rgba[3] = 0xff;
+        memcpy(p->org, at, sizeof p->org);                     /* +0x70 */
+        p->omega = (float)(rand01() * 0.5f + 1.0f);            /* +0x64 */
+        p->phi = (float)((double)i * 1.2999999523162842);      /* +0x60 */
+        double r = rand01() * 0.30000001192092896;
+        p->delay = (float)r;                                   /* +0x84 */
+        p->life = (float)(r + p->life);
+        p->flag = 1;                                           /* +0x58 */
+        p->launch = i == 0 ? launch : 0;                       /* +0x5c */
+    }
+}
+
+/* 0x495620 */
+static void pickburst(const ParticlePool *pp, Particle *p)
+{
+    if (p->delay > p->age) {
+        p->flag = 1;
+        return;
+    }
+    if (p->flag) p->flag = 0, p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80;
+    float u = (float)(((double)p->age - p->delay) * 2.5f);
+    double om = 1.0 - u;
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = (uint8_t)ftol(om * 128.0f);
+    float A = (float)((double)u * 100.0f);          /* u x +0x80 */
+    double B0 = om * 100.0f;                        /* (1 - u) x +0x68 */
+    A = (float)((double)A + -30.0f);                /* + +0x7c */
+    float B = (float)(B0 + 10.0f);                  /* + +0x6c */
+    double a = ((double)u * p->omega * -4.0f + p->phi) * 0.5f;
+    const float q[4] = { 0, (float)sin(a), 0, (float)cos(a) };
+    double Q[9];
+    quat_mat(q, Q);
+    double x = Q[6] * B + Q[3] * A;
+    float y = (float)(Q[7] * B + Q[4] * A), z = (float)(Q[8] * B + Q[5] * A);
+    p->pos[0] = (float)(x + p->org[0]);
+    p->pos[1] = (float)((double)y + p->org[1]);
+    p->pos[2] = (float)((double)z + p->org[2]);
+    if (u >= 0.20000000298023224f && p->launch) {   /* 0x495765 */
+        if (pp->host.launch) pp->host.launch(pp->host.ctx, p->launch);
+        p->launch = 0;
+    }
+}
+
+void part_pick_glow(const float at[3], const float eye[3], float a, int kind, Particle out[2], float sort[3])
+{
+    double dx = (double)eye[0] - at[0];
+    float dy = (float)((double)eye[1] - at[1]), dz = (float)((double)eye[2] - at[2]);
+    double l = sqrt((double)dz * dz + (double)dy * dy + dx * dx);
+    if (l > 0) {
+        double k = 1.0 / l;
+        dx = k * dx, dy = (float)(dy * k), dz = (float)(dz * k);
+    }
+    sort[0] = (float)(at[0] - dx * 200.0f);
+    sort[1] = (float)(at[1] - (double)dy * 200.0f);
+    sort[2] = (float)(at[2] - (double)dz * 200.0f);
+    uint8_t v = (uint8_t)fistp_f((double)a * 255.0f);
+    memset(out, 0, 2 * sizeof out[0]);
+    for (int i = 0; i < 2; i++) {
+        Particle *p = &out[i];
+        p->life = 1e-9f, p->mask = -1;
+        memcpy(p->pos, at, sizeof p->pos);
+        p->ang = kind ? 0x100 : 0;
+    }
+    out[0].img = kind ? 49 : 9, out[0].kind = 5, out[0].size = 230.0f;   /* the common bank's + 0x3bb8 / + 0xaf8 */
+    out[0].rgba[0] = out[0].rgba[1] = out[0].rgba[2] = v, out[0].rgba[3] = 0xff;
+    out[1].img = kind == 0 ? 47 : kind == 1 ? 48 : 55, out[1].kind = 4;  /* + 0x3948 / + 0x3a80 / + 0x4308 */
+    out[1].size = kind ? 90.0f : 55.0f;
+    out[1].rgba[0] = out[1].rgba[1] = out[1].rgba[2] = 0x80, out[1].rgba[3] = v;
+}
 
 void part_frame(ParticlePool *pp, float dt)
 {
@@ -451,6 +579,7 @@ void part_frame(ParticlePool *pp, float dt)
         if (t->age < t->life) {
             t->t = t->age / t->life;
             if (t->fn == PART_T_SPARK) spark(pp, t, dt);   /* +0x4c */
+            else if (t->fn == PART_T_SHAKE && pp->host.shake) pp->host.shake(pp->host.ctx, t->cam, dt);   /* 0x4895d0 */
             t->age = (float)((double)dt + t->age);
         } else {
             float at[3];
@@ -476,6 +605,9 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_WAKE: wake(pp, p); break;
             case PART_MOTE: mote(pp, p, dt, 0); break;
             case PART_MOTE_ADD: mote(pp, p, dt, 1); break;
+            case PART_ORBIT: orbit(pp, p, dt, 0); break;
+            case PART_ORBIT_FADE: orbit(pp, p, dt, 1); break;
+            case PART_PICKBURST: pickburst(pp, p); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);

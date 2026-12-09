@@ -389,3 +389,15 @@ results, 2026-12-08 (20 s each):
   tick.
 
 A screenshot of MG_01 at 12 s shows the motes (the gold stars and glows of images 4–7) around the boat.
+
+## 12. The camera shake's timer (list T)
+
+`0x489570(cam, T, amp)` and `0x489530(cam, T, amp)` (messages 1058 and 1057, and MG_05's crash) take an entry of
+list T with the life T, the camera in `+0x1c` and the update `0x4895d0`, then set that camera's shake
+([CAMERA.md](CAMERA.md) §4.4). With the list full they return before setting it. The update calls
+`0x40dbf0(cam, [0x55a110])`, which leaves the pool's dt in the scripts' holder of that camera; the holder's next
+frame adds it to the shake's clock. The entry has no end function.
+
+- **Ported.** `src/particle.c` (`part_shake`, the `PART_T_SHAKE` update, the host's `shake`); the PARTT lines show
+  the timer as fn 3.
+- **Checked** with `tools/camcmp.py` (CAMERA.md §8).

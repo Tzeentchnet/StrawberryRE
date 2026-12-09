@@ -79,7 +79,7 @@ In order:
    then:
    - MG_03: request 0x3d and sound 0x42 + rand() % 6;
    - MG_01, MG_06: request 0x43 and sound 0x55;
-   - MG_05: the camera's shake `0x489570` (not ported), her controller reset, request 0x47, then the sounds of
+   - MG_05: the camera's shake `0x489570(0, 0.5, 30)` ([CAMERA.md](CAMERA.md) §4.4), her controller reset, request 0x47, then the sounds of
      what she hit (§1.5).
 9. Otherwise her animation request: 0x3a/0x39 (MG_05: 0x46/0x45, while the side sound's wait is out) when left/right is
    pressed, 0x3b/0x3c while up/down is held, 0x4c on MG_05 under speed 10, else 0x38. None while hopping or held.
@@ -190,7 +190,6 @@ takes the speed from 1000 to 0 over 3.5 s, and MG_05's from 2000 to 0 over 2 s.
 
 ## 6. Not ported
 
-- The camera's shake (`0x489570`, MG_05's crash).
 - `0x451ce0`'s outfit sync.
 
 ## 7. The checks
@@ -228,4 +227,6 @@ It also logs the engine's loop (MGLOOP: `0x45ef40` from the start) and its pitch
 
 The ring's alpha matches (0 with the boost at 1). Its centre follows the camera: with the mini-games' camera ported
 (CAMERA.md §3.3, 2026-12-08) the largest gap on MG_01's 30 s fell from 305.3 to 17.3 pixels. The viewer's logs are
-byte-equal to the last build's on Level_01–08, MG_02 and Garden.
+byte-equal to the last build's on Level_01–08, MG_02 and Garden. With her camera vector set before the cameras, as
+her slot 4 does (CAMERA.md §2, §8), the largest gap over 40 s is 5.0 pixels on MG_01, MG_06 (17.3 before) and MG_03
+(14.1 before); MG_05's is its ride's lead (1,136 in both).

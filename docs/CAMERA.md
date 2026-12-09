@@ -3,7 +3,7 @@
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe places the camera a level is seen
 through. It covers camera 0's three holders, their motion manager, the motions the scripts use (at an instance, the
 slide and the rail along a trajectory, the circle the mini-games ride in, and the 2DCAMERA that follows the player),
-the cinematic holder, the interpolators, and the scripts' messages 500..564. The recomp ports it in `src/camera.c`; `src/view.c` (`--view`) feeds it and draws through it. Written for
+the cinematic holder, the interpolators, the shake, and the scripts' messages 500..564 and 1057, 1058 and 1105. The recomp ports it in `src/camera.c`; `src/view.c` (`--view`) feeds it and draws through it. Written for
 ROADMAP Phase 5 (2026-12-06).
 
 ## 1. The cameras and their holders
@@ -51,19 +51,35 @@ Holder B only:
 
 `Game::Frame` (`0x403000`) runs these steps in order:
 
-1. the player's update (`0x4028b0`);
+1. the players (`0x4028b0`): each one's update (`0x451e10`) and `0x455ab0`; then slot 3 (the pose and the draw) of
+   each of her instances (`0x452ee0(i)`); then **her slot 4** (`0x451a60`, vtable `+0x10`), which sets her `+0x2d0`
+   (§3);
 2. `0x4025d0` → `0x44bc40`: the feed, then `0x40c300`, every camera with the frame's dt (`Game+0x68+0x28`);
-3. the objects (`0x402990`: slot 6, slot 3, slot 4);
+3. the objects (`0x402990`: slot 6 of every one, then slot 3 and slot 4 of the listed ones). With a player in the
+   game, these two loops leave out every object whose class word (slot 8, `+0x164`) has kind 1 (`& 0x1f`): her and
+   her instances, which step 1 has done;
 4. the VM's tick and the message drain (`0x402600`).
 
-So the camera sees the messages of the previous frame's tick and the player's `+0x2d0` as her slot 4 left it in the
-previous frame.
+So the camera sees the messages of the previous frame's tick, and the player's `+0x2d0` as her slot 4 set it in the
+same frame, after her update. The follow camera adds its lead to that vector in place (§4.3), and it stays so until
+her slot 4 of the next frame.
 
 - **`0x40c320`.** It skips a camera whose selected motion kind is 0, unless the selector is 2.
-- **The feed (`0x44bc40`, for a player).** Kind 6 has its own part first (§3.4); then, whatever the kind:
-  - M+0x194, the camera height's factor, drifts back to 1 at the distance × 0.00125 per second (the stick moves
-    it; not ported).
-  - When the player's steering `S+0x134` (a turn-about timer, set only by the stick) is ≤ 0, it sets M+0x180 to
+- **The feed (`0x44bc40`, for a player).** It takes the manager M of the holder the selector gives (`0x40bfe0`), so
+  the cinematic holder's while that one is selected. Kinds 6 and 9 have their own parts first (§3.4, §3.6); then,
+  whatever the kind:
+  - **M+0x194, the camera height's factor** (`0x44c5ba`). With a = the follow's distance (`0x40f620`, its `+0xd4`)
+    × 0.00125:
+    - with the feed's byte `+0x78` set and the second stick's y below −0.2 (action 0x18), it gains −y × dt × 2a,
+      up to 2a;
+    - else with the byte and y above 0.2 (action 0x19), it loses y × dt × 2a, down to 1;
+    - else it drifts back to 1 at a per second.
+
+    The byte is 1 from the level's start (`0x44b7b2` in `0x44b760`, which also runs when she starts again after a
+    loss), and message **1105** [0 / 1] of the 1000-range switch (`0x44aaf7`) clears or sets it; the scripts of
+    Level_02..06 and Level_08 send it 134 times. Only a pad's second stick gives actions 0x18 and 0x19
+    ([INPUT.md](INPUT.md) §3.2), so the keyboard cannot move it.
+  - When the player's steering `S+0x134` (the half turn's timer, PLAYER_MOVE.md) is ≤ 0, it sets M+0x180 to
     minus her facing (`S+0x10`, read by `0x44caf0`) and M+0x18c to her `+0x29f` (backwards).
 
 **The first tick.** The level's first frame runs the VM's tick with the clock still at 0, and the next tick is +10
@@ -91,7 +107,7 @@ with dt 0. M+0x1504 is the motion's eye.
 | 6 | 526 [cam, inst] | M+0x210, `0x4bbd78`, `0x40fd00` | the circle, §3.4 |
 | 7 | 524 | M+0x21c, `0x4bbd74`, `0x410670` | not ported; no script sends it |
 | 8 | — | M+0x220, `0x4bbd70`, `0x410440` | not ported |
-| 9 | 525 (→ 526) | M+0x230 | the shake's object (540..542); not ported |
+| 9 | 525 (→ 526) | M+0x230 | a camera behind her that the second stick turns, §3.6; nothing sets it; not ported |
 | 10 | 528 [cam, inst] | M+0x1330, `0x4bbd6c`, `0x40ed60` | the 2DCAMERA, §4 |
 
 The objects are the manager's members; each update is called as (dt, ctx, M, out) and reads its fields in M itself.
@@ -102,7 +118,7 @@ Of these the scripts send 522 (Level_04, Level_06, Level_08, MG_01, MG_03, MG_05
 526 (MG_01, MG_02, MG_03, MG_05, MG_06).
 
 An instance argument's slot 16 is `0x40dd20` (`+0xc`) for most objects. The player's is `0x454bd0`, which answers
-`+0x2d0`. Her slot 4 (`0x451a60`) sets `+0x2d0` each frame to:
+`+0x2d0`. Her slot 4 (`0x451a60`) sets `+0x2d0` each frame, before the feed and the cameras (§2), to:
 
 - the world position of her first mesh node with the node flag 2 (`0x435360(2, m, 1)`);
 - else her feet (`+0x240`);
@@ -215,6 +231,21 @@ A fork (type 330, MINIGAME.md §3) moves the player's camera twice:
 - The end of state 2 (`0x45dcc4`): `0x40c800(cam, her slot 16 vector, minus her facing, 1)`, the circle again behind
   her.
 
+### 3.6 Kind 9 and messages 540..542
+
+Kind 9's object is the manager's M+0x230. RouteMessage renames its setter 525 to 526, so nothing selects it. What
+was read of it:
+
+- **Its parameters.** `0x413300(a, b, c)` sets `+0xef0`, `+0xef4` and `+0x14` to a, `+0xee8` to b and `+0xeec` to c.
+  The feed's reset (`0x44b8b0` → `0x413330`) gives 400, 100 and 150. `0x413280` keeps the five values in `+0x10ec`..,
+  and `0x4132c0` puts them back.
+- **Messages 540 [cam, a, b, c], 541 [cam] and 542 [cam]** (`0x40d857`, `0x40d8c3`, `0x40d91a`) call those three on
+  the selected holder's manager. No script sends them.
+- **The feed's part** (`0x44bd4a`): M+0xd8 = 2, 1 or 0 by her state; a direction M+0xc8 from her facing, or turned
+  about y by the second stick's x (actions 0x16 / 0x17, or the keys' 0x10 / 0xf as ±1).
+
+These are not the shake, which is the scripts' holder's own (§4.4).
+
 ## 4. The 2DCAMERA (kind 10)
 
 The init `0x40e930` (from 528, with the instance's `+0x40` axis) sets the following:
@@ -235,8 +266,8 @@ The init `0x40e930` (from 528, with the instance's `+0x40` axis) sets the follow
 | 5 | DIST_REAR | 0 | the lead when she goes backward |
 
 v = −1 is the default. Each value glides from where its interpolator is now. Message 560 is the scripts' most
-common camera message (1,049 sends). The player's slot `0x453890` sends one more (560 [cam, 3, 1, 1, n]); it is not
-ported.
+common camera message (1,049 sends). Her loss handler `0x453890` sends one more for its kind 4, 560 [cam, 3, 1, 1,
+0], which stops the follow's turn; the handler is not ported.
 
 ### 4.2 The update (`0x40ed60`)
 
@@ -263,9 +294,43 @@ ported.
      glide arrives, the mode goes back to 0.
 3. **The look-at.** It is the instance's vector (502) plus the offset; while 504's glide runs, it glides toward
    that.
-4. **The axes.** f = normalize(look − eye). If |f · up| < 0.999, r = normalize(up × f) and u = f × r; otherwise u
-   is rebuilt from the last r.
-5. **The zoom** (505). It sets the fov to 2 × atan(w / 2 / distance).
+4. **The axes.** f = normalize(look + the shake − eye) (§4.4). If |f · up| < 0.999, r = normalize(up × f) and
+   u = f × r; otherwise u is rebuilt from the last r.
+5. **The zoom** (505). It sets the fov to 2 × atan(w / 2 / distance), with the distance to the look-at itself.
+
+### 4.4 The shake (`0x40e760`)
+
+The scripts' holder has four more fields:
+
+| Offset | Field |
+|---|---|
+| +0x162c | the length T, seconds |
+| +0x1630 | the clock t |
+| +0x1634 | the step waiting to be taken (0 from the init `0x40e2d0`) |
+| +0x1638 | the size A |
+
+- **The start.** `0x40e720(T, A)` sets T and A and clears the clock. Its callers:
+  - `0x489570(cam, T, amp)`, with A = amp × 0.01 × 0.05. Message **1058** [cam, n, amp] of the 1000-range switch
+    (`0x44b2f1`) calls it with T = n / 100; so does MG_05's crash (`0x47effe`), with (0, 0.5, 30).
+  - `0x489530(cam, T, amp)` → `0x40dbb0`, with A = amp × 0.05. Message **1057** [cam, n, amp] (`0x44b2cb`) calls it.
+    No script sends 1057.
+- **The timer.** Both first take an entry of the particle pool's list T ([PARTICLE.md](PARTICLE.md) §1) with the
+  life T, the camera in `+0x1c` and the update `0x4895d0`. With the list full they do nothing at all. Each frame
+  the entry lives, the update gives the pool's dt to the holder's `+0x1634` (`0x40dbf0` → `0x40e750`). The pool's dt
+  is 0 in the pause, so the shake stands still there.
+- **The frame.** With a step waiting, t takes it and the step is cleared. While t is not past T, with d the distance
+  from the eye to the look-at and k = 1 / (T + 1), the holder adds (0, y, 0) to the point its axes look at:
+
+  y = sin(50 t) × d × (1 / (t + 1) − k) × A / (1 − k)
+
+  The look-at `+0x15e0` itself is not changed. So the picture nods at 50 rad/s (about 8 Hz) by at most A radians,
+  dying out at T. The pool's walk comes after the cameras in a frame, so the first step is taken a frame after
+  the start.
+- **Only the scripts' holder.** The free and the cinematic holders have no shake, and a shake started while one of
+  them is selected runs out unseen.
+
+The scripts send 1058 64 times: Level_02 (1), Level_04 (3), Level_05 (4), Level_06 (10), Level_07 (3), MG_02 (2)
+and MG_05 (41), always for camera 0, with n from 25 to 400 and amp from 5 to 30 (A 0.0025 .. 0.015).
 
 ## 5. The cinematic holder (C)
 
@@ -299,6 +364,7 @@ neither. The scripts send 500–504, 506, 521–523, 526, 528, 550, 560, 563 and
 | 523, 530 | [cam, inst, path, a, b(, c)] | kind 5 (`0x40c6e0`, c 0.5 for 523) |
 | 526 | [cam, inst] | kind 6 (`0x40c800`) |
 | 524, 525, 527 | | kinds 7, 9 (→ 526 by RouteMessage), 4: not ported |
+| 540, 541, 542 | [cam, a, b, c], [cam], [cam] | kind 9's parameters, kept and put back (§3.6); not ported |
 | 550 | [cam, inst] | holder C |
 | 560 | [cam, p, v, kind, n] | the 2DCAMERA's parameters |
 | 563 | [cam, mask] | the lock |
@@ -311,20 +377,28 @@ holder B.
 
 - **`src/camera.c`** has the holders, the interpolator, kinds 2, 3, 5, 6 and 10, holder C and the messages, for
   camera 0.
-  - `cam_msg` handles the messages, `cam_feed` the feed (with kind 6's part and MG_02's stick) and `cam_tick` the
-    frame (`0x40c320`).
+  - `cam_msg` handles the messages, `cam_feed` the feed (with kind 6's part, MG_02's stick and M+0x194's) and
+    `cam_tick` the frame (`0x40c320`).
+  - `cam_shake` is `0x40e720` and `cam_shake_step` `0x40e750`; the scripts' holder's frame adds the shake
+    (`shake_step`).
   - `cam_hold` and `cam_circle` are the forks' snaps (`src/ride.c` sets `Forks.cam_hold` / `cam_circle`, the viewer
     runs them).
   - `cam_cur` is `0x40bfe0`'s holder.
   - `cam_log` writes `tools/camcmp.py`'s lines.
+- **`src/particle.c`** has the shake's timer: `part_shake` takes the entry of list T, and its update calls the
+  host's `shake` with the pool's dt.
 - **`src/level/ins.c`** keeps the CAMERA points (`Ins.camera`).
 - **`src/view.c`** is the host.
-  - An instance's vector is the player's `+0x2d0` (`cam_target`, set by her slot 4 in `tool_tick_all`; on a ride
-    her point), a CAMERA point's position, or the object's matrix position.
+  - An instance's vector is the player's `+0x2d0` (`cam_target`, set by `player_cam_target` before the feed, as
+    her slot 4 does; on a ride her point), a CAMERA point's position, or the object's matrix position.
   - The host also gives the ray (`ray_test`) and an instance's trajectory.
   - The camera node is read from `obj_pose`.
-  - Each tick runs the VM, the drain, the classes, the feed and the camera, then her slot 4. A first VM tick at time
-    0 runs before the clock moves (§2).
+  - Each tick runs the VM, the drain, the classes, her camera target, the feed and the camera, then the tools'
+    part of her slot 4 (`tool_tick_all`, on the pose the tick's draw makes). A first VM tick at time 0 runs before
+    the clock moves (§2).
+  - Messages 1057 and 1058 and the ride's crash start a shake (`shake_start`: the timer, then `cam_shake`), and
+    message 1105 sets `cam_stick`, which the feed gets. `--press` takes `camup` and `camdown`, the second stick
+    pushed all the way (actions 0x18 with −1 and 0x19 with 1).
   - The window draws through the selected holder once a script has given it a motion or selected holder C, unless
     `--cam` is given. Its eye, yaw, pitch and fov (across at 4:3, as the vertical fov 2 × atan(tan(fov / 2) × 3/4))
     then drive the view, the culling, the listener and the lights. **G** switches to the free camera and back.
@@ -332,6 +406,13 @@ holder B.
   (`0x44c833`) and logs the selected holder each frame. It compares the viewer at the same VM time. Its CIR lines log
   kind 6: the angle, radius, M+0x150, the bytes M+0x15c..f, M+0x160..0x170, the vector, and (the original's only) the
   player's `+0x40` and facing.
+  - SHAKE lines log each shake's start (a breakpoint on `0x40e720`), and SHK lines each frame its clock moved in.
+    Each side's forward axis is compared with the closed form of §4.4.
+  - STICK lines log the feed's `+0x78` when it changes.
+  - `--stick "T:Y:D"` holds the second stick's y at Y for D seconds from VM second T in both runs. No key gives
+    those actions, so in the original it writes action 0x18 or 0x19 into player 0's table (`[0x559f98]`) at the
+    feed's entry. The FOL lines' M+0x194 are then compared.
+  - `--keys` holds keys in both runs, as `tools/movecmp.py` does.
 
 ## 8. Checked
 
@@ -343,18 +424,67 @@ first long tick (Level_02 191.8 units, Level_07 115.3).
 |---|---|---|
 | Garden | kind 10, then kind 2 at CAMERA point 625 and a look-at glide, then kind 10 with a 503 glide | kind 2 exact; the follow within 2–4 units (her walk-in ends 3.85 units apart) |
 | Level_01 | holder C over the cut-scene's camera node | 1,400 frames: eye median 1.9, max 17.4 (the first frame); forward within 0.31° |
-| Level_02 | kind 10 with 560's glides (700 / 600, then 1000 / 300) | 1,685 frames: eye median 5.4, forward median 0.17°; d settles a little slower than the original's (below) |
-| Level_07 | kind 10 | 1,360 frames: eye median 2.4, forward median 0.02° |
+| Level_01, 48 s | the scripts' holder back at 43.41 s in both, kind 10 with 503's and 504's glides | 529 frames after the cut-scene: eye within 0.62 (median 0.00), look-at within 0.001 |
+| Level_02 | kind 10 with 560's glides (700 / 600, then 1000 / 300) | 1,778 frames: eye median 6.1, look-at median 2.4, forward median 0.26°; d settles a little slower than the original's (below) |
+| Level_07 | kind 10 | 1,346 frames: eye median 2.4, look-at median 1.9, forward median 0.02° |
 
 The mini-games (2026-12-08, without `--shift`: the rides were compared unshifted in MINIGAME.md §7):
 
 | Level | What | Result |
 |---|---|---|
-| MG_01, 40 s | kind 2, then kind 6 from 24.5 s | the circle's angle from 1.2015 / 1.2081 to 1.57109 in both, radius 300, the same bytes; eye within 6–20 through the ride, the look-at the same (her point's lead, MINIGAME.md §7); forward median 0.015° |
-| MG_06, 60 s | kind 6, the first fork's hold at 47.8 s, kind 6 again at 49.8 s | the hold's eye within 0.66; kind 6 within 10–39 (the look-at the same); 8,315 frames, forward median 0.000° |
-| MG_03, 40 s | kind 3 at 6.1 and 14.1 s, kind 6 from 18.5 s | 5,968 frames: eye median 10.3, max 119.6 at speed 2000 (her point) |
-| MG_05, 40 s, `--shift 0.09` | kind 6, kind 2, kind 3 from 4.8 s, kind 6 from 16.5 s | kind 3 within 1–8; kind 6 with the target's y 298.885 in both, then her point's lead (380 at 2000 a second, the script's 10 ticks, MINIGAME.md §7). The first 0.5 s differ: 526 is in MG_05's init code, and its angle comes from the eye the holder kept from the level before |
-| MG_02, 60 s | kind 5 at 4.1 and 31 s, kind 6 from 46 s | kind 5 within 20–30 at 4–8 s (the look-at the same), exact from 31 s; kind 6 exact after its first 0.4 s (angle π, radius 800, tilt 0.2, height 200, look-at +280); 7,592 frames, eye median 0.000 |
+| MG_01, 40 s | kind 2, then kind 6 from 24.5 s | the circle's angle from 1.2015 / 1.2081 to 1.57109 in both, radius 300, the same bytes; eye within 6–30 through the ride (median 6.2), the look-at the same (her point's lead, MINIGAME.md §7); forward median 0.027° |
+| MG_06, 60 s | kind 6, the first fork's hold at 47.8 s, kind 6 again at 49.8 s | the hold's eye within 3.4; kind 6 within 18–35 (median 25.3), 43–60 after the fork (the look-at the same: her point's lead); 8,315 frames, forward median 0.000° |
+| MG_03, 40 s | kind 3 at 6.1 and 14.1 s, kind 6 from 18.5 s | 5,968 frames: eye median 6.3, max 100.2 at speed 2000 (her point); kind 3 within 8.5 and 10.4 |
+| MG_05, 40 s, `--shift 0.09` | kind 6, kind 2, kind 3 from 4.8 s, kind 6 from 16.5 s | kind 3 median 8.2; kind 6 with the target's y 298.885 in both, then her point's lead (about 390 at 2000 a second, the script's 10 ticks, MINIGAME.md §7). The first 0.5 s differ: 526 is in MG_05's init code, and its angle comes from the eye the holder kept from the level before |
+| MG_02, 60 s | kind 5 at 4.1 and 31 s, kind 6 from 46 s | kind 5 within 30–35 at 4–8 s (6–10 with `--shift 0.1`; the look-at the same), exact from 31 s; kind 6 exact after its first 0.4 s (angle π, radius 800, tilt 0.2, height 200, look-at +280); 7,592 frames, eye median 0.000 |
+
+**Her vector's frame (2026-12-08).** Until then the viewer set `cam_target` after the cameras, one tick late (§2
+has the original's order). The same traces with the build before and after:
+
+| Level | Before | After |
+|---|---|---|
+| Level_01, the 529 frames after the cut-scene | the eye and look-at glide in over 2.6 s from up to 1,967 away | eye within 0.62, look-at within 0.001 |
+| Level_02, 10 s | eye median 6.5, look-at 3.7 | 6.1, 2.4 |
+| Level_07, 10 s | eye median 2.385, look-at max 50.1 | 2.369, 44.2 |
+| Garden, 8 s | eye median 3.853 | 3.854 |
+| MG_03, 40 s | eye median 10.3, max 119.6 | 6.3, 100.2 |
+| MG_01, 40 s | look-at median 10.4 | 22.5 |
+| MG_06, 60 s | eye median 10.2, max 45.6 | 25.2, 63.6 |
+| MG_05, 40 s | eye max 435.7 | 453.8 |
+| MG_02, 60 s | eye median 0.000 | 0.000 |
+| mgcmp, the ring's centre on the screen (40 s) | MG_01 17.3, MG_06 17.3, MG_03 14.1 pixels | 5.0, 5.0, 5.0 |
+
+On Level_01 the cut-scene's end puts her somewhere else (311) in the tick that sends 528, and 503 [1, 200] and 504
+[1, 200] come in the next. With the vector a tick late, the setter's pass and so the glides started from the eye of
+where she had been. MG_01, MG_06 and MG_05 move away by one tick of her way (12 to 18 units): her point leads the
+original's there
+(MINIGAME.md §7), and the late vector had hidden a tick of that lead. The ring, which the HUD projects from her feet
+through the camera, shows the camera itself is now where the original's is about her.
+
+The shake and the stick (2026-12-08; the times are the original's / the viewer's, which differ by the levels' known
+0.08–0.17 s):
+
+| Level | What | Result |
+|---|---|---|
+| Level_02, 9 s | 1058 [0, 25, 10]; 1105 [0] at the start and [1]; `--stick "1:-1:5"` | the shake at 2.48 / 2.40 s, 0.25 s, A 0.005 in both; the switch off from 0.10 / 0.01 s to 3.69 / 3.61 s; M+0x194 stays 1 until then, rises to 2.5 in both and is back at 1 at 7.18 s in both |
+| Level_04, 6 s | 1058 [0, 100, 15] | 1.10 / 1.01 s, 1 s, A 0.0075 in both; the axis turns by up to 0.333° / 0.332° |
+| Level_06, 18 s | 1058 [0, 200, 10] twice | 12.18 / 12.02 and 15.19 / 15.02 s, 2 s, A 0.005 in both |
+| MG_05, 40 s | 1058 [0, 400, 5], the crashes' (0.5, 30) | the script's at 3.41 / 3.31 s, 4 s, A 0.0025; crashes at 22.88 / 23.88 and 26.89 / 26.60 s, 0.5 s, A 0.015. The original has one more crash (35.01 s) and one more script shake (33.62 s): the ride's known lead (MINIGAME.md §7) |
+| Level_07, 12 s | `--stick "3:-1:2 8:-1:0.3 8.6:1:1"` | M+0x194 off 1 over 3.00..6.48 s in both and 8.00..8.74 / 8.73 s, up to 4.0 in both (the distance 1600), within 0.05 of each other (the original's uneven frames) |
+
+In every frame a shake moved in, both sides' forward axes are within 0.002° of the closed form (the logs' digits).
+The shake's phase is not compared between the two: at 50 rad/s the original's frames, which fall between the
+viewer's ticks, are half a radian apart.
+
+The viewer's logs are byte-equal to the last build's on Garden, Level_03, 05, 07, 08, MG_01–04 and MG_06 (60 s)
+apart from the new STICK line. Level_02, 04 and 06 change in the CAM lines of their shakes and the timers' PARTT
+lines; MG_05 also in the ring's projected y on its MG lines. Level_01 changes in 200 CAM lines after its cut-scene
+(43.3 s), where the feed now goes to the cinematic holder while it is selected.
+
+With her vector set before the cameras, the logs (60 s) change only in what the camera gives: the CAM lines of
+every level but MG_04 (Level_03 2, Level_06 1, Level_08 1; Garden, Level_01, 02, 04, 05, 07 and MG_02 101 to
+1,620; the rides 3,477 to 5,839), and on the rides the CIR lines, the ring's centre on the MG lines and MG_05's
+SHK lines. MG_04's log is byte-equal.
 
 The follow turns once per frame, so its speed depends on the frame rate. The viewer turns 100 times a second. The
 original under the debugger ran about 168 frames a second, and at 60 Hz it turns slower. The difference is the few
@@ -371,10 +501,10 @@ movecmp Level_02 has one tick fewer within 1 unit (953 of 973, 954 before), and 
 - Kinds 1, 4, 7, 8 and 9 (messages 524, 525, 527; no script sends them): the selected holder keeps its last picture.
 - Kind 6's ray passes no object by its `+8` 0x100 (`0x40fcd0`), and the push `0x415360` after a hit is not ported
   (the ray runs only in the setter's pass, whose eye the next frame replaces).
-- The second stick outside MG_02's kind 6.
-- Cameras 1..3.
-- The stick: M+0x194's input, the turn-about `S+0x134`, and the player's 560 from `0x453890`.
-- The shake (`0x40e760`, messages 540..542, `0x489570`).
+- The second stick's x outside MG_02's kind 6 (kind 9 alone reads it), and messages 540..542 (§3.6).
+- Cameras 1..3, and so a shake of another camera than 0 (its timer runs, nothing shakes).
+- Her loss handler `0x453890` and its 560; the feed's reset `0x44b760` when she starts again (the stick's switch
+  back to 1).
 - RouteMessage's 525 → 526 and 542.
 - Holder A's yaw and pitch.
 - The follow writes its lead into the target vector. For objects other than the player, the viewer refreshes that

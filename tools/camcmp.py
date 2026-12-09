@@ -18,7 +18,16 @@ Lines (time in 1/100 s of VM time):
       forward +0x24, up +0x18, the fov +4 (degrees across) and the look-at +0x15e0
   FOL t dx dz bwd coef dist hc ht front back blend r
       kind 10 (2DCAMERA, M+0x1330): its direction +0x14, its backwards byte +4, +0x38, the distance +0xd4, the heights
-      +0x88 / the target's, the front and back leads, the blend +0x194 and M+0x194"""
+      +0x88 / the target's, the front and back leads, the blend +0x194 and M+0x194
+  STICK t on
+      the feed's [0x5349b4]+0x78 when it changes: the second stick may move M+0x194 (message 1105)
+  SHAKE t cam len size
+      a shake's start (0x40e720 on a scripts' holder): its length +0x162c and size +0x1638
+  SHK t len clock size [y]
+      a frame the shake moved in: the scripts' holder's +0x162c, +0x1630, +0x1638 (the viewer adds the y it gave)
+The shakes are compared by their starts, and each side's forward axis against the closed form
+  y = sin(50 t) d (1 / (t + 1) - k) size / (1 - k), k = 1 / (len + 1), d = |look-at - eye|
+added to the look-at (0x40e760)."""
 import argparse
 import bisect
 import math
@@ -32,6 +41,10 @@ sys.path.insert(0, here)
 import vmtrace  # noqa: E402
 
 BP_CAMS = 0x44c833       # 0x44bc40 just after 0x40c300(dt): every camera has run this frame
+BP_SHAKE = 0x40e720      # the scripts' holder's shake setter (len, size)
+BP_FEED = 0x44bc40       # the feed's entry, before it reads the second stick
+TABLE0 = 0x559f98        # player 0's action table
+FEED = 0x5349b4          # the feed's object; +0x78: the second stick may move the height (message 1105)
 SEL = 0x4de6d0           # camera 0's holder selector
 HOLDER = (0x4da4f0, 0x4dbac0, 0x4dd108)
 
@@ -46,8 +59,14 @@ def fv(dbg, a, n=3):
     return list(struct.unpack('<%df' % n, b)) if len(b) == 4 * n else [float('nan')] * n
 
 
+def parse_stick(s):
+    """'T:Y:D ...' -> [(T, Y, D)]"""
+    return [tuple(float(x) for x in item.split(':')) for item in s.split()]
+
+
 def run_original(a, path):
     st = {'lvl': False, 'done': False}
+    stick = parse_stick(a.stick)
     out = open(path, 'w')
 
     def setup(dbg, args):
@@ -94,12 +113,46 @@ def run_original(a, path):
                     f32(dbg, m + 0x16c), f32(dbg, m + 0x170),
                     ' '.join('%.3f' % x for x in (fv(dbg, p) if p else [0, 0, 0])),
                     ' '.join('%.5f' % x for x in ax), ' '.join('%.5f' % x for x in fc)))
+            fd = dbg.u32(FEED)
+            on = dbg.read(fd + 0x78, 1) if fd else b''
+            if on and on[0] != st.get('stick'):
+                out.write('STICK %d %d\n' % (t, on[0]))
+                st['stick'] = on[0]
+            b = HOLDER[1]
+            ln, ck = f32(dbg, b + 0x162c), f32(dbg, b + 0x1630)
+            if ln > 0 and ck <= ln and ck != st.get('clock'):
+                out.write('SHK %d %.4f %.4f %.6f\n' % (t, ln, ck, f32(dbg, b + 0x1638)))
+            st['clock'] = ck
+
+        def on_shake(ctx):
+            if st['lvl'] and not st['done']:
+                out.write('SHAKE %d %d %.4f %.6f\n' % (dbg.u32(vmtrace.VAR_TIME), (ctx.Ecx - HOLDER[1]) // 0x41e8,
+                                                       f32(dbg, ctx.Esp + 4), f32(dbg, ctx.Esp + 8)))
+
+        def on_feed(ctx):
+            # --stick: the pads' second stick, which no key gives. Before the feed reads it, player 0's action table
+            # ([0x559f98], 0x14 bytes an action: +0 the value, +0xc the state) gets action 0x18 (y < 0) or 0x19 with
+            # the value, held; the table's next start clears it again
+            if not st['lvl'] or st['done']:
+                return
+            t = dbg.u32(vmtrace.VAR_TIME) / 100
+            tbl = dbg.u32(TABLE0)
+            for at, y, d in stick:
+                if tbl and at <= t < at + d:
+                    e = tbl + (0x18 if y < 0 else 0x19) * 0x14
+                    dbg.write(e, struct.pack('<f', y))
+                    dbg.write(e + 0xc, struct.pack('<I', 2))
 
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
         dbg.pre_bps[BP_CAMS] = on_cams
+        dbg.pre_bps[BP_SHAKE] = on_shake
+        if stick:
+            dbg.pre_bps[BP_FEED] = on_feed
 
     argv = [a.gamedir, '--level', a.level, '--seconds', str(a.seconds + 90), '--quiet-ticks',
             '--out', os.path.join(a.out, 'trace_cam_%s.txt' % a.level)]
+    if a.keys:
+        argv += ['--keys', a.keys, '--keys-vm']
     vmtrace.main(argv, setup)
     out.close()
     if not st['done']:
@@ -116,6 +169,54 @@ def load(path):
                 v = [float(x) for x in p[4:17]]
                 r.append((int(p[1]), int(p[2]), int(p[3]), v[0:3], v[3:6], v[6:9], v[9], v[10:13]))
     return r
+
+
+def height(path):
+    """the FOL lines' M+0x194: [(t, r)]"""
+    r = []
+    with open(path) as f:
+        for ln in f:
+            p = ln.split()
+            if p[0] == 'FOL' and len(p) >= 13:
+                r.append((int(p[1]), float(p[12])))
+    return r
+
+
+def away(track):
+    """the spans [(t0, t1)] in which M+0x194 is not 1"""
+    out, t0, last = [], None, None
+    for t, r in track:
+        if r != 1 and t0 is None:
+            t0 = t
+        elif r == 1 and t0 is not None:
+            out.append((t0, last))
+            t0 = None
+        last = t
+    if t0 is not None:
+        out.append((t0, last))
+    return out
+
+
+def shakes(path):
+    """the SHAKE starts [(t, cam, len, size)], and for each frame the shake moved in, the angle (degrees) between
+    its CAM line's forward axis and the closed form's: [(t, angle, y)]"""
+    starts, frames, cam = [], [], {}
+    with open(path) as f:
+        for ln in f:
+            p = ln.split()
+            if p[0] == 'SHAKE':
+                starts.append((int(p[1]), int(p[2]), float(p[3]), float(p[4])))
+            elif p[0] == 'CAM' and len(p) >= 17:
+                cam = {'t': int(p[1]), 'sel': int(p[2]), 'eye': [float(x) for x in p[4:7]],
+                       'fwd': [float(x) for x in p[7:10]], 'look': [float(x) for x in p[14:17]]}
+            elif p[0] == 'SHK' and cam.get('t') == int(p[1]) and cam['sel'] == 1:
+                T, t, size = float(p[2]), float(p[3]), float(p[4])
+                k = 1 / (T + 1)
+                d = math.dist(cam['look'], cam['eye'])
+                y = math.sin(50 * t) * d * (1 / (t + 1) - k) * size / (1 - k)
+                w = [cam['look'][0] - cam['eye'][0], cam['look'][1] + y - cam['eye'][1], cam['look'][2] - cam['eye'][2]]
+                frames.append((int(p[1]), angle(w, cam['fwd']), y))
+    return starts, frames
 
 
 def at(track, t):
@@ -151,6 +252,9 @@ def main():
     ap.add_argument('--view-only', action='store_true')
     ap.add_argument('--orig-only', action='store_true')
     ap.add_argument('--shift', type=float, default=0, help='add S seconds to the viewer\'s times')
+    ap.add_argument('--keys', default='', help='"T:KEY[:D] ..." in VM seconds, for both runs (as tools/movecmp.py)')
+    ap.add_argument('--stick', default='', help='"T:Y:D ..." the second stick\'s y (-1 up, 1 down) held D seconds '
+                    'from VM second T, in both runs: the follow camera\'s height M+0x194')
     ap.add_argument('-v', '--verbose', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -164,8 +268,15 @@ def main():
                                      os.path.join(root, 'StrawberryRE.exe')) if os.path.exists(p)), None)
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
-    rc = subprocess.call([exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view],
-                         stdout=subprocess.DEVNULL)
+    cmd = [exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
+    press = []
+    if a.keys:
+        import movecmp
+        press.append(movecmp.view_press(a.keys))
+    press += ['%g:%s:%g' % (t, 'camup' if y < 0 else 'camdown', d) for t, y, d in parse_stick(a.stick)]
+    if press:
+        cmd += ['--press-vm', '--press', ','.join(press)]
+    rc = subprocess.call(cmd, stdout=subprocess.DEVNULL)
     if rc:
         sys.exit('%s exited with %d' % (exe, rc))
     o, v = load(orig), load(view)
@@ -202,6 +313,40 @@ def main():
         print('  %d frames with the same holder and kind: eye median %.3f, max %.3f (at %.2f s); forward median '
               '%.3f deg, max %.3f; look-at median %.3f, max %.3f; fov max %.3f' % (
                   len(de), med(de), max(de), worst[1] / 100, med(df), max(df), med(dl), max(dl), max(dv)))
+    for name, path in (('original', orig), ('viewer', view)):   # the feed's +0x78
+        with open(path) as f:
+            sw = [ln.split() for ln in f if ln.startswith('STICK ')]
+        if len(sw) > 1:
+            print('  %s: the stick\'s switch: %s' % (name, '; '.join('%.2f s %s' % (int(p[1]) / 100, p[2]) for p in sw)))
+    ro, rv = height(orig), height(view)   # M+0x194, when either side moves it
+    if any(x[1] != 1 for x in ro + rv) and ro and rv:
+        rv = [(t + a.shift * 100, r) for t, r in rv]
+        ts = [x[0] for x in rv]
+        gap = []
+        for t, r in ro:
+            k = bisect.bisect_right(ts, t)
+            if 0 < k < len(rv):
+                (t0, r0), (t1, r1) = rv[k - 1], rv[k]
+                gap.append(abs(r - (r0 + (r1 - r0) * ((t - t0) / (t1 - t0) if t1 != t0 else 0))))
+        span = lambda s: ', '.join('%.2f..%.2f s' % (b[0] / 100, b[1] / 100) for b in away(s))
+        print('  the height\'s factor M+0x194: original up to %.4f (off 1: %s), viewer up to %.4f (off 1: %s); '
+              'apart by at most %.4f, median %.4f' % (max(x[1] for x in ro), span(ro), max(x[1] for x in rv), span(rv),
+                                                     max(gap), sorted(gap)[len(gap) // 2]))
+    for name, path in (('original', orig), ('viewer', view)):
+        starts, frames = shakes(path)
+        if not starts and not frames:
+            continue
+        print('  %s: %d shakes: %s' % (name, len(starts), '; '.join(
+            '%.2f s cam %d %.2f s size %.6f' % (t / 100, c, ln, sz) for t, c, ln, sz in starts)))
+        if frames:
+            print('    %d frames it moved in (%.2f..%.2f s): the forward axis within %.4f deg of the closed form, '
+                  '|y| up to %.3f' % (len(frames), frames[0][0] / 100, frames[-1][0] / 100,
+                                      max(x[1] for x in frames), max(abs(x[2]) for x in frames)))
+            ts = set(x[0] for x in frames)   # how far the shake turns the axis from the plain look-at
+            turn = [angle(x[4], [x[7][i] - x[3][i] for i in range(3)]) for x in (o if name == 'original' else v)
+                    if round(x[0] - (0 if name == 'original' else a.shift * 100)) in ts and x[1] == 1]
+            if turn:
+                print('    it turns the axis by up to %.4f deg' % max(turn))
 
 
 if __name__ == '__main__':

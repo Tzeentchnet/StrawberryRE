@@ -139,7 +139,7 @@ On table 0 unless said otherwise:
 | `0x40827c`, `0x408e06`, `0x408e48`, `0x44de41`.. `0x44df04`, `0x4773f3`, `0x477427` | the menus' Pressed (MENU.md) |
 | `0x401f71` App::BootStep | 0x4841d0(0xb) |
 | `0x44ad01` message 1175 | 0x4841d0(6) on `[0x559f98]`: the action button down, 1 or 0 |
-| `0x44bc40` the camera feed | the second stick 0x16..0x19 (values), 0xf and 0x10 (CAMERA.md) |
+| `0x44bc40` the camera feed | the second stick 0x16..0x19 (values: MG_02's circle, and 0x18 / 0x19 the follow camera's height), 0xf and 0x10 (kind 9); [CAMERA.md](CAMERA.md) §2, §3.4, §3.6 |
 | `0x47a260` her steering | 0x4841d0 and the values of 2, 3 (y) then 0, 1 (x), while S`+0x129` (PLAYER_MOVE.md §3) |
 | `0x453370` her state 0 | 0x4841d0(6): the jump button into the jumper's frame `0x44cc50` (PLAYER_MOVE.md §8.2) |
 | `0x454150` | 0x4841d0 of 0, 3, 2, 1, 6, 4: any of her keys down |
@@ -172,7 +172,9 @@ language page to the main menu.
 
 - What the game does with the actions (§6), apart from her walk, half turn and jump (ported 2026-12-06,
   [PLAYER_MOVE.md](PLAYER_MOVE.md) §12) and the tool switch 9 / 10 and tool 1's use 4 (ported 2026-12-06,
-  [TOOLS.md](TOOLS.md) §7; `--press` takes `use`, `next` and `prev`): tools 2..4 in use, the camera's stick and centre
-  key, the mini-games' movers.
+  [TOOLS.md](TOOLS.md) §7; `--press` takes `use`, `next` and `prev`) and the second stick's y on the follow camera
+  (ported 2026-12-08, [CAMERA.md](CAMERA.md) §2; `--press` takes `camup` and `camdown`): tools 2..4 in use, the
+  camera's centre key and its pan keys (the feed reads 0xf and 0x10 for kind 9's camera only), the mini-games'
+  movers.
 - The pads (§3.2) and the device at App`+0x10`.
 - The input recorder `[App+0xb8]` and the capture mode (`0x40a0c0`).

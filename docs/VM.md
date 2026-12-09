@@ -244,7 +244,9 @@ four other classes) are listed in [FORMAT_INS.md](FORMAT_INS.md) §9 with their 
 [var] writes the difficulty (`[[0x534cf0]+0x3f4]`, 0..4) into var, and the original's level warp plays at 0. Two more
 instance messages feed the cull: 93 [inst, other] sets `+0x80` to other's floor group and 94 [inst, on] turns on the
 distance cut `+0x118`. 320 [obj, n] fades an object toward n % (100 = gone) and 321 [obj, n] sets the speed to n %
-per second ([FADE.md](FADE.md)).
+per second ([FADE.md](FADE.md)). 1058 [cam, n, amp] shakes a camera for n / 100 s (64 sends; 1057 is its coarser
+twin, never sent), and 1105 [0 / 1] lets the second stick raise the follow camera or not (134 sends):
+[CAMERA.md](CAMERA.md) §4.4 and §2.
 
 The mocap messages are listed in [FORMAT_ANI.md](FORMAT_ANI.md) §8: 445 [obj, name], 446 and 447 [obj, clip, inst,
 var] of type 190, and SENDNOW 9 [inst, anim, var], which writes GetAnimDuration(anim) × 100 into var (`0x43aab3`). The

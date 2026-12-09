@@ -175,7 +175,8 @@ typedef struct {
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
     float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c); type 325 the same */
     uint8_t taken;           /* type 325: +0x178, taken (0x466b20) until its reset brings it back */
-    uint8_t seen;            /* type 325: +0x174, within 5000 of the camera and in its view (0x466390, sphere_seen) */
+    uint8_t seen;            /* types 20, 21, 23 and 325: +0x174, within 5000 of the camera and in its view (0x466390,
+                              * sphere_seen); a pickup's sparkles start when it becomes set (pick_fx_tick) */
     float wade_len;          /* type 325: +0x180, the wade it gives (10 s; message 493 [obj, n]: n s) */
     SeedFly seed;            /* type 20: a dropped seed's throw and flight; seed.left (+0x18c) is its retake delay */
     uint32_t mask;           /* +0x150: the draw skips the .hsm packs whose field4 has none of these bits (0x44283f);
@@ -209,8 +210,12 @@ typedef struct Boot {
 
 /* a key of --press: action code from at seconds, one frame or hold seconds (src/view.c's parse_press) */
 typedef struct { double at; int code; double hold; int fired; } Press;
-/* the value a key gives its action: -1 for left and up, as the keyboard's 0x404850 does */
-static float press_value(int code) { return code == ACT_LEFT || code == ACT_UP ? -1.0f : 1.0f; }
+/* the value a key gives its action: -1 for left and up, as the keyboard's 0x404850 does; and for the second stick's
+ * 0x16 and 0x18, which a pad's axis sets with its negative value (0x4043a0) */
+static float press_value(int code)
+{
+    return code == ACT_LEFT || code == ACT_UP || code == ACT_RSTICK || code == ACT_RSTICK + 2 ? -1.0f : 1.0f;
+}
 
 typedef struct {
     Sts sts;
@@ -350,7 +355,9 @@ typedef struct {
     float ride_scale[3]; /* her +0x58..+0x60, which the ride sets */
     Boot *boot;          /* App's state 2: the trailer's request starts it */
     Camera camera;       /* camera 0's holders (src/camera.c, docs/CAMERA.md) */
-    int cam_target_ok;   /* her slot 4 has set cam_target since the level's load */
+    uint8_t cam_stick;   /* [0x5349b4]+0x78: the second stick may raise the follow camera (1 from the level's start,
+                          * 0x44b7b2; message 1105 [0 / 1]) */
+    uint8_t cam_stick_log;   /* the value --anim-log last wrote */
     int32_t nmote;       /* [0x559acc]: type 8's ctors so far (src/particle.c) */
     float cam_now;       /* the camera's tick, seconds of VM time (holder C poses its object then) */
     float cam_target[3]; /* the player's +0x2d0: her slot 4 sets it, the follow camera adds its lead (0x454bd0) */
@@ -631,6 +638,13 @@ static void draw_wand_hud(RhiDevice *dev, World *w, const float eye[3], float ya
 static Particle g_glowq[GLOW_MAX];
 static int g_nglow;
 
+/* the pickups' quads of the tick (0x495090, 0x495860 -> 0x486d90): two a pickup in view, the first sorted by its own
+ * point (200 behind the pickup); made by pick_fx_tick, emptied before it */
+#define PICKQ_MAX 1024
+static Particle g_pickq[PICKQ_MAX];
+static float g_picksort[PICKQ_MAX][3];
+static int g_npick;
+
 /* the pool's lists B and M (src/particle.c) and the glows as the instance pass draws its lists (0x425bd0 -> 0x425c00,
  * after the models): kind 4 blended (EFFECT_BLEND, 0x425f81) then kind 5 added (EFFECT_ADD, ONE / ONE, 0x426178),
  * each farthest first. The quads face this frame's camera (0x486c40 with 0x55a0dc), list M's turn with their own
@@ -641,15 +655,15 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
     const ParticlePool *pp = w->part;
     if (!pp || !w->have_text || w->paused) return;
     int pool = !w->wand_hide;
-    int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, total = nb + nm + g_nglow;
+    int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, ng = nb + nm + g_nglow, total = ng + g_npick;
     if (!total) return;
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
-    static int order[PART_MAX + PART_M_MAX + GLOW_MAX];
-    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX];
+    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX];
+    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX];
     int n = 0;
-    for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, then the glows */
+    for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, then the glows, then the pickups' quads */
         const float *pos;
         if (i < nb) {
             const Particle *p = &pp->b[i];
@@ -659,8 +673,10 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
             const PartMat *m = &pp->m[i - nb];
             if (m->hidden) continue;
             pos = m->pos;
-        } else
+        } else if (i < ng)
             pos = g_glowq[i - nb - nm].pos;
+        else
+            pos = g_picksort[i - ng];
         depth[i] = (pos[0] - eye[0]) * cam.f[0] + (pos[1] - eye[1]) * cam.f[1] + (pos[2] - eye[2]) * cam.f[2];
         int j = n++;
         while (j > 0 && depth[order[j - 1]] < depth[i]) order[j] = order[j - 1], j--;
@@ -678,7 +694,7 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
                 if (m->kind != (pass ? 5 : 4) || !(t = text_texture(dev, w, m->img))) continue;
                 part_mquad(m, pv);
             } else {
-                const Particle *p = i < nb ? &pp->b[i] : &g_glowq[i - nb - nm];
+                const Particle *p = i < nb ? &pp->b[i] : i < ng ? &g_glowq[i - nb - nm] : &g_pickq[i - ng];
                 if (pass == 0 ? p->kind != 4 : !(p->kind == 5 || p->streak)) continue;
                 if (!(t = text_texture(dev, w, p->img))) continue;
                 if (pass == 0 || p->kind == 5) part_quad(p, &cam, pv);
@@ -3407,7 +3423,8 @@ static void seeds_drop(World *w, int32_t n, float now)
         o->seed.step = i % 5;
         o->clear = o->clear_to = 0;   /* slot 29 (0, 1) */
         o->moves = 1;
-        for (int j = 0; j < 3; j++) crt_rand();   /* 0x495270: 3 particles, rand() % 0x200 each */
+        part_orbit(w->part, pt, slot, 0);   /* 0x495270(pos, this): 3 particles, rand() % 0x200 each */
+        if (w->animlog) fprintf(w->animlog, "PORB %d %d 0\n", w->vm ? w->vm->time : 0, slot);
         if (w->animlog)
             fprintf(w->animlog, "SEED %d %d %.3f %.3f %.3f %.3f %.3f %.3f %.3f\n", w->vm ? w->vm->time : 0, slot,
                     pt[0], pt[1], pt[2], o->seed.v[0], o->seed.v[1], o->seed.v[2], o->seed.bounce);
@@ -3495,6 +3512,12 @@ static void part_log(World *w, int32_t t)
             fprintf(w->animlog, " dir=%.4f,%.4f,%.4f", p->org[0], p->org[1], p->org[2]);
         else if (p->fn == PART_MOTE || p->fn == PART_MOTE_ADD)
             fprintf(w->animlog, " phase=%.4f", p->phase);
+        else if (p->fn == PART_ORBIT || p->fn == PART_ORBIT_FADE)
+            fprintf(w->animlog, " owner=%d phase=%.3f r=%.1f org=%.2f,%.2f,%.2f", p->owner, p->phase, p->pr, p->org[0],
+                    p->org[1], p->org[2]);
+        else if (p->fn == PART_PICKBURST)
+            fprintf(w->animlog, " org=%.2f,%.2f,%.2f phi=%.4f om=%.4f delay=%.4f launch=%d", p->org[0], p->org[1],
+                    p->org[2], p->phi, p->omega, p->delay, p->launch);
         fputc('\n', w->animlog);
     }
     for (int i = 0; i < pp->nm; i++) {
@@ -3515,6 +3538,32 @@ static int ph_img_w(void *c, int img)
 {
     World *w = c;
     return w->have_text && img >= 0 && (uint32_t)img < w->bank.nimg ? w->bank.img[img].w : 256;
+}
+
+static int ph_obj_seen(void *c, int32_t slot)
+{
+    World *w = c;
+    return w->obj && slot >= 0 && (uint32_t)slot < w->ins.nslots && w->obj[slot].seen;
+}
+static int ph_frozen(void *c) { return ((World *)c)->wand_hide; }
+static int wh_eye(void *c, float out[3]);
+static int mh_project(void *c, const float p[3], float out[2]);
+/* 0x49577b, the take's burst once its first particle is a fifth of its way: her +0xc, 100 up, on camera 0's screen
+ * (0x40c270, 0x413790) and its distance from the eye [0x55a118] go to 0x494190 (a seed) or 0x4943a0 (an energy
+ * pickup), the dashboard's particle that flies to the panel (docs/HUD.md §7: not ported). --anim-log: DASH t kind x y
+ * dist */
+static void ph_launch(void *c, int kind)
+{
+    World *w = c;
+    if (w->player_slot < 0) return;
+    const float *f = w->player.pos;
+    float p[3] = { f[0], (float)((double)f[1] + 100.0f), f[2] }, s[2] = { 0, 0 }, eye[3] = { 0, 0, 0 };
+    mh_project(w, p, s);
+    wh_eye(w, eye);
+    double dx = (double)p[0] - eye[0], dy = (double)p[1] - eye[1], dz = (double)p[2] - eye[2];
+    if (w->animlog)
+        fprintf(w->animlog, "DASH %d %d %.2f %.2f %.2f\n", w->vm ? w->vm->time : 0, kind, s[0] * 640.0f,
+                s[1] * 480.0f, sqrt(dz * dz + dy * dy + dx * dx));
 }
 
 /* camera 0's axes 0x55a0dc / 0x55a0e8 / 0x55a0f4 (the unmirrored right, up, forward) from its holder, as the frame will
@@ -3816,7 +3865,8 @@ static void seeds_drop_mg(World *w)
         obj_attach(w, (uint32_t)slot);   /* 0x413ab0(0) */
         o->clear = o->clear_to = 0;   /* slot 29 (0, 1) */
         o->moves = 1;
-        for (int j = 0; j < 3; j++) crt_rand();   /* 0x495270: 3 particles, rand() % 0x200 each */
+        part_orbit(w->part, p->pos, slot, 0);   /* 0x495270(feet, this): 3 particles, rand() % 0x200 each */
+        if (w->animlog) fprintf(w->animlog, "PORB %d %d 0\n", t, slot);
         if (w->animlog)
             fprintf(w->animlog, "MGSEED %d %d %.3f %.3f %.3f %.3f %.3f %.3f\n", t, slot, o->seed.pos[0],
                     o->seed.pos[1], o->seed.pos[2], o->seed.v[0], o->seed.v[1], o->seed.v[2]);
@@ -3830,7 +3880,23 @@ static void mh_crash(void *c)   /* 0x401e20(0.5, 0x80ffffff), then the seeds she
     menu_fade_in(&w->menu, 0.5f, 0x80ffffffu);
     seeds_drop_mg(w);
 }
-static void mh_shake(void *c) { (void)c; }   /* 0x489570: the camera's shake, not ported */
+/* the camera's shake (docs/CAMERA.md §4.4). 0x489570(cam, len, amp), from message 1058 and MG_05's crash: a timer
+ * of the pool's list T that lives len seconds and steps the shake (0x4895d0), then the scripts' holder's 0x40e720
+ * with the size amp x 0.01 x 0.05. 0x489530(cam, len, amp) from message 1057: the same with amp x 0.05 (0x40dbb0).
+ * Nothing when the list is full. --anim-log: SHAKE t cam len size */
+static void shake_start(World *w, int32_t cam, float len, float amp, int coarse)
+{
+    if (!part_shake(w->part, cam, len)) return;
+    float size = coarse ? (float)((double)amp * 0.05000000074505806f)
+                        : (float)((double)amp * 0.009999999776482582f * 0.05000000074505806f);
+    if (cam == 0) cam_shake(&w->camera, len, size);   /* one player: camera 0 */
+    if (w->animlog) fprintf(w->animlog, "SHAKE %d %d %.4f %.6f\n", w->vm ? w->vm->time : 0, cam, len, size);
+}
+static void ph_shake(void *c, int32_t cam, float dt)   /* 0x40dbf0 from the timer's update */
+{
+    if (cam == 0) cam_shake_step(&((World *)c)->camera, dt);
+}
+static void mh_shake(void *c) { shake_start(c, 0, 0.5f, 30.0f, 0); }   /* 0x47effe: 0x489570(0, 0.5, 30) */
 static int obj_marker_pt(World *w, const Obj *o, float now, uint32_t idx, float p[3]);
 /* 0x49b930(her, v): her model's markers 0 and 1 (0x4372c0(0, out, 0 / 1)), their first points posed. --anim-log:
  * WAKE t have p0 p1 v her clock side, the clock and toggle after the call (tools/wakecmp.py) */
@@ -3902,6 +3968,40 @@ static const float *fork_branch_pos(void *c, uint32_t slot)
     for (int k = 0; k < 3; k++)
         q[k] = o->placed ? o->rows[k][3] : w->ins.model[o->model].inst[o->inst].pos[k];
     return q;
+}
+
+/* The pickups' part of slot 6 (the seed 0x465400, types 21 and 23 0x465f60), after the fade: the sphere tick's +0x174
+ * (0x466390: +0x175 keeps the last one; an energy pickup skips it while its clock runs), and while it is set the two
+ * quads of the frame (0x495090 / 0x495860 with 1 - +0x78), and on the frame it became set the three sparkles
+ * (0x495270 / 0x495bf0). The original runs it in the objects' walk, after the cameras. --anim-log: PSEEN t slot on
+ * when the flag changes, PORB t slot energy for each three sparkles */
+static void pick_fx_tick(World *w, int32_t t)
+{
+    g_npick = 0;
+    if (!w->obj || !w->part) return;
+    float eye[3] = { 0, 0, 0 };
+    int have_eye = wh_eye(w, eye);
+    for (uint32_t i = 0; i < w->ins.nslots; i++) {
+        Obj *o = &w->obj[i];
+        if (o->type != 20 && o->type != 21 && o->type != 23) continue;
+        if (o->model < 0 || o->sector < 0) continue;
+        if (o->type != 20 && o->pick_clock > 0) continue;   /* 0x465f77 */
+        float at[3];
+        for (int r = 0; r < 3; r++) at[r] = o->placed ? o->rows[r][3] : w->ins.model[o->model].inst[o->inst].pos[r];
+        uint8_t was = o->seen;
+        o->seen = (uint8_t)sphere_seen(w, at, 40.0f);   /* +0x170 = 40 */
+        if (o->seen != was && w->animlog) fprintf(w->animlog, "PSEEN %d %u %d\n", t, i, o->seen);
+        if (!o->seen) continue;
+        if (!w->wand_hide && have_eye && g_npick + 2 <= PICKQ_MAX) {
+            part_pick_glow(at, eye, 1.0f - o->clear, o->type == 20 ? 0 : 1, &g_pickq[g_npick], g_picksort[g_npick]);
+            memcpy(g_picksort[g_npick + 1], at, sizeof at);
+            g_npick += 2;
+        }
+        if (!was) {
+            part_orbit(w->part, at, (int32_t)i, o->type != 20);
+            if (w->animlog) fprintf(w->animlog, "PORB %d %u %d\n", t, i, o->type != 20);
+        }
+    }
 }
 
 static void class_tick(World *w, float now, int npc_only)
@@ -4205,17 +4305,27 @@ static void clear_tick_all(World *w, float dt)
     }
 }
 
-/* Her slot 4 0x451a60, which 0x402990 runs after the listed objects' slot 3 (so on her pose of this frame): the
+/* Her slot 4 0x451a60, which 0x4028b0 runs after her instances' slot 3 (so on her pose of this frame): the
  * tool controllers +0xc98, +0xc7c and +0xcb8 (src/tool.c, docs/TOOLS.md). A tool put at her hand takes the world
  * matrix of the first of her mesh nodes (S+0x30) whose N+0xc holds 0x10000000 (0x452ee0(0), 0x435360(0x10000000,
  * m, 2) -> 0x435510) as its axes +0x34..+0x4c and position +0xc, is re-celled there (0x413b10, 0x413a50) and posed
  * (slot 3); kinds 0 and 2 show frame +0xba4 + 1 of their first texture entry (mode 7; +0xba4 = -1, the outfit, is
  * not modelled). --anim-log: a TOOL line per controller and tick (tools/toolcmp.py) */
 /* 0x451a60 first (her slot 4): her camera target +0x2d0, the world position of her first mesh node with bit 2
- * (0x435360(2, m, 1)), her feet without one (+0xa78's vehicle is not ported); 1 = w->pose now holds her pose */
-static int player_cam_target(World *w, float now)
+ * (0x435360(2, m, 1)), her feet without one (+0xa78's vehicle is not ported); 1 = w->pose now holds her pose.
+ * 0x4028b0 runs her slot 4 at the end of the players' update, before the feed and the cameras of the same frame
+ * (0x402990's walk leaves the players out of its slots 3 and 4), so the tick sets the target there (set = 1); the
+ * follow camera then adds its lead to it, and it stays so until the next frame's. The tools' part of her slot 4
+ * (tool_tick_all, later in the tick) only asks for her pose (set = 0) */
+static int player_cam_target(World *w, float now, int set)
 {
-    w->cam_target_ok = 1;
+    if (!set) {
+        float keep[3];
+        memcpy(keep, w->cam_target, sizeof keep);
+        int posed = player_cam_target(w, now, 1);
+        memcpy(w->cam_target, keep, sizeof keep);
+        return posed;
+    }
     if (w->player_slot < 0) return 0;
     Obj *me = &w->obj[w->player_slot];
     int mark = -1;
@@ -4251,7 +4361,7 @@ static void tool_tick_all(World *w, float dt, float now)
     for (uint32_t i = 0; i < md->nmesh && hand < 0; i++)
         if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head2 & 0x10000000))
             hand = (int)md->mesh[i];
-    posed = player_cam_target(w, now);
+    posed = player_cam_target(w, now, 0);
     if (w->animlog && w->tools.ctl[0].obj >= 0) {   /* the original's INFO line: tool index, +0xd4, layers */
         const AniBlend *b = w->astate ? w->astate[me->model][me->inst].blend : NULL;
         fprintf(w->animlog, "INFO %d tool %d anim %d layers %u feet %.3f %.3f %.3f\n", (int)lroundf(now * 100),
@@ -4578,6 +4688,16 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
         if ((taken = collect_take(&w->coll, (int32_t)slot, o->seed.left, now))) {
             snd_event(0x20 + w->coll.seq, NULL, NULL);   /* 0x4654cc: 2D */
             obj_detach(w, slot);
+            if (o->seen && w->animlog) fprintf(w->animlog, "PSEEN %d %u 0\n", sc->vm->time, slot);
+            o->seen = 0;   /* slot 33 0x466410 */
+            if (o->model >= 0 && w->part) {   /* 0x465501: the burst 0x4954f0(pos, 0x1000b) */
+                float at[3];
+                for (int r = 0; r < 3; r++)
+                    at[r] = o->placed ? o->rows[r][3] : w->ins.model[o->model].inst[o->inst].pos[r];
+                part_pickburst(w->part, at, 11, 1);
+                if (w->animlog)
+                    fprintf(w->animlog, "PBURST %d %u 11 %.3f %.3f %.3f\n", sc->vm->time, slot, at[0], at[1], at[2]);
+            }
             if (o->model >= 0) {
                 const InsModel *md = &w->ins.model[o->model];
                 const InsInstance *in = &md->inst[o->inst];
@@ -4591,8 +4711,16 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
     } else if (o->type == 21 || o->type == 23) {
         float none = 0, *gauge = w->player_slot >= 0 ? &w->player.gauge : &none;
         if ((taken = energy_take(&o->pick_clock, gauge))) {
+            if (o->model >= 0 && w->part) {   /* 0x46608f: the burst 0x495cd0(pos) = 0x4954f0(pos, 0x10051), first */
+                const float *at = w->ins.model[o->model].inst[o->inst].pos;
+                part_pickburst(w->part, at, 0x51, 2);
+                if (w->animlog)
+                    fprintf(w->animlog, "PBURST %d %u 81 %.3f %.3f %.3f\n", sc->vm->time, slot, at[0], at[1], at[2]);
+            }
             snd_event(5, NULL, NULL);   /* 0x4660a1 */
             o->clear = o->clear_to = 1.0f;   /* +0x78 = 1; +0x174 = 0 */
+            if (o->seen && w->animlog) fprintf(w->animlog, "PSEEN %d %u 0\n", sc->vm->time, slot);
+            o->seen = 0;
         }
     }
     if (taken && w->animlog)
@@ -4774,6 +4902,17 @@ static void script_drain(World *w, Script *sc)
         }
         if ((m->id >= 1 && m->id <= 5) || m->id == 7 || m->id == 8) {
             if (script_anim(w, sc, m) && sc->ndefer < MAX_DEFER) sc->defer[sc->ndefer++] = *m;
+            continue;
+        }
+        if (m->id == 1057 || m->id == 1058) {   /* [cam, n, amp] (0x44b2cb, 0x44b2f1): the camera shakes for n / 100
+                                                  * s; 1058's size is amp x 0.0005, 1057's amp x 0.05 */
+            if (m->nargs >= 3)
+                shake_start(w, (int32_t)m->args[0], (float)((double)(int32_t)m->args[1] * 0.009999999776482582f),
+                            (float)(int32_t)m->args[2], m->id == 1057);
+            continue;
+        }
+        if (m->id == 1105) {   /* [on] (0x44aaf7): the feed's +0x78 */
+            w->cam_stick = m->args[0] == 1;
             continue;
         }
         if (hud_msg(&w->hud, m->id)) continue;   /* 1150, 1151, 1172, 1173: the VM's +0x10 and +8 (src/hud.c) */
@@ -5336,27 +5475,31 @@ static void script_run(World *w, Script *sc, int32_t t)
                     fprintf(w->animlog, "MOTE %d %u idx=%d n=%d phase=%.4f seed=%u\n", sc->vm->time, i,
                             w->obj[i].mote.idx, w->nmote, w->obj[i].mote.phase, crt_rand_seed());
             }
-        {   /* 0x4025d0 after the player's update 0x4028b0: 0x44bc40 feeds the follow camera her facing, then
-             * 0x40c300 runs the cameras; her slot 4 (below) sets the +0x2d0 they read next frame */
+        {   /* 0x4025d0 after the player's update 0x4028b0, which ends with her slot 4 (the +0x2d0 the cameras
+             * read): 0x44bc40 feeds the follow camera her facing, then 0x40c300 runs the cameras */
             CamHost ch = cam_host(w);
+            player_cam_target(w, sc->vm->time * 0.01f, 1);   /* her slot 4 from 0x4028b0, after her update */
             if (w->player_slot >= 0) {
                 const Player *p = &w->player;
                 float ax[3] = { p->face[0] * -1.0f, p->face[1] * -1.0f, p->face[2] * -1.0f };   /* her +0x40 */
                 float st[4];
                 for (int k = 0; k < 4; k++)   /* 0x4841d0 then 0x4842a0 of 0x16..0x19 */
                     st[k] = input_active(&w->in, ACT_RSTICK + k) ? input_value(&w->in, ACT_RSTICK + k) : 0;
-                cam_feed(&w->camera, 0.01f, p->face, p->reverse, p->half_turn, ax, st);   /* +0x134 */
+                cam_feed(&w->camera, 0.01f, p->face, p->reverse, p->half_turn, ax, st, w->cam_stick);   /* +0x134 */
             }
-            if (!w->cam_target_ok)   /* the original's objects have run once before its camera's first frame */
-                player_cam_target(w, sc->vm->time * 0.01f);
             cam_refresh(w, &w->camera);
             w->cam_now = sc->vm->time * 0.01f;
             cam_tick(&w->camera, &ch, 0.01f);
-            if (w->animlog) cam_log(&w->camera, w->animlog, sc->vm->time);
+            if (w->animlog) {
+                cam_log(&w->camera, w->animlog, sc->vm->time);
+                if (w->cam_stick != w->cam_stick_log)   /* STICK t on: the feed's +0x78, when it changes */
+                    fprintf(w->animlog, "STICK %d %d\n", sc->vm->time, w->cam_stick), w->cam_stick_log = w->cam_stick;
+            }
         }
         plant_tick_all(w, 0.01f, sc->vm->time * 0.01f);   /* slot 6 of type 60, before the fades it ends with */
         box_tick(w, sc->vm->time * 0.01f);   /* slot 6 of type 350, her box */
         clear_tick_all(w, 0.01f);
+        pick_fx_tick(w, sc->vm->time);
         tool_tick_all(w, 0.01f, sc->vm->time * 0.01f);
         fork_tick(&w->forks, w->ride.on ? &w->ride : NULL, 0.01f, fork_branch_pos, w);   /* Game::Frame 0x403000 */
         if (w->forks.cam_circle) {   /* 0x45dcc4: kind 6 about her slot 16 vector, behind her */
@@ -6263,7 +6406,9 @@ static int menu_read_raw(MenuRaw *r, int *page, float *dt, const wchar_t *path)
 /* --press S:KEY[:D][,S:KEY[:D]..]: the keys pressed at S seconds of the run (all levels; with --press-vm, of the
  * level's VM time), for tests without a hand on the keyboard. KEY: left, right, up, down, enter, back, p (actions
  * 0..3, 6, 7, 0xb); use, next, prev (4, 9, 10); seq: the arrow tool 3's sequence asks for (PRESS_SEQ); hold: enter
- * pressed and kept down 1.5 s (0x4841d0, page 0x21's fast count). D: the key is held D seconds (her walk, tools/movecmp.py --keys); without it the key is down for one frame */
+ * pressed and kept down 1.5 s (0x4841d0, page 0x21's fast count); camup, camdown: a pad's second stick pushed all
+ * the way up or down (actions 0x18 with -1, 0x19 with 1: the follow camera's height, tools/camcmp.py --stick). D: the
+ * key is held D seconds (her walk, tools/movecmp.py --keys); without it the key is down for one frame */
 #define MAX_PRESS 64
 
 static int parse_press(const wchar_t *s, Press *out, int *n)
@@ -6271,7 +6416,7 @@ static int parse_press(const wchar_t *s, Press *out, int *n)
     static const struct { const wchar_t *name; int code; double hold; } k[] = {
         { L"left", 0, 0 }, { L"right", 1, 0 }, { L"up", 2, 0 }, { L"down", 3, 0 }, { L"enter", 6, 0 }, { L"back", 7, 0 },
         { L"p", 0xb, 0 }, { L"hold", 6, 1.5 }, { L"use", 4, 0 }, { L"next", 9, 0 }, { L"prev", 10, 0 },
-        { L"seq", PRESS_SEQ, 0 } };
+        { L"seq", PRESS_SEQ, 0 }, { L"camup", ACT_RSTICK + 2, 0 }, { L"camdown", ACT_RSTICK + 3, 0 } };
     while (*s) {
         wchar_t *e;
         double at = wcstod(s, &e);
@@ -6645,8 +6790,8 @@ next_level:
         static ParticlePool g_part;
         w.part = &g_part;   /* the pool's lists are emptied with the level (0x48d610 from 0x4879b0, in LoadLevel at 0x40679d) */
         part_clear(w.part);
-        w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w };
-        g_nglow = 0;
+        w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w, ph_shake, ph_obj_seen, ph_frozen, ph_launch };
+        g_nglow = g_npick = 0;
     }
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */
     w.cam.fov = 70;   /* until the window's camera sets it: --anim-log has none */
@@ -6659,7 +6804,8 @@ next_level:
     memset(w.vip, 0, sizeof w.vip);
     memset(&w.forks, 0, sizeof w.forks);
     tools_init(&w.tools);
-    w.cam_target_ok = 0;
+    w.cam_stick = 1;   /* 0x44b7b2, from the level's start (0x44b760) */
+    w.cam_stick_log = 0xff;
     cam_init(&w.camera);   /* 0x40bed0 from the level's load (0x406a20): every holder, the free one selected */
     w.game_cam = !cam;
     /* 0x4509c9: tool 0 when the difficulty App+0x3f4 is 0 and the level index App+0x3f0 is at most 2 (Level_01,

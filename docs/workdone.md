@@ -1755,3 +1755,56 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       the last build's on Level_01–08, MG_02 and Garden (60 s); on MG_01, 03, 05 and 06 (40 s) only the voices'
       numbers on the SPLAY lines move, the loop holding one.
     - **Not done.** The camera's shake; the seeds' sparkle and pickup burst.
+87. ~~The camera's shake and the second stick on the follow camera (Phase 5).~~ Done 2026-12-08
+    ([docs/CAMERA.md](CAMERA.md) §2, §3.6, §4.4, §7–§9; [PARTICLE.md](PARTICLE.md) §12; [MINIGAME.md](MINIGAME.md)
+    §1.2; [INPUT.md](INPUT.md) §6, §8; [VM.md](VM.md) §6):
+    - **The shake is the scripts' holder's**, not kind 9's object: `+0x162c` its length T, `+0x1630` its clock,
+      `+0x1634` the step waiting, `+0x1638` its size A. `0x40e760`, from the holder's frame `0x40e3e0`, adds (0, y, 0)
+      to the point the axes look at: y = sin(50 t) × d × (1 / (t + 1) − k) × A / (1 − k), k = 1 / (T + 1), d the
+      distance from the eye to the look-at.
+    - **Its starts.** `0x489570(cam, T, amp)` (A = amp × 0.0005): message 1058 [cam, n, amp] (`0x44b2f1`, T = n / 100;
+      64 sends in Level_02, 04–07, MG_02 and MG_05) and MG_05's crash (0.5, 30). `0x489530` (A = amp × 0.05): message
+      1057, never sent. Both first take a timer of the particle pool's list T (life T, update `0x4895d0`), which
+      hands the pool's dt to the holder each frame (`0x40dbf0` → `0x40e750`).
+    - **Messages 540..542** set, keep and put back kind 9's parameters (M+0x230: `0x413300`, `0x413280`,
+      `0x4132c0`). No script sends them, and nothing selects kind 9.
+    - **The stick.** The feed `0x44c5ba`: with its byte `+0x78` (1 from the level's start, message 1105 [0 / 1],
+      134 sends), the second stick's y moves M+0x194 by y × dt × 2a between 1 and 2a, a = the follow's distance ×
+      0.00125; else it drifts to 1 at a per second. The feed takes the manager of the holder the selector gives,
+      the cinematic one's included. The half turn `S+0x134` was already ported; `0x453890` is her loss handler.
+    - **Ported.** `src/camera.c` (`shake_step`, `cam_shake`, `cam_shake_step`, the feed's M+0x194 and holder, the
+      SHK line), `src/particle.c` (`part_shake`, the host's `shake`), `src/view.c` (`shake_start`, messages 1057,
+      1058 and 1105, `mh_shake`, `--press` `camup` / `camdown`, the SHAKE and STICK lines).
+    - **Tools.** `tools/camcmp.py`: SHAKE (a breakpoint on `0x40e720`), SHK and STICK lines, the closed form's
+      check, `--stick "T:Y:D"` (writes action 0x18 / 0x19 into the original's table at the feed's entry), `--keys`.
+    - **Checked** (the original's / the viewer's times). Level_02: the shake at 2.48 / 2.40 s (0.25 s, A 0.005); the
+      switch off until 3.69 / 3.61 s, M+0x194 then up to 2.5 and back at 1 at 7.18 s in both. Level_04: 1.10 / 1.01 s
+      (1 s, 0.0075). Level_06: 12.18 / 12.02 and 15.19 / 15.02 s (2 s, 0.005). MG_05: 3.41 / 3.31 s (4 s, 0.0025),
+      the crashes' at 22.88 / 23.88 and 26.89 / 26.60 s (0.5 s, 0.015). Level_07 with the stick: off 1 over
+      3.00..6.48 s in both, up to 4.0, within 0.05. Both sides' forward axes are within 0.002° of the closed form in
+      every frame of a shake. The viewer's logs are byte-equal to the last build's on Garden, Level_03, 05, 07, 08,
+      MG_01–04 and MG_06 (60 s) apart from the new STICK line; Level_02, 04, 06 and MG_05 change in their shakes'
+      CAM and PARTT lines (MG_05's ring too), Level_01 in 200 CAM lines after its cut-scene.
+    - **Not done.** The scripts' holder after Level_01's cut-scene starts 2.6 s away from her (the original is at
+      her at once; it was so before this step); kind 9 and 540..542; the feed's reset when she starts again.
+88. ~~Her camera vector's place in the frame (Phase 5).~~ Done 2026-12-08 ([docs/CAMERA.md](CAMERA.md) §2, §7–§9;
+    [TOOLS.md](TOOLS.md) §2; [MINIGAME.md](MINIGAME.md) §7):
+    - **The order.** The players' update `0x4028b0` runs each player's `0x451e10` and `0x455ab0`, then slot 3 of
+      each of her instances (`0x452ee0(i)`), then her slot 4 `0x451a60`, which sets her `+0x2d0`; the feed and the
+      cameras (`0x4025d0`) come after it in the same frame. The objects' walk `0x402990` leaves the class words of
+      kind 1 (slot 8, `+0x164`: her and her instances) out of its slots 3 and 4. So the cameras see her vector of
+      this frame, not the last one's as steps 45 and 62 had it; the follow's lead, written into it, lasts until
+      the next frame's slot 4.
+    - **Ported.** `src/view.c`: `player_cam_target(w, now, set)` sets `cam_target` before `cam_feed` and `cam_tick`;
+      `tool_tick_all` (the controllers, still at the tick's end) only takes her pose from it.
+    - **Checked** (`tools/camcmp.py` on the same traces, the build before / after). Level_01, the 529 frames after
+      the cut-scene (43.41 s in both): the eye and look-at glided in over 2.6 s from up to 1,967 away / eye within
+      0.62, look-at within 0.001. Level_02: eye median 6.5 / 6.1, look-at 3.7 / 2.4. Level_07: 2.385 / 2.369. Garden:
+      3.853 / 3.854. MG_03: eye median 10.3 / 6.3, max 119.6 / 100.2. MG_02: 0.000 in both. `tools/mgcmp.py`, the
+      ring's centre on the screen over 40 s: MG_01 17.3 / 5.0 pixels, MG_06 17.3 / 5.0, MG_03 14.1 / 5.0. MG_01,
+      MG_06 and MG_05's eye and look-at are a tick of her way further off (MG_06's eye median 10.2 / 25.2): her
+      point's lead on the rides, which the late vector had hidden by a tick. The viewer's logs (60 s) change only
+      in the CAM lines (every level but MG_04, whose log is byte-equal) and, on the rides, the CIR lines, the MG
+      lines' ring and MG_05's SHK lines.
+    - **Not done.** The controllers of her slot 4 run after the cameras in the viewer; the rides' lead from the
+      original's first frames (MINIGAME.md §7).

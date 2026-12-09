@@ -598,6 +598,39 @@ static void holder_motion(CamHolder *h, const CamHost *host, float dt)
     }
 }
 
+/* 0x40e760: the shake, what the scripts' holder adds to the point its axes look at. With a step left by its timer
+ * (+0x1634 > 0) the clock +0x1630 takes it; while the clock is not past the length T (+0x162c), with k = 1 / (T + 1)
+ * and d the distance from the eye to the look-at: y = sin(50 t) x d x (1 / (t + 1) - k) x A / (1 - k), so a swing
+ * of A x d at the start that dies out at T, at 50 rad/s. Without a step, or past T, nothing */
+static void shake_step(CamHolder *h, float out[3])
+{
+    out[0] = out[1] = out[2] = 0;
+    h->shake_on = 0;
+    if (!(h->shake_dt > 0)) return;
+    h->shake_t = h->shake_dt + h->shake_t;
+    h->shake_dt = 0;
+    if (h->shake_t > h->shake_len) return;
+    h->shake_on = 1;
+    double dx = (double)h->at[0] - h->eye[0], dy = (double)h->at[1] - h->eye[1], dz = (double)h->at[2] - h->eye[2];
+    float k = (float)(1.0 / ((double)h->shake_len + 1.0));
+    double d = sqrt(dz * dz + dy * dy + dx * dx);
+    double a = d * (1.0 / ((double)h->shake_t + 1.0) - k) * h->shake_amp / (1.0 - k);
+    out[1] = (float)(sin((double)h->shake_t * 50.0) * a);   /* 0x4bbdac */
+}
+
+void cam_shake(Camera *c, float len, float amp)   /* 0x40e720 */
+{
+    CamHolder *h = &c->h[CAM_SCRIPT];
+    h->shake_len = len;
+    h->shake_amp = amp;
+    h->shake_t = 0;
+}
+
+void cam_shake_step(Camera *c, float dt)   /* 0x40e750 */
+{
+    c->h[CAM_SCRIPT].shake_dt = dt;
+}
+
 /* the scripts' holder's frame, 0x40e3e0 */
 static void holder_script(CamHolder *h, const CamHost *host, float dt)
 {
@@ -610,7 +643,11 @@ static void holder_script(CamHolder *h, const CamHost *host, float dt)
         for (int k = 0; k < 3; k++) h->tgt[k] = h->tgt[k] + h->off[k];
         if (ip_step(&h->ilook, dt, h->at) == 2) h->look_mode = 0;
     }
-    float at[3] = { h->at[0], h->at[1], h->at[2] };   /* + the shake 0x40e760: none */
+    float sh[3];
+    shake_step(h, sh);
+    h->shake_y = sh[1];
+    /* the axes look at the look-at + the shake; +0x15e0 itself keeps the look-at */
+    float at[3] = { sh[0] + h->at[0], sh[1] + h->at[1], sh[2] + h->at[2] };
     float f[3] = { at[0] - h->eye[0], at[1] - h->eye[1], at[2] - h->eye[2] };
     double l = sqrt((double)f[2] * f[2] + (double)f[1] * f[1] + (double)f[0] * f[0]);
     if (l > 0) {
@@ -634,8 +671,8 @@ static void holder_script(CamHolder *h, const CamHost *host, float dt)
         h->u[2] = (float)((double)h->r[1] * f[0] - (double)h->r[0] * f[1]);
         normalize(h->u);
     }
-    if (h->zoom) {   /* message 505: the fov that keeps zoom_w across at the look-at's distance */
-        double dx = (double)h->eye[0] - at[0], dy = (double)h->eye[1] - at[1], dz = (double)h->eye[2] - at[2];
+    if (h->zoom) {   /* message 505: the fov that keeps zoom_w across at the look-at's distance (0x40e860) */
+        double dx = (double)h->eye[0] - h->at[0], dy = (double)h->eye[1] - h->at[1], dz = (double)h->eye[2] - h->at[2];
         double dist = sqrt(dz * dz + dy * dy + dx * dx);
         h->fov = (float)(atan((h->zoom_w * 0.5) / dist) * 114.59155273437500);
     }
@@ -917,13 +954,23 @@ static void feed_circle(Camera *c, CamMotion *m, float dt, const float axis40[3]
 }
 
 void cam_feed(Camera *c, float dt, const float face[3], uint8_t reverse, float turn134, const float axis40[3],
-              const float stick[4])
+              const float stick[4], int stick_on)
 {
-    CamMotion *m = &holder_sel(c)->m;
-    if (m->kind == 9) return;   /* the shake's branch (0x44bd4a), not ported */
+    /* 0x40bfe0 then 0x40ddd0: the manager of the holder the selector gives, the cinematic one's while it is selected */
+    CamMotion *m = &c->h[c->sel == 2 ? CAM_CINE : c->sel == 0 ? CAM_FREE : CAM_SCRIPT].m;
+    if (m->kind == 9) return;   /* kind 9's own part (0x44bd4a, the object M+0x230), not ported: nothing sets it */
     if (m->kind == 6) feed_circle(c, m, dt, axis40, stick);
-    float a = m->fol.dcur[0] * 0.0012499999720603228f;   /* 0x40f620 x 0.00125: the stick's speed (not ported) */
-    if (m->r194 > 1) {
+    /* 0x44c5ba: M+0x194, the camera height's factor. a = the follow's distance (0x40f620) x 0.00125. With the
+     * feed's +0x78, the second stick's y raises it by -y x dt x 2a up to 2a (action 0x18, below -0.2) or lowers it
+     * by y x dt x 2a down to 1 (action 0x19, above 0.2); else it drifts to 1 at a per second */
+    float a = m->fol.dcur[0] * 0.0012499999720603228f, a2 = a + a;
+    if (stick_on && stick[2] < -0.2f) {
+        m->r194 = (float)(-(double)stick[2] * dt * a2 + m->r194);
+        if (m->r194 > a2) m->r194 = a2;
+    } else if (stick_on && stick[3] > 0.2f) {
+        m->r194 = (float)((double)m->r194 - (double)stick[3] * dt * a2);
+        if (m->r194 < 1) m->r194 = 1;
+    } else if (m->r194 > 1) {
         m->r194 = m->r194 - a * dt;
         if (m->r194 < 1) m->r194 = 1;
     } else if (m->r194 < 1) {
@@ -975,4 +1022,7 @@ void cam_log(const Camera *c, FILE *f, int32_t t)
                 k->dir[0], k->dir[1], k->dir[2], k->seek, k->go, k->snap, k->coll, k->h, k->rmax, k->tilt, k->spin,
                 k->speed, p[0], p[1], p[2]);
     }
+    const CamHolder *b = &c->h[CAM_SCRIPT];   /* the shake while it runs: its length, clock, size, and its y */
+    if (b->shake_on)
+        fprintf(f, "SHK %d %.4f %.4f %.6f %.4f\n", t, b->shake_len, b->shake_t, b->shake_amp, b->shake_y);
 }
