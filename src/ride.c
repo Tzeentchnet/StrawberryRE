@@ -390,7 +390,20 @@ decay_dn:
             if (h->shake) h->shake(h->ctx);
             if (h->reset) h->reset(h->ctx);
             if (h->post) h->post(h->ctx, 0x47);
-            /* the hit object's test 0x4353f0 and its sounds are not ported */
+            /* 0x47f01e: what was hit, by its nodes' flags (0x4353f0(out, mask, 2) on [0x4ec204]'s object): 2 sample
+             * 2, 4 sample 3 or 4, 8 sample 2 at 0.6, each after sound 0x42 + rand() % 6; nothing, sample 10 */
+            int k = 10;
+            float vol = 1;
+            if (h->hit && h->hit(h->ctx, 2)) k = 2;
+            else if (h->hit && h->hit(h->ctx, 4)) k = 4;
+            else if (h->hit && h->hit(h->ctx, 8)) k = 8;
+            if (k != 10) {
+                int32_t snd = 0x42 + h->rnd(h->ctx, 6);
+                if (h->sound) h->sound(h->ctx, snd);
+                if (k == 4) k = h->rnd(h->ctx, 2) + 3;
+                else if (k == 8) k = 2, vol = 0.6f;   /* 0x3f19999a */
+            }
+            if (h->play && h->sample) h->play(h->ctx, h->sample(h->ctx, k), vol, 1);
         }
     } else if (h->pressed(h->ctx, 0) && !(r->hop > 0) && !(*hold > 0)) {
         if (!m5) h->post(h->ctx, 0x3a);
@@ -413,12 +426,13 @@ decay_dn:
     if ((h->pressed(h->ctx, 0) || h->pressed(h->ctx, 1)) && !(r->side_t > 0) && r->hop_state == 0 && !(*hold > 0)) {
         if (m5) {
             int32_t k = h->rnd(h->ctx, 4) + 11;   /* 0x4711e0(k), played whatever it gives */
-            if (h->sample) h->sample(h->ctx, k);
+            if (h->sample && h->play) h->play(h->ctx, h->sample(h->ctx, k), 1, 1);
             r->side_t = (float)((double)r->side_t + 0.1f);   /* 0x4bb240 */
             return;
         } else if (ma) {
             int32_t k = h->rnd(h->ctx, 4) + 15;   /* played only when 0x4711e0 finds it */
-            if (h->sample) h->sample(h->ctx, k);
+            int32_t s = h->sample ? h->sample(h->ctx, k) : -1;
+            if (s >= 0 && h->play) h->play(h->ctx, s, 1, 1);
             r->side_t = (float)((double)r->side_t + 1.5);   /* 0x4bbdec */
         }
     }

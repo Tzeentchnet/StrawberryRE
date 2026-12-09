@@ -83,7 +83,7 @@ typedef struct {
     void (*post)(void *ctx, int32_t req);                   /* her controller's slot 4 (+0x7dc vtable +0x10) */
     void (*reset)(void *ctx);                               /* its +0x18 */
     void (*sound)(void *ctx, int32_t id);                   /* 0x456200(id, 0) */
-    void (*sample)(void *ctx, int32_t k);                   /* 0x4711e0(k) -> 0x45ef00(s, 1, 1): a 2D sample, -1 none */
+    int32_t (*sample)(void *ctx, int32_t k);                /* 0x4711e0(k): the 1130 table's sample k, -1 none */
     void (*blend)(void *ctx, float t);                      /* 0x442390(0, t) on her blender */
     void (*set_fov)(void *ctx, float fov);                  /* 0x40bf80(0, fov) */
     int (*project)(void *ctx, const float p[3], float out[2]);   /* 0x413790: 0..1 of the screen */
@@ -92,6 +92,9 @@ typedef struct {
     void (*shake)(void *ctx);                               /* 0x489570(0, 0.5, 30), MG_05 */
     int (*rnd)(void *ctx, int n);                           /* 0x41ffc0(n): rand() % n */
     void (*wake)(void *ctx, const float v[3]);              /* 0x49b930(her, v), MG_01 / MG_06: the wake */
+    void (*play)(void *ctx, int32_t s, float vol, float pitch);   /* 0x45ef00(s, vol, pitch): 2D, group 0 */
+    int (*hit)(void *ctx, uint32_t mask);                   /* 0x4353f0(out, mask, 2) on the object [0x4ec204] names:
+                                                             * one of its mesh or marker nodes has N+0xc & mask */
 } MgHost;
 
 /* the HUD's ring (0x4908b0's +0, +0x10, +0x14), which the frame sets */

@@ -279,6 +279,8 @@ typedef struct {
     uint32_t *cell_stamp;    /* per .gel cell, the wall query whose flood reached it last (cell+4, 0x4ec21c) */
     int32_t *wall_cell;      /* the cells the wall query's flood listed (0x4ec210 / 0x4ec20c) */
     int32_t wall_inst;       /* 0x4ec204 after a wall hit of type 3: the object's slot */
+    int ride_wall;           /* 0x4ec1f0 after the ride's wall test: its hit type (--anim-log MGHIT) */
+    int32_t smp[20];         /* 0x559df4: the samples message 1130 [sample, k] sets, -1 none (0x4711b0 at the load) */
     struct { uint32_t stamp; int32_t slot, prim; } cring[16];   /* [0x4efd80]+4: the walls' contacts (0x4a9b80) */
     uint32_t chead, cstamp;  /* the ring's next entry ([0x4efd80]+4's first word); its stamp 0x4c613c */
     uint32_t cidx, cstart, nseen;   /* the walk 0x4a9a90 / 0x4a9ae0: 0x5d2ab0, 0x5d2ab4, 0x5d2a6c */
@@ -3699,7 +3701,40 @@ static void mh_reset(void *c)   /* her controller's slot 6, 0x4359d0 */
     if (a) a->nreq = 0, a->hold = 0, a->cur = -1;
 }
 static void mh_sound(void *c, int32_t id) { (void)c; snd_event(id, NULL, NULL); }
-static void mh_sample(void *c, int32_t k) { (void)c, (void)k; }   /* 0x4711e0 + 0x45ef00: not ported */
+static int32_t mh_sample(void *c, int32_t k)   /* 0x4711e0 */
+{
+    World *w = c;
+    return k >= 0 && k < 20 ? w->smp[k] : -1;
+}
+/* 0x45ef00(s, vol, pitch): 2D, group 0. --anim-log: MGSMP t sample vol pitch (tools/mghitcmp.py) */
+static void mh_play(void *c, int32_t s, float vol, float pitch)
+{
+    World *w = c;
+    if (w->animlog)
+        fprintf(w->animlog, "MGSMP %d %d %.2f %.2f\n", w->vm ? w->vm->time : 0, s, vol, pitch);
+    snd_play((uint32_t)s, NULL, 0, vol, pitch, 0, 0);
+}
+/* 0x4353f0(out, mask, 2) on the object of the table [0x4ec204] names (0x47f01e): its mesh nodes (S+0x2c/0x30), then its
+ * marker nodes (S+0x4c/0x50), the first whose N+0xc holds every bit of the mask answers 0 (and its point, which the
+ * ride does not read). The walls' last object hit: a crash into the .gel's polygons alone would read the object of
+ * an older query in the original. --anim-log: MGHIT t type slot found, once the tests are done (tools/mghitcmp.py) */
+static int mh_hit(void *c, uint32_t mask)
+{
+    World *w = c;
+    int32_t slot = w->wall_inst;
+    int got = 0;
+    if (slot >= 0 && (uint32_t)slot < w->ins.nslots && w->obj[slot].model >= 0) {
+        const InsModel *md = &w->ins.model[w->obj[slot].model];
+        for (uint32_t i = 0; i < md->nmesh && !got; i++)
+            got = md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head2 & mask) == mask;
+        for (uint32_t i = 0; i < md->nmarker && !got; i++)
+            got = md->marker[i] >= 1 && md->marker[i] <= md->nnode &&
+                  (md->node[md->marker[i] - 1].head2 & mask) == mask;
+    }
+    if (w->animlog && (got || mask == 8))
+        fprintf(w->animlog, "MGHIT %d %d %d %u\n", w->vm ? w->vm->time : 0, w->ride_wall, slot, got ? mask : 0);
+    return got;
+}
 static void mh_blend(void *c, float t)
 {
     World *w = c;
@@ -3729,7 +3764,7 @@ static int mh_wall(void *c, const float p[3], float r, float up)
 {
     World *w = c;
     float push[3];
-    return wall_test(w, p, r, up, 0, w->cam_now, push);
+    return w->ride_wall = wall_test(w, p, r, up, 0, w->cam_now, push);
 }
 /* 0x465b70(difficulty x 3 + 5, her feet +0x240, her axes +0x34) from the crash (0x47ef44): the last n seeds taken
  * (n at most the count), the last first, are thrown by 0x465bd0 (seed_mg_throw) from where they are: attached there
@@ -3806,7 +3841,8 @@ static void mh_wake(void *c, const float v[3])
 static MgHost ride_host(World *w, float now)
 {
     MgHost h = { w, w->level_index, now, mh_down, mh_pressed, mh_value, mh_post, mh_reset, mh_sound, mh_sample,
-                   mh_blend, mh_set_fov, mh_project, mh_wall, mh_crash, mh_shake, mh_rnd, mh_wake };
+                   mh_blend, mh_set_fov, mh_project, mh_wall, mh_crash, mh_shake, mh_rnd, mh_wake, mh_play,
+                   mh_hit };
     return h;
 }
 
@@ -4782,6 +4818,10 @@ static void script_drain(World *w, Script *sc)
         }
         if (m->id == 1100) {   /* SEND or SENDNOW */
             vip_start(w, vm, m);
+            continue;
+        }
+        if (m->id == 1130) {   /* [sample, k] (0x44b38a -> 0x4711d0): the ride's samples, 0x559df4[k] = sample */
+            if (m->nargs >= 2 && (uint32_t)m->args[1] < 20) w->smp[m->args[1]] = (int32_t)m->args[0];
             continue;
         }
         if (m->id >= 395 && m->id <= 397 && fork_msg(&w->forks, slot, m->id, m->args, m->nargs, &w->player.land)) {
@@ -6597,6 +6637,7 @@ next_level:
     w.outfit = -1;   /* the player's +0xba4 from her ctor */
     w.player_slot = -1;
     memset(&w.ride, 0, sizeof w.ride);
+    for (int k = 0; k < 20; k++) w.smp[k] = -1;   /* 0x4711b0 from the load 0x406a20 */
     memset(w.vip, 0, sizeof w.vip);
     memset(&w.forks, 0, sizeof w.forks);
     tools_init(&w.tools);

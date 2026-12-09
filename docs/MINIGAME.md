@@ -76,16 +76,15 @@ In order:
    then:
    - MG_03: request 0x3d and sound 0x42 + rand() % 6;
    - MG_01, MG_06: request 0x43 and sound 0x55;
-   - MG_05: the camera's shake `0x489570` (not ported), her controller reset, request 0x47 (the hit object's test
-     `0x4353f0` and its sounds are not ported).
+   - MG_05: the camera's shake `0x489570` (not ported), her controller reset, request 0x47, then the sounds of
+     what she hit (§1.5).
 9. Otherwise her animation request: 0x3a/0x39 (MG_05: 0x46/0x45, while the side sound's wait is out) when left/right is
    pressed, 0x3b/0x3c while up/down is held, 0x4c on MG_05 under speed 10, else 0x38. None while hopping or held.
 10. At `0x47f29b` her new facing and her point go to `[0x559aa0]` and `[0x559ac0]`, which type 8's motes read. On MG_01
     and MG_06 the wake follows (`0x49b930(her, facing × speed)`): a billboard every 0.5 s from her boat's marker 0 or
     1, in turn. Both are in [PARTICLE.md](PARTICLE.md) §11.
 11. On a fresh left or right press, with no hop and no hold, a side sound once the wait `+0xb74` is out: MG_05 sample
-    rand() % 4 + 11 and 0.1 s (and the frame ends there), MG_01 and MG_06 rand() % 4 + 15 and 1.5 s. The samples are
-    not ported; their rand() is.
+    rand() % 4 + 11 and 0.1 s (and the frame ends there), MG_01 and MG_06 rand() % 4 + 15 and 1.5 s (§1.5).
 
 
 The engine's pitch is not ported.
@@ -103,6 +102,33 @@ Her frame also draws the progress bar at x 606: sprite 76 at y 46, four 77 below
 left on MG_01 and MG_06, or by 1.0362694 with no shadow on MG_03, clamped to the bar. The distance is the sum of the
 segments before hers and her share of hers. At time 0, `0x4598f0` draws string 0x2001c at size 22 by common image
 26 (the clock, 31 × 31 at (576, 16)).
+
+### 1.5 The samples
+
+The ride plays the samples of the table message 1130 [sample, k] fills ([SOUND.md](SOUND.md) §7): `0x4711e0(k)`
+reads entry k (−1 when unset), and `0x45ef00(s, volume, pitch)` plays it in 2D in group 0.
+
+- **The side sounds** (§1.2, step 11): MG_05 plays entry rand() % 4 + 11 whatever it holds, MG_01 and MG_06 entry
+  rand() % 4 + 15 only when it is set, at volume 1 and pitch 1.
+- **MG_05's crash** (`0x47f01e`). The object is the one `[0x4ec204]` names in the level's table (`[0x4eb1b8]+0x40`,
+  ref & 0xffffff): the walls' last object hit. `0x414e10` does not clear it, so a crash into the .gel's polygons
+  alone reads the object an older query left there. Then `0x4353f0(out, mask, 2)` is asked for masks 2, 4 and 8 in
+  turn. It looks through the object's mesh nodes (S+0x2c/0x30), then its marker nodes (S+0x4c/0x50), for the first
+  whose head word N+4 + 4 × 2 = N+0xc holds every bit of the mask. If one does, it answers 0 and gives that node's
+  point, from the frame's matrices (`[0x50d174]+0x2c`, posed first through slot 3 when `+0x64` is not this frame's);
+  if none does, it answers −1. The ride does not read the point. The first mask found picks the sounds:
+
+  | flag | sounds |
+  |---|---|
+  | 2 | event 0x42 + rand() % 6 (`0x456200`), then entry 2 |
+  | 4 | event 0x42 + rand() % 6, then entry rand() % 2 + 3 |
+  | 8 | event 0x42 + rand() % 6, then entry 2 at volume 0.6 |
+  | none | entry 10 |
+
+  Of MG_05's 1,470 instances, 18 have flag 2 first, 60 flag 4, 19 flag 8 (model 37), and 1,373 none.
+
+The Level_02 object type of `0x466130` / `0x4661a0` reads entries 5..9 (with the same test, w = 1, mask 2). It is
+not ported.
 
 ## 2. The HUD `0x4908b0`, `0x458b30`
 
@@ -158,9 +184,8 @@ takes the speed from 1000 to 0 over 3.5 s, and MG_05's from 2000 to 0 over 2 s.
 ## 6. Not ported
 
 - The camera's shake (`0x489570`, MG_05's crash).
-- MG_05's hit objects (`0x4353f0`) and their sounds. The seeds she drops in a crash are ported (COLLECT.md §3.2).
-- The engine's loop and pitch, the side samples (`0x4711e0`). The wake and type 8's motes are ported
-  ([PARTICLE.md](PARTICLE.md) §11).
+- The engine's loop and pitch. The wake and type 8's motes are ported ([PARTICLE.md](PARTICLE.md) §11), as are the
+  crash's seeds (COLLECT.md §3.2) and the samples (§1.5).
 - `0x451ce0`'s outfit sync.
 
 ## 7. The checks
@@ -176,6 +201,15 @@ viewer's MG and FORK lines tick by tick (2026-12-08, ENG, difficulty 0):
 | MG_06, 60 s | 5963 | the first fork's states at 4205/4204 (1), 4781/4778 (2), 4982/4979 (3), 5082/5080 (4); the time 161.892 / 161.941 at 50 s, with the 3 s hold |
 | MG_03, 40 s | 3974 | the falling, curving path within 7 through the first stop and the restart's first 2.5 s; later at most 68 on the curves at speed 2000 (0.034 s of the way); her facing flat in both |
 | MG_05, 40 s | 3970 | the stop at −5352 / −5368, the restart, the turns; the script runs about 10 ticks earlier in the viewer (the original's first frame jumps the VM from 0 to 10), so her point leads by up to 0.3 s of the way |
+
+`tools/mghitcmp.py LEVEL [--keys ...]` logs the crash's test (MGHIT: the hit type, the object, the flag found) and
+the ride's `0x45ef00` (MGSMP: sample, volume, pitch) in both (2026-12-08):
+
+| run | result |
+|---|---|
+| MG_05, 40 s | the original crashes at 22.88 (slot 1013, flag 8: entry 2 at 0.6), 26.88 (slot 235, flag 4: entry 3) and 35.01 (slot 1017, flag 8), all into objects (type 3). The viewer crashes at 23.88 (slot 30, flag 2: entry 2) and 26.60 (slot 235, flag 4: entry 3), as its ride runs ahead (above). Each slot's flag matches the .ins data |
+| MG_01, keys at 25, 27, 29, 31 s | the side samples on the same ticks; entries 9, 7 and 6 alike, the fourth by rand(), which is not in step there |
+| MG_06, keys at 12, 14, 16 s | the same ticks; the entries by rand() |
 
 The ring's alpha matches (0 with the boost at 1). Its centre follows the camera: with the mini-games' camera ported
 (CAMERA.md §3.3, 2026-12-08) the largest gap on MG_01's 30 s fell from 305.3 to 17.3 pixels. The viewer's logs are

@@ -311,6 +311,7 @@ The ambience `[0x558600]` (ctor `0x45b970`, deleted at the unload) is ticked by 
 | 1120 [sample, lo, hi, vol] | `0x44b31a` → `0x45ba60` | a sound played every lo..hi s (all x / 100); the first wait is 1 + rand01 × (hi − 1) |
 | 1121 [sample, vol] | `0x44b361` → `0x45bae0` | the loop: the last one stopped, this one played with `0x45ef40(s, vol × gain, 1, −1)` |
 | 1122 [v] | `0x44b3a3` → `0x45bb50` | the gain = v / 100; v ≤ 0 stops the loop, otherwise it is played again at the new gain (the old voice is not stopped) |
+| 1130 [sample, k] | `0x44b38a` → `0x4711d0` | the table `0x559df4` (20 entries, all −1 at the load: `0x4711b0` from `0x406a20`) gets sample k; `0x4711e0(k)` reads it. MG_05 sets 0..14, MG_01 and MG_06 15..18, Level_02 5..9, MG_02 19 (all level sounds, `0x01000000` + n). The ride's samples, [MINIGAME.md](MINIGAME.md) §1.5 |
 
 The tick: each entry's clock -= dt. At 0 or below the clock += rand01 × (hi − lo) + lo and `0x45ef00(sample,
 vol × gain, 1)` plays. rand01 is `0x41fff0`, rand() / 32767 (x87). The ambience draws `rand()`, so it moves every

@@ -1712,3 +1712,25 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       differ only by the FX lines.
     - **Not done.** The seeds' sparkle and pickup burst (`0x495270`, `0x4954f0`), `0x494230`'s draws, tool 4's
       controller particles (`0x48b130`, `0x48b220`); the crash seeds' directions stay out of step.
+85. ~~The mini-games' samples and MG_05's crash sounds (Phase 5).~~ Done 2026-12-08 ([docs/MINIGAME.md](MINIGAME.md)
+    §1.2, §1.5, §6, §7; [SOUND.md](SOUND.md) §7):
+    - **The table.** Message 1130 [sample, k] (`0x44b38a` → `0x4711d0`) sets entry k of `0x559df4` (20 entries, all
+      −1 at the load: `0x4711b0` from `0x406a20`); `0x4711e0(k)` reads it. MG_05 sets 0..14, MG_01 and MG_06 15..18,
+      Level_02 5..9, MG_02 19, all level sounds.
+    - **The side sounds.** `0x45ef00(entry, 1, 1)`: on MG_05 entry rand() % 4 + 11 whatever it holds, on MG_01 and
+      MG_06 entry rand() % 4 + 15 when it is set.
+    - **MG_05's crash** (`0x47f01e`). The object `[0x4ec204]` names (the walls' last object hit; `0x414e10` does not
+      clear it). `0x4353f0(out, mask, 2)` for masks 2, 4, 8: the first of its mesh nodes, then its marker nodes, whose
+      N+0xc holds the mask (0, and its point; else −1). Flag 2: event 0x42 + rand() % 6 and entry 2; 4: the event and
+      entry rand() % 2 + 3; 8: the event and entry 2 at 0.6; none: entry 10.
+    - **Ported.** `src/ride.c` (the crash's branch, the side sounds through `sample` and `play`), `src/view.c` (the
+      table and message 1130, `mh_sample`, `mh_play`, `mh_hit` on `wall_inst`, MGHIT / MGSMP lines).
+    - **Tools.** `tools/mghitcmp.py` (breakpoints on the test's call and results and on `0x45ef00` from the ride).
+    - **Checked.** MG_05, 40 s: the original crashes into slots 1013 (flag 8), 235 (flag 4) and 1017 (flag 8). The
+      viewer crashes into 30 (flag 2) and 235 (flag 4, entry 3 on 26.60 / 26.88), its ride running ahead. Every
+      slot's flag matches the .ins data. MG_01 with keys at 25..31 s: the side samples on the same ticks, the first
+      three the same entries. MG_06 at 12..16 s: the same ticks, the entries by rand(). The samples play (no SMISS).
+      The viewer's logs are byte-equal to the last build's on Level_01–08, MG_02 and Garden (60 s), and on MG_01, 03
+      and 06 (40 s). MG_05 changes from its first crash: the sounds and their two rand() draws.
+    - **Not done.** The engine's loop and pitch; the camera's shake; the Level_02 type of `0x466130` / `0x4661a0`,
+      which plays entries 5..9.
