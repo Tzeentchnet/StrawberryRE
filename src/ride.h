@@ -44,6 +44,9 @@ typedef struct {
     /* the progress bar of 0x47f9b0, which her frame draws: the distance along the trajectory, set by the frame */
     float dist;
     uint8_t drawn;          /* the frame ran: draw the bar and, at time 0, the text of 0x4598f0 */
+    /* 0x47f29b, each frame: her new facing [0x559aa0] and her point +0xa80 [0x559ac0], which type 8's particles
+     * read (docs/PARTICLE.md §11) */
+    float fx_dir[3], fx_pt[3];
 } Ride;
 
 /* type 330 (vtable 0x4bb44c, 6 instances: MG_01 3, MG_06 3), the list 0x55866c (count 0x558694) */
@@ -88,6 +91,7 @@ typedef struct {
     void (*crash)(void *ctx);                               /* 0x401e20(0.5, 0x80ffffff) and the seeds 0x465b70 */
     void (*shake)(void *ctx);                               /* 0x489570(0, 0.5, 30), MG_05 */
     int (*rnd)(void *ctx, int n);                           /* 0x41ffc0(n): rand() % n */
+    void (*wake)(void *ctx, const float v[3]);              /* 0x49b930(her, v), MG_01 / MG_06: the wake */
 } MgHost;
 
 /* the HUD's ring (0x4908b0's +0, +0x10, +0x14), which the frame sets */

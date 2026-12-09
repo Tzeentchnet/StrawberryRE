@@ -1682,3 +1682,33 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       s); MG_01, 03, 05 and 06 change from their first crash.
     - **Not done.** The seeds' sparkle `0x495270` (its rand() is drawn); the wake's particles, whose rand() would put
       the throws' directions in step.
+84. ~~The mini-games' wake and type 8's motes (Phase 5).~~ Done 2026-12-08 ([docs/PARTICLE.md](PARTICLE.md) §11;
+    [MINIGAME.md](MINIGAME.md) §1.2, §6; [COLLECT.md](COLLECT.md) §5):
+    - **The ride's vectors.** At `0x47f29b` the ride copies her new facing to `[0x559aa0]` and her point `+0xa80` to
+      `[0x559ac0]`, on every mini-game.
+    - **The wake** `0x49b930(her, facing × speed)`, MG_01 and MG_06. The clock `[0x5ceb30]` counts the game's dt. Her
+      model's markers 0 and 1 (`0x4372c0(0, out, 0 / 1)`, else "No vector in the boat for the FX") go to `0x5ceb18` /
+      `0x5ceb24`. Every 0.5 s, one billboard `0x49b7c0` is thrown from the point the toggle `[0x4d23d0]` picks (it
+      starts at 1): life 1, image 8, list 4, rand() % 512. Its update `0x49b8b0` follows the static point
+      + t × −200 × v̂ + (0, 100 t, 0), side (t + 0.25) × 64, alpha (1 − t) × 255.
+    - **Type 8, the motes** (vtable `0x4be858`, ctor `0x46e420`: `+0x174` = `[0x559acc]`++; the dtor zeroes the
+      count; slots 1 and 2 clear `+0x16c` and `+0x170`). Its slot 6 `0x46e980` runs every 0.25 s by the pool's dt:
+      the phase += 0.1416, then rand() % 2 picks a mote `0x46e540` (images 4..6, list 4, 4 draws) or a glow
+      `0x46e770` (image 7, list 5, 3 draws), life 7.5. Their updates `0x46e600` / `0x46e810`: the centre
+      P + F × d, with d = (1 − age × 0.2) × 4000, + w × row 1 of `0x40f660`(sin a · F, cos a), with a = phase / 2 and
+      w = (1 − u) × 525 + 700, u = 1 − d / 4000; the turn by dt × 250 / 125; the phase by dt × 0.31416. The mote's
+      alpha is min(u × 383, 255) × 0.75 and the glow's grey min(u × 92, 92).
+    - **Ported.** `src/ride.c` (`fx_dir`, `fx_pt`, the host's `wake`), `src/particle.c` (`part_wake`, `wake`,
+      `part_mote_tick`, `mote`), `src/view.c` (`mh_wake` and `obj_marker_pt`, type 8 numbered by message 1200 and
+      ticked after her update, the WAKE / MOTE / FX lines).
+    - **Tools.** `tools/wakecmp.py` (WAKE, MOTE, FX and the particles' PART lines in both, their closed forms, the
+      CRT's draws from holdrand `0x4d2470`); `tools/randcount.py` (the original's rand() callers on a level).
+    - **Checked.** MG_01, 20 s: the boat's points from her `+0xc` within 2.1 (median 1.4), 39 wake spawns after the
+      first in both (periods 50–51 / 51 ticks), the wake particles on the update within 0.014 / 0.007. MG_06, 20 s:
+      the same six type 8 objects (slots 2–7, count 6); spawns every 25.7 / 25 ticks; all 274,686 / 294,750 particle
+      lines on the update within 0.078 / 0.080, alpha within 1. The CRT's draws by 18 s: 1864 in the original, 1565
+      in the viewer (83 before the motes). They cannot be in step, because the original spawns by its frame rate.
+      The viewer's logs are byte-equal to the last build's on Level_01–08, MG_02 and Garden (60 s); MG_03 and MG_05
+      differ only by the FX lines.
+    - **Not done.** The seeds' sparkle and pickup burst (`0x495270`, `0x4954f0`), `0x494230`'s draws, tool 4's
+      controller particles (`0x48b130`, `0x48b220`); the crash seeds' directions stay out of step.

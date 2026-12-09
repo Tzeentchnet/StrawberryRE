@@ -80,11 +80,15 @@ In order:
      `0x4353f0` and its sounds are not ported).
 9. Otherwise her animation request: 0x3a/0x39 (MG_05: 0x46/0x45, while the side sound's wait is out) when left/right is
    pressed, 0x3b/0x3c while up/down is held, 0x4c on MG_05 under speed 10, else 0x38. None while hopping or held.
-10. On a fresh left or right press, with no hop and no hold, a side sound once the wait `+0xb74` is out: MG_05 sample
+10. At `0x47f29b` her new facing and her point go to `[0x559aa0]` and `[0x559ac0]`, which type 8's motes read. On MG_01
+    and MG_06 the wake follows (`0x49b930(her, facing × speed)`): a billboard every 0.5 s from her boat's marker 0 or
+    1, in turn. Both are in [PARTICLE.md](PARTICLE.md) §11.
+11. On a fresh left or right press, with no hop and no hold, a side sound once the wait `+0xb74` is out: MG_05 sample
     rand() % 4 + 11 and 0.1 s (and the frame ends there), MG_01 and MG_06 rand() % 4 + 15 and 1.5 s. The samples are
     not ported; their rand() is.
 
-The wake's particles (`0x49b930`, MG_01 and MG_06) and the engine's pitch are not ported.
+
+The engine's pitch is not ported.
 
 ### 1.3 The hop `0x47f750`, `0x47f7b0`
 
@@ -155,7 +159,8 @@ takes the speed from 1000 to 0 over 3.5 s, and MG_05's from 2000 to 0 over 2 s.
 
 - The camera's shake (`0x489570`, MG_05's crash).
 - MG_05's hit objects (`0x4353f0`) and their sounds. The seeds she drops in a crash are ported (COLLECT.md §3.2).
-- The engine's loop and pitch, the side samples (`0x4711e0`), the wake's particles (`0x49b930`).
+- The engine's loop and pitch, the side samples (`0x4711e0`). The wake and type 8's motes are ported
+  ([PARTICLE.md](PARTICLE.md) §11).
 - `0x451ce0`'s outfit sync.
 
 ## 7. The checks

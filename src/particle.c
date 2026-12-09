@@ -441,6 +441,9 @@ void part_convert(ParticlePool *pp, const float obj_pos[3], int32_t a, int simpl
     memcpy(t->pos, at, sizeof at);
 }
 
+static void wake(const ParticlePool *pp, Particle *p);
+static void mote(const ParticlePool *pp, Particle *p, float dt, int glow);
+
 void part_frame(ParticlePool *pp, float dt)
 {
     for (int i = 0; i < pp->nt; i++) {   /* list T */
@@ -470,6 +473,9 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_SMOKE: smoke(p, dt, 200.0f, 100.0f, 1); break;
             case PART_SMOKE_ADD: smoke(p, dt, 250.0f, 30.0f, 0); break;
             case PART_PETAL: petal(p); break;
+            case PART_WAKE: wake(pp, p); break;
+            case PART_MOTE: mote(pp, p, dt, 0); break;
+            case PART_MOTE_ADD: mote(pp, p, dt, 1); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);
@@ -491,6 +497,112 @@ void part_frame(ParticlePool *pp, float dt)
             i--;
         }
     }
+}
+
+/* 0x46e600 (the motes) and 0x46e810 (the glows): her point + her facing x d, d = (1 - age x 0.2) x 4000 (4000 ahead to
+ * -2000), then out by w = (1 - u) x 525 + 700 along row 1 of 0x40f660's matrix of (sin a f, cos a), a = phase x 0.5,
+ * u = 1 - d / 4000; the turn += _ftol(dt x 250 or 125), the phase += dt x 0.31416. The mote's alpha is
+ * min(u x 383, 255) x 0.75, the glow's grey min(u x 92, 92) */
+static void mote(const ParticlePool *pp, Particle *p, float dt, int glow)
+{
+    const float *f = pp->ride_dir, *c = pp->ride_pt;
+    float d = (float)((1.0 - (double)p->age * 0.2f) * 4000.0f);   /* stored over the argument */
+    for (int j = 0; j < 3; j++) p->pos[j] = (float)((double)f[j] * d + c[j]);
+    double a = (double)p->phase * 0.5f, s = sin(a);
+    const float q[4] = { (float)(s * f[0]), (float)(s * f[1]), (float)(s * f[2]), (float)cos(a) };
+    double Q[9];
+    quat_mat(q, Q);
+    p->ang += (int32_t)((double)dt * (glow ? 125.0f : 250.0f));   /* _ftol */
+    float u = (float)(1.0 - (double)d * 0.00025f);
+    float w = (float)((1.0 - u) * 525.0f + 700.0f);
+    p->phase = (float)((double)dt * 0.31416f + p->phase);
+    p->pos[0] = (float)((double)w * (float)Q[3] + p->pos[0]);
+    p->pos[1] = (float)((double)(float)Q[4] * w + p->pos[1]);
+    p->pos[2] = (float)((double)(float)Q[5] * w + p->pos[2]);
+    if (!glow) {
+        double v = (double)u * 383.0f;
+        if (v > 255.0f) v = 255.0f;
+        p->rgba[3] = (uint8_t)(int32_t)(v * 0.75f);
+    } else {
+        double v = (double)u * 92.0f;
+        if (v > 92.0f) v = 92.0f;
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = (uint8_t)(int32_t)v;
+    }
+}
+
+void part_mote_tick(ParticlePool *pp, PartMote *m, int32_t n, float dt)
+{
+    m->clock = (float)((double)m->clock - dt);
+    if (m->clock > 0) return;
+    m->phase = (float)((double)m->phase + 0.1416f);
+    int glow = crt_rand() % 2 == 0;
+    Particle *p = part_take(pp);
+    if (p) {
+        p->age = 0, p->life = 7.5f;
+        p->kind = glow ? 5 : 4, p->uv = 0;
+        if (!glow) {
+            p->fn = PART_MOTE;
+            p->img = (int)(crt_rand() % 3) + 4;   /* 0x41ffd0(0, 3) */
+        } else {
+            p->fn = PART_MOTE_ADD;
+            p->img = 7;   /* the common bank's + 0x888 */
+        }
+        p->ang = crt_rand() % 0x200;
+        double r = rand01();
+        if (!glow) {
+            p->size = (float)(r * 256.0f + 192.0f);
+            p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0;
+        } else {
+            p->size = (float)((r * 128.0f + 192.0f) * 2);
+            p->rgba[0] = p->rgba[1] = p->rgba[2] = p->rgba[3] = 0;
+        }
+        p->phase = (float)((double)m->idx * 6.2832f / n + m->phase);   /* fild, fmul, fidiv */
+    }
+    m->clock = 0.25f;
+}
+
+/* 0x49b8b0: t = age / life as the x87 has it */
+static void wake(const ParticlePool *pp, Particle *p)
+{
+    double t = (double)p->age / p->life, a = t * -200.0f;
+    memcpy(p->pos, pp->wake_pt[p->follow], sizeof p->pos);
+    for (int j = 0; j < 3; j++) p->pos[j] = (float)(a * p->org[j] + p->pos[j]);
+    p->pos[1] = (float)(t * 100.0f + p->pos[1]);
+    p->size = (float)((t + 0.25f) * 64.0f);
+    p->rgba[3] = (uint8_t)(int32_t)((1.0 - t) * 255.0f);   /* _ftol */
+}
+
+static float g_wake_clock;          /* 0x5ceb30 */
+static uint8_t g_wake_side = 1;     /* 0x4d23d0 */
+
+void part_wake_state(float *clock, int *side) { *clock = g_wake_clock, *side = g_wake_side; }
+
+void part_wake(ParticlePool *pp, int have, const float p0[3], const float p1[3], const float v[3], float dt)
+{
+    g_wake_clock = (float)((double)g_wake_clock - dt);
+    if (!have) return;   /* "No vector in the boat for the FX" */
+    memcpy(pp->wake_pt[0], p0, sizeof pp->wake_pt[0]);
+    memcpy(pp->wake_pt[1], p1, sizeof pp->wake_pt[1]);
+    if (g_wake_clock > 0) return;
+    g_wake_clock = 0.5f;
+    Particle *p = part_take(pp);   /* 0x49b7c0(point, v) */
+    if (p) {
+        p->age = 0, p->life = 1;
+        p->fn = PART_WAKE;
+        p->img = 8, p->kind = 4, p->uv = 0;   /* the common bank's + 0x9c0 */
+        p->ang = crt_rand() % 0x200;          /* 0x41ffc0(0x200) */
+        p->size = 0;
+        p->follow = g_wake_side ? 0 : 1;
+        memcpy(p->pos, pp->wake_pt[p->follow], sizeof p->pos);
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = p->rgba[3] = 0xff;
+        memcpy(p->org, v, sizeof p->org);   /* +0x5c: normalized when longer than 0 */
+        double l = sqrt((double)v[0] * v[0] + (double)v[1] * v[1] + (double)v[2] * v[2]);
+        if (l > 0) {
+            double k = 1.0 / l;
+            for (int j = 0; j < 3; j++) p->org[j] = (float)(k * p->org[j]);
+        }
+    }
+    g_wake_side = !g_wake_side;
 }
 
 static uint32_t argb(const uint8_t c[4]) { return (uint32_t)c[3] << 24 | (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2]; }

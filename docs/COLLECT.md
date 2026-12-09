@@ -212,7 +212,8 @@ lines).
 
 - MG_06, 25 s: the crash drops 5 of 5 at 18.87 / 18.86 s, the same seeds (591, 590, 589, 578, 510, the last taken
   first), her feet within 0.34 and her axes within 0.0001, |v| 545..600 in both. The directions differ because the
-  CRT rand is not in step there (the wake's particles are not ported). The anchor is slot 1 (her) on every frame.
+  CRT rand is not in step there. The wake and type 8's motes are ported now, but they spawn by the original's frame
+  rate ([PARTICLE.md](PARTICLE.md) §11.4). The anchor is slot 1 (her) on every frame.
   With the original's speeds, both tracks follow the closed form above (the original within 0.28, the viewer within
   0.05: the float rounding of vy over the frames). The gap between them is the frame clock and her own position, a
   median of 22. The end is at 23.87 / 23.85 s, after 5 s in both. Both enter the five seeds' volumes on the crash's

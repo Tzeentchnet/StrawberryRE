@@ -329,10 +329,11 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–83 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–84 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The rest of the mini-games' ride: the wake's particles (`0x49b930`, MG_01 and MG_06; they draw rand(), so the
-   crash seeds' directions follow once they are in), MG_05's hit objects (`0x4353f0`), the engine's and the sides'
-   sounds.
+1. The rest of the mini-games' ride: MG_05's hit objects (`0x4353f0`), the engine's and the sides' sounds. The seeds'
+   sparkle and pickup burst (`0x495270`, `0x4954f0`) are the next rand() users on MG_01 and MG_06
+   ([docs/PARTICLE.md](docs/PARTICLE.md) §11.4). The stream cannot be in step with the original there, which spawns
+   by its frame rate.
 2. The camera's shake (`0x489570`, messages 540..542, the object at M+0x230) and the stick's part in the follow
    camera ([docs/CAMERA.md](docs/CAMERA.md) §9).

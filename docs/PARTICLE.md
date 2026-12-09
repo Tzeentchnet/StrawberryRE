@@ -1,10 +1,11 @@
 # The particle pool, the hurt's stars and tool 3's glows
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe keeps its particles, how it puts
-them into the renderer's lists, and how the hurt's stars (`0x48b690`) and tool 3's glows, spark and bursts use them.
-Ported in `src/particle.c` (lists T, B and M, the stars, the spark, the bursts), `src/wand.c` (the glow) and
-`src/view.c` (the tick and the draw, `--view`). Checked against the original with `tools/partcmp.py` and
-`tools/wandpartcmp.py` (§9). Written for ROADMAP Phase 5 (2026-12-07).
+them into the renderer's lists, and how the hurt's stars (`0x48b690`), tool 3's glows, spark and bursts, and the
+mini-games' wake and motes (§11) use them. Ported in `src/particle.c` (lists T, B and M, the stars, the spark, the
+bursts, the wake, the motes), `src/wand.c` (the glow) and `src/view.c` (the tick and the draw, `--view`). Checked
+against the original with `tools/partcmp.py`, `tools/wandpartcmp.py` (§9) and `tools/wakecmp.py` (§11.4). Written
+for ROADMAP Phase 5 (2026-12-07; §11 2026-12-08).
 
 ## 1. The pool
 
@@ -272,3 +273,119 @@ renderer's lists 4 and 5 and the pending entry (images 44, 45, 46, 112: GLOWQ), 
   - the menus' particles (`0x49b710`);
   - list M's other user `0x49c570`.
 - Cameras 1..3 (the viewer has one).
+
+## 11. The mini-games' wake and motes
+
+Both read what the ride (MINIGAME.md §1.2) leaves each frame. At `0x47f29b`, after her animation request, the ride
+copies her new facing (the turned, normalized direction) to `[0x559aa0]` and her point on the trajectory `+0xa80` to
+`[0x559ac0]`, on every mini-game. The pool's statics keep them between frames.
+
+### 11.1 The wake `0x49b930(her, v)` (MG_01 and MG_06)
+
+The ride calls it at `0x47f304` when the level is MG_01 or MG_06 (App`+0x3f0` 1 or 12), with v = her new facing ×
+the frame's speed (after a fork's forced speed).
+
+1. The clock `[0x5ceb30]` −= the game's dt.
+2. It asks her model for markers 0 and 1 (`0x4372c0(0, out, 0)` and `(0, out, 1)`: mask 0 matches any marker node,
+   FORMAT_INS.md §2.1). Without both it prints "No vector in the boat for the FX" and stops. Otherwise each marker's
+   first point, posed, goes to `0x5ceb18` and `0x5ceb24`.
+3. When the clock is at or below 0, it is set to 0.5. One billboard is thrown (`0x49b7c0`) from the point the toggle
+   `[0x4d23d0]` picks (set: `0x5ceb18`, clear: `0x5ceb24`), and the toggle is flipped. The toggle starts at 1; the
+   clock, toggle and points are statics that no level load resets.
+
+**The billboard** `0x49b7c0(&point, &v)`: life 1, update `0x49b8b0`, common image 8 (`+0x9c0`), list 4, uvs 0, turn
+rand() % 512 (its one draw), side 0, white. `+0x58` keeps the pointer to the static point, and `+0x5c` holds v,
+normalized when its length is above 0.
+
+**Its update** `0x49b8b0`, with t = age / life in the x87's precision:
+
+- centre = the point as the statics hold it now + t × −200 × `+0x5c`, then + t × 100 in y. So it follows the boat's
+  marker, drifts 200 behind and rises 100 over its second;
+- side = (t + 0.25) × 64;
+- alpha = _ftol((1 − t) × 255).
+
+On a 100 Hz tick the clock needs 51 ticks to go from 0.5 to 0 or below (0.5 − 50 × 0.01 in floats is 1.9e−7). The
+original counts each rendered frame's dt, so its period is 0.5 s plus part of a frame.
+
+### 11.2 Type 8, the motes (MG_01 and MG_06)
+
+Type 8 (12 instances in the scripts, vtable `0x4be858`, ctor `0x46e420`, size 0x180) has no model of its own. The ctor
+sets `+0x174` = `[0x559acc]` and increments that count; the dtor `0x46e4e0` sets the count back to 0. Slot 1
+(`0x46e520`) clears the phase `+0x16c` and slot 2 (`0x46e530`) the clock `+0x170`.
+
+**Its tick** (slot 6, `0x46e980`), from the objects' walk `0x402990` after her update:
+
+1. The clock `+0x170` −= the pool's dt `[0x55a110]`.
+2. When it is at or below 0: the phase `+0x16c` += 0.1416, then rand() % 2. If that is non-zero, a mote
+   (`0x46e540`), else a glow (`0x46e770`). The clock is then set to 0.25.
+
+| | The mote `0x46e540` | The glow `0x46e770` |
+|---|---|---|
+| life | 7.5 | 7.5 |
+| image | 4 + rand() % 3 (`0x41ffd0(0, 3)`) | 7 (`+0x888`) |
+| list | 4 | 5 (added) |
+| turn | rand() % 512 | rand() % 512 |
+| side | r × 256 + 192 | (r × 128 + 192) × 2 |
+| colour | (0x80, 0x80, 0x80), alpha 0 | 0 |
+| update | `0x46e600` | `0x46e810` |
+
+Here r is rand() / 32767 (`0x41fff0`). That is 3 draws for a glow and 4 for a mote, besides the tick's %2. Both
+set `+0x58` = `+0x174` × 6.2832 / `[0x559acc]` + the phase (fild, fidiv) and `+0x5c` = `+0x174`.
+
+**Their update** (`0x46e600`, `0x46e810`), with F = `[0x559aa0]` and P = `[0x559ac0]`:
+
+- d = (1 − age × 0.2) × 4000, stored as a float. The mote starts 4000 ahead of her point, passes her at 5 s and is
+  2000 behind at the end;
+- centre = P + F × d;
+- a = `+0x58` × 0.5, and the quaternion (sin a · F, cos a) goes through `0x40f660`;
+- the turn += _ftol(the pool's dt × 250), or × 125 for the glow;
+- u = 1 − d × 0.00025 and w = (1 − u) × 525 + 700, so the radius is 1225 far ahead, 700 at her and 437 behind;
+- `+0x58` += the pool's dt × 0.31416;
+- centre += w × row 1 of the matrix (its elements 3, 4, 5). Each mote circles her path in a tunnel that narrows as
+  it comes;
+- the mote's alpha = _ftol(min(u × 383, 255) × 0.75); the glow's grey (R = G = B) = _ftol(min(u × 92, 92)).
+
+### 11.3 The port
+
+- `src/ride.c` keeps `fx_dir` and `fx_pt` (`0x47f29b`) and calls the host's `wake` on MG_01 and MG_06.
+- `src/particle.c` has `part_wake` (the clock, toggle and points as statics or in the pool, which `part_clear` does
+  not reset) with its update `wake`, and `part_mote_tick` with its update `mote`.
+- In `src/view.c`:
+  - `mh_wake` takes her model's markers 0 and 1 (`obj_marker_pt`, posed now);
+  - `ride_tick` copies the ride's two vectors into the pool;
+  - the tick runs type 8's slot 6 for each type 8 object, in slot order, after `class_tick` (her update);
+  - message 1200 numbers the type 8 objects (`World.nmote`).
+- `--anim-log` writes WAKE, MOTE and FX lines, and the PART lines of updates 7 (the wake: `dir`), 8 and 9 (the mote and
+  the glow: `phase`).
+
+### 11.4 Checked
+
+`tools/wakecmp.py LEVEL` runs the original under `tools/vmtrace.py`'s level warp with breakpoints:
+
+- in `0x49b930` once both points are read (WAKE), and on its "No vector" branch;
+- after either spawn in `0x46e980` (MOTE: slot, `+0x174`, the count, the phase and the CRT's holdrand `0x4d2470`);
+- just after the pool's walk (FX: the ride's vectors and the pool's dt, then PART lines of updates `0x49b8b0`,
+  `0x46e600` and `0x46e810`).
+
+It compares them with the viewer's lines. The draws are counted from holdrand back to the level's srand(1). The
+results, 2026-12-08 (20 s each):
+
+- **MG_01.** The wake runs on every frame of the ride in both, never without its points. Her boat's two points
+  from her `+0xc` agree within 2.1 (median 1.4), and their spacing within 0.002. 39 spawns after the first in both.
+  The original's period is 50–51 ticks (its frame clock), the viewer's 51. The original's particles fit the update
+  above within 0.014 and the viewer's within 0.007; size and alpha are within 1 in both.
+- **MG_06.** The same, with the points a median of 1.4 apart. 36 of 1905 ticks are more than 5 apart, up to 55,
+  all in the crash's animation at 19.0–19.2 s, which starts a tick apart. Type 8: the same six objects (slots 2–7, `+0x174` 0–5, count 6) in both. The spawns
+  come every 25.7 ticks in the original (468) and every 25 in the viewer (480). Each of the 274,686 / 294,750 particle
+  lines fits the update within 0.078 / 0.080, with alpha within 1.
+- **Not in step.** The original draws rand() about once a tick there: 1985 draws by the crash at 18.86 s. The viewer
+  had 83 with the wake alone, and has 1565 by 18.0 s with the motes. The wake and the motes run on the frame's dt, so their spawns, and
+  so the draws, follow the original's frame rate. The ported rand() users cannot put the stream in step with a 100 Hz
+  tick. The crash seeds' directions (COLLECT.md §3.2) therefore still differ. `tools/randcount.py LEVEL` lists the
+  original's rand() callers. On MG_06 over 19 s: type 8 1830 draws, the seeds' sparkle `0x495270` 96, the pickup burst
+  `0x4954f0` 150, `0x494230` 70, tool 4's controller (`0x48b130`, `0x48b220`) 100, the wake 37, the ambience 6.
+- The viewer's logs are byte-equal to the last build's on Level_01–08, MG_02 and Garden (60 s). MG_03 and MG_05
+  differ only by the new FX lines (they have no type 8 object and no wake). MG_01 and MG_06 change from their first
+  tick.
+
+A screenshot of MG_01 at 12 s shows the motes (the gold stars and glows of images 4–7) around the boat.

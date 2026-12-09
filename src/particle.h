@@ -10,8 +10,9 @@
 #define PARTICLE_H
 #include <stdint.h>
 
-/* list B's updates +0x88: 0x48ba50, 0x48b940, 0x48ead0, 0x48f150, 0x48f210, 0x48f590 */
-enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL };
+/* list B's updates +0x88: 0x48ba50, 0x48b940, 0x48ead0, 0x48f150, 0x48f210, 0x48f590, 0x49b8b0, 0x46e600, 0x46e810 */
+enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
+       PART_MOTE_ADD };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -29,6 +30,8 @@ typedef struct {
     float dir[3];           /* +0x64, a star's way out (normalized, in the camera's plane) */
     float pr, phi, omega;   /* +0x64, +0x68, +0x6c in a petal: its radius, its turn at the start, its speed */
     uint8_t flag;           /* +0x70, a star turns forwards (else backwards); a petal waits for its start */
+    int8_t follow;          /* +0x58 in a wake's: which of the pool's wake points (0x5ceb18, 0x5ceb24) it follows */
+    float phase;            /* +0x58 in type 8's: its turn about her facing (x 0.5) */
     int fn;                 /* +0x88 */
     /* the streak 0x487330 a star's update adds to list 5 (from org to pos), kept for the frame */
     uint8_t streak;
@@ -85,6 +88,10 @@ typedef struct {
     PartMat m[PART_M_MAX];
     int nm;                 /* +0x70cbc */
     PartHost host;
+    float wake_pt[2][3];    /* 0x5ceb18, 0x5ceb24: the boat's two wake points of the last ride frame */
+    float ride_dir[3];      /* [0x559aa0]: her facing of the last ride frame (0x47f29b) */
+    float ride_pt[3];       /* [0x559ac0]: her point on the trajectory then */
+
 } ParticlePool;
 
 /* a camera's axes as 0x55a0dc / 0x55a034 / 0x55a0ac / 0x55a07c hold them: the unmirrored right, up, forward */
@@ -107,6 +114,22 @@ void part_burst(ParticlePool *pp, const float at[3], int a, int b);
 /* 0x48f6d0(entry): the conversion's burst at the object (+100 up for a = 2): 0x48eb30(at, a == 0, simple), and for a
  * simple one a timer of 0.4 s that ends in 0x48eb30(at, 0, 1) */
 void part_convert(ParticlePool *pp, const float obj_pos[3], int32_t a, int simple);
+/* 0x49b930(her, v) from the ride (0x47f304, MG_01 and MG_06; v = her new facing x the speed): the clock [0x5ceb30]
+ * counts dt down; with both points (her model's markers 0 and 1, 0x4372c0(0, out, 0 / 1); have = 0: "No vector in
+ * the boat for the FX", nothing else) they are kept, and when the clock is out it is set to 0.5 and one billboard
+ * (0x49b7c0) is thrown from the point the toggle [0x4d23d0] picks, the toggle flipped. Its update 0x49b8b0 follows
+ * that point: + t x -200 along v (normalized) + t x 100 up, side (t + 0.25) x 64, alpha (1 - t) x 255. One rand()
+ * (% 512: its turn) a billboard. The clock, the toggle and the points are the exe's statics, never reset (the
+ * clock starts at 0, the toggle at 1) */
+void part_wake(ParticlePool *pp, int have, const float p0[3], const float p1[3], const float v[3], float dt);
+void part_wake_state(float *clock, int *side);   /* [0x5ceb30], [0x4d23d0] (the logs) */
+/* type 8 (vtable 0x4be858, ctor 0x46e420): the mini-games' motes. Its tick (slot 6, 0x46e980) counts the clock
+ * +0x170 down by the pool's dt; when out, the phase +0x16c += 0.1416, rand() % 2 picks a mote (0x46e540: images 4..6,
+ * list 4) or a glow (0x46e770: image 7, list 5), the clock is set to 0.25. Slot 1 clears the phase, slot 2 the clock.
+ * idx is its +0x174 (the ctors' count [0x559acc] then), n that count now. The motes run 7.5 s from 4000 ahead of her
+ * point to 2000 behind, turning about her facing at 700..1225 (docs/PARTICLE.md §11) */
+typedef struct { float phase, clock; int32_t idx; } PartMote;
+void part_mote_tick(ParticlePool *pp, PartMote *m, int32_t n, float dt);
 
 /* the quad of one (0x485450, 0x486c40) facing a camera: 6 vertices (two triangles), with the colour as D3DCOLOR */
 typedef struct { float x, y, z; uint32_t c; float u, v; } PartVert;

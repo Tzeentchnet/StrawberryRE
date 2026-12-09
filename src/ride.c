@@ -402,7 +402,13 @@ decay_dn:
     else if (down_held && !(*hold > 0)) h->post(h->ctx, 0x3c);
     else if (r->speed < 10 && m5) h->post(h->ctx, 0x4c);
     else h->post(h->ctx, 0x38);
-    /* MG_01 / MG_06: the wake's particles (0x49b930) are not ported */
+    memcpy(r->fx_pt, r->pt, sizeof r->fx_pt);   /* 0x47f29b: [0x559ac0], [0x559aa0] */
+    memcpy(r->fx_dir, dir, sizeof r->fx_dir);
+    if (ma && h->wake) {   /* 0x47f2da: the wake's particles along her new facing x the speed */
+        float v[3];
+        for (int q = 0; q < 3; q++) v[q] = (float)((double)dir[q] * s);
+        h->wake(h->ctx, v);
+    }
     if (r->side_t > 0) r->side_t = (float)((double)r->side_t - dt);
     if ((h->pressed(h->ctx, 0) || h->pressed(h->ctx, 1)) && !(r->side_t > 0) && r->hop_state == 0 && !(*hold > 0)) {
         if (m5) {

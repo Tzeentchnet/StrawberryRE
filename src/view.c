@@ -180,6 +180,7 @@ typedef struct {
     SeedFly seed;            /* type 20: a dropped seed's throw and flight; seed.left (+0x18c) is its retake delay */
     uint32_t mask;           /* +0x150: the draw skips the .hsm packs whose field4 has none of these bits (0x44283f);
                               * 0xffffffff from the base ctor 0x434600, type 60 picks its outfit's variant */
+    PartMote mote;           /* type 8: +0x16c, +0x170, +0x174 (src/particle.c) */
 } Obj;
 
 /* A mocap file, loaded once by name (LoadMocap 0x406ff0 loads the level's set; 0x468ac0 those the scripts name) */
@@ -348,6 +349,7 @@ typedef struct {
     Boot *boot;          /* App's state 2: the trailer's request starts it */
     Camera camera;       /* camera 0's holders (src/camera.c, docs/CAMERA.md) */
     int cam_target_ok;   /* her slot 4 has set cam_target since the level's load */
+    int32_t nmote;       /* [0x559acc]: type 8's ctors so far (src/particle.c) */
     float cam_now;       /* the camera's tick, seconds of VM time (holder C poses its object then) */
     float cam_target[3]; /* the player's +0x2d0: her slot 4 sets it, the follow camera adds its lead (0x454bd0) */
     int game_cam;        /* the window draws from the game camera once it has a motion (no --cam; G toggles) */
@@ -2446,6 +2448,25 @@ static int obj_marker_pts(World *w, const Obj *o, float now, uint32_t idx, float
     return 1;
 }
 
+/* 0x4372c0(0, out, idx)'s first point alone (a marker of one point is enough there) */
+static int obj_marker_pt(World *w, const Obj *o, float now, uint32_t idx, float p[3])
+{
+    if (o->model < 0) return 0;
+    const InsModel *md = &w->ins.model[o->model];
+    if (idx >= md->nmarker) return 0;
+    uint32_t nd = md->marker[idx];
+    const InsNode *n = &md->node[nd - 1];
+    if (n->npoints < 1 || !md->pt || n->first_pt + 1 > md->npt) return 0;
+    int anim;
+    float frame;
+    obj_pose(w, o, now, &anim, &frame);
+    const float (*m)[4] = w->pose[nd].m;
+    const float *v = md->pt[n->first_pt];
+    for (int r = 0; r < 3; r++)
+        p[r] = (float)(((double)v[2] * m[r][2] + (double)v[0] * m[r][0]) + (double)m[r][1] * v[1] + m[r][3]);
+    return 1;
+}
+
 /* 0x4b31a0 on a leaf's soft press: its new frame, then the reset (slot 2) with the leaf posed there. A leaf without
  * one (the original's "Leafs for Dream plant must be physics object") takes the rows as they are */
 static void leaf_frame(World *w, int32_t slot, const float rows[3][4], float now)
@@ -3447,6 +3468,9 @@ static void seed_mg_tick(World *w, Obj *o, float now, float dt)
 static void part_log(World *w, int32_t t)
 {
     const ParticlePool *pp = w->part;
+    if (w->ride.on)   /* [0x559aa0], [0x559ac0], which type 8's particles read */
+        fprintf(w->animlog, "FX %d dir=%.5f,%.5f,%.5f pt=%.3f,%.3f,%.3f\n", t, pp->ride_dir[0], pp->ride_dir[1],
+                pp->ride_dir[2], pp->ride_pt[0], pp->ride_pt[1], pp->ride_pt[2]);
     for (int i = 0; i < pp->nt; i++) {
         const PartTimer *p = &pp->tl[i];
         fprintf(w->animlog, "PARTT %d %d fn=%d t=%.4f life=%.4f age=%.4f pos=%.2f,%.2f,%.2f start=%.2f,%.2f,%.2f "
@@ -3465,6 +3489,10 @@ static void part_log(World *w, int32_t t)
                     p->pr, p->phi, p->omega);
         else if (p->fn == PART_SMOKE || p->fn == PART_SMOKE_ADD)
             fprintf(w->animlog, " way=%.4f,%.4f,%.4f uv=%d", p->org[0], p->org[1], p->org[2], p->uv);
+        else if (p->fn == PART_WAKE)
+            fprintf(w->animlog, " dir=%.4f,%.4f,%.4f", p->org[0], p->org[1], p->org[2]);
+        else if (p->fn == PART_MOTE || p->fn == PART_MOTE_ADD)
+            fprintf(w->animlog, " phase=%.4f", p->phase);
         fputc('\n', w->animlog);
     }
     for (int i = 0; i < pp->nm; i++) {
@@ -3750,11 +3778,35 @@ static void mh_crash(void *c)   /* 0x401e20(0.5, 0x80ffffff), then the seeds she
     seeds_drop_mg(w);
 }
 static void mh_shake(void *c) { (void)c; }   /* 0x489570: the camera's shake, not ported */
+static int obj_marker_pt(World *w, const Obj *o, float now, uint32_t idx, float p[3]);
+/* 0x49b930(her, v): her model's markers 0 and 1 (0x4372c0(0, out, 0 / 1)), their first points posed. --anim-log:
+ * WAKE t have p0 p1 v her clock side, the clock and toggle after the call (tools/wakecmp.py) */
+static void mh_wake(void *c, const float v[3])
+{
+    World *w = c;
+    float p0[3] = { 0 }, p1[3] = { 0 };
+    int have = 0;
+    if (w->player_slot >= 0) {
+        const Obj *o = &w->obj[w->player_slot];
+        have = obj_marker_pt(w, o, w->cam_now, 0, p0) && obj_marker_pt(w, o, w->cam_now, 1, p1);
+    }
+    part_wake(w->part, have, p0, p1, v, 0.01f);
+    if (w->animlog) {
+        int32_t t = w->vm ? w->vm->time : 0;
+        float ck;
+        int sd;
+        part_wake_state(&ck, &sd);
+        const float *f = w->player.pos;
+        fprintf(w->animlog, "WAKE %d %d p0=%.3f,%.3f,%.3f p1=%.3f,%.3f,%.3f v=%.3f,%.3f,%.3f her=%.3f,%.3f,%.3f "
+                "clock=%.4f side=%d seed=%u\n", t, have, p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], v[0], v[1], v[2],
+                f[0], f[1], f[2], ck, sd, crt_rand_seed());
+    }
+}
 
 static MgHost ride_host(World *w, float now)
 {
     MgHost h = { w, w->level_index, now, mh_down, mh_pressed, mh_value, mh_post, mh_reset, mh_sound, mh_sample,
-                   mh_blend, mh_set_fov, mh_project, mh_wall, mh_crash, mh_shake, mh_rnd };
+                   mh_blend, mh_set_fov, mh_project, mh_wall, mh_crash, mh_shake, mh_rnd, mh_wake };
     return h;
 }
 
@@ -3781,6 +3833,8 @@ static void ride_tick(World *w, int32_t t, float now)
     MgHost h = ride_host(w, now);
     RideRing ring = { w->hud.ring_a, w->hud.ring_x, w->hud.ring_y };
     ride_frame(r, &w->forks, &h, 0.01f, &p->land, p->pos, p->face, w->ride_scale, &w->mg_time, &ring);
+    memcpy(w->part->ride_dir, r->fx_dir, sizeof r->fx_dir);   /* [0x559aa0], [0x559ac0] */
+    memcpy(w->part->ride_pt, r->fx_pt, sizeof r->fx_pt);
     w->hud.ring_a = ring.alpha, w->hud.ring_x = ring.x, w->hud.ring_y = ring.y;
 }
 
@@ -4996,6 +5050,10 @@ static void script_drain(World *w, Script *sc)
             if (o->type != 70) obj_attach(w, slot);
             if (o->type == 320) swarm_make(&w->swarm);   /* the ctor 0x45ce10 sets [0x558654] */
             if (o->type == 330) fork_add(&w->forks, slot);   /* its init 0x45dad0 lists it (0x55866c) */
+            if (o->type == 8) {   /* the ctor 0x46e420: +0x174 = [0x559acc]++; slots 1 and 2 clear +0x16c, +0x170 */
+                o->mote.idx = w->nmote++;
+                o->mote.phase = o->mote.clock = 0;
+            }
             break;
         case 445: case 446: case 447:
             mocap_msg(w, sc, o, m);
@@ -5212,6 +5270,14 @@ static void script_run(World *w, Script *sc, int32_t t)
         script_drain(w, sc);
         dyn_list(w);
         class_tick(w, sc->vm->time * 0.01f, 0);
+        for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)   /* 0x402990 after her update: type 8's slot 6 */
+            if (w->obj[i].type == 8) {   /* --anim-log: MOTE t slot idx n phase seed, on each spawn (tools/wakecmp.py) */
+                int fire = !((float)((double)w->obj[i].mote.clock - 0.01f) > 0);
+                part_mote_tick(w->part, &w->obj[i].mote, w->nmote, 0.01f);
+                if (fire && w->animlog)
+                    fprintf(w->animlog, "MOTE %d %u idx=%d n=%d phase=%.4f seed=%u\n", sc->vm->time, i,
+                            w->obj[i].mote.idx, w->nmote, w->obj[i].mote.phase, crt_rand_seed());
+            }
         {   /* 0x4025d0 after the player's update 0x4028b0: 0x44bc40 feeds the follow camera her facing, then
              * 0x40c300 runs the cameras; her slot 4 (below) sets the +0x2d0 they read next frame */
             CamHost ch = cam_host(w);
