@@ -497,7 +497,9 @@ its first walk from S, the viewer's as its tick at S built it). It then runs the
 Each line is checked against its update's closed form. Results, 2026-12-09:
 
 - **Level_01, her feet on seed 2181 at 46 s**, after the intro's cut-scene (56 s): the same four seeds throw their
-  sparkles at 46.00 in both (2182, 2181, 1129, 1095), the burst is at 46.01 at the same point, and the launch is
+  sparkles at 46.00 in both, in the same order since 2026-12-09 (2182, 2181, 1129, 1095: her query in the frame of
+  the move relinks them, FORMAT_INS.md §9; the viewer threw them 2181, 2182, 1095, 1129 before), the burst is at
+  46.01 at the same point, and the launch is
   kind 1 in both. The sparkles' centres are within 0.009 of the closed form in both, the fades within 0.009 with
   grey within 1. The bursts are within 0.113 / 0.079 with grey within 1, all with the turn's sense negative. Seeds 2181
   and 2182 come into view in the cut-scene at 12.13–12.14 / 12.04 s and leave it at 14.95 / 14.86 and 13.86 / 13.77:

@@ -417,6 +417,16 @@ void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float 
     else *frame = s->slot[0] >= 0 && (uint32_t)s->slot[0] < m->nanim ? (float)m->anim[s->slot[0]].nframes * phase : 0;
 }
 
+void anim_held(const InsAnimState *s, const InsModel *m, int *anim, float *frame)
+{
+    float L = anim_len(s, m, s->slot[0]), phase = L > 0 ? s->pos / L : 0;
+    if (phase > 1) phase = 1;
+    if (phase < 0) phase = 0;
+    *anim = s->slot[0];
+    if (s->slot[0] >= 1000) *frame = L * phase;
+    else *frame = s->slot[0] >= 0 && (uint32_t)s->slot[0] < m->nanim ? (float)m->anim[s->slot[0]].nframes * phase : 0;
+}
+
 /* 0x435200. A pass that wrapped (+0xc0 with +0xe4 = 1, speed not 0) or another clip splits the window: the old
  * clip's events up to t = 1000, then the new one's from 0, unless the old window was left at 1e9 (the controller
  * without sync). The .ins animations' node events are 0x434f90's, and none of the data has any */

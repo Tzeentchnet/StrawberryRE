@@ -1923,3 +1923,37 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       MG_06 have entries one tick later, at the cell's edge, as the original's positions show.
     - **Not done.** Level_07's 1110 and MG_02's 160 walk 0.04..0.10 s ahead of the original, so their events do too.
       The original's stale matrices are not modelled: a pickup the player's query did not reach counts as outside.
+93. ~~The order within a sector (Phase 5).~~ Done 2026-12-09 ([docs/FORMAT_INS.md](FORMAT_INS.md) §9, the sector
+    lists' order; [NPC.md](NPC.md) §5.3; [VM.md](VM.md) §5; [CAMERA.md](CAMERA.md) §2; [PARTICLE.md](PARTICLE.md)
+    §13):
+    - **The relink.** The clock `0x4438a0` poses an object at most once a frame (`+0x64` against the frame count
+      `[[0x50d174]]`, bumped by `0x402470`). Its tail `0x44449f` calls `0x413ab0(+0x6c)` unless `+8 & 0x20`: it
+      detaches the object and attaches it at the head of the sector under its first top-level node (kind-0x80 nodes
+      skipped). Slot 3 `0x434950` and the pickups' slot 20 `0x464f40` call it. The objects posed through slot 3 are the
+      ones her query and the NPCs' slot 19 test, the base cull `0x435590` (always), the sphere cull `0x466430` (in view,
+      with mesh or hull nodes) and the walk's second loop (`+8 & 0x80`). The stub slot 3 `0x402ff0` (types 20, 21,
+      23..26) never poses. The list build `0x4147b0` gives bit-0x20 objects bit 0x80 without a cull.
+    - **The frame's order.** `Game::Frame` `0x403000` builds the list (`0x4030f1` → `0x4026a0`) after the players'
+      update (her query) and the cameras, and before the walk. The docs had it after the frame. Level_07 traced: each
+      step re-cells its NPC (`0x4624eb`), and the drain's `0x481411` in the tick at 10 moves 1113 below 605, so the walk
+      steps 613, 611, 605, 1113, 1110, 1108 from the next frame.
+    - **Ported.** `src/view.c`: `obj_clock` (`Obj.pgen`, `World.pose_gen`), `obj_bit20`, the cull's clock in
+      `obj_list` (the next object read before the cull, as `0x4147b0` does), `cull_view` (camera 0's view in `--time`
+      ticks), `walk_pose`, the clock in `player_volumes` and `npc_volumes`; `class_tick` runs her first, then the
+      listed objects in the list's order (`CT_HER`, `CT_WALK`, `CT_NPC`); a tick runs the dynamic list, her update,
+      her query, the cameras (`cam_frame`), the list and the walk in that order. `anim_held` in `src/level/anim.c`
+      draws an object already posed in the frame from its clock's last state.
+    - **Checked** against the original: Level_01's four throws at 46.00 s in its order (2182, 2181, 1129, 1095); the
+      NPCs' volume events on Level_07 at 0.10 and 3.38 s in its order; MG_03's first frame seeds 834, 835, 833, 832,
+      831, 830 in its order; `tools/shotcmp.py --view-only` on the 10 saved shots, objects in another sector or floor
+      group 49 → 38 (Garden 2 → 1, Level_01 28 → 27, Level_02 2 → 0, Level_03 8 → 6, Level_07 4 → 0, MG_05 1 → 0),
+      the cull's agreement unchanged. The A/B of the compare tools against the last build: movement on 12 levels,
+      cameras, tools, voices, wand and the rides unchanged; npccmp Level_04 0 of 2 → 3 of 5 within 1; soundcmp
+      Level_01 67 → 68 of 90. The draws that follow the CRT's `rand()` move with the new order: MG_02's two blends at
+      −0.01 s (were +0.00), one fidget −2.13 s (was −0.33), facecmp's counts, seedcmp Level_02 one tick longer.
+    - **Not done.** Bit 0x20 is approximated by type, the classes' movers and her tools (from the original's
+      `.insts`). The objects the cull relinks flip their sector's order every frame, so that order depends on how
+      many frames the original draws. Level_01's slot 1494 now lands in another sector than the original's shot.
+      Live mode builds its list in the draw. The original's stale matrices (the pickups' stub slot 3) are not
+      modelled. MG_03's first frame (the split of ticks 1 and 9, the extra throws of 847..849, 990, 991) belongs to
+      the rest of the first frame.

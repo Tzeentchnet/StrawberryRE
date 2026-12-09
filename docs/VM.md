@@ -198,6 +198,12 @@ then 10 for the drain) and the tick at 10. Its cameras run once in that frame, a
 turns once a frame (CAMERA.md §4.2). The second frame is a tick. Before this the viewer ticked at 1..9 and ran about
 0.09 s ahead of the original in every comparison (the `--shift 0.1` of CAMERA.md §8).
 
+**A tick's order in the viewer** (since 2026-12-09) is the VM's tick and its drain (the end of the original's last
+frame), then `Game::Frame`'s: the frame count (`App::UpdateTime`), the dynamic list, her update with her volume query,
+the cameras, the frame's list and its cull, then the walk over that list in its order (CAMERA.md §2, FORMAT_INS.md §9).
+Before, her query and the list came at the end of the tick and the walk ran in slot order with the previous tick's
+list.
+
 **Frame.** `Game::VMFrame` (`0x402600`) runs these steps:
 
 1. `VM::Tick` (`0x447880`):

@@ -218,6 +218,14 @@ is the obstacle she crashes into at 22.88 s (MINIGAME.md §7). Its slot 1022 doe
 | MG_02, 60 s (160, 199) | 11 of 11 | 0..−4 ticks; 160 runs ahead |
 | Level_01, Level_08 (time 0) | 4 of 4, 1 of 1 | the same ticks |
 
+**The order within a tick** is the order of the NPCs' steps, the walk's over the frame's list
+([FORMAT_INS.md](FORMAT_INS.md) §9). Traced on Level_07 (`0x413ab0`, the walk's slot 6 `0x4029b6`): each step
+re-cells its NPC (`0x4624eb`), in the list's order, which keeps that order. In the frame that ends with the tick at 10,
+the drain re-cells the six through `0x481411` from 1113 down to 605. The next frame's list (built after that, before
+its walk) has them the other way round, and they step 613, 611, 605, 1113, 1110, 1108 from then on. The viewer walks
+in the list's order since 2026-12-09 (it stepped NPCs in slot order before), and builds the list between her update
+and the walk. Its events at 0.10 and 3.38 s now come in the original's order.
+
 Without them the last build had none of these events. Level_07's 1108 and 1110 and MG_02's 160, 198, 199 and 205 now
 leave the frame's list after their scripts' volumes (the last build stepped them for the whole 60 s). The original
 stops stepping them there too: Level_07's samples end at 4.50 and 3.50 s (`tools/npccmp.py --view-only`: 6 of 6

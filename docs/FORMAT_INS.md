@@ -296,19 +296,63 @@ walked once per frame (stamp `sector+4` against `[0x4ec21c]`). Its objects are t
 and the group of `+0x18` is in the frame's group list, and `+0x20` gets the frame stamp `[0x4eb190]`. Each one is
 put at the **head** of the list (`0x41494c`), so the list runs backwards: the last pair's sector first, and each
 sector's objects in the reverse of its own list. Then `+0x24` is set to −1 and `+8` bit 0x80 is cleared. The bit is
-set again if `+8 & 0x20` or if vtable slot 7, the cull, returns nonzero. The walk reads an object's next (`+0x28`)
-before its cull.
+set again at once if `+8 & 0x20` (`0x414963`: no cull, no pose), else if vtable slot 7, the cull, returns nonzero. The
+walk reads an object's next (`+0x28`) before its cull. `Game::Frame` (`0x403000`) builds the list (`0x4030f1` →
+`0x4026a0`) after the players' update (`0x4028b0`, her volume query included) and the cameras (`0x4025d0`), and before
+the walk `0x402990` that ticks it, so the walk ticks the list of its own frame.
 
 **The sector lists' order.** The loader attaches every instance in file order (`0x41e27e` → `0x413a50`, each at its
-sector's head), and SetTypeInstance (message 1200) attaches its object afresh. Then the clock `0x4438a0` ends, once a
-frame for each object it poses (unless `+8 & 0x20`), with the relink `0x413ab0(+0x6c)`: detached, then attached at
-the head of the sector under its root node. The base cull poses its object inside the list's walk, and the walk
-`0x402990` poses (slot 3) the listed objects that passed the cull, so the objects in view keep moving to their
-sectors' heads, and the order of two seeds in view swaps from one frame to the next (Level_01: 2181 before 2182 on the
-list at 45.99 s, their sparkles thrown 2182 first at 46.00). The relink can also change an object's sector (Level_01's
-1117: sector 30 in the original, 26 in the viewer). `tools/pickfxcmp.py --list-at` logs the whole list on both sides
-(OLIST). The viewer keeps the load's order: its sectors come in the original's order (`tools/shotcmp.py`'s saved shots:
-9 of 10 levels), but not the objects within a sector.
+sector's head), and SetTypeInstance (message 1200) attaches its object afresh. After that the order changes through
+the clock `0x4438a0`:
+
+- **When it runs.** Slot 3 (`0x434950`) and the pickups' slot 20 (`0x464f40`) call it. Both return at once for a
+  detached object (`+0x1c` = −1). The clock itself returns when `+0x64` equals the frame count `[[0x50d174]]`, which
+  `App::UpdateTime` (`0x402470`) bumps once a frame, so it poses an object at most once a frame.
+- **The relink.** When it poses, it ends (`0x44449f`) with `0x413ab0(+0x6c)` unless `+8 & 0x20`. `+0x6c` is the
+  translation of the posed matrix of the model's first top-level node (`S+0x68`), or of the first next sibling not of
+  kind 0x80. `0x413ab0` detaches the object and attaches it at the head of the sector under that point, with the floor
+  group there. So it can also change the object's sector (Level_01's 1117: sector 30 in the original, 26 in the
+  viewer before the port), and a point outside every sector leaves it detached.
+- **Who poses** (slot 3: `0x434950`, or a class's own that calls it: types 70, 130, 140, 230–232; type 11's
+  `0x4701e0` poses without the clock; types 20, 21, 23–26 have the stub `0x402ff0`):
+  - her volume query (`0x43cf50`): slot 20 of each object of her cell's refs, then of the dynamic list. The base
+    `0x437fd0` calls slot 3 when the pose is stale, and the pickups' `0x464f40` calls the clock itself;
+  - an NPC's volume test (slot 19 `0x437df0`): slot 3 of each object of its cell's refs;
+  - the list's cull. The base cull `0x435590` poses every object with mesh or hull nodes, in view or not. The sphere
+    cull `0x466430` calls slot 3 (`0x4664dd`) when the sphere is in view and the model has mesh or hull nodes;
+  - the walk's second loop: slot 3 of each listed object whose cull passed (`+8 & 0x80`), in the list's order.
+- **What it does to the order.** Objects posed in the cull's walk go to their sector's head in the sector's order, so
+  they reverse it every frame; their order on the list depends on how many frames the original has drawn. Objects
+  posed in the list's order (the walk) keep it. The objects her query poses come out in the reverse of her cell's
+  ref order whatever the order before.
+- **Bit 0x20.** The original's object tables at the shots have it on every attached object of types 1, 100–102, 111,
+  130 and 270, on the instances with a trajectory (`0x43fe40`, from the clock), on what the classes carry and on her
+  tools (re-celled at her hand). Those are neither culled nor relinked.
+
+Traced (`0x413ab0`, `0x4438a0` and the walk's slot 6 call `0x4029b6` with the callers, Level_01 at 46 s with her feet
+moved onto seed 2181): in the frame of the move her query poses seeds 2182, 2181, 1129 and 1095 through `0x464f80`,
+each relinked from `0x444509`, and the same frame's walk ticks them in that order and throws their sparkles 2182
+first. Between 20 and 22 s, with her elsewhere, nothing poses or relinks them. `tools/pickfxcmp.py --list-at` logs
+the whole list on both sides (OLIST).
+
+**In the viewer** (2026-12-09, `obj_clock` in `src/view.c`). `World.pose_gen` is the frame count and `Obj.pgen` the
+object's `+0x64`. `obj_clock` poses and relinks as above, called from the list's cull (`obj_list`; `--time` ticks now
+run it with camera 0's view at 640 × 480), the walk's second loop (`walk_pose`), her query and the NPCs' slot 19. The
+objects the viewer's classes clock themselves (her, the NPCs) count as posed in their frame; an object already posed
+is drawn from its clock's last state (`anim_held`). A tick runs in `Game::Frame`'s order (VM.md §5), so the walk
+ticks, in the list's order, the list built after her query in the same tick. Checked against the original:
+
+- Level_01, her feet moved onto seed 2181 at 46 s: the four throws come in the original's order (2182, 2181, 1129,
+  1095; before 2181, 2182, 1095, 1129);
+- Level_07: the NPCs' volume events at 0.10 and 3.38 s come in the original's order (NPC.md §5.3);
+- MG_03's first frame: seeds 834, 835, 833, 832, 831, 830 in the original's order (before 830 up to 835);
+- `tools/shotcmp.py --view-only` on the 10 saved shots: the objects whose sector or floor group differs from the
+  original's go from 49 to 38 (Garden's 158, Level_01's 1117, Level_02's 1596 and 1597, Level_03's 1172 and 1178,
+  Level_07's 942, 963, 967 and 1227, MG_05's 30 now agree; Level_01's 1494 now differs). The cull's agreement is
+  unchanged.
+
+Not done: bit 0x20 is approximated by type (above), and the order of the objects posed in the cull's walk, which
+flips every frame, depends on how many frames the original draws.
 
 **Cull** (slot 7, per viewport):
 

@@ -237,10 +237,9 @@ graphics API directly.
       ([docs/MINIGAME.md](docs/MINIGAME.md)), the camera's shake and the second stick's part in the follow camera
       ([docs/CAMERA.md](docs/CAMERA.md) §4.4, §2), her camera vector's place in the frame (§2, §8), the pickups' sparkles and the take's burst
       ([docs/PARTICLE.md](docs/PARTICLE.md) §13), the frame's object list in `--time` runs and its order
-      ([docs/FORMAT_INS.md](docs/FORMAT_INS.md), List) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67,
-      70–90). Left:
-      - the reset list; the order within a sector (the relink `0x413ab0` of each object the clock `0x4438a0` poses);
-        the objects the original makes at run time
+      ([docs/FORMAT_INS.md](docs/FORMAT_INS.md), List), the order within a sector (the clock's relink, §9) are done;
+      see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–93). Left:
+      - the reset list; the objects the original makes at run time
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
@@ -331,16 +330,13 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–92 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–93 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The order within a sector: the clock `0x4438a0` relinks each object it poses to its sector's head (`0x413ab0`),
-   in the list's cull and in the walk's slot 3, so the objects in view keep reordering their sectors' lists
-   ([docs/FORMAT_INS.md](docs/FORMAT_INS.md), the sector lists' order). The order of the pickups' throws (Level_01
-   at 46 s) and of the NPCs' steps follows it, and with it the order of the NPCs' volume events within a tick
-   (Level_07 at 0.10 and 3.38 s, [docs/NPC.md](docs/NPC.md) §5.3).
-2. The NPCs that walk ahead: Level_07's 1110 runs 0.09..0.10 s ahead of the original and MG_02's 160 about 0.04 s,
+1. The NPCs that walk ahead: Level_07's 1110 runs 0.09..0.10 s ahead of the original and MG_02's 160 about 0.04 s,
    so their volume events come up to 8 ticks early ([docs/NPC.md](docs/NPC.md) §5.3, §7). Level_07's other five
    NPCs are within 0.01 s.
-3. The rest of the first frame: the viewer walks it as nine ticks of 0.01 s, the original as one of 0.1 s with
+2. The rest of the first frame: the viewer walks it as nine ticks of 0.01 s, the original as one of 0.1 s with
    the frame's list ([docs/VM.md](docs/VM.md) §5). Only the cameras and type 200's faces run it as the original
-   does; what else counts frames (the ride's turn, her facing) is not checked there.
+   does; what else counts frames (the ride's turn, her facing) is not checked there. MG_03 shows it: its late
+   seeds come in the original's order but split over the ticks at 1 and 9, and the viewer throws 847..849, 990
+   and 991 there too.

@@ -151,6 +151,7 @@ typedef struct {
     int32_t next;            /* +0x28 */
     uint32_t type;           /* the last message 1200's type, 0xFFFFFFFF = none (an .ins instance, vtable 0x4bc270) */
     uint32_t stamp;          /* +0x20: the frame that listed it */
+    uint32_t pgen;           /* +0x64: the frame its clock 0x4438a0 posed it in (World.pose_gen), 0 = never */
     uint32_t fstamp;         /* +0x20 as the floor query uses it: the query (World.floor_gen) that tested it */
     uint32_t vstamp;         /* +0x20 as the player's volumes use it (0x43cf50): her query (World.vol_gen) that asked it,
                               * which also posed it (slot 20); an NPC's test reads that pose (obj_volumes) */
@@ -228,6 +229,7 @@ typedef struct {
     uint32_t *sect;          /* scratch: the sectors 0x4147b0 walks this frame */
     uint8_t *gmark;          /* scratch: per .gel group, in this frame's group list */
     int32_t *listed;         /* this frame's object list (gel+0x44), in the original's order */
+    uint32_t *tick_order;    /* scratch: the slots in class_tick's order */
     uint32_t nlisted, nhead, stamp;
     int32_t dyn[1023];       /* 0x4eb1d4: the frame's moving objects the floor and wall queries also test (dyn_list) */
     uint32_t ndyn;
@@ -284,6 +286,8 @@ typedef struct {
     uint32_t *floor_stamp;   /* per .gel polygon, the floor query that tested it last (poly+4) */
     uint32_t floor_gen;      /* 0x4ec268 */
     uint32_t vol_gen;        /* 0x4eb190 as the player's volume query 0x43cf50 bumps it (Obj.vstamp) */
+    uint32_t pose_gen;       /* [[0x50d174]]: the frame count App::UpdateTime 0x402470 bumps, which the clocks' +0x64
+                              * is tested against (obj_clock) */
     uint32_t *cell_stamp;    /* per .gel cell, the wall query whose flood reached it last (cell+4, 0x4ec21c) */
     int32_t *wall_cell;      /* the cells the wall query's flood listed (0x4ec210 / 0x4ec20c) */
     int32_t wall_inst;       /* 0x4ec204 after a wall hit of type 3: the object's slot */
@@ -457,6 +461,7 @@ static void world_free(RhiDevice *dev, World *w)
     free(w->sect);
     free(w->gmark);
     free(w->listed);
+    free(w->tick_order);
     free(w->floor_stamp);
     free(w->cell_stamp);
     free(w->wall_cell);
@@ -881,7 +886,8 @@ static int obj_setup(World *w)
     w->sect = malloc(w->nhead * sizeof *w->sect);
     w->gmark = calloc(w->gel.ngroup ? w->gel.ngroup : 1, 1);
     w->listed = malloc(n * sizeof *w->listed);
-    if (!w->obj || !w->head || !w->sect || !w->gmark || !w->listed) return -1;
+    w->tick_order = malloc(n * sizeof *w->tick_order);
+    if (!w->obj || !w->head || !w->sect || !w->gmark || !w->listed || !w->tick_order) return -1;
     for (uint32_t i = 0; i < w->nhead; i++) w->head[i] = -1;
     for (uint32_t i = 0; i < n; i++) {
         Obj *o = &w->obj[i];
@@ -896,6 +902,7 @@ static int obj_setup(World *w)
     w->col_contact = -1;
     w->sbox = -1;
     w->bfly = -1;
+    w->pose_gen = 1;   /* Obj.pgen 0: never posed */
     wand_reset(&w->wand);   /* 0x455b10 from LoadLevel (0x406aa8) */
     swarm_reset(&w->swarm);
     for (uint32_t m = 0; m < w->ins.nmodel; m++)
@@ -1166,6 +1173,10 @@ static void player_begin(World *w)
 }
 
 static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame);
+static int obj_clock(World *w, int32_t slot, float now);
+static int obj_bit20(const World *w, int32_t slot);
+/* the pickup classes' slot 3 is a stub (0x402ff0, ret 4): a call through it poses nothing */
+static int slot3_stub(uint32_t type) { return type == 20 || type == 21 || (type >= 23 && type <= 26); }
 static int mat34_inverse(const Mat34 *a, Mat34 *o);
 static void obj_base(const World *w, const Obj *o, Mat34 *base);
 static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame);
@@ -4020,12 +4031,31 @@ static void pick_fx_tick(World *w, int32_t t)
     }
 }
 
-static void class_tick(World *w, float now, int npc_only)
+/* The classes' ticks in Game::Frame's order: the players' update first (0x4028b0), then the walk 0x402990 over the
+ * frame's list in its order (slot 6: an NPC's step, a seed's flight, type 200's face, ...), then, in slot order, what
+ * the viewer still ticks off the list (the controllers' clocks, the pickups' clocks). The walk's order is the list's,
+ * which the relinks set (obj_clock; Level_07's NPCs step in the reverse order after the tick at 10 re-cells them through
+ * 0x481411 from 1113 down to 605, as in the original). mode: CT_ALL, CT_NPC (the NPCs only), CT_HER (her update
+ * alone), CT_WALK (all but her) */
+enum { CT_ALL, CT_NPC, CT_HER, CT_WALK };
+static void class_tick(World *w, float now, int mode)
 {
     if (!w->obj) return;
-    for (uint32_t i = 0; i < w->ins.nslots; i++) {
+    uint32_t n = 0, ns = w->ins.nslots;
+    uint8_t *seen = calloc(ns ? ns : 1, 1);
+    if (!seen) return;
+    if (w->player_slot >= 0 && (uint32_t)w->player_slot < ns)
+        seen[w->player_slot] = 1, w->tick_order[n++] = (uint32_t)w->player_slot;
+    for (uint32_t k = 0; k < w->nlisted; k++)
+        if (!seen[w->listed[k]]) seen[w->listed[k]] = 1, w->tick_order[n++] = (uint32_t)w->listed[k];
+    for (uint32_t k = 0; k < ns; k++)
+        if (!seen[k]) w->tick_order[n++] = k;
+    free(seen);
+    for (uint32_t kk = 0; kk < n; kk++) {
+        uint32_t i = w->tick_order[kk];
         Obj *o = &w->obj[i];
-        if (o->model < 0 || !w->astate || (npc_only && !o->npc)) continue;
+        if (o->model < 0 || !w->astate || (mode == CT_NPC && !o->npc)) continue;
+        if ((mode == CT_HER) != ((int32_t)i == w->player_slot) && (mode == CT_HER || mode == CT_WALK)) continue;
         InsAnimState *st = &w->astate[o->model][o->inst];
         const InsModel *md = &w->ins.model[o->model];
         int me = o->type == 1 && (int32_t)i == w->player_slot;
@@ -4279,6 +4309,8 @@ static void class_tick(World *w, float now, int npc_only)
             float frac = b ? b->frac : 0;
             int own = b && b->dur >= 0 && b->start == now;   /* started before the clock: one of her own calls */
             anim_clock(st, md, now, &a, &f);
+            o->pgen = w->pose_gen;   /* +0x64: the list's cull and the walk find it posed (obj_clock); they are all
+                                      * pinned (types 1, 100, 101), so no relink is lost */
             if (me && b && w->animlog) {   /* tools/blendcmp.py: 0x442390 and 0x435ce0 */
                 if (b->dur >= 0 && b->start == now)
                     fprintf(w->animlog, "PBLEND %d %d %.4f %d %d %s\n", t, (int)i, b->dur, from, st->slot[0],
@@ -4555,12 +4587,14 @@ static void player_volumes(World *w, EkoVM *vm, float now)
         uint32_t i = cl->ref[k] & 0xffff;
         if (i >= w->ins.nslots || w->obj[i].vstamp == gen) continue;
         w->obj[i].vstamp = gen;
+        obj_clock(w, (int32_t)i, now);   /* slot 20 poses first: through slot 3, or the clock (0x464f40) */
         obj_volume(w, vm, &w->obj[i], pt, w->player_id, 1, now);
     }
     for (uint32_t k = 0; k < w->ndyn; k++) {
         Obj *o = &w->obj[w->dyn[k]];
         if (o->vstamp == gen) continue;
         o->vstamp = gen;
+        obj_clock(w, w->dyn[k], now);
         obj_volume(w, vm, o, pt, w->player_id, 1, now);
     }
 }
@@ -4580,7 +4614,10 @@ static void npc_volumes(World *w, Obj *o, float now)
     uint32_t id = w->ins.model[o->model].inst[o->inst].id;
     for (uint32_t k = 0; k < cl->nref; k++) {
         uint32_t i = cl->ref[k] & 0xffff;
-        if (i < w->ins.nslots) obj_volume(w, w->vm, &w->obj[i], pt, id, 0, now);
+        if (i >= w->ins.nslots) continue;
+        const Obj *t = &w->obj[i];   /* slot 19 poses through slot 3 first, a stub for the pickups */
+        if (!slot3_stub(t->type)) obj_clock(w, (int32_t)i, now);
+        obj_volume(w, w->vm, &w->obj[i], pt, id, 0, now);
     }
 }
 
@@ -5519,6 +5556,51 @@ static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wcha
 /* the ticks up to time t (1/100 s) */
 #define VM_FIRST_JUMP 10   /* the VM's first tick after time 0: the first frame's dt, 0.1 s, times 100 */
 static void tick_list(World *w);
+
+/* The second loop of the walk 0x402990 (0x4029f6): slot 3 of each listed object whose cull passed (+8 bit 0x80), in
+ * the list's order, but for the objects whose slot 8 has kind 1 (her and her instances, which her update poses). The
+ * pickups' slot 3 is a stub (0x402ff0: types 20, 21, 23..26). Through the clock (obj_clock): an object the list's
+ * cull already posed in this frame is not posed again; the others move to their sectors' heads in the list's order,
+ * which keeps a sector's order, where the cull's walk reverses it */
+static void walk_pose(World *w, float now)
+{
+    for (uint32_t i = 0; w->obj && i < w->nlisted; i++) {
+        Obj *o = &w->obj[w->listed[i]];
+        if (!o->drawn || o->model < 0 || (o->type == 1 && w->listed[i] == w->player_slot)) continue;
+        if (slot3_stub(o->type)) continue;
+        obj_clock(w, w->listed[i], now);
+    }
+}
+
+/* The cameras' step of a frame (0x4025d0, after the players' update and before the list): see script_run */
+static void cam_frame(World *w, Script *sc)
+{
+    if (sc->vm->time >= VM_FIRST_JUMP - 1) {   /* 0x4025d0 after the player's update 0x4028b0, which ends
+         * with her slot 4 (the +0x2d0 the cameras read): 0x44bc40 feeds the follow camera her facing, then
+         * 0x40c300 runs the cameras. Ticks 1..9 are the original's first frame (above), so the cameras run
+         * once, at 9, over its 0.09 s: the 2DCAMERA turns once a frame, whatever its length (CAMERA.md §4.2) */
+        const float cdt = sc->vm->time < VM_FIRST_JUMP ? (VM_FIRST_JUMP - 1) * 0.01f : 0.01f;
+        CamHost ch = cam_host(w);
+        player_cam_target(w, sc->vm->time * 0.01f, 1);   /* her slot 4 from 0x4028b0, after her update */
+        if (w->player_slot >= 0) {
+            const Player *p = &w->player;
+            float ax[3] = { p->face[0] * -1.0f, p->face[1] * -1.0f, p->face[2] * -1.0f };   /* her +0x40 */
+            float st[4];
+            for (int k = 0; k < 4; k++)   /* 0x4841d0 then 0x4842a0 of 0x16..0x19 */
+                st[k] = input_active(&w->in, ACT_RSTICK + k) ? input_value(&w->in, ACT_RSTICK + k) : 0;
+            cam_feed(&w->camera, cdt, p->face, p->reverse, p->half_turn, ax, st, w->cam_stick);   /* +0x134 */
+        }
+        cam_refresh(w, &w->camera);
+        w->cam_now = sc->vm->time * 0.01f;
+        cam_tick(&w->camera, &ch, cdt);
+        if (w->animlog) {
+            cam_log(&w->camera, w->animlog, sc->vm->time);
+            if (w->cam_stick != w->cam_stick_log)   /* STICK t on: the feed's +0x78, when it changes */
+                fprintf(w->animlog, "STICK %d %d\n", sc->vm->time, w->cam_stick), w->cam_stick_log = w->cam_stick;
+        }
+    }
+}
+
 static void script_run(World *w, Script *sc, int32_t t)
 {
     if (!sc->vm) return;
@@ -5535,8 +5617,9 @@ static void script_run(World *w, Script *sc, int32_t t)
          * later viewer tick runs the VM at t before the walk at t, as the original's frames pair them, so without
          * this walk they are never stepped (docs/NPC.md §6). The NPCs alone: the player's share of that frame is
          * not ported (her first frames, PLAYER_MOVE.md) */
+        w->pose_gen++;   /* App::UpdateTime: the first frame, ticks 1..9 included */
         if (w->preroll) tick_list(w);   /* the "confirm" screen's last list (docs/NPC.md §6.1, step 4) */
-        class_tick(w, 0.0f, 1);
+        class_tick(w, 0.0f, CT_NPC);
         sc->tick0_due = w->first_frame = 1;   /* the VM's tick at 0 comes after that frame's walk: below, at 10 */
     }
     while (sc->vm->time < t) {
@@ -5574,8 +5657,17 @@ static void script_run(World *w, Script *sc, int32_t t)
             eko_tick(sc->vm);
             script_drain(w, sc);
         }
+        /* App::UpdateTime 0x402470: a new frame, whose count the clocks test (obj_clock); ticks 1..9 are the first */
+        if (sc->vm->time >= VM_FIRST_JUMP) w->pose_gen++;
+        /* Game::Frame 0x403000 from here (the VM's tick above ends the last one, 0x402600): the dynamic list
+         * (0x402780), the players' update with her volume query (0x4028b0), the cameras (0x4025d0), the frame's list
+         * and its cull (0x4026a0), then the walk 0x402990 over that list */
         dyn_list(w);
-        class_tick(w, sc->vm->time * 0.01f, 0);
+        class_tick(w, sc->vm->time * 0.01f, CT_HER);
+        player_volumes(w, sc->vm, sc->vm->time * 0.01f);   /* 0x479700 in her update; the VM's next tick has them */
+        cam_frame(w, sc);
+        if (w->preroll) tick_list(w);
+        class_tick(w, sc->vm->time * 0.01f, CT_WALK);
         for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)   /* 0x402990 after her update: type 8's slot 6 */
             if (w->obj[i].type == 8) {   /* --anim-log: MOTE t slot idx n phase seed, on each spawn (tools/wakecmp.py) */
                 int fire = !((float)((double)w->obj[i].mote.clock - 0.01f) > 0);
@@ -5584,30 +5676,7 @@ static void script_run(World *w, Script *sc, int32_t t)
                     fprintf(w->animlog, "MOTE %d %u idx=%d n=%d phase=%.4f seed=%u\n", sc->vm->time, i,
                             w->obj[i].mote.idx, w->nmote, w->obj[i].mote.phase, crt_rand_seed());
             }
-        if (sc->vm->time >= VM_FIRST_JUMP - 1) {   /* 0x4025d0 after the player's update 0x4028b0, which ends
-             * with her slot 4 (the +0x2d0 the cameras read): 0x44bc40 feeds the follow camera her facing, then
-             * 0x40c300 runs the cameras. Ticks 1..9 are the original's first frame (above), so the cameras run
-             * once, at 9, over its 0.09 s: the 2DCAMERA turns once a frame, whatever its length (CAMERA.md §4.2) */
-            const float cdt = sc->vm->time < VM_FIRST_JUMP ? (VM_FIRST_JUMP - 1) * 0.01f : 0.01f;
-            CamHost ch = cam_host(w);
-            player_cam_target(w, sc->vm->time * 0.01f, 1);   /* her slot 4 from 0x4028b0, after her update */
-            if (w->player_slot >= 0) {
-                const Player *p = &w->player;
-                float ax[3] = { p->face[0] * -1.0f, p->face[1] * -1.0f, p->face[2] * -1.0f };   /* her +0x40 */
-                float st[4];
-                for (int k = 0; k < 4; k++)   /* 0x4841d0 then 0x4842a0 of 0x16..0x19 */
-                    st[k] = input_active(&w->in, ACT_RSTICK + k) ? input_value(&w->in, ACT_RSTICK + k) : 0;
-                cam_feed(&w->camera, cdt, p->face, p->reverse, p->half_turn, ax, st, w->cam_stick);   /* +0x134 */
-            }
-            cam_refresh(w, &w->camera);
-            w->cam_now = sc->vm->time * 0.01f;
-            cam_tick(&w->camera, &ch, cdt);
-            if (w->animlog) {
-                cam_log(&w->camera, w->animlog, sc->vm->time);
-                if (w->cam_stick != w->cam_stick_log)   /* STICK t on: the feed's +0x78, when it changes */
-                    fprintf(w->animlog, "STICK %d %d\n", sc->vm->time, w->cam_stick), w->cam_stick_log = w->cam_stick;
-            }
-        }
+        walk_pose(w, sc->vm->time * 0.01f);   /* 0x402990's second loop */
         plant_tick_all(w, 0.01f, sc->vm->time * 0.01f);   /* slot 6 of type 60, before the fades it ends with */
         box_tick(w, sc->vm->time * 0.01f);   /* slot 6 of type 350, her box */
         clear_tick_all(w, 0.01f);
@@ -5651,12 +5720,10 @@ static void script_run(World *w, Script *sc, int32_t t)
         snd_events_tick(0.01f);
         snd_amb_tick(0.01f);   /* Game::Frame 0x40318b */
         if (w->animlog) snd_frame(0.01f);
-        player_volumes(w, sc->vm, sc->vm->time * 0.01f);   /* for the next tick, as the original's frame */
         if (w->preroll) {   /* no frame drawn: App::Frame's 0x44d1c0 would have moved them by the frames' dt; in the
                              * menus App::StateMachine draws them with dt 0 (0x408079) */
             if (w->in_game) menu_fades_advance(&w->menu, 0.01f);
             w->nscreen = 0;
-            tick_list(w);
         }
     }
 }
@@ -5873,8 +5940,31 @@ static int anim_setup(World *w)
  * order of its list, an object only when its floor group (+0x18) is in this frame's group list. Each one goes to the
  * head of gel+0x44 (0x41494c), so the list is the walk backwards: the last pair's sector first (tools/pickfxcmp.py
  * --list-at, docs/FORMAT_INS.md). Without an entry (or without .vis data) the viewer offers every attached object,
- * as it draws every batch */
-static void obj_list(World *w, const VisEntry *e, int32_t floor)
+ * as it draws every batch. With cv each object taken gets +8 bit 0x80 there, as the walk does: set at once with bit
+ * 0x20 (0x414963), else its cull (slot 7), whose clock can move it to a sector's head (obj_clock) */
+/* The cull's view for obj_list: frustum 0 = no view known (the free eye of --vis-pos): every object passes, and the
+ * base class's cull still poses it */
+typedef struct {
+    Mat4 vp;
+    float xs, ys, now;
+    const float *eye;
+    int frustum;
+} CullView;
+
+static int obj_cull(World *w, Obj *o, const Mat4 *vp, float xs, float ys, const float eye[3], float now);
+static float class_radius(uint32_t type);
+
+static int cull_view(World *w, Obj *o, const CullView *cv)
+{
+    if (cv->frustum) return obj_cull(w, o, &cv->vp, cv->xs, cv->ys, cv->eye, cv->now);
+    const InsModel *md = &w->ins.model[o->model];
+    int sphere = class_radius(o->type) > 0;
+    if ((md->nmesh || md->nhull) && (sphere ? !slot3_stub(o->type) : md->bbox >= 1 && md->bbox <= md->nnode))
+        obj_clock(w, (int32_t)(o - w->obj), cv->now);
+    return 1;
+}
+
+static void obj_list(World *w, const VisEntry *e, int32_t floor, const CullView *cv)
 {
     uint32_t ns;
     w->stamp++;
@@ -5887,12 +5977,14 @@ static void obj_list(World *w, const VisEntry *e, int32_t floor)
     } else
         for (ns = 0; ns < w->nhead; ns++) w->sect[ns] = ns;
     for (uint32_t k = 0; k < ns; k++)
-        for (int32_t i = w->head[w->sect[k]]; i != -1; i = w->obj[i].next) {
+        for (int32_t i = w->head[w->sect[k]], nx; i != -1; i = nx) {
             Obj *o = &w->obj[i];
+            nx = o->next;   /* read before the cull, whose clock can move o to a sector's head (obj_clock) */
             if (o->stamp == w->stamp || o->floor == -1 || (e && !w->gmark[o->floor])) continue;
             o->stamp = w->stamp;
             o->drawn = 0;
             w->listed[w->nlisted++] = i;
+            if (cv && o->model >= 0) o->drawn = obj_bit20(w, i) || cull_view(w, o, cv);   /* +8 bit 0x80 (slot 7) */
         }
     for (uint32_t a = 0, b = w->nlisted; a + 1 < b; a++, b--) {
         int32_t t = w->listed[a];
@@ -5901,8 +5993,9 @@ static void obj_list(World *w, const VisEntry *e, int32_t floor)
     }
 }
 
-/* The frame's list in --time's ticks, which draw no frame: 0x4026a0 after Game::Frame, from camera 0's eye as the
- * tick's cameras left it (the frame's cull, cull_world), then slot 18 for the objects that left it. The game camera's
+/* The frame's list in --time's ticks, which draw no frame: 0x4026a0, which Game::Frame (0x4030f1) calls after the
+ * players' update (her volume query) and the cameras and before the walk 0x402990, from camera 0's eye as the tick's
+ * cameras left it (the frame's cull, cull_world), then slot 18 for the objects that left it. The game camera's
  * holder once it has a motion (before that the original's list is not known: the ticks keep the last one, or every
  * attached object before the first); the free camera's eye with --cam, --vis-pos's point with it */
 static void tick_list(World *w)
@@ -5914,7 +6007,19 @@ static void tick_list(World *w)
     }
     int32_t sect = -1, floor = -1;
     const VisEntry *e = cull_world(w, at, &sect, &floor);
-    obj_list(w, e, floor);
+    /* the list's cull with camera 0's view (its holder, as the window draws it) at the original's 640 x 480 (the
+     * shots' frustum (P00, P11) = (1.428, 1.904)); only the free eye's point without it */
+    CullView cv = { .now = w->vm ? w->vm->time * 0.01f : 0, .eye = at };
+    if (w->game_cam && !w->pre_eye_fixed) {
+        const CamHolder *ch = cam_cur(&w->camera);
+        float yaw = atan2f(ch->f[0], ch->f[2]), pitch = asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]);
+        float fov = 2 * atanf(tanf(ch->fov * 3.14159265f / 360) * 0.75f);
+        Mat4 v = view_matrix(ch->eye, yaw, pitch), p = proj_matrix(fov, 4.0f / 3.0f, 6, 70000);
+        cv.vp = mul(&v, &p);
+        cv.xs = p.m[0][0], cv.ys = p.m[1][1];
+        cv.frustum = 1;
+    }
+    obj_list(w, e, floor, &cv);
     npc_unlisted(w);
     for (int k = 0; w->animlog && w->vm && k < w->nlist_log; k++)
         if (w->list_log[k] == w->vm->time) {   /* OLIST t n slot:sector .. in the list's order (tools/pickfxcmp.py) */
@@ -5958,6 +6063,48 @@ static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame)
     Mat34 base;
     obj_base(w, o, &base);
     obj_pose_at(w, o, &base, now, anim, frame);
+}
+
+/* +8 bit 0x20 at the clock's end, which skips the relink. The original's object tables at the shots (tools/shotcmp.py's
+ * .insts) have it on every attached object of types 1, 100..102, 111, 130 and 270, on the instances with a trajectory
+ * (+0x8c: the clock's 0x43fe40 sets it before the test), on what the classes carry (Obj.moves) and on her tools, which
+ * she re-cells at her hand. The list's walk (0x414963) marks these drawn without their cull */
+static int obj_bit20(const World *w, int32_t slot)
+{
+    const Obj *o = &w->obj[slot];
+    if (o->moves || w->ins.model[o->model].inst[o->inst].traj) return 1;
+    switch (o->type) {
+    case 1: case 100: case 101: case 102: case 111: case 130: case 270: return 1;
+    }
+    for (int k = 0; k < TOOL_NCTL; k++)
+        if (w->tools.ctl[k].obj == slot) return 1;
+    return w->tools.extra == slot;
+}
+
+/* The clock 0x4438a0 as slot 3 (0x434950) and the pickups' slot 20 (0x464f40) reach it: nothing for a detached object
+ * (+0x1c = -1), else once a frame (+0x64 against [[0x50d174]], World.pose_gen) it poses the object and ends
+ * (0x44449f) with the relink 0x413ab0(+0x6c) unless +8 & 0x20: out of its sector's list, then at the head of the list
+ * of the sector under +0x6c, with the floor group there. +0x6c is the translation of the posed matrix of the model's
+ * first top-level node (S+0x68), or of the next sibling after it that is not of kind 0x80. So the objects posed in a
+ * frame move to their sectors' heads in the order they are posed, and one whose root node has left its sector changes
+ * sector (docs/FORMAT_INS.md §9). Returns 1 when it posed: w->pose then holds the object's nodes */
+static int obj_clock(World *w, int32_t slot, float now)
+{
+    Obj *o = &w->obj[slot];
+    if (o->model < 0 || o->sector == -1 || o->pgen == w->pose_gen || !w->pose || !w->astate) return 0;
+    o->pgen = w->pose_gen;
+    int a;
+    float f;
+    obj_pose(w, o, now, &a, &f);
+    if (o->type == 11 || obj_bit20(w, slot)) return 1;   /* type 11's slot 3 (0x4701e0) poses without the clock */
+    const InsModel *md = &w->ins.model[o->model];
+    int32_t k = (int32_t)md->first_top;
+    while (k >= 1 && (uint32_t)k <= md->nnode && (md->node[k - 1].flags & 0xff) == 0x80) k = md->node[k - 1].next_sibling;
+    if (k < 1 || (uint32_t)k > md->nnode) return 1;
+    float p[3] = { w->pose[k].m[0][3], w->pose[k].m[1][3], w->pose[k].m[2][3] };
+    obj_detach(w, (uint32_t)slot);
+    obj_attach_at(w, (uint32_t)slot, p);
+    return 1;
 }
 
 /* 0x4234e0 for one viewport: in view space scaled by the projection (x' = xs x, y' = ys y, z' = z) a sphere is out
@@ -6014,13 +6161,22 @@ static int obj_cull(World *w, Obj *o, const Mat4 *vp, float xs, float ys, const 
     const InsModel *md = &w->ins.model[o->model];
     float cr = class_radius(o->type);
     o->fade = 0;
-    if (cr > 0)
-        return in_frustum(vp, xs, ys, md->inst[o->inst].pos, cr) && distance_cut(w, o, eye);
+    if (cr > 0) {
+        if (!in_frustum(vp, xs, ys, md->inst[o->inst].pos, cr)) return 0;
+        if ((md->nmesh || md->nhull) && !slot3_stub(o->type))   /* 0x4664dd: in view, slot 3 (1) */
+            obj_clock(w, (int32_t)(o - w->obj), now);
+        return distance_cut(w, o, eye);
+    }
     if (!md->nmesh && !md->nhull) return 1;
     if (md->bbox < 1 || md->bbox > md->nnode) return 1;   /* every model with a mesh has one (FORMAT_INS.md §2) */
     int a;
     float f;
-    obj_pose(w, o, now, &a, &f);
+    if (!obj_clock(w, (int32_t)(o - w->obj), now)) {   /* slot 3: posed already in this frame, the clock not run */
+        Mat34 base;
+        obj_base(w, o, &base);
+        anim_held(&w->astate[o->model][o->inst], md, &a, &f);
+        anim_pose(&w->astate[o->model][o->inst], md, &w->names, a, f, &base, w->pose);
+    }
     const Mat34 *M = &w->pose[md->bbox];
     float c[3] = { 0, 0, 0 }, q[3] = { 0, 0, 0 };
     for (int i = 0; i < 8; i++) {
@@ -7531,7 +7687,11 @@ next_level:
             snd_listener(eye, lr, lu, lf);
             snd_frame(dt);
         }
-        obj_list(&w, ve, vfloor);
+        {
+            CullView cv = { .vp = vp, .xs = p.m[0][0], .ys = p.m[1][1], .eye = eye, .frustum = 1,
+                            .now = sc.vm ? sc.vm->time * 0.01f : 0 };
+            obj_list(&w, ve, vfloor, &cv);
+        }
         npc_unlisted(&w);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
         FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
         light_place(&w, eye, yaw, pitch);
