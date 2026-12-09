@@ -82,6 +82,18 @@ def run_original(a, path):
                     t, f32(dbg, d + 0x14), f32(dbg, d + 0x1c), bwd[0] if bwd else -1, f32(dbg, d + 0x38),
                     f32(dbg, d + 0xd4), f32(dbg, d + 0x88 + 4), f32(dbg, d + 0x40), f32(dbg, d + 0x114),
                     f32(dbg, d + 0x154), f32(dbg, d + 0x194), f32(dbg, m + 0x194)))
+            elif kind == 6:
+                c = m + 0x210
+                p = dbg.u32(m + 0x148)
+                fl = dbg.read(m + 0x15c, 4) or b'\xff' * 4
+                ax = fv(dbg, p - 0x2d0 + 0x40) if p else [0, 0, 0]
+                fc = fv(dbg, p - 0x2d0 + 0x65c) if p else [0, 0, 0]
+                out.write('CIR %d %.5f %.3f %s %d %d %d %d %.3f %.3f %.4f %.4f %.4f %s %s %s\n' % (
+                    t, f32(dbg, c + 8), f32(dbg, c + 4), ' '.join('%.5f' % x for x in fv(dbg, m + 0x150)),
+                    fl[0], fl[1], fl[2], fl[3], f32(dbg, m + 0x160), f32(dbg, m + 0x164), f32(dbg, m + 0x168),
+                    f32(dbg, m + 0x16c), f32(dbg, m + 0x170),
+                    ' '.join('%.3f' % x for x in (fv(dbg, p) if p else [0, 0, 0])),
+                    ' '.join('%.5f' % x for x in ax), ' '.join('%.5f' % x for x in fc)))
 
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
         dbg.pre_bps[BP_CAMS] = on_cams

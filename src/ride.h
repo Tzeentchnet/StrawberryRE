@@ -65,6 +65,9 @@ typedef struct {
 typedef struct {
     Fork f[FORK_MAX];
     int n;
+    /* the camera's snaps, for the host to run and clear: 0x40ca00 (396, kind 2 where the eye is) and 0x40c800 (the
+     * end of state 2, kind 6 behind her) */
+    uint8_t cam_hold, cam_circle;
 } Forks;
 
 typedef struct {

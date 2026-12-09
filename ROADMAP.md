@@ -329,11 +329,9 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–81 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–82 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The camera's other motions (kinds 3–7 and 9, mostly the mini-games': kind 6 on MG_01), the forks' snaps
-   (`0x40ca00`, `0x40c800`), the shake `0x489570`, and the stick's part in the follow camera
-   ([docs/CAMERA.md](docs/CAMERA.md) §9). The mini-games' ring needs that camera for its centre
-   ([docs/MINIGAME.md](docs/MINIGAME.md) §6).
-2. The rest of the mini-games' ride: the seeds she drops in a crash (`0x465b70`, `0x465dd0`), MG_05's hit objects
+1. The rest of the mini-games' ride: the seeds she drops in a crash (`0x465b70`, `0x465dd0`), MG_05's hit objects
    (`0x4353f0`), the engine's and the sides' sounds, the wake's particles (`0x49b930`).
+2. The camera's shake (`0x489570`, messages 540..542, the object at M+0x230) and the stick's part in the follow
+   camera ([docs/CAMERA.md](docs/CAMERA.md) §9).

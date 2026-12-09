@@ -1,12 +1,12 @@
 /* camera.c - the game camera (ROADMAP Phase 5, docs/CAMERA.md): camera 0's free holder (0x4da4f0, vtable 0x4bbd64)
- * and the scripts' holder (0x4dbac0, vtable 0x4bbd5c), their motion manager, kinds 2 and 10, the interpolators, and
- * messages 500..564 (0x40d260). Not ported: the cinematic holder (0x4dd108, message 550), kinds 1 (the free
- * camera's input), 3 and 4 (522, 527: along a path), 5 (523, 530), 6 (526, the circle), 7 (524, an animation) and 9
- * (525), messages 505's zoom from a script (none sends it), 520, 540..542; the free holder's yaw and pitch (input),
- * the shake 0x40e720; the stick's part of 0x44bc40.
+ * and the scripts' holder (0x4dbac0, vtable 0x4bbd5c), their motion manager, kinds 2, 6 and 10, the interpolators,
+ * and messages 500..564 (0x40d260). Not ported: kinds 1 (the free camera's input), 3 and 4 (522, 527: along a path),
+ * 5 (523, 530), 7 (524, an animation) and 9 (525), messages 505's zoom from a script (none sends it), 520, 540..542;
+ * the free holder's yaw and pitch (input), the shake 0x40e720; the stick's part of 0x44bc40 but MG_02's.
  * The x87 code keeps its sums in 80 bits and stores floats: the port keeps doubles where the stack does.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "camera.h"
+#include "way.h"
 #include <math.h>
 #include <string.h>
 
@@ -173,6 +173,234 @@ static void turn_toward(const float a[3], const float b[3], float t, float out[3
     mat_apply(m, a, out);
 }
 
+/* ---- kind 6, the circle ---- */
+
+#define PI_F 3.14159274101257324        /* 0x4bbddc */
+#define TWO_PI_F 6.28318548202514648    /* 0x4bbde0 */
+
+/* 0x4474e0: the yaw of a direction, so that (cos a, 0, sin a) points along it, in [0, 2 pi] */
+static float yaw_of(const float v[3])
+{
+    double r = TWO_PI_F - ((atan2((double)v[0], (double)v[2]) + PI_F) + 1.57079637050628662);
+    if (r - 1.0 == r) return 0;
+    while (r > TWO_PI_F) r -= TWO_PI_F;
+    while (r < 0) r += TWO_PI_F;
+    return (float)r;
+}
+
+/* 0x4473c0(a, b): +1 or -1, the way of the shorter turn from a to b */
+static float turn_sign(float a, float b)
+{
+    double d = (double)b - a;
+    if (fabs(d) < PI_F) return d > 0 ? 1.0f : -1.0f;
+    return d < 0 ? 1.0f : -1.0f;
+}
+
+/* 0x447400(a, b): the angle between a and b, at most pi */
+static double turn_dist(float a, float b)
+{
+    double hi = a > b ? a : b, lo = a > b ? b : a;
+    float d = (float)(hi - lo);
+    if (d > PI_F) return (TWO_PI_F - hi) + lo;
+    return d;
+}
+
+/* 0x40fc70 (&M+0x148, dir): radius 300, no tilt, the free turn pi/2 a second, the turn 4 pi, the ray on; the angle
+ * dir's when there is one */
+static void circle_init(CamCircle *c, const float *dir)
+{
+    c->input = 0, c->h = 0;
+    c->rmax = c->r = 300;   /* [0x4c5fe8] */
+    c->tilt = 0;
+    c->spin = 1.57079637050628662f, c->speed = 12.5663709640502930f;
+    c->seek = 0, c->snap = 0, c->coll = 1;
+    if (dir) c->a = yaw_of(dir);
+    c->ceil_on = 0;
+}
+
+/* 0x40fd00 (dt, ctx, M, out): the angle turns toward dir's yaw (or freely by the input), the radius toward rmax, and
+ * the eye is the vector raised by h plus r times (cos a, 0, sin a) tilted up about its horizontal normal. With the
+ * ray on (the setter's run alone: the feed turns it off each frame) the radius is cut where the world is met */
+static void circle_update(CamCircle *c, const CamHost *host, float dt, float out[3])
+{
+    if (!c->seek && !c->go)
+        c->a = (float)((double)c->spin * c->input * dt + c->a);
+    else {
+        float ty = yaw_of(c->dir);
+        float s = turn_sign(c->a, ty);
+        double g = turn_dist(c->a, ty) * 0.31830987334251404;   /* 0x4bbde8: 1 / pi */
+        if (g < 0.2f) g = 0.2f;
+        else if (g > 1) g = 1;
+        double a = g * c->speed * s * dt + c->a;
+        c->a = (float)a;
+        if (!(a < TWO_PI_F)) c->a = (float)(a - TWO_PI_F);
+        if (c->a < 0) c->a = (float)((double)c->a + TWO_PI_F);
+        if (turn_sign(c->a, ty) != s) c->a = ty;   /* past it */
+        int done = 0;
+        if (c->snap) c->a = ty, done = 1;
+        else if (s > 0) {
+            if (!(c->a < ty) && (double)c->a - ty < PI_F) c->a = ty, done = 1;
+        } else if (s < 0) {
+            if (!(c->a > ty) && (double)ty - c->a < PI_F) c->a = ty, done = 1;
+        }
+        if (done) c->seek = 0, c->go = 0;
+    }
+    if (!(c->a < TWO_PI_F)) c->a = (float)((double)c->a - TWO_PI_F);
+    if (c->a < 0) c->a = (float)((double)c->a + TWO_PI_F);
+    float v[3] = { (float)cos((double)c->a), 0, (float)sin((double)c->a) };
+    float ax[3] = { v[2], 0, -v[0] };   /* 0x4103d0: v x (0, -1, 0) */
+    double half = (double)c->tilt * 0.5, sh = sin(half);
+    float q[4] = { (float)(ax[0] * sh), (float)(ax[1] * sh), (float)(ax[2] * sh), (float)cos(half) };
+    double m[9];
+    quat_mat(q, m);
+    float rv[3];
+    mat_apply(m, v, rv);
+    if (c->r < c->rmax) {   /* 450 a second (0x4bbdd8) */
+        c->r = (float)((double)dt * 450.0 + c->r);
+        if (c->r > c->rmax) c->r = c->rmax;
+    }
+    if (c->r > c->rmax) {
+        c->r = (float)((double)c->r - (double)dt * 450.0);
+        if (c->r < c->rmax) c->r = c->rmax;
+    }
+    float off[3] = { c->r * rv[0], c->r * rv[1], c->r * rv[2] };
+    float p[3] = { 0, 0, 0 };
+    if (c->ref.p) memcpy(p, c->ref.p, sizeof p);
+    p[1] = p[1] + c->h;
+    for (int k = 0; k < 3; k++) out[k] = p[k] + off[k];
+    if (!c->coll) return;
+    /* the ray from the vector to the eye (0x416410): a world polygon or an object (0x40fcd0: the objects whose +8 has
+     * 0x100 are passed by, not ported) cuts the radius at rmax times the hit's fraction */
+    float frac, n[3];
+    int hit = 0;
+    if (host && host->ray) {
+        int t = host->ray(host->ctx, p, out, &frac, n);
+        if (t == 2 || t == 3) {
+            hit = 1;
+            float u[3] = { off[0], off[1], off[2] };
+            normalize(u);
+            for (int k = 0; k < 3; k++) off[k] = c->rmax * u[k], out[k] = p[k] + off[k];
+            float f2, n2[3];
+            t = host->ray(host->ctx, p, out, &f2, n2);
+            if (t == 2 || t == 3) frac = f2;
+            for (int k = 0; k < 3; k++) off[k] = frac * off[k];
+            c->r = (float)sqrt((double)off[0] * off[0] + (double)off[1] * off[1] + (double)off[2] * off[2]);
+            for (int k = 0; k < 3; k++) out[k] = p[k] + off[k];
+        }
+    }
+    if (c->ceil_on && out[1] > c->ceil_y) out[1] = c->ceil_y;
+    if (hit)   /* 5 along the plane's normal (0x4bbdd4) */
+        for (int k = 0; k < 3; k++) out[k] = (float)((double)n[k] * 5.0 + out[k]);
+    /* then the sphere push 0x415360(out, 10): not ported (the setter's eye is the next frame's no more) */
+}
+
+/* ---- kind 3, the slide along a trajectory (0x410c70) ---- */
+
+/* 0x4402d0(vec, out, 0, -1, 1) */
+static void path_nearest(const CamPath *p, const float *v, float out[3])
+{
+    float q[3] = { 0, 0, 0 };
+    if (v) memcpy(q, v, sizeof q);
+    if (p->pt && p->n > 0) poly_nearest(p->pt, p->n, q, out, 0, -1, 1);
+}
+
+static void slide_update(CamSlide *s, float dt, float out[3])
+{
+    switch (s->state) {
+    case 0:
+        path_nearest(&s->path, s->ref.p, s->last);
+        path_nearest(&s->path, s->ref.p, s->to);
+        s->state = 1;
+        /* fall through */
+    case 1:   /* toward the nearest point now, at the speed, from where the eye was */
+        path_nearest(&s->path, s->ref.p, s->to);
+        ip_start_speed(&s->ip, s->speed, 0, s->last, s->to);
+        if (ip_step(&s->ip, dt, out) == 1) s->state = 2;
+        break;
+    case 2:   /* on to that point; then aim again */
+        if (ip_step(&s->ip, dt, out) == 2) s->state = 1;
+        break;
+    }
+    memcpy(s->last, out, sizeof s->last);
+}
+
+/* ---- kind 5, the rail (0x4108a0) ---- */
+
+/* 0x410a90(out, M): its point and segment + 1 (0 = none: the eye stays) */
+static int32_t rail_point(const CamRail *r, float out[3])
+{
+    float q[3], v[3] = { 0, 0, 0 };
+    if (r->ref.p) memcpy(v, r->ref.p, sizeof v);
+    path_nearest(&r->path, r->ref.p, q);
+    double dx = (double)v[0] - q[0], dy = (double)v[1] - q[1];
+    float dz = (float)((double)v[2] - q[2]);
+    double L = sqrt((double)dz * dz + dy * dy + dx * dx);
+    double k = L > r->pull ? r->pull / L : 1.0;
+    float px = (float)((double)(float)(dx * k) + q[0]), pz = (float)((double)q[2] + dz * k);
+    for (int32_t i = 0; i + 1 < r->path.n; i++) {
+        const float *c = r->path.pt[i], *nx = r->path.pt[i + 1];
+        double ex = (double)nx[0] - c[0], ey = (double)nx[1] - c[1];
+        float ez = (float)((double)nx[2] - c[2]);
+        double l = sqrt((double)ez * ez + ey * ey + ex * ex);
+        if (l > 0) {
+            double il = 1.0 / l;
+            ex *= il, ey *= il, ez = (float)(ez * il);
+        }
+        double ux = (double)q[0] - c[0], uy = (double)q[1] - c[1], uz = (double)q[2] - c[2];
+        double m = sqrt(uz * uz + uy * uy + ux * ux);
+        if (m > 0) {
+            double im = 1.0 / m;
+            ux *= im, uy *= im, uz *= im;
+        }
+        if (uz * ez + uy * ey + ux * ex > 0.9990000128746033) {
+            float b = -r->back;
+            out[0] = (float)(b * ex + px);
+            out[1] = q[1];
+            out[2] = (float)((double)(float)(ez * b) + pz);
+            return i + 1;
+        }
+    }
+    return 0;
+}
+
+static void rail_update(CamRail *r, float dt, float out[3])
+{
+    switch (r->state) {
+    case 0:
+        path_nearest(&r->path, r->ref.p, r->from);
+        path_nearest(&r->path, r->ref.p, r->to);
+        r->state = 1;
+        r->seg = rail_point(r, r->to);
+        /* fall through */
+    case 1: {
+        float p[3];
+        int32_t s = rail_point(r, p);
+        if (!s) return;
+        if (r->seg != s) {   /* a new segment: glide there over c s */
+            memcpy(r->to, p, sizeof r->to);
+            ip_start(&r->ip, r->len, 0, r->from, r->to);
+            if (ip_step(&r->ip, dt, out) == 1) {
+                r->state = 2, r->seg = s;
+                return;
+            }
+            memcpy(r->from, out, sizeof r->from);
+        } else {
+            memcpy(out, p, 3 * sizeof *out);
+            memcpy(r->from, p, sizeof r->from);
+        }
+        r->seg = s;
+        break;
+    }
+    case 2:
+        rail_point(r, r->to);
+        if (ip_step(&r->ip, dt, out) == 2) {
+            r->state = 1;
+            memcpy(r->from, out, sizeof r->from);
+        }
+        break;
+    }
+}
+
 /* ---- kind 10, the 2DCAMERA ---- */
 
 /* 0x40e930 (&M+0x17c, axis): the follow's start */
@@ -318,12 +546,15 @@ static void follow_update(CamMotion *m, float dt, float out[3])
 /* ---- the motion manager ---- */
 
 /* 0x40df10: the kind's update (dt 0 at each setter's call) */
-static void motion_run(CamMotion *m, float dt)
+static void motion_run(CamMotion *m, const CamHost *host, float dt)
 {
     switch (m->kind) {
     case 2:   /* 0x410d40: at the instance */
         if (m->pos.p) memcpy(m->out, m->pos.p, sizeof m->out);
         break;
+    case 3: slide_update(&m->slide, dt, m->out); break;
+    case 5: rail_update(&m->rail, dt, m->out); break;
+    case 6: circle_update(&m->circ, host, dt, m->out); break;
     case 10: follow_update(m, dt, m->out); break;
     default: break;
     }
@@ -337,7 +568,8 @@ static void holder_init(CamHolder *h)   /* 0x40dc20, then 0x40e2d0 (the scripts'
     ip_init(&h->ifov);
     ip_init(&h->ilook);
     h->fov = h->fov0 = 80;
-    h->m.pos.slot = h->m.target.slot = h->look.slot = -1;
+    h->m.pos.slot = h->m.target.slot = h->m.circ.ref.slot = h->m.slide.ref.slot = h->m.rail.ref.slot = -1;
+    h->look.slot = -1;
     h->up[1] = 1;
 }
 
@@ -351,15 +583,15 @@ void cam_init(Camera *c)
 }
 
 /* 0x40de20 (ctx, dt): the fov's glide (else the fov is 501's), the motion, the eye (503's glide toward the motion's) */
-static void holder_motion(CamHolder *h, float dt)
+static void holder_motion(CamHolder *h, const CamHost *host, float dt)
 {
     float v[3];
     h->fov = ip_step(&h->ifov, dt, v) ? v[0] : h->fov0;
     if (h->eye_mode == 0) {
-        motion_run(&h->m, dt);
+        motion_run(&h->m, host, dt);
         memcpy(h->eye, h->m.out, sizeof h->eye);
     } else if (h->eye_mode == 1) {
-        motion_run(&h->m, dt);
+        motion_run(&h->m, host, dt);
         float e[3];
         if (ip_step(&h->ieye, dt, e) == 2) h->eye_mode = 0;
         memcpy(h->eye, e, sizeof h->eye);
@@ -367,9 +599,9 @@ static void holder_motion(CamHolder *h, float dt)
 }
 
 /* the scripts' holder's frame, 0x40e3e0 */
-static void holder_script(CamHolder *h, float dt)
+static void holder_script(CamHolder *h, const CamHost *host, float dt)
 {
-    holder_motion(h, dt);
+    holder_motion(h, host, dt);
     if (h->look_mode == 0) {
         if (h->look.p) memcpy(h->at, h->look.p, sizeof h->at);
         for (int k = 0; k < 3; k++) h->at[k] = h->at[k] + h->off[k];
@@ -410,9 +642,9 @@ static void holder_script(CamHolder *h, float dt)
 }
 
 /* the free holder's frame, 0x40f910: its motion, then its yaw and pitch (input; 0 here) make its axes */
-static void holder_free(CamHolder *h, float dt)
+static void holder_free(CamHolder *h, const CamHost *host, float dt)
 {
-    holder_motion(h, dt);
+    holder_motion(h, host, dt);
     h->r[0] = 1, h->r[1] = h->r[2] = 0;
     h->u[1] = 1, h->u[0] = h->u[2] = 0;
     h->f[2] = 1, h->f[0] = h->f[1] = 0;
@@ -486,6 +718,35 @@ static void glide(CamInterp *ip, float v, int32_t kind, const float from[3], con
     }
 }
 
+/* 0x40c800 (cam, ref, dir, 1): kind 6, the init from dir, then the motion once with dt 0 */
+static void circle_set(CamHolder *h, const CamHost *host, const CamRef *r, const float dir[3])
+{
+    h->m.kind = 6;
+    CamCircle *c = &h->m.circ;
+    c->ref = *r;
+    if (!c->ref.p) c->ref.p = c->ref.v;
+    circle_init(c, dir);
+    motion_run(&h->m, host, 0);
+}
+
+void cam_circle(Camera *c, const CamHost *host, uint32_t inst, const float dir[3])
+{
+    CamRef r;
+    ref_set(host, &r, inst);
+    if (r.slot < 0 || !r.p) return;
+    if (r.p == r.v) r.p = NULL;
+    circle_set(holder_sel(c), host, &r, dir);
+}
+
+void cam_hold(Camera *c)
+{
+    CamHolder *h = holder_sel(c);
+    h->m.kind = 2;   /* 0x40ca00 with the fork's +0x170, then +0x170 = the eye 0x55a118 (it rises by +0x17c = 0) */
+    h->m.pos.slot = -1;
+    memcpy(h->m.pos.v, cam_cur(c)->eye, sizeof h->m.pos.v);
+    h->m.pos.p = h->m.pos.v;
+}
+
 int cam_msg(Camera *c, const CamHost *host, uint32_t id, const uint32_t *a, int n)
 {
     if (id < 500 || id > 564) return 0;
@@ -530,7 +791,7 @@ int cam_msg(Camera *c, const CamHost *host, uint32_t id, const uint32_t *a, int 
         if (n < 2) break;
         h->m.kind = 2;
         ref_set(host, &h->m.pos, a[1]);
-        motion_run(&h->m, 0);
+        motion_run(&h->m, host, 0);
         break;
     case 528: {   /* [cam, inst]: kind 10 follows the instance (0x40c900 with its +0x40 axis) */
         if (n < 2) break;
@@ -543,7 +804,7 @@ int cam_msg(Camera *c, const CamHost *host, uint32_t id, const uint32_t *a, int 
         h->m.target = r;
         if (h->m.target.p == r.v || !h->m.target.p) h->m.target.p = h->m.target.v;
         follow_init(&h->m, axis);
-        motion_run(&h->m, 0);
+        motion_run(&h->m, host, 0);
         break;
     }
     case 560:   /* [cam, p, v, kind, n] */
@@ -558,8 +819,48 @@ int cam_msg(Camera *c, const CamHost *host, uint32_t id, const uint32_t *a, int 
         eye_glide(h, 1.0f, 3);
         h->m.fol.lock = 0;
         break;
-    case 522: case 523: case 524: case 526: case 527: case 530:   /* kinds 3, 5, 7, 6, 4, 5 */
-        h->m.kind = id == 522 ? 3 : id == 527 ? 4 : id == 523 || id == 530 ? 5 : id == 526 ? 6 : 7;
+    case 526: {   /* [cam, inst]: kind 6 about the instance, its angle that of the eye from the vector (0x40d5b6) */
+        if (n < 2) break;
+        CamRef r;
+        ref_set(host, &r, a[1]);
+        if (r.slot < 0 || !r.p) break;   /* "SET_CAMERA_MOTION_CIRCLE : IdInstance non valide" */
+        const float *eye = cam_cur(c)->eye;   /* 0x40c070 */
+        float d[3] = { (float)((double)eye[0] - r.p[0]), (float)((double)eye[1] - r.p[1]),
+                       (float)((double)eye[2] - r.p[2]) };
+        normalize(d);
+        if (r.p == r.v) r.p = NULL;
+        circle_set(h, host, &r, d);
+        break;
+    }
+    case 522: case 523: case 530: {   /* [cam, inst, path, n] kind 3 (0x40c510); [cam, inst, path, a, b] kind 5 with
+                                       * c 0.5, [.., c] with c (0x40c6e0) */
+        if (n < (id == 522 ? 4 : id == 523 ? 5 : 6)) break;
+        CamRef r;
+        CamPath path;
+        ref_set(host, &r, a[1]);
+        if (r.slot < 0 || !host->path || !host->path(host->ctx, a[2] & 0xffffff, &path) || !path.pt) break;
+        CamRef *dst = id == 522 ? &h->m.slide.ref : &h->m.rail.ref;
+        *dst = r;
+        if (r.p == r.v || !r.p) dst->p = dst->v;
+        if (id == 522) {
+            h->m.kind = 3;
+            h->m.slide.path = path;
+            h->m.slide.speed = (float)(int32_t)a[3];
+            h->m.slide.state = 0;
+        } else {
+            h->m.kind = 5;
+            CamRail *rl = &h->m.rail;
+            rl->path = path;
+            rl->pull = (float)(int32_t)a[3];
+            rl->back = (float)(int32_t)a[4];
+            rl->state = 0;
+            rl->len = id == 523 ? 0.5f : (float)(int32_t)a[5];
+        }
+        motion_run(&h->m, host, 0);
+        break;
+    }
+    case 524: case 527:   /* kinds 7, 4 */
+        h->m.kind = id == 527 ? 4 : 7;
         c->unported = (int32_t)id;
         break;
     case 550:   /* [cam, inst]: the cinematic holder (0x40cad0): the object's camera node */
@@ -574,10 +875,53 @@ int cam_msg(Camera *c, const CamHost *host, uint32_t id, const uint32_t *a, int 
     return 1;
 }
 
-void cam_feed(Camera *c, float dt, const float face[3], uint8_t reverse, float turn134)
+/* 0x44c202: the feed of kind 6. It turns the circle toward her +0x40 axis (behind her) at pi a second, with the ray
+ * off; the radius by the level: MG_03 250, MG_05 810 at 200 up, MG_02 800 by the second stick, else 300 */
+static void feed_circle(Camera *c, CamMotion *m, float dt, const float axis40[3], const float stick[4])
+{
+    CamCircle *k = &m->circ;
+    k->speed = 3.14159274101257324f;
+    k->go = 1;
+    memcpy(k->dir, axis40, sizeof k->dir);
+    k->snap = 0, k->coll = 0;
+    switch (c->level) {
+    case 5: k->rmax = 250; break;   /* MG_03 */
+    case 10: k->h = 200, k->rmax = 810; break;   /* MG_05 */
+    case 3: {   /* MG_02: the tilt by the stick's y (0x18 up, 0x19 down) in 0.2 .. 0.7, the turn by its x */
+        if (stick[2] < -0.2f) k->tilt = (float)(-(double)stick[2] * dt + k->tilt);
+        else if (stick[3] > 0.2f) k->tilt = (float)((double)k->tilt - (double)stick[3] * dt);
+        if (k->tilt > 0.699999988079071f) k->tilt = 0.699999988079071f;
+        if (k->tilt < 0.2f) k->tilt = 0.2f;
+        if (stick[0] < -0.2f) {
+            c->mg02_yaw = (float)(-(double)stick[0] * dt + c->mg02_yaw);
+            if (c->mg02_yaw > 1.5f) c->mg02_yaw = 1.5f;
+        } else if (stick[1] > 0.2f) {
+            c->mg02_yaw = (float)((double)c->mg02_yaw - (double)stick[1] * dt);
+            if (c->mg02_yaw < -1.5f) c->mg02_yaw = -1.5f;
+        }
+        double half = (double)c->mg02_yaw * 0.5;
+        float q[4] = { 0, (float)sin(half), 0, (float)cos(half) };
+        double r[9];
+        quat_mat(q, r);
+        k->dir[0] = (float)(r[0] * -1.0), k->dir[1] = (float)(r[1] * -1.0), k->dir[2] = (float)(r[2] * -1.0);
+        CamHolder *hb = &c->h[CAM_SCRIPT];   /* 0x40c030 -> 0x40e380: the look-at's offset */
+        hb->off[0] = 0, hb->off[1] = (float)((1.0 - k->tilt) * 350.0), hb->off[2] = 0;
+        k->seek = 1;
+        k->h = (float)((double)k->tilt * 1000.0);
+        k->rmax = 800;
+        k->snap = 1;
+        break;
+    }
+    default: k->rmax = 300; break;
+    }
+}
+
+void cam_feed(Camera *c, float dt, const float face[3], uint8_t reverse, float turn134, const float axis40[3],
+              const float stick[4])
 {
     CamMotion *m = &holder_sel(c)->m;
-    if (m->kind == 6 || m->kind == 9) return;
+    if (m->kind == 9) return;   /* the shake's branch (0x44bd4a), not ported */
+    if (m->kind == 6) feed_circle(c, m, dt, axis40, stick);
     float a = m->fol.dcur[0] * 0.0012499999720603228f;   /* 0x40f620 x 0.00125: the stick's speed (not ported) */
     if (m->r194 > 1) {
         m->r194 = m->r194 - a * dt;
@@ -600,8 +944,8 @@ void cam_tick(Camera *c, const CamHost *host, float dt)
         return;
     }
     if (h->m.kind == 0) return;   /* 0x40c3dc */
-    if (h == &c->h[CAM_SCRIPT]) holder_script(h, dt);
-    else holder_free(h, dt);
+    if (h == &c->h[CAM_SCRIPT]) holder_script(h, host, dt);
+    else holder_free(h, host, dt);
 }
 
 const CamHolder *cam_cur(const Camera *c)   /* 0x40bfe0 */
@@ -624,5 +968,11 @@ void cam_log(const Camera *c, FILE *f, int32_t t)
         const CamFollow *d = &h->m.fol;
         fprintf(f, "FOL %d %.5f %.5f %d %.4f %.3f %.3f %.3f %.3f %.3f %.3f %.4f\n", t, d->d[0], d->d[2], d->bwd,
                 d->coef, d->dcur[0], d->hcur[1], d->ht[1], d->front[0], d->back[0], d->blend[0], h->m.r194);
+    } else if (h->m.kind == 6) {
+        const CamCircle *k = &h->m.circ;
+        const float z[3] = { 0, 0, 0 }, *p = k->ref.p ? k->ref.p : z;
+        fprintf(f, "CIR %d %.5f %.3f %.5f %.5f %.5f %d %d %d %d %.3f %.3f %.4f %.4f %.4f %.3f %.3f %.3f\n", t, k->a, k->r,
+                k->dir[0], k->dir[1], k->dir[2], k->seek, k->go, k->snap, k->coll, k->h, k->rmax, k->tilt, k->spin,
+                k->speed, p[0], p[1], p[2]);
     }
 }

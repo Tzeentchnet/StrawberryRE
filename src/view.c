@@ -4058,10 +4058,14 @@ static int player_cam_target(World *w, float now)
         float f;
         obj_pose(w, me, now, &a, &f);
         for (int k = 0; k < 3; k++) w->cam_target[k] = w->pose[mark].m[k][3];
-        return 1;
+    } else
+        memcpy(w->cam_target, w->player.pos, sizeof w->cam_target);
+    if (w->ride.on) {   /* 0x451a66: on a trajectory (+0xa78), her point +0xa80; on MG_05 plus "decal Y target" (the
+                         * tweak 0x4cd8c8, -100; 0x41b850 registers it with the step 20) */
+        memcpy(w->cam_target, w->ride.pt, sizeof w->cam_target);
+        if (w->level_index == 10) w->cam_target[1] = (float)((double)w->cam_target[1] + -100.0);
     }
-    memcpy(w->cam_target, w->player.pos, sizeof w->cam_target);
-    return 0;
+    return mark > 0 && w->pose;
 }
 
 static void tool_tick_all(World *w, float dt, float now)
@@ -4519,9 +4523,33 @@ static int cam_node(void *ctx, int32_t slot, float m[3][4])
     return 1;
 }
 
+/* kind 6's ray (0x416410(a, b, -1)) */
+static int cam_ray(void *ctx, const float a[3], const float b[3], float *frac, float n[3])
+{
+    World *w = ctx;
+    GelRay r;
+    ray_test(w, a, b, w->cam_now, &r);
+    *frac = r.frac;
+    memcpy(n, r.plane, 3 * sizeof *n);
+    return r.type;
+}
+
+/* an instance's trajectory (+0x8c): 522, 523 and 530's path; "L'instance CameraPath n'a pas de polyline" without */
+static int cam_path(void *ctx, uint32_t inst, CamPath *out)
+{
+    World *w = ctx;
+    if (!w->obj || inst >= w->ins.nslots || w->obj[inst].model < 0) return 0;
+    const Obj *o = &w->obj[inst];
+    const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+    if (!in->traj || !in->ntraj) return 0;
+    out->pt = (const float (*)[3])in->traj;
+    out->n = (int32_t)in->ntraj;
+    return 1;
+}
+
 static CamHost cam_host(World *w)
 {
-    CamHost h = { w, cam_ref, cam_axis, cam_node };
+    CamHost h = { w, cam_ref, cam_axis, cam_node, cam_ray, cam_path };
     return h;
 }
 
@@ -4530,8 +4558,9 @@ static void cam_refresh(World *w, Camera *c)
 {
     CamHost h = cam_host(w);
     for (int k = 0; k < 3; k++) {
-        CamRef *r[3] = { &c->h[k].m.pos, &c->h[k].m.target, &c->h[k].look };
-        for (int i = 0; i < 3; i++)
+        CamRef *r[6] = { &c->h[k].m.pos, &c->h[k].m.target, &c->h[k].look, &c->h[k].m.circ.ref,
+                         &c->h[k].m.slide.ref, &c->h[k].m.rail.ref };
+        for (int i = 0; i < 6; i++)
             if (r[i]->slot >= 0 && r[i]->slot != w->player_slot) cam_ref(h.ctx, r[i]);
     }
 }
@@ -4637,8 +4666,10 @@ static void script_drain(World *w, Script *sc)
             vip_start(w, vm, m);
             continue;
         }
-        if (m->id >= 395 && m->id <= 397 && fork_msg(&w->forks, slot, m->id, m->args, m->nargs, &w->player.land))
+        if (m->id >= 395 && m->id <= 397 && fork_msg(&w->forks, slot, m->id, m->args, m->nargs, &w->player.land)) {
+            if (w->forks.cam_hold) cam_hold(&w->camera), w->forks.cam_hold = 0;   /* 0x45e0f9 */
             continue;   /* type 330's handler 0x45ddb0 */
+        }
         if (o && (m->id == 1191 || m->id == 1192)) {   /* App messages on any object of the table */
             o->look |= m->id == 1191 ? 0x61 : 0x60;
             continue;
@@ -5120,8 +5151,14 @@ static void script_run(World *w, Script *sc, int32_t t)
         {   /* 0x4025d0 after the player's update 0x4028b0: 0x44bc40 feeds the follow camera her facing, then
              * 0x40c300 runs the cameras; her slot 4 (below) sets the +0x2d0 they read next frame */
             CamHost ch = cam_host(w);
-            if (w->player_slot >= 0)
-                cam_feed(&w->camera, 0.01f, w->player.face, w->player.reverse, w->player.half_turn);   /* +0x134 */
+            if (w->player_slot >= 0) {
+                const Player *p = &w->player;
+                float ax[3] = { p->face[0] * -1.0f, p->face[1] * -1.0f, p->face[2] * -1.0f };   /* her +0x40 */
+                float st[4];
+                for (int k = 0; k < 4; k++)   /* 0x4841d0 then 0x4842a0 of 0x16..0x19 */
+                    st[k] = input_active(&w->in, ACT_RSTICK + k) ? input_value(&w->in, ACT_RSTICK + k) : 0;
+                cam_feed(&w->camera, 0.01f, p->face, p->reverse, p->half_turn, ax, st);   /* +0x134 */
+            }
             if (!w->cam_target_ok)   /* the original's objects have run once before its camera's first frame */
                 player_cam_target(w, sc->vm->time * 0.01f);
             cam_refresh(w, &w->camera);
@@ -5134,6 +5171,13 @@ static void script_run(World *w, Script *sc, int32_t t)
         clear_tick_all(w, 0.01f);
         tool_tick_all(w, 0.01f, sc->vm->time * 0.01f);
         fork_tick(&w->forks, w->ride.on ? &w->ride : NULL, 0.01f, fork_branch_pos, w);   /* Game::Frame 0x403000 */
+        if (w->forks.cam_circle) {   /* 0x45dcc4: kind 6 about her slot 16 vector, behind her */
+            CamHost ch = cam_host(w);
+            const float *f = w->player.face;
+            float d[3] = { f[0] * -1.0f, f[1] * -1.0f, f[2] * -1.0f };
+            if (w->player_slot >= 0) cam_circle(&w->camera, &ch, (uint32_t)w->player_slot, d);
+            w->forks.cam_circle = 0;
+        }
         swarm_frame(w, sc->vm->time * 0.01f);   /* Game::Frame 0x403154 */
         if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
             DialogHost h = dial_host(w);
@@ -6444,6 +6488,7 @@ next_level:
             if (!_wcsicmp(level, order[k])) index = k;
         voice_init(&w.voice, lang, index);
         w.level_index = index;
+        w.camera.level = index;
     }
     {   /* MainInit 0x403ca0: StrawData\common.<ext>, the extension of the language (App+0x184) */
         static const wchar_t *const ext[] = { L"fra", L"eng", L"dan", L"nor" };

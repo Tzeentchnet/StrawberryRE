@@ -183,7 +183,8 @@ So the held tool is the big one in the middle (i = 2), with the one before it on
 - The KeyFinder `0x459250` (difficulty 0): an arrow (entries 70, 71) to the key object `0x467cc0` finds, with its
   distance in the debug log ("KeyFinder KeyDist:%f"). While there is no key object it is in state 2 and draws nothing.
 - The mini-games' HUD (`0x4908b0`, `0x458b30`), the bar their player draws (`0x47f9b0`) and the forks' overlay
-  (`0x45de60`) are ported since 2026-12-08 (MINIGAME.md). Their ring's centre needs the mini-games' camera.
+  (`0x45de60`) are ported since 2026-12-08 (MINIGAME.md). Their ring's centre follows the mini-games' camera
+  (CAMERA.md §3.3).
 - What changes the outfit and the gauge in play: `+0xba4`, her use of the tools. The viewer keeps −1, and the gauge
   changes only through the tool's change and the energy pickups (COLLECT.md §4). The count follows the seeds she takes
   (COLLECT.md §3) since 2026-12-05.

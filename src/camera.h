@@ -54,9 +54,65 @@ typedef struct {
     CamInterp iblend;   /* +0x1a0 */
 } CamFollow;
 
+/* kind 6, the circle about an instance (M+0x210, vtable 0x4bbd78, update 0x40fd00, init 0x40fc70; message 526 and
+ * the forks' 0x40c800). Its fields are the manager's M+0x148 .. M+0x178 and the object's +4, +8 */
+typedef struct {
+    CamRef ref;         /* M+0x148: the instance's slot 16 vector (the player's +0x2d0) */
+    float input;        /* M+0x14c: the free turn's input (0 from the init; nothing else sets it) */
+    float dir[3];       /* M+0x150: the direction to turn to (the feed: the player's +0x40 axis) */
+    uint8_t seek;       /* M+0x15c: turn to dir (MG_02's feed) */
+    uint8_t go;         /* M+0x15d: turn to dir (the feed, each frame) */
+    uint8_t snap;       /* M+0x15e: at once */
+    uint8_t coll;       /* M+0x15f: the ray to the eye (1 from the init, 0 from the feed) */
+    float h;            /* M+0x160: the height over the vector */
+    float rmax;         /* M+0x164: the radius it grows or shrinks to at 450 per second */
+    float tilt;         /* M+0x168: radians above the vector's level */
+    float spin;         /* M+0x16c: the free turn's speed, pi/2 */
+    float speed;        /* M+0x170: the turn's speed, 4 pi from the init, pi from the feed */
+    uint8_t ceil_on;    /* M+0x174: 0 from the init */
+    float ceil_y;       /* M+0x178 */
+    float r;            /* +4: the radius */
+    float a;            /* +8: the angle, (cos a, 0, sin a) */
+} CamCircle;
+
+/* a trajectory's points (an instance's +0x8c, FORMAT_INS.md §4) */
+typedef struct {
+    const float (*pt)[3];
+    int32_t n;
+} CamPath;
+
+/* kind 3 (M+0x1a4, vtable 0x4bbd80, update 0x410c70; message 522): the eye slides toward the trajectory's point
+ * nearest the instance at a speed. Its fields are M+0x14 .. M+0x6c */
+typedef struct {
+    CamPath path;       /* M+0x14 */
+    CamRef ref;         /* M+0x18 */
+    float to[3];        /* M+0x1c: the nearest point */
+    float last[3];      /* M+0x28: the eye last frame */
+    float speed;        /* M+0x34 */
+    int32_t state;      /* M+0x38: 0 start, 1 aim, 2 slide */
+    CamInterp ip;       /* M+0x3c */
+} CamSlide;
+
+/* kind 5 (M+0x20c, vtable 0x4bbd7c, update 0x4108a0, its point 0x410a90; messages 523, 530): the trajectory's point
+ * nearest the instance, pulled toward it by at most a in xz and set back b along that segment, gliding over c s when
+ * the segment changes. Its fields are M+0xe0 .. M+0x144 */
+typedef struct {
+    CamPath path;       /* M+0xe0 */
+    CamRef ref;         /* M+0xe4 */
+    float to[3];        /* M+0xe8 */
+    float from[3];      /* M+0xf4 */
+    float back;         /* M+0x100: b */
+    float pull;         /* M+0x104: a */
+    int32_t state;      /* M+0x108 */
+    CamInterp ip;       /* M+0x10c */
+    int32_t seg;        /* M+0x140: the segment + 1 it was on */
+    float len;          /* M+0x144: c */
+} CamRail;
+
 /* CCactusCameraMotionManager (holder +0x3c) */
 typedef struct {
-    int32_t kind;       /* +0x198: 0 none, 2 at an instance (0x410d40), 10 the follow; 3, 5, 6, 7, 9 not ported */
+    int32_t kind;       /* +0x198: 0 none, 2 at an instance (0x410d40), 3 the slide, 5 the rail, 6 the circle, 10 the
+                         * follow; 1, 4, 7, 9 not ported */
     CamRef pos;         /* kind 2: M+0x10, the instance's +0xc */
     CamRef target;      /* kind 10: M+0x17c, what it follows (the player's +0x2d0); it writes the look-at's lead
                          * into it */
@@ -64,6 +120,9 @@ typedef struct {
     uint8_t bwd;        /* M+0x18c: her +0x29f */
     float r190;         /* M+0x190: the side distance's factor, 1 from the follow's init */
     float r194;         /* M+0x194: the camera height's factor; the stick moves it, it drifts back to 1 */
+    CamSlide slide;     /* kind 3 */
+    CamRail rail;       /* kind 5 */
+    CamCircle circ;     /* kind 6 */
     CamFollow fol;      /* M+0x1330 */
     float out[3];       /* M+0x1504: the motion's eye */
 } CamMotion;
@@ -94,6 +153,8 @@ typedef struct {
     int32_t sel;        /* 0x4de6d0: 0 the free holder, 1 the scripts', 2 the cinematic one */
     CamHolder h[3];     /* 0x4da4f0, 0x4dbac0, 0x4dd108 */
     int32_t cine;       /* 0x4de6cc (holder C's +0x15c4): message 550's object slot, -1 = none */
+    int32_t level;      /* the level index [0x534cf0]+0x3f0 (VM.md 9.1), for the feed's kind 6 */
+    float mg02_yaw;     /* 0x5349b8: MG_02's turn by the second stick, within +-1.5 */
     int32_t unported;   /* the last message or kind not ported, for the log */
 } Camera;
 
@@ -107,6 +168,11 @@ typedef struct {
     /* the object posed this frame: the world matrix (columns x, y, z, position) of its first mesh node with the
      * node flag 0x800 (N+4), 0 = none (holder C, 0x40f7c0) */
     int (*node)(void *ctx, int32_t slot, float m[3][4]);
+    /* the ray 0x416410(a, b, -1): its type (0x4ec1f0), fraction (0x4ec1f4) and plane's normal (0x4ec1e0); NULL = no
+     * world */
+    int (*ray)(void *ctx, const float a[3], const float b[3], float *frac, float n[3]);
+    /* an instance's trajectory (+0x8c), 0 = none */
+    int (*path)(void *ctx, uint32_t inst, CamPath *out);
 } CamHost;
 
 void cam_init(Camera *c);
@@ -115,8 +181,14 @@ void cam_interp_start(CamInterp *ip, float len, int fn, const float from[3], con
 int cam_interp_step(CamInterp *ip, float dt, float out[3]);
 /* messages 500..564 for camera 0 (0x40d260): 1 = handled */
 int cam_msg(Camera *c, const CamHost *h, uint32_t id, const uint32_t *args, int nargs);
-/* 0x44bc40 for a player, before the cameras run: her facing (S+0x10), +0x29f, her steering's +0x134 */
-void cam_feed(Camera *c, float dt, const float face[3], uint8_t reverse, float turn134);
+/* 0x44bc40 for a player, before the cameras run: her facing (S+0x10), +0x29f, her steering's +0x134, her +0x40 axis
+ * (minus her facing), the second stick's values (actions 0x16..0x19, 0 when not down) */
+void cam_feed(Camera *c, float dt, const float face[3], uint8_t reverse, float turn134, const float axis40[3],
+              const float stick[4]);
+/* the forks (0x45e0c0, message 396): kind 2 at a point that stays where the eye is (the fork's +0x170 = 0x55a118) */
+void cam_hold(Camera *c);
+/* 0x40c800(cam, ref, dir, 1) from the forks' state 2 (0x45dcc4): kind 6 about the instance, its angle dir's */
+void cam_circle(Camera *c, const CamHost *h, uint32_t inst, const float dir[3]);
 /* 0x40c320 for camera 0 with the frame's dt: the selected holder's frame */
 void cam_tick(Camera *c, const CamHost *h, float dt);
 /* 0x40c190(0): the fov of the holder 0x4de6d0 selects (+4); 0x40bf80(0, f): its +8, which the holder's frame moves

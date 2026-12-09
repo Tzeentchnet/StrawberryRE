@@ -119,7 +119,7 @@ Vtable `0x4bb44c`. Init `0x45dad0` lists the fork in `0x55866c` (count `0x558694
 
 - 395 [fork]: state `+0x16c` 1, its clock `+0x18c` and the blink `+0x198`, `+0x191` 0.
 - 396 [fork, a, b]: the branches `+0x180`, `+0x184`, then `0x45e0c0`. From state 1 it goes to state 2 with clock 0,
-  snaps the camera (`0x40ca00`, not ported) and holds her for 3 s, forced (`0x454b30` → `0x4541d0(3, 1)`): her time
+  holds the camera where the eye is (`0x40ca00`, CAMERA.md §3.5) and holds her for 3 s, forced (`0x454b30` → `0x4541d0(3, 1)`): her time
   stops.
 - 397 [fork, img]: the picture `+0x188` (from the level's bank).
 
@@ -131,8 +131,8 @@ The states:
    while blinking; strings 0x200fb..0x200fd at size 30 from y + 70.
 2. The way. Her speed is 400, her side ± clock × 400 toward the choice (`0x45e150`). The overlay goes back up in
    0.5 s, and from 1 s the screen goes black (`0x45e260`, alpha (clock − 1) × 255). Past 2 s her point moves to the
-   chosen branch's object (`0x47f950`), her side, height and boost reset (`0x47f980`), the camera snaps (`0x40c800`,
-   not ported), and state 3 starts.
+   chosen branch's object (`0x47f950`), her side, height and boost reset (`0x47f980`), the camera goes back behind
+   her (`0x40c800`, CAMERA.md §3.5), and state 3 starts.
 3. The black fades out over 1 s, then state 4 (done).
 
 ## 4. The animations
@@ -153,9 +153,7 @@ takes the speed from 1000 to 0 over 3.5 s, and MG_05's from 2000 to 0 over 2 s.
 
 ## 6. Not ported
 
-- The camera: the fork's snaps (`0x40ca00`, `0x40c800`), the shake, and the kinds the mini-games' scripts use (kind 6
-  on MG_01, CAMERA.md §9). Without them the viewer's camera does not follow her, and the ring's projection (§1.2 step
-  3) is not the original's.
+- The camera's shake (`0x489570`, MG_05's crash).
 - The seeds she drops in a crash (`0x465b70`, `0x465dd0`), MG_05's hit objects (`0x4353f0`) and their sounds.
 - The engine's loop and pitch, the side samples (`0x4711e0`), the wake's particles (`0x49b930`).
 - `0x451ce0`'s outfit sync.
@@ -174,5 +172,6 @@ viewer's MG and FORK lines tick by tick (2026-12-08, ENG, difficulty 0):
 | MG_03, 40 s | 3974 | the falling, curving path within 7 through the first stop and the restart's first 2.5 s; later at most 68 on the curves at speed 2000 (0.034 s of the way); her facing flat in both |
 | MG_05, 40 s | 3970 | the stop at −5352 / −5368, the restart, the turns; the script runs about 10 ticks earlier in the viewer (the original's first frame jumps the VM from 0 to 10), so her point leads by up to 0.3 s of the way |
 
-The ring's alpha matches (0 with the boost at 1). Its centre's y does not, because the camera differs (§6). The viewer's
-logs are byte-equal to the last build's on Level_01–08, MG_02 and Garden.
+The ring's alpha matches (0 with the boost at 1). Its centre follows the camera: with the mini-games' camera ported
+(CAMERA.md §3.3, 2026-12-08) the largest gap on MG_01's 30 s fell from 305.3 to 17.3 pixels. The viewer's logs are
+byte-equal to the last build's on Level_01–08, MG_02 and Garden.

@@ -441,12 +441,14 @@ int fork_msg(Forks *fk, uint32_t slot, uint32_t id, const uint32_t *args, uint32
     case 395:   /* 0x45de40 */
         f->state = 1, f->t = 0, f->blink_t = 0, f->blink = 0;
         return 1;
-    case 396:   /* the branches, then 0x45e0c0: state 2 and her hold 3 s, forced (0x454b30 -> 0x4541d0(3, 1)): her time
-                 * stands; the camera's snap 0x40ca00 is not ported */
+    case 396:   /* the branches, then 0x45e0c0: state 2, the camera held where the eye is (0x40ca00 at the fork's +0x170
+                 * = the eye 0x55a118, rising by +0x17c = 0) and her hold 3 s, forced (0x454b30 -> 0x4541d0(3, 1)):
+                 * her time stands */
         if (nargs < 3) return 0;
         f->branch[0] = args[1] & 0xffffff, f->branch[1] = args[2] & 0xffffff;
         if (f->state == 1) {
             f->state = 2, f->t = 0;
+            fk->cam_hold = 1;
             if (hold) *hold = 3;
         }
         return 1;
@@ -496,7 +498,8 @@ void fork_tick(Forks *fk, Ride *r, float dt, const float *(*branch_pos)(void *ct
                 if (r && p) memcpy(r->pt, p, sizeof r->pt);
                 if (r) r->side = 0, r->height = r->hmin, r->boost = 1;
                 f->state = 3, f->t = 0;
-                f->fade = 1;   /* the camera's 0x40c800 is not ported */
+                f->fade = 1;
+                fk->cam_circle = 1;   /* 0x40c800(cam, her slot 16 vector, minus her facing, 1) */
             } else if (f->t > 1)
                 f->fade = (float)(1.0 - (2.0 - f->t));
             break;

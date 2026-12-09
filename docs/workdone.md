@@ -1624,3 +1624,37 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       Level_01–08, MG_02 and Garden.
     - **Not done.** The mini-games' camera; the seeds dropped in a crash; MG_05's hit objects; the engine's, sides'
       and hits' sounds; the wake's particles; `0x451ce0`'s outfit sync.
+82. ~~The camera's other motions and the forks' snaps (Phase 5).~~ Done 2026-12-08 ([docs/CAMERA.md](CAMERA.md) §3,
+    §3.2–3.5, §6–9; [MINIGAME.md](MINIGAME.md) §3, §6, §7; [HUD.md](HUD.md)):
+    - **The motions.** The manager's objects and updates (kind 1 `0x40e0d0` .. kind 10 `0x40ed60`, vtables
+      `0x4bbd88` .. `0x4bbd6c`) and the messages' setters. The scripts send 522 (kind 3), 523 (kind 5) and 526
+      (kind 6) of the unported ones; 524, 525 and 527 are never sent.
+    - **Kind 3, the slide** (`0x410c70`, 522 [cam, inst, path, speed] → `0x40c510`): the eye moves in a straight line
+      at the speed toward the path's point nearest the instance (`0x4402d0`), and aims again when it arrives.
+    - **Kind 5, the rail** (`0x4108a0`, its point `0x410a90`; 523 [cam, inst, path, a, b] with c 0.5, 530 with c →
+      `0x40c6e0`): the nearest point, pulled toward the instance by at most a in xz, set back b along its segment, at
+      the path's height; a glide over c s when the segment changes.
+    - **Kind 6, the circle** (`0x40fd00`, init `0x40fc70`; 526 [cam, inst] → `0x40c800` with dir = eye − vector):
+      the angle turns toward the yaw of M+0x150 at g × M+0x170 (g the gap / π in 0.2 .. 1), the radius toward M+0x164
+      at 450 per second, the eye at the raised vector + radius × (cos a, 0, sin a) tilted by M+0x168; the ray to the
+      eye cuts the radius in the setter's pass. The feed (`0x44c202`) aims it each frame at the player's `+0x40`
+      (minus her facing) at π a second, the radius by the level (MG_03 250, MG_05 810 at 200 up, else 300), and on
+      MG_02 by the second stick (tilt 0.2 .. 0.7, `0x5349b8` within ±1.5, the look-at's offset (1 − tilt) × 350).
+    - **The vector on a ride.** Her slot 4 (`0x451a66`) sets her `+0x2d0` to her trajectory point `+0xa80`, on MG_05
+      with "decal Y target" (the tweak `0x4cd8c8`, −100).
+    - **The forks' snaps.** 396 (`0x45e0c0`): kind 2 at the fork's `+0x170` = the eye `0x55a118` (rising by
+      `+0x17c` = 0); the end of state 2 (`0x45dcc4`): `0x40c800` behind her again.
+    - **Ported.** `src/camera.c` / `camera.h` (`CamSlide`, `CamRail`, `CamCircle`, `cam_hold`, `cam_circle`, the
+      feed's kind 6 and MG_02 part, the host's `ray` and `path`), `src/ride.c` (the forks' camera events),
+      `src/view.c` (`cam_ray`, `cam_path`, her ride point as `cam_target`, the second stick into the feed).
+    - **Tools.** `tools/camcmp.py`'s CIR lines (kind 6's fields, her `+0x40` and facing in the original).
+    - **Checked.** MG_01 40 s: the circle's angle 1.2015 / 1.2081 to 1.57109, radius 300, eye within 6–20 (her
+      point's lead), forward median 0.015°. MG_06 60 s: the fork's hold within 0.66, kind 6 within 10–39. MG_03 40 s:
+      kinds 3 and 6, eye median 10.3. MG_05 40 s (`--shift 0.09`): kind 3 within 1–8, kind 6's target y 298.885 in
+      both; its first 0.5 s differ (526 in the init code, the angle from the previous level's eye). MG_02 60 s: kind
+      5 exact from 31 s, kind 6 exact after 0.4 s; eye median 0.000 over 7,592 frames. mgcmp MG_01: the ring's
+      largest gap 305.3 → 17.3 pixels. The viewer's logs are byte-equal to the last build's on Level_01–08 and Garden
+      (60 s); MG_01 and MG_02 change in their CAM and CIR lines and the ring's centre.
+    - **Not done.** The shake (`0x489570`, 540..542); kind 6's object pass-by and push (`0x40fcd0`, `0x415360`);
+      kinds 4, 7, 8, 9; the second stick outside MG_02. Level_04, 05, 06 and 08 send their 522 / 523 later than
+      the 60 s compared; those are not checked against the original yet.
