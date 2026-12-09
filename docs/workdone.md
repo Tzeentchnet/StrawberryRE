@@ -1808,3 +1808,34 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       lines' ring and MG_05's SHK lines.
     - **Not done.** The controllers of her slot 4 run after the cameras in the viewer; the rides' lead from the
       original's first frames (MINIGAME.md §7).
+89. ~~The pickups' sparkles and the take's burst (Phase 5).~~ Done 2026-12-09 ([docs/PARTICLE.md](PARTICLE.md) §10,
+    §13; [COLLECT.md](COLLECT.md) §5):
+    - **The sparkles** `0x495270(at, seed)` / `0x495bf0(at, pickup)`, thrown on the frame the sphere tick's `+0x174`
+      becomes set (and for the seeds she drops). Each is three particles of list B: image 11 / 81, list 5, side 100,
+      one rand() % 512 each, k = 0, 0xaa, 0x154. Their update `0x495350` / `0x495b20` holds the age at 0 and turns
+      them at 400 steps a second, 35 / 55 out in the xz plane, about the seed's `+0xc` of the frame / about at. They
+      are black in tool 3's sequence. Once `+0x174` is clear they fade over 0.3 s (`0x495430` / `0x495a70`).
+    - **The glow** `0x495090` / `0x495860`: the pickup's two quads of the frame while `+0x174` is set (images 9 / 49
+      and 47 / 48 / 55, grey or alpha fistp((1 − `+0x78`) × 255)).
+    - **The take's burst** `0x4954f0(at, 0x1000b / 0x10051)`: ten particles, three rand() each (the turn, the speed
+      1 + r × 0.5, the wait r × 0.3). After the wait, u = (age − wait) × 2.5: a ring of 110 that closes to 10 while
+      it rises 100, turned by i × 1.3 − 4u × speed, grey (1 − u) × 128. At u ≥ 0.2 particle 0 starts the
+      dashboard's particle (`0x494190` / `0x4943a0`, not ported).
+    - **The frame's list.** The walk `0x402990` runs slot 6 only for the objects of the frame's list, in its order. A
+      pickup off the list keeps `+0x174`, and its sparkles go on turning.
+    - **Ported.** `src/particle.c` (`part_orbit`, `orbit`, `part_pickburst`, `pickburst`, `part_pick_glow`; the
+      host's `obj_seen`, `frozen`, `launch`), `src/view.c` (`pick_fx_tick` over the frame's list, or every attached
+      pickup before the first; `ph_launch`; the glow quads in `draw_particles`; the PSEEN, PORB, PBURST, DASH lines,
+      and the PART lines of fn 10–12).
+    - **Tools.** `tools/pickfxcmp.py`: PORB, PBURST and DASH at the original's throws and launch, and after its walk
+      the PART lines of the five updates, the pool's dt, the eye, and the watched slots' `+0x174` and list (PSEEN,
+      PLIST). `--set-pos` works in both.
+    - **Checked.** Level_01, her feet on seed 2181 at 46 s: the same four throws at 46.00, the burst at 46.01 and
+      launch kind 1 in both; the sparkles within 0.009 of the closed form, the bursts within 0.113 / 0.079, grey
+      within 1. Level_02 at `seedcmp.py`'s place: the same 16 throws, energy pickup 1385's burst at 9.23 / 9.24 and its
+      return at 13.23 / 13.24. The launch follows each run's wait (12–14 / 23–24 ticks). The intro's cinematic cut is
+      9 ticks later in the original (12.13 / 12.04 s). The viewer's logs (60 s) are byte-equal to the last build's on
+      all 15 levels apart from the PORB / PBURST lines' new `seed=`.
+    - **Not done.** `--time` has no frame list, so its runs tick every attached pickup in slot order. The original
+      throws in its list's order (2182, 2181, 1129, 1095 on Level_01), and its CRT stream is far ahead (12,232 / 862
+      draws by 46 s). The glow quads are not checked against the original; the dashboard's particles are not ported.

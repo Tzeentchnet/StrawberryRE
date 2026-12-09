@@ -1,11 +1,12 @@
 # The particle pool, the hurt's stars and tool 3's glows
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe keeps its particles, how it puts
-them into the renderer's lists, and how the hurt's stars (`0x48b690`), tool 3's glows, spark and bursts, and the
-mini-games' wake and motes (§11) use them. Ported in `src/particle.c` (lists T, B and M, the stars, the spark, the
-bursts, the wake, the motes), `src/wand.c` (the glow) and `src/view.c` (the tick and the draw, `--view`). Checked
-against the original with `tools/partcmp.py`, `tools/wandpartcmp.py` (§9) and `tools/wakecmp.py` (§11.4). Written
-for ROADMAP Phase 5 (2026-12-07; §11 2026-12-08).
+them into the renderer's lists, and how the hurt's stars (`0x48b690`), tool 3's glows, spark and bursts, the
+mini-games' wake and motes (§11), and the pickups' sparkles and take's burst (§13) use them. Ported in
+`src/particle.c` (lists T, B and M, the stars, the spark, the bursts, the wake, the motes, the sparkles),
+`src/wand.c` (the glow) and `src/view.c` (the tick and the draw, `--view`). Checked against the original with
+`tools/partcmp.py`, `tools/wandpartcmp.py` (§9), `tools/wakecmp.py` (§11.4) and `tools/pickfxcmp.py` (§13.5).
+Written for ROADMAP Phase 5 (2026-12-07; §11 2026-12-08; §13 2026-12-09).
 
 ## 1. The pool
 
@@ -268,7 +269,7 @@ renderer's lists 4 and 5 and the pending entry (images 44, 45, 46, 112: GLOWQ), 
 - List V, and the pool's other users:
   - the box locks' glow (`0x46d470`, `0x46d6a0`, `0x46d6c0`) and its forced light;
   - the wade's sparkles `0x490350`;
-  - the seeds' sparkle;
+  - the dashboard's particles `0x494190` / `0x4943a0` (the take's burst starts them, §13.3);
   - the tools' particles (`0x48a2f0`);
   - the menus' particles (`0x49b710`);
   - list M's other user `0x49c570`.
@@ -401,3 +402,116 @@ frame adds it to the shake's clock. The entry has no end function.
 - **Ported.** `src/particle.c` (`part_shake`, the `PART_T_SHAKE` update, the host's `shake`); the PARTT lines show
   the timer as fn 3.
 - **Checked** with `tools/camcmp.py` (CAMERA.md §8).
+
+## 13. The pickups' sparkles and the take's burst
+
+The seeds (type 20) and the energy pickups (types 21 and 23, [COLLECT.md](COLLECT.md) §1, §4) use the pool in three
+ways. Their slot 6 runs the sphere tick `0x466390`, which sets `+0x174` while the camera `[0x4efea8]` sees the
+pickup, and keeps the last frame's value in `+0x175`.
+
+### 13.1 The sparkles `0x495270(at, seed)` / `0x495bf0(at, pickup)`
+
+Slot 6 throws them on the frame `+0x174` becomes set, and a seed she drops gets them at once (COLLECT.md §3.1, §3.2).
+Each throw takes three particles of list B, one for each k = 0, 0xaa, 0x154:
+
+| | The seed's `0x495270` | The energy pickup's `0x495bf0` |
+|---|---|---|
+| life | 1, held at age 0 by the update | 1, the same |
+| image | 11 (common `+0xd68`) | 81 (`+0x62b8`) |
+| list | 5 | 5 |
+| turn | rand() % 512 (`0x41ffc0(0x200)`, its one draw) | the same |
+| side | 100 | 100 |
+| colour | grey 0x80, alpha 0xff | the same |
+| `+0x58` / `+0x5c` / `+0x60` / `+0x64` | the seed / k / 35 / at | the pickup / k / 55 / at |
+| update | `0x495350` | `0x495b20` |
+
+**Their update** sets the age back to 0 (so it never ends), adds the pool's dt × 400 (`0x4bd478`) to the phase
+`+0x5c`, and puts the centre at c + (sin[k] × r, 0, cos[k] × r), with k = fistp(phase) & 0x1ff on the 512-step
+tables `0x5cb804` / `0x5cc814`. The seed's c is the seed's own `+0xc` in that frame (`[+0x58]+0xc`), so the sparkles
+follow it. The energy pickup's c is the at it kept, `+0x64`. The grey is 0 while `App+0x190` has bit 0x40 (tool 3's
+sequence), else 0x80. When the owner's `+0x174` is clear, the life becomes 0.3 and the update the fade
+(`0x495430` / `0x495a70`). The fade still turns them about c. Its grey is _ftol((1 − age × 3.3333) × 128), where the
+age is the one before the walk adds dt.
+
+The walk `0x402990` runs slot 6 only for the objects of the frame's list (`gel+0x44`, next `+0x2c`), in that list's
+order. A pickup that leaves the list keeps its `+0x174` and `+0x175`. So its sparkles go on turning out of sight, and
+when it comes back still in view it throws no new ones.
+
+### 13.2 The glow `0x495090(at, a)` / `0x495860(at, a, flag)`
+
+While `+0x174` is set, slot 6 also makes the pickup's two quads for the frame through `0x486d90`, with
+a = 1 − `+0x78` (the fade). Kind 0 is a seed. Kind 1 is an energy pickup with the flag, and kind 2 is one without it.
+
+- The glow: image 9 / 49, list 5, side 230, grey fistp(a × 255). It is sorted by the point at pushed 200 away from
+  the eye.
+- The picture: image 47 / 48 / 55, list 4, side 55 / 90, grey 0x80, alpha the same fistp(a × 255).
+
+The energy pickups' two quads are turned by 256 steps. None are made in tool 3's sequence.
+
+### 13.3 The take's burst `0x4954f0(at, id)`
+
+A seed taken calls it with 0x1000b at `0x465501` (COLLECT.md §3). An energy pickup taken calls it with 0x10051,
+through `0x495cd0` at `0x46608f`. Ten particles of list B, i = 0..9:
+
+- life 0.4 + w, where the wait w = r × 0.3 (`+0x84`). The image is id & 0xffff (11 or 81), on list 5, side 100, black;
+- the turn is rand() % 512, the speed `+0x64` = 1 + r × 0.5, and the start angle `+0x60` = i × 1.3. That is three
+  draws per particle, with r = rand() / 32767;
+- `+0x70` = at, `+0x68` = 100, `+0x6c` = 10, `+0x7c` = −30, `+0x80` = 100;
+- `+0x58` = 1 (waiting). `+0x5c` = 1 (a seed) or 2 (an energy pickup) on particle 0, else 0.
+
+**Its update** `0x495620`. While the age is below w, it stays black and waiting. After that, with
+u = (age − w) × 2.5 (`0x4bf064`):
+
+- grey = _ftol((1 − u) × 128);
+- the centre = at + the turn about y by θ = i × 1.3 − 4u × speed (the quaternion (0, sin θ/2, 0, cos θ/2) through
+  `0x40f660`) of (0, 100u − 30, 100(1 − u) + 10). So the ten close in from a ring of 110 to one of 10 while they rise
+  from 30 below at to 70 above it.
+
+Once u ≥ 0.2 (`0x4bbde4`), particle 0 projects her `+0xc` + 100 up onto camera 0's screen (`0x40c270`, `0x413790`).
+With that point and its distance from the eye `[0x55a118]` it starts the dashboard's particle: `0x494190` for a seed,
+`0x4943a0` for an energy pickup. That particle flies to the panel; it is not ported (HUD.md §7). Then `+0x5c` = 0.
+
+### 13.4 The port
+
+- `src/particle.c`: `part_orbit` and its update `orbit` (both kinds, the fade included), `part_pickburst` and its
+  update `pickburst`, `part_pick_glow` (the two quads). The pool's host gives `obj_seen` (the owner's `+0x174`),
+  `frozen` (tool 3's sequence) and `launch`.
+- `src/view.c`:
+  - `pick_fx_tick` is the pickups' part of slot 6. It ticks the frame's listed objects in the list's order
+    (`obj_list`), or every attached one before the first list (the ticks `--time` runs ahead). It skips an energy
+    pickup while its clock runs (`0x465f77`);
+  - `pickup` throws the take's burst; the seeds she drops throw their sparkles;
+  - `ph_launch` projects her point for the dashboard;
+  - `draw_particles` draws the glow quads (`g_pickq`) with the pool's lists.
+- `--anim-log` writes PSEEN, PORB (with the CRT's holdrand before the throw), PBURST (the same), DASH, and the PART
+  lines of fn 10 (a sparkle: owner, phase, r, org), 11 (its fade) and 12 (the burst: org, phi, om, delay, launch).
+
+### 13.5 Checked
+
+`tools/pickfxcmp.py [LEVEL] [--set-pos T:X,Y,Z] [--watch SLOTS]` runs the original under `tools/vmtrace.py`'s level
+warp. It sets breakpoints on the three throws (PORB, PBURST), at the launch (`0x495781`: DASH), after her catch
+(`--set-pos`), and just after the pool's walk (`0x487abf`). After the walk it logs the PART lines of the five updates,
+the pool's dt, the eye of `[0x4efea8]`, and for the watched slots `+0x174` (PSEEN) and their place on the frame's list
+(PLIST). It then runs the viewer with the same `--set-pos`. Each line is checked against its update's closed form.
+Results, 2026-12-09:
+
+- **Level_01, her feet on seed 2181 at 46 s**, after the intro's cut-scene (56 s): the same four seeds throw their
+  sparkles at 46.00 in both (2182, 2181, 1129, 1095), the burst is at 46.01 at the same point, and the launch is
+  kind 1 in both. The sparkles' centres are within 0.009 of the closed form in both, the fades within 0.009 with
+  grey within 1. The bursts are within 0.113 / 0.079 with grey within 1, all with the turn's sense negative. Seeds 2181
+  and 2182 come into view in the cut-scene at 12.13–12.14 / 12.04 s and leave it at 14.95 / 14.86 and 13.86 / 13.77:
+  the cinematic camera cuts 9 ticks later in the original.
+- **Level_02, her feet at (149240, 2950, 62197) at 5 s** (`tools/seedcmp.py`'s place), 14 s: the same 16 throws in
+  both, 13 of them at the teleport. Energy pickup 1385: its burst at 9.23 / 9.24 (image 81, the same point), launch kind 2, back with
+  its sparkles at 13.23 / 13.24 (the 4 s clock). Seed 503 leaves the original's list at the teleport, so its
+  sparkles turn on to the end, while the viewer, which has no list in `--time`, fades them at once. The original's
+  extra throw (energy pickup 910 at 8.35 s, in the swarm's hurt) and the viewer's clear of 1385 at 13.35 s are the
+  follow camera's gap there: the eye is about 80 apart, at the edge of the view.
+- **The launch** comes when particle 0's wait + 0.08 s has passed: 12 / 23 ticks after the burst on Level_01 (waits
+  0.030 / 0.149) and 14 / 24 on Level_02 (0.060 / 0.155).
+- **The CRT's draws** are not in step: 12,232 in the original by Level_01's 46 s against 862 in the viewer. The order
+  of the throws is the frame's list's (2182, 2181, 1129, 1095) in the original. The viewer has the slot order in
+  `--time`, and the list's order once it draws frames.
+- The viewer's logs (60 s) are byte-equal to the last build's on Level_01–08, MG_01–06 and Garden, apart from the
+  new `seed=` of the PORB and PBURST lines.
+- The glow quads (§13.2) are not checked against the original.

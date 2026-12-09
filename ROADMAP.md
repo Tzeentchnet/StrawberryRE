@@ -5,7 +5,7 @@ Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, 
 [jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
 files go into this repository or its releases.
 
-*Working name: StrawberryRE. Status (2026-12-08): Phases 0, 2, 3 and 4 done; Phase 1 done apart from the small
+*Working name: StrawberryRE. Status (2026-12-09): Phases 0, 2, 3 and 4 done; Phase 1 done apart from the small
 items below; Phase 5 in progress (`StrawberryRE.exe --view LEVEL` draws the levels with their scripts running, through
 D3D11 or Vulkan);
 Phase 6 done apart from the sounds of classes not ported yet (the sound and the videos play); Phases 7–8 not started. Everything finished, with its findings and the step-by-step log, is in
@@ -235,10 +235,10 @@ graphics API directly.
       ([docs/NPC.md](docs/NPC.md) §5.2), her
       press-collision events and the ray ([docs/RAY.md](docs/RAY.md)), the mini-games' ride, forks and HUD
       ([docs/MINIGAME.md](docs/MINIGAME.md)), the camera's shake and the second stick's part in the follow camera
-      ([docs/CAMERA.md](docs/CAMERA.md) §4.4, §2), her camera vector's place in the frame (§2, §8) are done; see
-      workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–88).
+      ([docs/CAMERA.md](docs/CAMERA.md) §4.4, §2), her camera vector's place in the frame (§2, §8), the pickups' sparkles and the take's burst
+      ([docs/PARTICLE.md](docs/PARTICLE.md) §13) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–89).
       Left:
-      - the reset list, the pickups' sparkles
+      - the reset list; the frame's object list in `--time` runs
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
@@ -329,11 +329,11 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–88 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–89 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The seeds' sparkle and pickup burst (`0x495270`, `0x4954f0`), the next rand() users on MG_01 and MG_06
-   ([docs/PARTICLE.md](docs/PARTICLE.md) §11.4). The stream cannot be in step with the original there, which spawns
-   by its frame rate.
+1. The frame's object list in `--time` runs. The original ticks only the listed objects (`0x402990`), and that
+   decides which pickups throw sparkles and in what order ([docs/PARTICLE.md](docs/PARTICLE.md) §13.5). Its
+   NPCs' steps depend on it too ([docs/NPC.md](docs/NPC.md)).
 2. The rides' first frames: the original's first frames after the load run the VM ahead of the ride, so the
    viewer's point leads by 12 to 33 units on MG_01 / MG_06 and by the script's 10 ticks on MG_05
    ([docs/MINIGAME.md](docs/MINIGAME.md) §7), which the camera now shows in full ([docs/CAMERA.md](docs/CAMERA.md)

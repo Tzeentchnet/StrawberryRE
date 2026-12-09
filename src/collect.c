@@ -2,7 +2,7 @@
  * pickups (types 21 and 23). The caller (src/view.c) detaches, hides and shows the objects.
  * The seeds she drops: their throw 0x465630 and flight 0x465830 (seed_throw, seed_fly), and on the mini-games
  * 0x465bd0 and 0x465dd0 (seed_mg_throw, seed_mg_fly).
- * Not ported: the seeds' sparkles (0x495090, 0x495270) and pickup burst (0x4954f0), the reset list (0x456790).
+ * Not ported: the reset list (0x456790). The sparkles and the take's burst are src/particle.c's (docs/PARTICLE.md §13).
  * The x87 code keeps its sums at 53 bits between the stores; so do these, in double.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "collect.h"

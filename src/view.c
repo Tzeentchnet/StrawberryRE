@@ -3423,8 +3423,8 @@ static void seeds_drop(World *w, int32_t n, float now)
         o->seed.step = i % 5;
         o->clear = o->clear_to = 0;   /* slot 29 (0, 1) */
         o->moves = 1;
+        if (w->animlog) fprintf(w->animlog, "PORB %d %d 0 seed=%u\n", w->vm ? w->vm->time : 0, slot, crt_rand_seed());
         part_orbit(w->part, pt, slot, 0);   /* 0x495270(pos, this): 3 particles, rand() % 0x200 each */
-        if (w->animlog) fprintf(w->animlog, "PORB %d %d 0\n", w->vm ? w->vm->time : 0, slot);
         if (w->animlog)
             fprintf(w->animlog, "SEED %d %d %.3f %.3f %.3f %.3f %.3f %.3f %.3f\n", w->vm ? w->vm->time : 0, slot,
                     pt[0], pt[1], pt[2], o->seed.v[0], o->seed.v[1], o->seed.v[2], o->seed.bounce);
@@ -3865,8 +3865,8 @@ static void seeds_drop_mg(World *w)
         obj_attach(w, (uint32_t)slot);   /* 0x413ab0(0) */
         o->clear = o->clear_to = 0;   /* slot 29 (0, 1) */
         o->moves = 1;
+        if (w->animlog) fprintf(w->animlog, "PORB %d %d 0 seed=%u\n", t, slot, crt_rand_seed());
         part_orbit(w->part, p->pos, slot, 0);   /* 0x495270(feet, this): 3 particles, rand() % 0x200 each */
-        if (w->animlog) fprintf(w->animlog, "PORB %d %d 0\n", t, slot);
         if (w->animlog)
             fprintf(w->animlog, "MGSEED %d %d %.3f %.3f %.3f %.3f %.3f %.3f\n", t, slot, o->seed.pos[0],
                     o->seed.pos[1], o->seed.pos[2], o->seed.v[0], o->seed.v[1], o->seed.v[2]);
@@ -3973,15 +3973,20 @@ static const float *fork_branch_pos(void *c, uint32_t slot)
 /* The pickups' part of slot 6 (the seed 0x465400, types 21 and 23 0x465f60), after the fade: the sphere tick's +0x174
  * (0x466390: +0x175 keeps the last one; an energy pickup skips it while its clock runs), and while it is set the two
  * quads of the frame (0x495090 / 0x495860 with 1 - +0x78), and on the frame it became set the three sparkles
- * (0x495270 / 0x495bf0). The original runs it in the objects' walk, after the cameras. --anim-log: PSEEN t slot on
- * when the flag changes, PORB t slot energy for each three sparkles */
+ * (0x495270 / 0x495bf0). The original runs it in the objects' walk, after the cameras, for the objects of the
+ * frame's list in its order (0x402990: gel+0x44, next +0x2c): one off the list keeps its +0x174, so its sparkles go
+ * on turning, and comes back without new ones if it is still in view. Before the first list (--time's run ahead)
+ * every attached one, in slot order. --anim-log: PSEEN t slot on when the flag changes, PORB t slot energy seed for
+ * each three sparkles */
 static void pick_fx_tick(World *w, int32_t t)
 {
     g_npick = 0;
     if (!w->obj || !w->part) return;
     float eye[3] = { 0, 0, 0 };
     int have_eye = wh_eye(w, eye);
-    for (uint32_t i = 0; i < w->ins.nslots; i++) {
+    uint32_t n = w->stamp ? w->nlisted : w->ins.nslots;
+    for (uint32_t k = 0; k < n; k++) {
+        uint32_t i = w->stamp ? (uint32_t)w->listed[k] : k;
         Obj *o = &w->obj[i];
         if (o->type != 20 && o->type != 21 && o->type != 23) continue;
         if (o->model < 0 || o->sector < 0) continue;
@@ -3998,8 +4003,8 @@ static void pick_fx_tick(World *w, int32_t t)
             g_npick += 2;
         }
         if (!was) {
+            if (w->animlog) fprintf(w->animlog, "PORB %d %u %d seed=%u\n", t, i, o->type != 20, crt_rand_seed());
             part_orbit(w->part, at, (int32_t)i, o->type != 20);
-            if (w->animlog) fprintf(w->animlog, "PORB %d %u %d\n", t, i, o->type != 20);
         }
     }
 }
@@ -4694,9 +4699,10 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
                 float at[3];
                 for (int r = 0; r < 3; r++)
                     at[r] = o->placed ? o->rows[r][3] : w->ins.model[o->model].inst[o->inst].pos[r];
-                part_pickburst(w->part, at, 11, 1);
                 if (w->animlog)
-                    fprintf(w->animlog, "PBURST %d %u 11 %.3f %.3f %.3f\n", sc->vm->time, slot, at[0], at[1], at[2]);
+                    fprintf(w->animlog, "PBURST %d %u 11 %.3f %.3f %.3f seed=%u\n", sc->vm->time, slot, at[0], at[1],
+                            at[2], crt_rand_seed());
+                part_pickburst(w->part, at, 11, 1);
             }
             if (o->model >= 0) {
                 const InsModel *md = &w->ins.model[o->model];
@@ -4713,9 +4719,10 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
         if ((taken = energy_take(&o->pick_clock, gauge))) {
             if (o->model >= 0 && w->part) {   /* 0x46608f: the burst 0x495cd0(pos) = 0x4954f0(pos, 0x10051), first */
                 const float *at = w->ins.model[o->model].inst[o->inst].pos;
-                part_pickburst(w->part, at, 0x51, 2);
                 if (w->animlog)
-                    fprintf(w->animlog, "PBURST %d %u 81 %.3f %.3f %.3f\n", sc->vm->time, slot, at[0], at[1], at[2]);
+                    fprintf(w->animlog, "PBURST %d %u 81 %.3f %.3f %.3f seed=%u\n", sc->vm->time, slot, at[0], at[1],
+                            at[2], crt_rand_seed());
+                part_pickburst(w->part, at, 0x51, 2);
             }
             snd_event(5, NULL, NULL);   /* 0x4660a1 */
             o->clear = o->clear_to = 1.0f;   /* +0x78 = 1; +0x174 = 0 */

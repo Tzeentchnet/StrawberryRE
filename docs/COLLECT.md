@@ -181,10 +181,12 @@ Checked (2026-12-05, ENG, difficulty 0):
   `voicecmp`, `npccmp` and `toolcmp` on Level_07 are unchanged.
 - **The mini-games**: the original's traces take 91 seeds on MG_01, 90 on MG_03, 125 on MG_05 and 39 on MG_06, all
   type 20. The viewer's player does not move on them (the mini-games' controls are Phase 7), so it takes none.
-- **Types 21 and 23**: none is taken in the references; ported from the code, not checked against the original.
+- **Types 21 and 23**: none is taken in the references. With her feet moved next to energy pickup 1385 on Level_02
+  (`tools/pickfxcmp.py`, PARTICLE.md §13.5, 2026-12-09) both take it at 9.23 / 9.24 s and bring it back at 13.23 /
+  13.24 s.
 
-The sounds play since 2026-12-06 ([SOUND.md](SOUND.md) §3). Not ported: the sparkles and bursts; the mini-games'
-throw and flight (`0x465bd0`, `0x465dd0`); the reset list.
+The sounds play since 2026-12-06 ([SOUND.md](SOUND.md) §3), the sparkles, glows and the take's burst since
+2026-12-09 ([PARTICLE.md](PARTICLE.md) §13). Not ported: the reset list; the dashboard's particle the burst starts.
 
 **The seeds she drops** (2026-12-07): `tools/seedcmp.py [LEVEL] --set-pos T:X,Y,Z --seeds N` gives both the same N
 seeds at T (the viewer's `--give-seeds N`: the first N attached type-20 slots; the original gets those objects
