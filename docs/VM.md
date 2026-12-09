@@ -187,16 +187,36 @@ while the queued SENDs of pass 1 are thrown away. The scripts use it 434 times, 
 The first frame after the level's "confirm" screen ticks again at time 0, after its objects' walk. That is the tick
 where the volumes first fire (CAMERA.md §2).
 
-**The first frame's length.** The load makes that frame's dt longer than the cap, so it is always 0.1 s
-(`[0x4bb240]`, ANALYSE.md). Its walk runs over 0.1 s with the init's state, the VM ticks at 0, and step 3 below sets
-the time to 10 (`vmtrace`: `TICK time=0`, then `time=10`, on every level). Times 1..9 never tick, so a thread behind
-`DELAY 1` resumes at 10, and what tick 0 starts begins at 0.1 s of the clock. The second frame's dt is the machine's:
-under the debugger 0.007 s on MG_03 and MG_05, 0.037 to 0.056 s on MG_01 and MG_06 (the rides' logs, `+0x3ec`).
+**The first frame's length.** The load makes the frame after it longer than the cap, so it is always 0.1 s
+(`[0x4bb240]`, ANALYSE.md), and the game's clock (`App::UpdateTime` `0x402470`: `+0x10`, a double, which step 3
+below reads as `+0x20`) gets those 0.1 s. Times 1..9 never tick (`vmtrace`: `TICK time=0`, then `time=10`, on every
+level), so a thread behind `DELAY 1` resumes at 10, and what tick 0 starts begins at 0.1 s of the clock. What that
+frame is depends on how the level was asked for (MENU.md, `0x408f96` and `0x408594`; App::NextLevel):
+
+- **The Garden, MG_01 and MG_06** start at once (mode 1, page 1). The load frame is the first frame of the game:
+  its walk runs over 0.1 s with the init's state, the VM ticks at 0, and the time becomes 10. The second frame's dt
+  is the machine's: under the debugger 0.037 to 0.056 s on MG_01 and MG_06 (the rides' logs, `+0x3ec`).
+- **Every other level** starts under page 0x20, the character's "confirm" (mode 0). The load frame is that page's
+  first: its walk runs over 0.1 s (logged on Level_07: `[0x50d174]+0x28` = 0.1 at `0x402990`), the clock takes the
+  0.1 s, and then stands while the page is up (`App+0x190` bit 8, `0x40253a`), with the game's dt `[0x55a110]` 0
+  (`0x487a70`). The frame that closes the page is the first to tick the VM: its walk and its game's dt are the
+  machine's (0.0071 s, or 0.046 s with more breakpoints), the VM ticks at 0, and the time becomes 10, the clock's
+  0.1 s. So on these levels what counts the game's dt is 0.1 s behind the VM's time (less that first frame's dt),
+  where on the Garden, MG_01 and MG_06 it is with it. What the page's walks move (they step no NPC, NPC.md §6.1)
+  is not traced. `tools/vmtrace.py`'s warp confirms the page at 12.0 s, about
+  1.5 s after the load. The frame that ticks at 10 is the machine's too (0.007 s on MG_03 and MG_05).
+
+The music director (SOUND.md §5) shows it: it counts the game's dt from LoadLevel's 0.5 s, so MG_01's music starts
+at 0.50 s of the VM's time and Level_01's and Level_07's at 0.59 and 0.60 s.
 
 The viewer (`script_run`, 2026-12-09) walks ticks 1..9 without the VM, then runs the tick at 0 (with the time at 0,
 then 10 for the drain) and the tick at 10. Its cameras run once in that frame, at 9 with dt 0.09, since the 2DCAMERA
 turns once a frame (CAMERA.md §4.2). The second frame is a tick. Before this the viewer ticked at 1..9 and ran about
-0.09 s ahead of the original in every comparison (the `--shift 0.1` of CAMERA.md §8).
+0.09 s ahead of the original in every comparison (the `--shift 0.1` of CAMERA.md §8). The sound step of that frame
+(`0x402b50`: the director and the event queue) runs once, after the tick at 0's drain and before the tick at 10,
+with the load's 0.1 s, or a tick's 0.01 s under page 0x20 (`World.page20`; 2026-12-09). Under page 0x20 the ambience
+(`0x45b9d0`, which reads the last frame's game dt) skips ticks 1..9. The rest of ticks 1..9 still runs as the load
+frame's walk on every level, which is the original's only on the Garden, MG_01 and MG_06.
 
 **A tick's order in the viewer** (since 2026-12-09) is the VM's tick and its drain (the end of the original's last
 frame), then `Game::Frame`'s: the frame count (`App::UpdateTime`), the dynamic list, her update with her volume query,

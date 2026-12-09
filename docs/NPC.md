@@ -214,8 +214,8 @@ is the obstacle she crashes into at 22.88 s (MINIGAME.md §7). Its slot 1022 doe
 | level | events | timing |
 |---|---|---|
 | MG_05, 40 s (431, 1022) | 31 of 31 | −1..+2 ticks |
-| Level_07, 60 s (605, 611, 613, 1108, 1110, 1113) | 150 of 150 | 147 within 2 ticks; 1110's three 6..8 early, as its walk runs 0.09 s ahead |
-| MG_02, 60 s (160, 199) | 11 of 11 | 0..−4 ticks; 160 runs ahead |
+| Level_07, 60 s (605, 611, 613, 1108, 1110, 1113) | 150 of 150 | 147 within 2 ticks; 1110's three 6..8 early: the original starts it late, after the music's stall (§7) |
+| MG_02, 60 s (160, 199) | 11 of 11 | 0..−4 ticks; 160 ahead in that run (§7) |
 | Level_01, Level_08 (time 0) | 4 of 4, 1 of 1 | the same ticks |
 
 **The order within a tick** is the order of the NPCs' steps, the walk's over the frame's list
@@ -296,6 +296,16 @@ once before its first list.
 - **Level_07**, 10 s: all 6 within 0.04 of the viewer's track (two at speed 1500 restarted by sub-id 45, four at
   400 round their closed paths), the viewer a constant 0.13–0.22 s ahead, the heading within 0.004 (0.15 in the
   sharp turns at 1500).
+- **Level_07, every step** (2026-12-09, `--every 0.01`, 5 s; since the first frame of step 92): 605, 611, 613,
+  1108 and 1113 within 0.00..+0.01 s. 1110 (restarted at speed 2000 by 302 sub-ids 42 and 45, which its thread
+  sends at 60) stands at its path's start with speed 0 until then. The original's thread sent them at the tick at
+  66: the frame after the tick at 59 lasted 0.065 s, the start of the level's music (SOUND.md §5), so the VM's next
+  tick came at 66. Its walk is then the viewer's, step for step (+0.06..+0.08 s from 66 − 60; within 0.05 of the
+  track). All ten saved Level_07 traces have that long frame after 58 or 59 (0.065 to 0.11 s), so 1110's lead of
+  0.06 to 0.10 s is the original's stall, which the viewer does not have. The walk `0x4805a0` was checked against
+  `follow` (src/npc.c) instruction by instruction: the slow-down, the 700/s ramp, the samples and the carry match.
+- **MG_02**, 30 s, every step: 160, 198 and 205 within 0.00..+0.01 s, 199 −0.02..−0.01 s. The 0.04 s lead of 160
+  in an earlier run was a stall of that run.
 - **Level_08**, 10 s: all 5 within 0.85. The largest gaps are at the stops: arriving at a point with a wait, the
   leftover of the step carries the NPC on along the next span (the original's frames leave about 0.9 there, the
   viewer's ticks 0.06), and the slow-down within 30 of a stop follows the frame lengths, so the lead there varies

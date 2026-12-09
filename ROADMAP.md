@@ -330,13 +330,18 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–93 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–94 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The NPCs that walk ahead: Level_07's 1110 runs 0.09..0.10 s ahead of the original and MG_02's 160 about 0.04 s,
-   so their volume events come up to 8 ticks early ([docs/NPC.md](docs/NPC.md) §5.3, §7). Level_07's other five
-   NPCs are within 0.01 s.
-2. The rest of the first frame: the viewer walks it as nine ticks of 0.01 s, the original as one of 0.1 s with
-   the frame's list ([docs/VM.md](docs/VM.md) §5). Only the cameras and type 200's faces run it as the original
-   does; what else counts frames (the ride's turn, her facing) is not checked there. MG_03 shows it: its late
-   seeds come in the original's order but split over the ticks at 1 and 9, and the viewer throws 847..849, 990
-   and 991 there too.
+1. The rest of the first frame: on the Garden, MG_01 and MG_06 the original's first frame is the load's 0.1 s, as
+   the viewer walks it (nine ticks of 0.01 s, then the VM at 0 and 10). Every other level starts under page 0x20,
+   where that 0.1 s is the page's first frame and the first frame that ticks the VM is the machine's
+   ([docs/VM.md](docs/VM.md) §5). The game's dt is 0 under the page, so what reads it counts from that frame: the
+   sound step and the ambience do so since step 94. The page's frames still walk with the frame's dt (0.1 s, then
+   the machine's, for as long as the page is up); what they move is not traced (they step no NPC,
+   [docs/NPC.md](docs/NPC.md) §6.1), and the viewer's ticks 1..9 (her, the cameras, type 200's faces, the
+   particles, the HUD's clocks) are checked only against runs with the tracer's confirm at 12.0 s. MG_03 shows it:
+   its late seeds come in the original's order but split over the ticks at 1 and 9, and the viewer throws
+   847..849, 990 and 991 there too.
+2. The original's stalls: the music's start (0.06 to 0.11 s under the tracer, [docs/SOUND.md](docs/SOUND.md) §5)
+   delays the threads that wait for a time inside it. A compare tool could read the original's ticks from its
+   trace and skip the same VM times in the viewer, so the comparisons after it line up.

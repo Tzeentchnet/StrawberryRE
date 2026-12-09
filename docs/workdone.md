@@ -1957,3 +1957,32 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       Live mode builds its list in the draw. The original's stale matrices (the pickups' stub slot 3) are not
       modelled. MG_03's first frame (the split of ticks 1 and 9, the extra throws of 847..849, 990, 991) belongs to
       the rest of the first frame.
+94. ~~The NPCs that walk ahead (Phase 5).~~ Done 2026-12-09 ([docs/NPC.md](NPC.md) §5.3, §7; [SOUND.md](SOUND.md) §5;
+    [VM.md](VM.md) §5):
+    - **Not the walk.** `tools/npccmp.py --every 0.01` on Level_07 (5 s) and MG_02 (30 s): every NPC within
+      0.00..+0.01 s of the original but Level_07's 1110 (+0.06..+0.08 s) and MG_02's 199 (−0.02..−0.01 s); 160 has
+      no lead in this run. `0x4805a0` checked against `follow` instruction by instruction. 1110 stands at its path's
+      start at speed 0 until a thread sends 302 sub-ids 42 [2000] and 45 at 60; the original sent them at 66.
+    - **The music's stall.** Every saved Level_07 trace (ten) has one frame of 0.065 to 0.11 s after the tick at 58
+      or 59, and MG_02 and Level_08 one of 0.064 / 0.067 s there. Timed per call of App::Frame and Game::Frame
+      (breakpoints after each call, a scratch probe on `tools/vmtrace.py`): all of it is in the sound step `0x402b50`,
+      in the music director `0x456c30`, the start of the level's music stream (no `CreateFileA`: `mmio`). The VM's
+      next tick then jumps (59 → 66, 60 → 70), so a thread that waits for a time in between wakes late. The viewer
+      has no stall: 1110's lead is the original's.
+    - **The director's start.** The music starts at 0.50 s of the VM's time on MG_01 but at 0.59 / 0.60 s on Level_01
+      and Level_07 (soundcmp's traces). Traced (`0x456c30` with `App+0x5c`, `[0x55a110]`, `[0x50d174]+0x28` at
+      `0x4021ce` and `0x402990`): every level but the Garden, MG_01 and MG_06 starts under page 0x20, whose first
+      frame takes the load's 0.1 s into the game's clock; the game's dt is 0 while the page is up, and the frame
+      that ticks the VM at 0 has the machine's dt (0.0071 s). The director counts from there, while the VM's time is
+      already 10.
+    - **Ported.** `World.page20` (the level select's and the saved level's (0, 0x20), App::NextLevel's page; the
+      command line's level as `tools/vmtrace.py`'s warp starts it). In ticks 1..9 the director and the event queue
+      do not run; after the tick at 0's drain they run once with that frame's dt (0.1 s, or 0.01 under page 0x20),
+      before the tick at 10. Under page 0x20 the ambience (`0x45b9d0`, which reads the last frame's game dt) skips
+      ticks 1..9.
+    - **Checked** against the original: the music at 0.50 / 0.59 / 0.59 s on MG_01, Level_01 and Level_07 (were
+      0.51 / 0.51 / 0.51; the original 0.50 / 0.59 / 0.60); the NPCs' first-frame sounds on Level_01 and Level_07
+      at 0.10 s as in the original (were 0.01). soundcmp Level_01 68 of 90 and Level_07 159 of 197 as before. The
+      viewer's logs (60 s) against the last build's on all 15 levels: only the music's start and the first
+      frame's queued sounds (tick 1 → 10) and the channels after them change.
+    - **Not done.** The rest of the first frame under page 0x20 (ROADMAP §7). The stall is not modelled.

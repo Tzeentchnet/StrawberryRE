@@ -347,6 +347,9 @@ typedef struct {
     int nscreen;
     int preroll;         /* --time's ticks before the first frame: App's fades move by the ticks, nothing is drawn */
     int first_frame;     /* ticks 1..9, the level's first frame of 0.1 s, before the VM's tick at 0 (script_run) */
+    int page20;          /* the level starts under page 0x20 (the character's "confirm"): every level but the Garden,
+                          * MG_01 and MG_06 from the menus (0x408f96, 0x408594) and from App::NextLevel. Its first
+                          * frame of 0.1 s is that page's, where the game's dt [0x55a110] is 0 (docs/VM.md §5) */
     float pre_eye[3];    /* the eye the preroll lists the objects from without the game camera (--cam, --vis-pos) */
     int pre_eye_fixed;   /* --vis-pos: pre_eye even with the game camera, as the frame's cull uses it */
     /* App::RequestLevel (0x407910): +0x150 / +0x158 pending, +0x154 the time left, +0x15c the level, +0x160 the mode,
@@ -5652,6 +5655,14 @@ static void script_run(World *w, Script *sc, int32_t t)
                 eko_tick(sc->vm);
                 sc->vm->time = now;   /* Game::VMFrame sets the next tick's time before it drains (0x402600) */
                 script_drain(w, sc);
+                {   /* that frame's 0x402b50 (below): the queue plays what its walk at time 0 queued (Level_01's
+                     * NPCs' loops at 0.10 s, which the threads at 10 stop) and the director counts its dt: the load's
+                     * 0.1 s, or under page 0x20 the machine's (0.007 s under the debugger; a tick here), as page
+                     * 0x20's frames have none. Level_01's and Level_07's music at 0.59 / 0.60 s, MG_01's at 0.50 */
+                    float fdt = w->page20 ? 0.01f : VM_FIRST_JUMP * 0.01f;
+                    snd_director_tick(fdt, snd_level(w));
+                    snd_events_tick(fdt);
+                }
                 dyn_list(w);
             }
             eko_tick(sc->vm);
@@ -5715,10 +5726,14 @@ static void script_run(World *w, Script *sc, int32_t t)
         }
         soft_tick_all(w, 0.01f);
         /* 0x402b50: the music director (0x456c30) and the sound events (0x456300) with the game's dt; the manager's
-         * frame runs with the window's (below), or here without one */
-        snd_director_tick(0.01f, snd_level(w));
-        snd_events_tick(0.01f);
-        snd_amb_tick(0.01f);   /* Game::Frame 0x40318b */
+         * frame runs with the window's (below), or here without one. The first frame's runs after its VM's tick at 0
+         * (script_run, at 10). The ambience (Game::Frame 0x40318b, before 0x487a70 sets the game's dt) reads the
+         * last frame's: under page 0x20 the first frame's 0.1 s is the page's, with the game's dt 0 */
+        if (!w->first_frame) {
+            snd_director_tick(0.01f, snd_level(w));
+            snd_events_tick(0.01f);
+        }
+        if (!(w->first_frame && w->page20)) snd_amb_tick(0.01f);
         if (w->animlog) snd_frame(0.01f);
         if (w->preroll) {   /* no frame drawn: App::Frame's 0x44d1c0 would have moved them by the frames' dt; in the
                              * menus App::StateMachine draws them with dt 0 (0x408079) */
@@ -7132,6 +7147,10 @@ next_level:
             if (!_wcsicmp(level, order[k])) index = k;
         voice_init(&w.voice, lang, index);
         w.level_index = index;
+        /* a request's page (mode 0, page 0x20); the command line's level as tools/vmtrace.py's warp starts it, the
+         * level select's (1, 1) for the Garden, MG_01 and MG_06, else (0, 0x20) */
+        w.page20 = req_level >= 0 ? menu_page_set && menu_page == 0x20
+                                  : index < 15 && index != 1 && index != 12 && index != 14;
         w.camera.level = index;
     }
     {   /* MainInit 0x403ca0: StrawData\common.<ext>, the extension of the language (App+0x184) */

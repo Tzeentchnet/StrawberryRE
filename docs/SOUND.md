@@ -268,7 +268,20 @@ tick `0x456c30` runs t down with the game's dt `[0x55a110]` (0 while paused). Wh
 | 15 | LvlMenu (the language page) | none |
 | 16 | LvlMenu | 0 |
 
-LoadLevel resets the director (`0x40697f`) and calls `0x456ce0(1)`. The title (`0x42d300(0, 1)`) plays at the
+LoadLevel resets the director (`0x40697f`) and calls `0x456ce0(1)`. **When the music starts** (traced 2026-12-09:
+`0x456c30` with `App+0x5c`, `[0x55a110]` and the VM's time, `0x456ce0`, `0x42d300`): the game's dt is 0 while
+page 0x20 is up, so the 0.5 s count from the first frame that ticks the VM. On the Garden, MG_01 and MG_06 that
+frame is the load's 0.1 s; on the other levels it is the machine's (0.007 s), while the VM's time is already 10
+(VM.md §5). MG_01's music starts at 0.50 s of the VM's time, Level_01's at 0.59 s and Level_07's at 0.60 s. The
+viewer ran the director in its ticks 1..9 and started them all at 0.51 s; it now gives the first frame's sound
+step its dt once, after the tick at 0 (`script_run`): MG_01 0.50 s, Level_01 0.59 s, Level_07 0.59 s.
+
+**The music's stall.** The frame that starts the music is long in the original: 0.065 to 0.11 s on Level_07 over
+ten traced runs, 0.064 s on MG_02 and 0.067 s on Level_08 (timed per call of App::Frame and Game::Frame: all of it in
+`0x456c30`, the stream's start; no `CreateFileA` is seen, the WAV opens through `mmio`). The next frame's dt takes
+it, so the VM's next tick jumps (Level_07: 59 → 66, or 60 → 70), and a thread waiting for a time in between wakes
+late. Level_07's NPC 1110 waits for 60 (302 sub-ids 42 [2000] and 45): it starts 0.06 to 0.10 s late in the
+original, which `tools/npccmp.py` shows as the viewer that far ahead (NPC.md §7). The viewer has no stall. The title (`0x42d300(0, 1)`) plays at the
 trailer's end (`0x40206d`, `0x402175`: App::BootStep's paths for videos 10 and 20 only, VIDEO.md §3). After the logos
 App::BootStep goes to the language page by `0x40210a`, which plays nothing: the language page is silent (live, 55 s
 from the start with no `0x42d300`). The other callers of `0x456ce0`: the player
