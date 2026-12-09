@@ -488,12 +488,13 @@ With that point and its distance from the eye `[0x55a118]` it starts the dashboa
 
 ### 13.5 Checked
 
-`tools/pickfxcmp.py [LEVEL] [--set-pos T:X,Y,Z] [--watch SLOTS]` runs the original under `tools/vmtrace.py`'s level
+`tools/pickfxcmp.py [LEVEL] [--set-pos T:X,Y,Z] [--watch SLOTS] [--list-at S,..]` runs the original under `tools/vmtrace.py`'s level
 warp. It sets breakpoints on the three throws (PORB, PBURST), at the launch (`0x495781`: DASH), after her catch
 (`--set-pos`), and just after the pool's walk (`0x487abf`). After the walk it logs the PART lines of the five updates,
 the pool's dt, the eye of `[0x4efea8]`, and for the watched slots `+0x174` (PSEEN) and their place on the frame's list
-(PLIST). It then runs the viewer with the same `--set-pos`. Each line is checked against its update's closed form.
-Results, 2026-12-09:
+(PLIST). `--list-at` logs the whole list on both sides (OLIST: slot and sector in the list's order, the original's at
+its first walk from S, the viewer's as its tick at S built it). It then runs the viewer with the same `--set-pos`.
+Each line is checked against its update's closed form. Results, 2026-12-09:
 
 - **Level_01, her feet on seed 2181 at 46 s**, after the intro's cut-scene (56 s): the same four seeds throw their
   sparkles at 46.00 in both (2182, 2181, 1129, 1095), the burst is at 46.01 at the same point, and the launch is
@@ -504,14 +505,21 @@ Results, 2026-12-09:
 - **Level_02, her feet at (149240, 2950, 62197) at 5 s** (`tools/seedcmp.py`'s place), 14 s: the same 16 throws in
   both, 13 of them at the teleport. Energy pickup 1385: its burst at 9.23 / 9.24 (image 81, the same point), launch kind 2, back with
   its sparkles at 13.23 / 13.24 (the 4 s clock). Seed 503 leaves the original's list at the teleport, so its
-  sparkles turn on to the end, while the viewer, which has no list in `--time`, fades them at once. The original's
+  sparkles turn on to the end, while the viewer, whose list still holds it in the tick that moves her, fades them
+  at once. The original's
   extra throw (energy pickup 910 at 8.35 s, in the swarm's hurt) and the viewer's clear of 1385 at 13.35 s are the
   follow camera's gap there: the eye is about 80 apart, at the edge of the view.
 - **The launch** comes when particle 0's wait + 0.08 s has passed: 12 / 23 ticks after the burst on Level_01 (waits
   0.030 / 0.149) and 14 / 24 on Level_02 (0.060 / 0.155).
-- **The CRT's draws** are not in step: 12,232 in the original by Level_01's 46 s against 862 in the viewer. The order
-  of the throws is the frame's list's (2182, 2181, 1129, 1095) in the original. The viewer has the slot order in
-  `--time`, and the list's order once it draws frames.
-- The viewer's logs (60 s) are byte-equal to the last build's on Level_01–08, MG_01–06 and Garden, apart from the
-  new `seed=` of the PORB and PBURST lines.
+- **The CRT's draws** are not in step: 12,232 in the original by Level_01's 46 s against 862 in the viewer.
+- **The order of the throws** is the frame's list's. Since `--time`'s ticks build the list (`tick_list`, the
+  head insertion of `0x4147b0`), Level_02's 14 at the teleport come in the original's order (1554, 1555, 1556, 1385,
+  1565, 1557 .. 1564), and Level_01's two in the cut-scene too (2181, 2182 at 12.13 / 12.04 s). At 46.00 the original
+  throws 2182, 2181, 1129, 1095 and the viewer 2181, 2182, 1095, 1129: each sector's own order differs
+  ([FORMAT_INS.md](FORMAT_INS.md), the sector lists' order). The lists hold the same objects on Level_01 at 5 and
+  46 s, but for five the original makes at run time (slots 1811, 2286, 2287, 2293, 2294, not in the `.ins`), and
+  their sectors come in the same order.
+- The viewer's logs (60 s) were byte-equal to the last build's on Level_01–08, MG_01–06 and Garden, apart from the
+  new `seed=` of the PORB and PBURST lines. With the lists in `--time` (step 90) MG_03 throws 148 times in 60 s
+  (174 before) and MG_05 208 (369): a pickup that leaves the list keeps `+0x174`.
 - The glow quads (§13.2) are not checked against the original.

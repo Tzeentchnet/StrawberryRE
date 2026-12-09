@@ -55,9 +55,9 @@ Holder B only:
    each of her instances (`0x452ee0(i)`); then **her slot 4** (`0x451a60`, vtable `+0x10`), which sets her `+0x2d0`
    (§3);
 2. `0x4025d0` → `0x44bc40`: the feed, then `0x40c300`, every camera with the frame's dt (`Game+0x68+0x28`);
-3. the objects (`0x402990`: slot 6 of every one, then slot 3 and slot 4 of the listed ones). With a player in the
-   game, these two loops leave out every object whose class word (slot 8, `+0x164`) has kind 1 (`& 0x1f`): her and
-   her instances, which step 1 has done;
+3. the objects (`0x402990`: slot 6 of each object of the frame's list, then slot 3 and slot 4 of those that passed
+   the cull). With a player in the game, these two loops leave out every object whose class word (slot 8, `+0x164`)
+   has kind 1 (`& 0x1f`): her and her instances, which step 1 has done;
 4. the VM's tick and the message drain (`0x402600`).
 
 So the camera sees the messages of the previous frame's tick, and the player's `+0x2d0` as her slot 4 set it in the

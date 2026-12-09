@@ -294,6 +294,8 @@ typedef struct {
     int32_t wand_log_spark;  /* the WAND lines: 1 + the last direct use's entry (+0xd14), 0 = none */
     double setpos_t;         /* --set-pos: the VM time (s) at which her feet are moved to setpos, once; -1 = none */
     float setpos[3];
+    int32_t list_log[8];     /* --list-log: the VM times (1/100 s) whose list --anim-log writes (OLIST) */
+    int nlist_log;
     struct { int32_t t; float clock, x, y; } *whrep;   /* --wand-hud-replay: the original's clocks (wandhudcmp) */
     int nwhrep;
     FILE *seedrep;           /* --seed-replay: the original's SEED lines (tools/seedcmp.py), their speeds used here */
@@ -337,6 +339,8 @@ typedef struct {
     uint32_t screen[8];  /* the scripts' 1082 / 1085 of this frame: 0x401ee0's full-screen quads, drawn first */
     int nscreen;
     int preroll;         /* --time's ticks before the first frame: App's fades move by the ticks, nothing is drawn */
+    float pre_eye[3];    /* the eye the preroll lists the objects from without the game camera (--cam, --vis-pos) */
+    int pre_eye_fixed;   /* --vis-pos: pre_eye even with the game camera, as the frame's cull uses it */
     /* App::RequestLevel (0x407910): +0x150 / +0x158 pending, +0x154 the time left, +0x15c the level, +0x160 the mode,
      * +0x164 the page. App::Frame counts it down by the frame's dt (0x4022ff), draws its black screen from 0.08 s
      * (0x401ec0) and changes level at 0 (0x40234d) */
@@ -2413,15 +2417,11 @@ static void npc_tick(World *w, Obj *o, float now, int32_t t)
         npc_rows(w, o, 1);
         if (cam_sees(w, n->pos, 2 * NPC_RADIUS)) npc_contact(w, o);   /* 0x46257e; else +8 &= 0x7f */
     }
-    /* 0x4625fb, after the hide too: the loop and the chatter. The original steps only the listed NPCs (0x402990
-     * ticks the objects of the frame's list), so the viewer makes their sounds only for the ones its last list
-     * held, and slot 18 (npc_unlisted) stops the loop of one that leaves it; before its first list (--time's run
-     * ahead) every attached one, as the viewer ticks them */
-    if (!w->stamp || o->stamp == w->stamp) {
-        if (npc_loop_start(n)) snd_event(0x34, o, n->pos);
-        int32_t ev = npc_chatter(n, 0.01f);
-        if (ev >= 0) snd_event(ev, o, n->pos);
-    }
+    /* 0x4625fb, after the hide too: the loop and the chatter. Only a listed NPC steps (class_tick), and slot 18
+     * (npc_unlisted) stops the loop of one that leaves the list */
+    if (npc_loop_start(n)) snd_event(0x34, o, n->pos);
+    int32_t ev = npc_chatter(n, 0.01f);
+    if (ev >= 0) snd_event(ev, o, n->pos);
 }
 
 /* 0x4149d0 (from 0x4026a0): each object that was in the last list and is not in this one gets slot 18; an NPC's
@@ -3975,8 +3975,8 @@ static const float *fork_branch_pos(void *c, uint32_t slot)
  * quads of the frame (0x495090 / 0x495860 with 1 - +0x78), and on the frame it became set the three sparkles
  * (0x495270 / 0x495bf0). The original runs it in the objects' walk, after the cameras, for the objects of the
  * frame's list in its order (0x402990: gel+0x44, next +0x2c): one off the list keeps its +0x174, so its sparkles go
- * on turning, and comes back without new ones if it is still in view. Before the first list (--time's run ahead)
- * every attached one, in slot order. --anim-log: PSEEN t slot on when the flag changes, PORB t slot energy seed for
+ * on turning, and comes back without new ones if it is still in view. Before the first list (tick_list) every
+ * attached one, in slot order. --anim-log: PSEEN t slot on when the flag changes, PORB t slot energy seed for
  * each three sparkles */
 static void pick_fx_tick(World *w, int32_t t)
 {
@@ -4247,7 +4247,10 @@ static void class_tick(World *w, float now, int npc_only)
             if (w->rayrep && w->animlog) ray_replay(w, t, now);
         }
         else {
-            if (o->npc && o->sector >= 0) npc_tick(w, o, now, t);
+            /* slot 6 (0x463a90) from 0x402990, which walks the frame's list only (gel+0x44): an NPC off it stands
+             * still. Before the first list (tick_list: none while the game camera has no motion, as on Level_04's
+             * walk at time 0) every attached one */
+            if (o->npc && o->sector >= 0 && (!w->stamp || o->stamp == w->stamp)) npc_tick(w, o, now, t);
             anim_ctl_post(o->ctl, o->npc ? o->npc->req : 0);
         }
         if (!(w->wand_hide && !wand_shown(w, (int32_t)i)))   /* 0x4029ec: slot 3, which runs the clock, skipped */
@@ -5435,6 +5438,7 @@ static int script_start(World *w, Script *sc, const wchar_t *gamedir, const wcha
 }
 
 /* the ticks up to time t (1/100 s) */
+static void tick_list(World *w);
 static void script_run(World *w, Script *sc, int32_t t)
 {
     if (!sc->vm) return;
@@ -5451,6 +5455,7 @@ static void script_run(World *w, Script *sc, int32_t t)
          * later viewer tick runs the VM at t before the walk at t, as the original's frames pair them, so without
          * this walk they are never stepped (docs/NPC.md §6). The NPCs alone: the player's share of that frame is
          * not ported (her first frames, PLAYER_MOVE.md) */
+        if (w->preroll) tick_list(w);   /* the "confirm" screen's last list (docs/NPC.md §6.1, step 4) */
         class_tick(w, 0.0f, 1);
         eko_tick(sc->vm);
         script_drain(w, sc);
@@ -5551,6 +5556,7 @@ static void script_run(World *w, Script *sc, int32_t t)
                              * menus App::StateMachine draws them with dt 0 (0x408079) */
             if (w->in_game) menu_fades_advance(&w->menu, 0.01f);
             w->nscreen = 0;
+            tick_list(w);
         }
     }
 }
@@ -5764,8 +5770,10 @@ static int anim_setup(World *w)
 }
 
 /* The second half of 0x4147b0: the objects of the sectors of the entry's kept pairs, each sector once, in the
- * order of its list, an object only when its floor group (+0x18) is in this frame's group list. Without an entry
- * (or without .vis data) the viewer offers every attached object, as it draws every batch */
+ * order of its list, an object only when its floor group (+0x18) is in this frame's group list. Each one goes to the
+ * head of gel+0x44 (0x41494c), so the list is the walk backwards: the last pair's sector first (tools/pickfxcmp.py
+ * --list-at, docs/FORMAT_INS.md). Without an entry (or without .vis data) the viewer offers every attached object,
+ * as it draws every batch */
 static void obj_list(World *w, const VisEntry *e, int32_t floor)
 {
     uint32_t ns;
@@ -5785,6 +5793,35 @@ static void obj_list(World *w, const VisEntry *e, int32_t floor)
             o->stamp = w->stamp;
             o->drawn = 0;
             w->listed[w->nlisted++] = i;
+        }
+    for (uint32_t a = 0, b = w->nlisted; a + 1 < b; a++, b--) {
+        int32_t t = w->listed[a];
+        w->listed[a] = w->listed[b - 1];
+        w->listed[b - 1] = t;
+    }
+}
+
+/* The frame's list in --time's ticks, which draw no frame: 0x4026a0 after Game::Frame, from camera 0's eye as the
+ * tick's cameras left it (the frame's cull, cull_world), then slot 18 for the objects that left it. The game camera's
+ * holder once it has a motion (before that the original's list is not known: the ticks keep the last one, or every
+ * attached object before the first); the free camera's eye with --cam, --vis-pos's point with it */
+static void tick_list(World *w)
+{
+    const float *at = w->pre_eye;
+    if (w->game_cam && !w->pre_eye_fixed) {
+        if (!cam_live(&w->camera)) return;
+        at = cam_cur(&w->camera)->eye;
+    }
+    int32_t sect = -1, floor = -1;
+    const VisEntry *e = cull_world(w, at, &sect, &floor);
+    obj_list(w, e, floor);
+    npc_unlisted(w);
+    for (int k = 0; w->animlog && w->vm && k < w->nlist_log; k++)
+        if (w->list_log[k] == w->vm->time) {   /* OLIST t n slot:sector .. in the list's order (tools/pickfxcmp.py) */
+            fprintf(w->animlog, "OLIST %d %u", w->vm->time, w->nlisted);
+            for (uint32_t i = 0; i < w->nlisted; i++)
+                fprintf(w->animlog, " %d:%d", w->listed[i], w->obj[w->listed[i]].sector);
+            fputc(10, w->animlog);
         }
 }
 
@@ -6585,6 +6622,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int menu_page_set = 0, raw_page = -1, npress = 0, next_press = 0;
     int press_vm = 0;        /* --press-vm: --press counts the level's VM time */
     double setpos_t = -1;    /* --set-pos */
+    int32_t list_log[8] = { 0 };   /* --list-log */
+    int nlist_log = 0;
     int give_n = 0;          /* --give-seeds */
     const wchar_t *seedrep = NULL;   /* --seed-replay */
     const wchar_t *whrep = NULL;     /* --wand-hud-replay */
@@ -6643,6 +6682,13 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--ray-replay") && i + 1 < argc) rayrep = argv[++i];   /* with --anim-log */
         else if (!wcscmp(a, L"--set-pos") && i + 1 < argc) {   /* T:X,Y,Z, a test: her feet moved at VM time T s */
             if (swscanf(argv[++i], L"%lf:%f,%f,%f", &setpos_t, &setpos[0], &setpos[1], &setpos[2]) != 4) setpos_t = -1;
+        }
+        else if (!wcscmp(a, L"--list-log") && i + 1 < argc) {   /* S[,S..], a test: the frame's list at VM time S */
+            for (wchar_t *q = argv[++i]; *q && nlist_log < 8;) {
+                list_log[nlist_log++] = (int32_t)lround(wcstod(q, &q) * 100);
+                if (*q == L',') q++;
+                else break;
+            }
         }
         else if (!wcscmp(a, L"--seed-replay") && i + 1 < argc) seedrep = argv[++i];   /* a test */
         else if (!wcscmp(a, L"--wand-hud-replay") && i + 1 < argc) whrep = argv[++i];   /* a test */
@@ -6973,6 +7019,8 @@ next_level:
         return 1;
     }
     w.setpos_t = setpos_t;
+    memcpy(w.list_log, list_log, sizeof list_log);
+    w.nlist_log = nlist_log;
     w.give_seeds = give_n;
     memcpy(w.setpos, setpos, sizeof setpos);
     if (whrep && wand_hud_replay_load(&w, whrep) < 0) {
@@ -7090,6 +7138,8 @@ next_level:
         pitch = atan2f(dy, sqrtf(dx * dx + dz * dz));
     }
     cam_object(&w.cam, eye, yaw, pitch, fov);
+    memcpy(w.pre_eye, have_vispos ? vispos : eye, sizeof w.pre_eye);   /* the preroll's lists (tick_list) */
+    w.pre_eye_fixed = have_vispos;
     Script sc;
     memset(&sc, 0, sizeof sc);
     if (have_ins) {

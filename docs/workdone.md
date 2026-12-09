@@ -1839,3 +1839,37 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Not done.** `--time` has no frame list, so its runs tick every attached pickup in slot order. The original
       throws in its list's order (2182, 2181, 1129, 1095 on Level_01), and its CRT stream is far ahead (12,232 / 862
       draws by 46 s). The glow quads are not checked against the original; the dashboard's particles are not ported.
+90. ~~The frame's object list in `--time` runs (Phase 5).~~ Done 2026-12-09 ([docs/FORMAT_INS.md](FORMAT_INS.md),
+    List; [NPC.md](NPC.md) §5, §7; [PARTICLE.md](PARTICLE.md) §13.5; [CAMERA.md](CAMERA.md) §2):
+    - **The walk.** Every loop of `0x402990` walks the frame's list (`gel+0x44`), slot 6 included: slot 6 of each
+      listed object, then slot 3 and slot 4 of those that passed the cull. CAMERA.md §2 and TOOLS.md §2 said slot 6
+      ran for every object.
+    - **The list's order.** `0x4147b0` puts each object at the head of `gel+0x44` (`0x41494c`), so the list is its
+      walk backwards: the last pair's sector first. The viewer appended; it now reverses. Within a sector the order is
+      the history of attaches: the loader's (file order, each at the head), message 1200's, and the relink
+      `0x413ab0(+0x6c)` with which the clock `0x4438a0` ends for each object it poses, once a frame (the base cull
+      poses inside the list's walk, the walk's slot 3 poses the rest that passed the cull). So the objects in view
+      move to their sectors' heads, two seeds in view swap from frame to frame, and an object can change sector
+      (Level_01's 1117). Not ported.
+    - **Ported.** `src/view.c`: `tick_list`, the list of each `--time` tick (the preroll and `--anim-log`) from camera
+      0's holder once it has a motion (else the free camera's eye; `--vis-pos`'s point with it), with slot 18 after
+      it, and one before the NPCs' walk at time 0 (the "confirm" screen's last list); `obj_list` reversed; an NPC steps
+      (slot 6) only while listed, or before the first list; `--list-log S[,S..]` writes the list as built at those
+      ticks (OLIST, slot:sector).
+    - **Tools.** `tools/pickfxcmp.py --list-at S[,S..]`: the original's whole list at its first walk from S (slot =
+      `+4 & 0xffffff`, sector `+0x1c`), and the viewer's (`--list-log`).
+    - **Checked.** Level_01 at 5 and 45.99 s: the same objects but for five the original makes at run time
+      (1811, 2286, 2287, 2293, 2294, not in the `.ins`), the sectors in the same order (before: reversed); within the
+      sectors another order. `tools/shotcmp.py --view-only` on the ten saved shots: the same objects and cull as
+      before, the sectors in the original's order on 9. The list at time 0 holds the six NPCs the original's first
+      frame lists on Level_01 (1822, 1824, 1827, 1937, 1949, 1958) and the six birds on Level_07. Over 60 s the viewer
+      steps no NPC on Garden, Level_02, 03 and 06, the two bats on Level_04, six on Level_07 and five on Level_08 (NPC.md
+      §7's counts for the original); before, every attached one. Level_02's 14 throws at the teleport come in the
+      original's order; Level_01's at 46.00 not (2181, 2182, 1095, 1129 against 2182, 2181, 1129, 1095), the sectors'
+      own order. `tools/npccmp.py --view-only` gives the same as the last build on Level_07 and Level_04.
+    - **The logs.** Against the last build (60 s): Garden and MG_04 byte-equal; the NPC lines drop from 48,064 to 6 on
+      Level_01 (192,046 to 0 on Level_03); off-list NPCs stop their loops (SSTOP); MG_03 / MG_05 throw 148 / 208
+      sparkles (174 / 369); the rest follows the CRT's draws.
+    - **Not done.** Level_04's camera has no motion at the walk at time 0, so all 31 NPCs step there once. The order
+      within a sector; the objects made at run time. The other ticks that the original runs for the listed objects
+      only (the fades, the plants, the soft presses, the tools) still run for every attached one.

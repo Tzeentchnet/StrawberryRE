@@ -164,9 +164,10 @@ pass.
 - The init's second `rand()`, `+0x364` (`0x462340`), is never read.
 
 In the port, `npc_loop_start` and `npc_chatter` (src/npc.c) run at the end of `npc_tick` (src/view.c), and
-`npc_unlisted` plays the part of slot 18 after each `obj_list`. The original steps only listed NPCs, so the viewer
-makes their sounds only for NPCs in its last list. Before the first list it makes them for every attached NPC (the
-`--time` run ahead has no list). Slot 18 stops the loop of every NPC that is out of the list with its loop on, which
+`npc_unlisted` plays the part of slot 18 after each `obj_list`. The viewer steps only the NPCs of its last list, as
+the original does, so only those make sounds. `--time`'s ticks build a list each from the game camera (`tick_list`),
+and one before the walk at time 0 (§6.1). Before the first list (the camera has no motion yet, as on Level_04 at time
+0) it steps every attached NPC. Slot 18 stops the loop of every NPC that is out of the list with its loop on, which
 covers the ones started before the first list.
 
 ## 6. Init and reset
@@ -223,7 +224,11 @@ far ahead the viewer is there.
 The original ticks only the objects of the frame's list (`0x402990`), so only NPCs on screen move. Over the first
 25 s from the warp: Garden, Level_03, Level_05 and Level_06 step none; Level_01 steps one 9 times; Level_02's 15
 NPCs never step; on Level_04 two bats step every frame, standing on their paths at speed 0; on Level_07 and Level_08
-six and five walk from 0.14 s. The viewer has no game camera and steps every attached NPC.
+six and five walk from 0.14 s. The viewer steps only the NPCs of its list, from the game camera (in `--time`'s ticks
+too, 2026-12-09). Over 60 s it steps none on Garden, Level_02, Level_03 and Level_06, Level_01's six only at time 0,
+Level_04's two bats (157, 167) every tick, Level_07's six (605, 611, 613, 1108, 1110, 1113) and Level_08's five (993,
+1004, 1006, 1937, 1946) every tick. Level_04's camera has no motion at the walk at time 0, so there it steps all 31
+once before its first list.
 
 - **Level_07**, 10 s: all 6 within 0.04 of the viewer's track (two at speed 1500 restarted by sub-id 45, four at
   400 round their closed paths), the viewer a constant 0.13–0.22 s ahead, the heading within 0.004 (0.15 in the
@@ -248,16 +253,16 @@ six and five walk from 0.14 s. The viewer has no game camera and steps every att
 - **Level_07.** The original lists six birds at its first frame (605, 611, 613, 1108, 1110, 1113). Each queues 52
   and one chatter there. After that its bursts are 0.50 or 0.51 s apart, 2.0 to 3.9 s between bursts, from 53..56.
   The viewer's NPCs have the same shape: 52 once, then 0.51 s (its 1/100 s ticks) and 2.0 to 4.0 s. Windowed, the
-  same six chatter. The ten others queue their first pair in the ticks before the first list and are stopped at that
-  list (SSTOP 52, 0.03 s).
+  same six chatter. The ten others queued their first pair in the ticks before the first list and were stopped at
+  that list (SSTOP 52, 0.03 s); since the run ahead builds its lists (2026-12-09) they make no sound.
 - **Level_01.** The original's first frame lists six NPCs (1822, 1824, 1827, 1937, 1949, 1958). Five queue 52 and a
   chatter, and 1958 only a chatter: it flies at height 0. The original stops all five loops at 0.10 to 0.11 s
   (`0x456240(0x34)` from slot 18), when the NPCs leave its list. Since its walk at time 0 (§6.1), the viewer steps
   all six there too, and their sounds and `rand()`s come at the level's start as in the original. soundcmp Level_01
   gives 71 of 90 lines the same (66 before), Level_07 168 of 197 (165).
 - The `rand()` stream is shared, so which ids come out depends on how many NPCs each side steps, and on the
-  original's frame lengths. Two runs of the original on Level_07 drew different ids. The viewer still steps every
-  attached NPC whenever its camera lists it (it has no game camera), and in the run ahead it steps all of them.
+  original's frame lengths. Two runs of the original on Level_07 drew different ids. The viewer steps the NPCs of
+  its list (in the run ahead too, since 2026-12-09).
 - Unchanged: `tools/npccmp.py --view-only` Level_07 (all 6 within 0.04 of the track), `tools/blendcmp.py` Level_02
   (6 of 8), `tools/movecmp.py` Level_02 (954 of 973), facecmp and voicecmp Level_02.
 

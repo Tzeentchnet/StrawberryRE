@@ -293,9 +293,22 @@ class. The viewer applies a message only when the receiver has that type.
 **List.** The second half of `0x4147b0` builds the frame's object list (`gel+0x44`, linked through `+0x2c`). For each
 pair of the camera's `.vis` entry whose group is kept from the floor group (`table[G][floor]`), the pair's sector is
 walked once per frame (stamp `sector+4` against `[0x4ec21c]`). Its objects are taken in list order when `+0x18 != -1`
-and the group of `+0x18` is in the frame's group list, and `+0x20` gets the frame stamp `[0x4eb190]`. Then `+0x24`
-is set to −1 and `+8` bit 0x80 is cleared. The bit is set again if `+8 & 0x20` or if vtable slot 7, the cull, returns
-nonzero.
+and the group of `+0x18` is in the frame's group list, and `+0x20` gets the frame stamp `[0x4eb190]`. Each one is
+put at the **head** of the list (`0x41494c`), so the list runs backwards: the last pair's sector first, and each
+sector's objects in the reverse of its own list. Then `+0x24` is set to −1 and `+8` bit 0x80 is cleared. The bit is
+set again if `+8 & 0x20` or if vtable slot 7, the cull, returns nonzero. The walk reads an object's next (`+0x28`)
+before its cull.
+
+**The sector lists' order.** The loader attaches every instance in file order (`0x41e27e` → `0x413a50`, each at its
+sector's head), and SetTypeInstance (message 1200) attaches its object afresh. Then the clock `0x4438a0` ends, once a
+frame for each object it poses (unless `+8 & 0x20`), with the relink `0x413ab0(+0x6c)`: detached, then attached at
+the head of the sector under its root node. The base cull poses its object inside the list's walk, and the walk
+`0x402990` poses (slot 3) the listed objects that passed the cull, so the objects in view keep moving to their
+sectors' heads, and the order of two seeds in view swaps from one frame to the next (Level_01: 2181 before 2182 on the
+list at 45.99 s, their sparkles thrown 2182 first at 46.00). The relink can also change an object's sector (Level_01's
+1117: sector 30 in the original, 26 in the viewer). `tools/pickfxcmp.py --list-at` logs the whole list on both sides
+(OLIST). The viewer keeps the load's order: its sectors come in the original's order (`tools/shotcmp.py`'s saved shots:
+9 of 10 levels), but not the objects within a sector.
 
 **Cull** (slot 7, per viewport):
 

@@ -236,9 +236,11 @@ graphics API directly.
       press-collision events and the ray ([docs/RAY.md](docs/RAY.md)), the mini-games' ride, forks and HUD
       ([docs/MINIGAME.md](docs/MINIGAME.md)), the camera's shake and the second stick's part in the follow camera
       ([docs/CAMERA.md](docs/CAMERA.md) §4.4, §2), her camera vector's place in the frame (§2, §8), the pickups' sparkles and the take's burst
-      ([docs/PARTICLE.md](docs/PARTICLE.md) §13) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–89).
-      Left:
-      - the reset list; the frame's object list in `--time` runs
+      ([docs/PARTICLE.md](docs/PARTICLE.md) §13), the frame's object list in `--time` runs and its order
+      ([docs/FORMAT_INS.md](docs/FORMAT_INS.md), List) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67,
+      70–90). Left:
+      - the reset list; the order within a sector (the relink `0x413ab0` of each object the clock `0x4438a0` poses);
+        the objects the original makes at run time
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
@@ -329,12 +331,13 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–89 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–90 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The frame's object list in `--time` runs. The original ticks only the listed objects (`0x402990`), and that
-   decides which pickups throw sparkles and in what order ([docs/PARTICLE.md](docs/PARTICLE.md) §13.5). Its
-   NPCs' steps depend on it too ([docs/NPC.md](docs/NPC.md)).
-2. The rides' first frames: the original's first frames after the load run the VM ahead of the ride, so the
+1. The rides' first frames: the original's first frames after the load run the VM ahead of the ride, so the
    viewer's point leads by 12 to 33 units on MG_01 / MG_06 and by the script's 10 ticks on MG_05
    ([docs/MINIGAME.md](docs/MINIGAME.md) §7), which the camera now shows in full ([docs/CAMERA.md](docs/CAMERA.md)
    §8).
+2. The order within a sector: the clock `0x4438a0` relinks each object it poses to its sector's head (`0x413ab0`),
+   in the list's cull and in the walk's slot 3, so the objects in view keep reordering their sectors' lists
+   ([docs/FORMAT_INS.md](docs/FORMAT_INS.md), the sector lists' order). The order of the pickups' throws (Level_01
+   at 46 s) and of the NPCs' steps follows it.

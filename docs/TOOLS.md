@@ -33,11 +33,11 @@ Message **368 [player, 0, k]** (case 18, `0x454999`) sets it to k + 1. The viewe
 
 The players' update `0x4028b0` runs, after each player's `0x451e10` and `0x455ab0`, slot 3 (the pose and the draw) of
 each of her instances (`0x452ee0(i)`: her, and the butterfly in flight, §10.2), then her **slot 4**. The objects' walk
-`0x402990` (slot 6 of every object, then slot 3 and slot 4 of each listed one) comes after the cameras and leaves her
-and her instances out of its slots 3 and 4 (the class words of kind 1, CAMERA.md §2). The player's slot 4 is
-`0x451a60`: after her camera target and her decal target it runs the four controllers (`0x48b450`, `0x48aa70`,
-`0x48a2f0`, `0x489880`), on the pose slot 3 has just made. The viewer sets her camera target before the cameras and
-runs the controllers at the tick's end, on the same pose.
+`0x402990` (slot 6 of each object of the frame's list, then slot 3 and slot 4 of each that passed the cull) comes
+after the cameras and leaves her and her instances out of its slots 3 and 4 (the class words of kind 1, CAMERA.md
+§2). The player's slot 4 is `0x451a60`: after her camera target and her decal target it runs the four controllers
+(`0x48b450`, `0x48aa70`, `0x48a2f0`, `0x489880`), on the pose slot 3 has just made. The viewer sets her camera target
+before the cameras and runs the controllers at the tick's end, on the same pose.
 
 Each of kinds 0, 1 and 2 has a shown flag (`+0x1c`, `+0xc`, `+0x24`) and uses its object's fade `+0x78`:
 

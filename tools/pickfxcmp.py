@@ -46,7 +46,8 @@ FN = {0x495350: (10, 0), 0x495b20: (10, 1), 0x495430: (11, 0), 0x495a70: (11, 1)
 
 
 def run_original(a, path):
-    st = {'lvl': False, 'done': False, 'frame': -1, 'moved': False, 'seen': {}}
+    st = {'lvl': False, 'done': False, 'frame': -1, 'moved': False, 'seen': {},
+          'list_at': sorted(int(round(float(s) * 100)) for s in a.list_at.split(',') if s)}
     watch = [int(s) for s in a.watch.split(',') if s]
     out = open(path, 'w')
 
@@ -117,6 +118,13 @@ def run_original(a, path):
                 out.write('EYE %d %s\n' % (t, v3(vec(cam + 0x38))))
             gel = dbg.u32(OBJECTS)
             table = dbg.u32(gel + 0x40)
+            while st['list_at'] and t >= st['list_at'][0]:   # OLIST t n slot:sector .. (+4 & 0xffffff, +0x1c)
+                st['list_at'].pop(0)
+                o, ent = dbg.u32(gel + 0x44), []
+                while o and len(ent) < 5000:
+                    ent.append('%d:%d' % (dbg.u32(o + 4) & 0xffffff, struct.unpack('<i', dbg.read(o + 0x1c, 4))[0]))
+                    o = dbg.u32(o + 0x2c)
+                out.write('OLIST %d %d %s\n' % (t, len(ent), ' '.join(ent)))
             listed, o, n = set(), dbg.u32(gel + 0x44), 0
             while o and n < 5000 and watch:   # the frame's list (+0x44, next +0x2c) the walk 0x402990 ticks
                 listed.add(o)
@@ -284,6 +292,9 @@ def main():
     ap.add_argument('--view-only', action='store_true')
     ap.add_argument('--watch', default='2181,2182,2468,2469,2470,999',
                     help='slots whose +0x174 and place on the frame\'s list the original\'s run logs (PSEEN, PLIST)')
+    ap.add_argument('--list-at', default='',
+                    help='S[,S..]: both runs write the frame\'s whole list (OLIST, slot:sector in its order) at the '
+                         'first walk from VM time S')
     a = ap.parse_args()
     if a.set_pos is None and a.level.lower() == 'level_01':
         a.set_pos = '14:2934.14,120,-1.10'
@@ -299,6 +310,8 @@ def main():
     cmd = [exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
     if a.set_pos:
         cmd += ['--set-pos', a.set_pos]
+    if a.list_at:
+        cmd += ['--list-log', a.list_at]
     rc = subprocess.call(cmd, stdout=subprocess.DEVNULL)
     if rc:
         sys.exit('%s exited with %d' % (exe, rc))
