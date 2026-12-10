@@ -7,8 +7,8 @@ scripts list. Ported in `src/soft.c` and `src/view.c` (`--view`), checked live a
 
 The x87 runs at 24-bit precision: Direct3D sets it so when the device is created without `D3DCREATE_FPU_PRESERVE`
 (the flags are 0x44), and `tools/movecmp.py` reads the control word 0x007f in her update (2026-12-11). So every x87
-operation rounds to a float. The port keeps in `double` what stays on the FPU stack and rounds to `float` where the
-original stores: an approximation, off by a rounding at most per operation (ROADMAP §7).
+operation rounds to a float. Since 2026-12-11, `src/soft.c` computes in `float` throughout, in the original's order
+of operations, which gives the original's results bit for bit (§6).
 
 ## 1. Message 122 and the behaviours
 
@@ -75,8 +75,10 @@ It sets the parameters B`+0x98..+0xb0` to 10, 100, 0, 300, 30, 0, 200 and B`+0xb
    rows make an affine map, and its inverse is kept at B`+0x28..+0x54`.
 6. B`+0x24` = 0, B`+0xb4` = 0, B`+0xc8` = B`+0xcc` = 0.
 
-The centroid is summed on the FPU stack. x keeps its precision; y and z are stored as floats before the division by
-the count.
+The centroid is summed on the FPU stack, x there and y and z stored, which at 24 bits comes to the same floats. The
+inverse (`0x4b2ef7..0x4b3170`) rounds each 2 × 2 product first. Its determinant is ((((A22·A11)·A00 − (A21·A12)·A00)
+− (A22·A10)·A01) + (A20·A12)·A01) + (A21·A10)·A02 − (A20·A11)·A02, and its translation row is summed term by term in
+the same way (`soft_reset`).
 
 ## 3. Message 123 [inst, sub, a, b] (`0x43a8ba` → slot 6 `0x4b5120`)
 
@@ -215,8 +217,22 @@ these fixes:
   ([PLAYER_MOVE.md](PLAYER_MOVE.md) §7.2);
 - the cull (§4).
 
-**Without it** (the table below, from 2026-12-04), the viewer's 0.01 s frames step the presses at other moments than
-the original's, and her jumps start 5 or 6 units off.
+**In float** (2026-12-11): all the press code in `float`, with the reset's inverse in the original's order (§2).
+movecmp `--soft` also writes SOFTX lines at full precision: W, node 0's points, the matrix, and B`+0xb4`. On the
+fresh run that logs the four presses from the start, under `--frames`:
+- 1162 and 1163 equal the original's in all 395 frames, position and matrix (before, their matrices were up to
+  1.6e-4 off from ticks 23 and 31);
+- 1165 is exact in 310 of the 395 frames;
+- 1164 is exact in 102 of them. One y of one point (node 0's point 2) is one ulp off at 0.25 s, while the press sinks
+  under its own weight with nobody on it and every other point is exact. Not found: the velocity, the centroids, the
+  substeps, the bounce, the anchor, the edge passes and the rest lengths all follow the disassembly operation by
+  operation, and B`+0xb4` (the world collision) is 0.
+
+On the other fresh run, 1162 matches in all 819 frames, and 1163 until 0.25 s after she lands on it: her feet,
+where the press weighs, come from her own `double` code (ROADMAP §7).
+
+**Without `--frames`** (the table below, from 2026-12-04), the viewer's 0.01 s frames step the presses at other
+moments than the original's, and her jumps start 5 or 6 units off.
 
 Level_03, 4 s: the mushroom she starts on (1162) and the three she jumps to (1163, 1164, 1165):
 

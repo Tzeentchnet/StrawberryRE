@@ -4229,6 +4229,16 @@ static void class_tick(World *w, float now, int mode)
                     fprintf(w->animlog, "SOFT %d %u %.3f %.3f %.3f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f "
                             "acc=%.9g\n", t, k, r[0][3], r[1][3], r[2][3], r[0][0], r[1][0], r[2][0], r[0][1], r[1][1],
                             r[2][1], r[0][2], r[1][2], r[2][2], so->soft->acc);
+                    if (listed) {   /* --soft-log: W, node 0's points and the matrix at full precision */
+                        const Soft *sf = so->soft;
+                        fprintf(w->animlog, "SOFTX %d %u C %d W", t, k, sf->collide);
+                        for (int q = 0; q < 12; q++) fprintf(w->animlog, " %.9g", sf->W[q]);
+                        fprintf(w->animlog, " P");
+                        for (uint32_t q = 0; q < 3 * sf->node[0].n; q++) fprintf(w->animlog, " %.9g", sf->node[0].cur[q / 3][q % 3]);
+                        fprintf(w->animlog, " M %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n",
+                                r[0][3], r[1][3], r[2][3], r[0][0], r[1][0], r[2][0], r[0][1], r[1][1], r[2][1],
+                                r[0][2], r[1][2], r[2][2]);
+                    }
                 }
             if (w->animlog) {
                 const Jumper *j = &w->player.jump;

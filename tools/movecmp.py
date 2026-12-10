@@ -11,7 +11,8 @@
   Writes DIR/move_orig_LEVEL.txt and DIR/move_view_LEVEL.txt (default out/shots), then compares them.
   --view-only: keep the original's log from an earlier run. --every T: print every T ticks (default 25) and every
   tick where the gap grows past 1 unit.
-  --soft N[,N..]: log these soft presses (SOFT lines) from the start, not only from when she stands on them.
+  --soft N[,N..]: log these soft presses (SOFT lines) from the start, not only from when she stands on them, and
+  each frame their SOFTX line: W, node 0's points, the matrix and B+0xb4 at full precision (docs/SOFT_PRESS.md 6).
   --keys: her input, the same in both: KEY (LEFT, RIGHT, UP, DOWN, SPACE) held from T to T+D s (default 0.15) of the
   level's VM time (vmtrace.py --keys-vm, StrawberryRE.exe --press-vm). --tag NAME: the logs are move_*_LEVEL_NAME.txt,
   so runs with keys keep the plain ones. Both logs get an INPUT line per update: the steering's input ramp S+0x58, its
@@ -120,6 +121,15 @@ def run_original(a, path):
                 out.write('SOFT %d %u %s p0=%.3f,%.3f,%.3f beh=%08x acc=%.9g\n' % (
                     t, slot, ' '.join('%.5f' % v if i >= 3 else '%.3f' % v for i, v in enumerate(m)), p0[0], p0[1],
                     p0[2], dbg.u32(beh) if beh else 0, acc))
+                if slot in a.soft and beh and dbg.u32(beh) == 0x4bc354:
+                    # --soft: at full precision, W (B+0x28..+0x54), node 0's points and the matrix
+                    wv = struct.unpack('<12f', dbg.read(beh + 0x28, 48))
+                    nd = dbg.u32(beh + 0x20)   # node 0: +0 its point count, +0x10 its points
+                    npt = min(dbg.u32(nd), 32)
+                    pv = struct.unpack('<%df' % (3 * npt), dbg.read(dbg.u32(nd + 0x10), 12 * npt))
+                    out.write('SOFTX %d %u C %d W %s P %s M %s\n' % (
+                        t, slot, dbg.u32(beh + 0xb4), ' '.join('%.9g' % v for v in wv),
+                        ' '.join('%.9g' % v for v in pv), ' '.join('%.9g' % v for v in m)))
             # her input (docs/PLAYER_MOVE.md §12): the ramp S+0x58 (+0x6a4: dir, speed +0x6b0, target +0x6b4, full
             # +0x6b8, the times into it +0x6c8/+0x6cc, mode +0x6d0), its state S+0xc (+0x658), S+0x129..S+0x12b
             # (+0x775..+0x777), the half turn S+0x134 (+0x780) and its wait S+0x138 (+0x784), S+0x114 (+0x760), the

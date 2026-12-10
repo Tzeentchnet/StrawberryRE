@@ -2213,3 +2213,23 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       it walked 0.13 in 60 s. All 15 levels run 60 s.
     - **Not done.** The port's double intermediates where the original rounds every operation to a float. Level_03's
       landing blends 0.01 to 0.03 s early (ROADMAP §7).
+103. ~~The soft presses in float (Phase 5).~~ Done 2026-12-11 ([docs/SOFT_PRESS.md](SOFT_PRESS.md) §2, §6):
+    - **Traced.** movecmp `--soft N,..` also writes SOFTX lines each frame: B`+0x28..+0x54` (W), node 0's points, the
+      matrix and B`+0xb4`, all at full precision. The viewer's `--soft-log` writes the same. Two fresh Level_03 runs.
+    - **Ported.** `src/soft.c` is all `float`, in the original's order of operations: under the x87's 24-bit
+      precision, each operation of the original rounds to a float, as an SSE `float` operation does. The reset's
+      inverse (`0x4b2ef7..0x4b3170`): the determinant and the translation row as the original groups them, with each
+      2 × 2 product rounded first.
+    - **Checked**, under `--frames`, on the fresh run that logs the four presses from the start:
+      - 1162 and 1163 bit-exact in all 395 frames (before: their matrices were off from ticks 23 and 31);
+      - 1165 exact in 310 frames (57 before);
+      - 1164 exact in 102 (43 before): one point's y is one ulp off at 0.25 s, with nobody on it.
+
+      On the other fresh run, 1162 is exact in all 819 frames, and 1163 until 0.25 s after she lands on it (her
+      feet). Without the flag the compare suite's numbers are unchanged (toolcmp Level_03 1.286 → 1.288; with
+      `--stalls` all equal), and so are movecmp and mgcmp under `--frames` on every level. The 60 s logs of the 14 other
+      levels are byte-equal to the last build's. On Level_03 the presses and her path move in the third decimal. All
+      15 levels run 60 s.
+    - **Not found.** The one-ulp step on 1164: the velocity, centroids, substeps, bounce, anchor, edge passes and rest
+      lengths follow the disassembly operation by operation, and the world collision B`+0xb4` is 0.
+    - **Not done.** Her sweep and floor queries in float (the force under her feet), the Ways, the rides (ROADMAP §7).

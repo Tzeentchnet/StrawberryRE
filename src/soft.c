@@ -2,8 +2,8 @@
  *
  * Slots: 0 dtor 0x43bc50, 1 tick 0x4b3210, 2 reset 0x4b25b0, 3 lift 0x4b55b0, 5 press 0x4b5600, 6 message 123
  * 0x4b5120, 9 0x44f750 (returns 1: tick only within 800 of the player), 11 init 0x4b2160.
- * The original's x87 runs at 24-bit precision (Direct3D's; docs/SOFT_PRESS.md): keeping in double what stays on the
- * FPU stack and rounding to float what the original stores is an approximation of that.
+ * The original's x87 runs at 24-bit precision (Direct3D's; docs/SOFT_PRESS.md), so every operation rounds to a float:
+ * the code here is all in float, in the original's order of operations.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include <math.h>
@@ -41,10 +41,10 @@ static void edge_add(SoftNode *n, uint32_t a, uint32_t b)   /* 0x4b5710 with |p[
 {
     if (a >= n->n || b >= n->n || !edge_new(n, a, b)) return;
     const float *p = n->cur[a], *q = n->cur[b];
-    double dx = (double)p[0] - q[0], dy = (double)p[1] - q[1], dz = (double)p[2] - q[2];
+    float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2];
     SoftEdge *e = &n->edge[n->nedge++];
     e->a = a, e->b = b;
-    e->rest = (float)sqrt((dz * dz + dy * dy) + dx * dx);
+    e->rest = sqrtf((dz * dz + dy * dy) + dx * dx);
 }
 
 Soft *soft_new(const InsModel *m, const float rest[3][4], const Mat34 *pose, int traj)
@@ -87,16 +87,15 @@ void soft_free(Soft *s)
     free(s);
 }
 
-/* node 0's centroid as 0x4b2aa4 and 0x4b32b6 sum it: on the FPU stack, x kept in double, y and z stored */
-static void centroid(const SoftNode *n, double *cx, float *cy, float *cz)
+/* node 0's centroid as 0x4b2aa4 and 0x4b32b6 sum it */
+static void centroid(const SoftNode *n, float *cx, float *cy, float *cz)
 {
-    double sx = 0, sy = 0, sz = 0;
+    float sx = 0, sy = 0, sz = 0;
     for (uint32_t j = 0; j < n->n; j++) sx += n->cur[j][0], sy += n->cur[j][1], sz += n->cur[j][2];
-    double r = 1.0 / (double)n->n;
-    float rf = (float)r;
+    float r = 1.0f / n->n;
     *cx = r * sx;
-    *cy = (float)((double)rf * (float)sy);
-    *cz = (float)((double)rf * (float)sz);
+    *cy = r * sy;
+    *cz = r * sz;
 }
 
 void soft_place(Soft *s, const float rest[3][4])
@@ -116,8 +115,7 @@ void soft_reset(Soft *s, const InsModel *m, const Mat34 *pose)
         for (uint32_t j = 0; j < n->n; j++) {   /* the node's points through its posed matrix (0x4b26d3) */
             const float *v = m->pt[nd->first_pt + j];
             for (int r = 0; r < 3; r++)
-                n->cur[j][r] = (float)((((double)M[r][2] * v[2]) + (double)M[r][0] * v[0]) + (double)M[r][1] * v[1] +
-                                       M[r][3]);
+                n->cur[j][r] = ((M[r][2] * v[2] + M[r][0] * v[0]) + M[r][1] * v[1]) + M[r][3];
             memcpy(n->prev[j], n->cur[j], sizeof n->cur[j]);
             n->force[j] = 0;
         }
@@ -141,26 +139,25 @@ void soft_reset(Soft *s, const InsModel *m, const Mat34 *pose)
     memcpy(s->anchor, n0->cur[0], sizeof s->anchor);
     /* node 0's first three points about the centroid, in the instance's frame (its rows dotted with each axis, as the
      * original's transpose), and the centroid there; W is that affine map's inverse (0x4b2aa4..0x4b3170) */
-    double cx;
-    float cy, cz;
+    float cx, cy, cz;
     centroid(n0, &cx, &cy, &cz);
-    double A[4][3];
+    float A[4][3];
     for (int i = 0; i < 3; i++) {
-        float q[3] = { (float)((double)n0->cur[i][0] - cx), (float)((double)n0->cur[i][1] - cy),
-                       (float)((double)n0->cur[i][2] - cz) };
+        float q[3] = { n0->cur[i][0] - cx, n0->cur[i][1] - cy, n0->cur[i][2] - cz };
         for (int c = 0; c < 3; c++)
-            A[i][c] = (float)(((double)q[2] * s->rows[2][c] + (double)q[1] * s->rows[1][c]) +
-                              (double)q[0] * s->rows[0][c]);
+            A[i][c] = (q[2] * s->rows[2][c] + q[1] * s->rows[1][c]) + q[0] * s->rows[0][c];
     }
     for (int c = 0; c < 3; c++) {
-        float t = (float)((-(double)s->rows[0][c] * s->rows[0][3] - (double)s->rows[1][c] * s->rows[1][3]) -
-                          (double)s->rows[2][c] * s->rows[2][3]);
-        A[3][c] = (float)((((double)s->rows[2][c] * cz + (double)s->rows[1][c] * cy) + s->rows[0][c] * cx) + t);
+        float t = (-s->rows[0][c] * s->rows[0][3] - s->rows[1][c] * s->rows[1][3]) - s->rows[2][c] * s->rows[2][3];
+        A[3][c] = ((s->rows[2][c] * cz + s->rows[1][c] * cy) + s->rows[0][c] * cx) + t;
     }
-    double det = A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1]) - A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0]) +
-                 A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0]);
-    double k = det != 0 ? 1.0 / det : 0;
-    double I[3][3] = {
+    /* the determinant and the translation row as 0x4b2ef7..0x4b3170 group them: each pair product rounded first */
+    float p2211 = A[2][2] * A[1][1], p2112 = A[2][1] * A[1][2], p2210 = A[2][2] * A[1][0];
+    float p2110 = A[2][1] * A[1][0], p2012 = A[2][0] * A[1][2], p2011 = A[2][0] * A[1][1];
+    float det = ((((p2211 * A[0][0] - p2112 * A[0][0]) - p2210 * A[0][1]) + p2012 * A[0][1]) + p2110 * A[0][2]) -
+                p2011 * A[0][2];
+    float k = det != 0 ? 1.0f / det : 0;
+    float I[3][3] = {
         { (A[1][1] * A[2][2] - A[1][2] * A[2][1]) * k, (A[0][2] * A[2][1] - A[0][1] * A[2][2]) * k,
           (A[0][1] * A[1][2] - A[0][2] * A[1][1]) * k },
         { (A[1][2] * A[2][0] - A[1][0] * A[2][2]) * k, (A[0][0] * A[2][2] - A[0][2] * A[2][0]) * k,
@@ -169,34 +166,38 @@ void soft_reset(Soft *s, const InsModel *m, const Mat34 *pose)
           (A[0][0] * A[1][1] - A[0][1] * A[1][0]) * k },
     };
     for (int r = 0; r < 3; r++)
-        for (int c = 0; c < 3; c++) s->W[3 * r + c] = (float)I[r][c];
-    for (int c = 0; c < 3; c++)
-        s->W[9 + c] = (float)-(A[3][0] * I[0][c] + A[3][1] * I[1][c] + A[3][2] * I[2][c]);
+        for (int c = 0; c < 3; c++) s->W[3 * r + c] = I[r][c];
+    float x1 = A[3][1] * A[2][2], x2 = A[3][1] * A[2][0], x3 = A[3][0] * A[2][2], x4 = A[3][0] * A[2][1];
+    s->W[9] = ((((p2011 - p2110) * A[3][2] + x1 * A[1][0]) - x2 * A[1][2]) - x3 * A[1][1] + x4 * A[1][2]) * k;
+    s->W[10] = (((((A[3][2] * A[2][1]) * A[0][0] - x1 * A[0][0]) - (A[3][2] * A[2][0]) * A[0][1]) + x3 * A[0][1]) +
+                x2 * A[0][2] - x4 * A[0][2]) * k;
+    s->W[11] = (((((A[1][0] * A[0][1] - A[1][1] * A[0][0]) * A[3][2] + (A[3][1] * A[1][2]) * A[0][0]) -
+                  (A[3][1] * A[1][0]) * A[0][2]) - (A[3][0] * A[1][2]) * A[0][1]) + (A[3][0] * A[1][1]) * A[0][2]) * k;
     s->acc = 0;
     s->collide = 0;
 }
 
 /* one edge pass (0x4b4c79 backwards, 0x4b4e7c forwards): a and b move apart or together along the edge, each by its
  * share (rest - length) of the other's weight. The weights are |D| + k + 0.1 with D the collision's push, 0 here */
-static void edge_fix(SoftNode *n, const SoftEdge *e, double k)
+static void edge_fix(SoftNode *n, const SoftEdge *e, float k)
 {
-    double wa = k + 0.1f, wb = k + 0.1f;
+    float wa = k + 0.1f, wb = k + 0.1f;
     float *a = n->cur[e->a], *b = n->cur[e->b];
-    double dx = (double)b[0] - a[0];
-    float dy = (float)((double)b[1] - a[1]), dz = (float)((double)b[2] - a[2]);
-    float L = (float)sqrt((dx * dx + (double)dz * dz) + (double)dy * dy);
-    float inv = (float)(1.0 / L);
-    float nx = (float)(dx * inv), ny = (float)((double)dy * inv), nz = (float)((double)dz * inv);
-    float sum = (float)(wb + wa);
-    double d = (double)e->rest - L;
-    double ta = -(d * wb / sum);
-    a[0] = (float)((double)nx * ta + a[0]);
-    a[1] = (float)((double)ny * ta + a[1]);
-    a[2] = (float)((double)nz * ta + a[2]);
-    double tb = d * wa / sum;
-    b[0] = (float)(tb * nx + b[0]);
-    b[1] = (float)((double)ny * tb + b[1]);
-    b[2] = (float)((double)nz * tb + b[2]);
+    float dx = b[0] - a[0];
+    float dy = b[1] - a[1], dz = b[2] - a[2];
+    float L = sqrtf((dx * dx + dz * dz) + dy * dy);
+    float inv = 1.0f / L;
+    float nx = dx * inv, ny = dy * inv, nz = dz * inv;
+    float sum = wb + wa;
+    float d = e->rest - L;
+    float ta = -(d * wb / sum);
+    a[0] = nx * ta + a[0];
+    a[1] = ny * ta + a[1];
+    a[2] = nz * ta + a[2];
+    float tb = d * wa / sum;
+    b[0] = tb * nx + b[0];
+    b[1] = ny * tb + b[1];
+    b[2] = nz * tb + b[2];
 }
 
 /* 0x4b3570: one 0.02 s step of every node */
@@ -205,74 +206,71 @@ static void soft_step(Soft *s, const float target[3])
     for (uint32_t i = 0; i < s->nnode; i++) {
         SoftNode *n = &s->node[i];
         float vel[SOFT_MAXPT][3], st[SOFT_MAXPT][3];
-        double s1x = 0, s1y = 0, s1z = 0;
+        float s1x = 0, s1y = 0, s1z = 0;
         float s2x = 0, s2y = 0, s2z = 0, vmax = 0;
         for (uint32_t j = 0; j < n->n; j++) {   /* the velocities, with gravity; prev = cur (0x4b3604) */
-            for (int r = 0; r < 3; r++) vel[j][r] = (float)((double)n->cur[j][r] - n->prev[j][r]);
-            vel[j][1] = (float)((double)vel[j][1] - GRAVITY);
-            float v = (float)sqrt(((double)vel[j][0] * vel[j][0] + (double)vel[j][1] * vel[j][1]) +
-                                  (double)vel[j][2] * vel[j][2]);
+            for (int r = 0; r < 3; r++) vel[j][r] = n->cur[j][r] - n->prev[j][r];
+            vel[j][1] -= GRAVITY;
+            float v = sqrtf((vel[j][0] * vel[j][0] + vel[j][1] * vel[j][1]) + vel[j][2] * vel[j][2]);
             if (v > vmax) vmax = v;
             memcpy(n->prev[j], n->cur[j], sizeof n->cur[j]);
             s1x += n->cur[j][0], s1y += n->cur[j][1], s1z += n->cur[j][2];
-            s2x = (float)(((double)s2x + n->cur[j][0]) + vel[j][0]);   /* x stays on the stack between the adds */
-            s2y = (float)((double)(float)((double)s2y + n->cur[j][1]) + vel[j][1]);
-            s2z = (float)((double)(float)((double)s2z + n->cur[j][2]) + vel[j][2]);
+            s2x = (s2x + n->cur[j][0]) + vel[j][0];
+            s2y = (s2y + n->cur[j][1]) + vel[j][1];
+            s2z = (s2z + n->cur[j][2]) + vel[j][2];
         }
         /* the centroid now (c1) and after the step (c2); k = 3 max(10 - |c2 - c1|, 0) */
-        double r = 1.0 / (double)n->n;
-        float rf = (float)r;
-        float c2x = (float)(r * s2x), c2y = (float)(r * s2y), c2z = (float)(r * s2z);
-        double c1x = r * s1x;
-        float c1y = (float)((double)rf * (float)s1y), c1z = (float)((double)rf * (float)s1z);
-        double ex = (double)c2x - c1x, ey = (double)c2y - c1y, ez = (double)c2z - c1z;
-        double kk = 10.0f - sqrt((ez * ez + ey * ey) + ex * ex);
-        float k = (float)((kk < 0 ? 0 : kk) * 3.0f);
-        int nsub = (int)floor((double)vmax * SUBSPEED) + 1;
-        double rs = 1.0 / nsub;
+        float r = 1.0f / n->n;
+        float c2x = r * s2x, c2y = r * s2y, c2z = r * s2z;
+        float c1x = r * s1x;
+        float c1y = r * s1y, c1z = r * s1z;
+        float ex = c2x - c1x, ey = c2y - c1y, ez = c2z - c1z;
+        float kk = 10.0f - sqrtf((ez * ez + ey * ey) + ex * ex);
+        float k = (kk < 0 ? 0 : kk) * 3.0f;
+        int nsub = (int)floorf(vmax * SUBSPEED) + 1;
+        float rs = 1.0f / nsub;
         for (uint32_t j = 0; j < n->n; j++)
-            for (int c = 0; c < 3; c++) st[j][c] = (float)(rs * vel[j][c]);
+            for (int c = 0; c < 3; c++) st[j][c] = rs * vel[j][c];
         for (int sub = 0; sub < nsub; sub++) {
             for (uint32_t j = 0; j < n->n; j++)
-                for (int c = 0; c < 3; c++) n->cur[j][c] = (float)((double)st[j][c] + n->cur[j][c]);
+                for (int c = 0; c < 3; c++) n->cur[j][c] = st[j][c] + n->cur[j][c];
             /* the world collision (B+0xb4, 0x4b39c6..0x4b4750) is not ported: without it D = 0 */
             float push[3] = { 0, 0, 0 };
             if (sub == 0) {   /* back towards home (or the target object) when the centroid strayed past 42 */
                 const float *h = target ? target : s->home;
-                double dx = (double)h[0] - c2x;
-                float dz = (float)((double)h[2] - c2z);
-                float L = (float)sqrt((double)dz * dz + dx * dx);
-                double inv = 1.0 / L;
+                float dx = h[0] - c2x;
+                float dz = h[2] - c2z;
+                float L = sqrtf(dz * dz + dx * dx);
+                float inv = 1.0f / L;
                 dx *= inv;
-                dz = (float)((double)dz * (float)inv);
-                if (L > PUSHMIN) push[0] = (float)(dx * PUSH), push[2] = (float)((double)dz * PUSH);
+                dz *= inv;
+                if (L > PUSHMIN) push[0] = dx * PUSH, push[2] = dz * PUSH;
             }
-            float kb = (float)((double)s->par[0] * 0.01f), cap = s->par[1];
+            float kb = s->par[0] * 0.01f, cap = s->par[1];
             for (uint32_t j = 0; j < n->n; j++) {
                 float *p = n->cur[j];
-                for (int c = 0; c < 3; c++) p[c] = (float)((double)push[c] + p[c]);
-                p[1] = (float)((double)p[1] - n->force[j]);
-                double g = (double)s->base[1] - s->par[2];
+                for (int c = 0; c < 3; c++) p[c] = push[c] + p[c];
+                p[1] -= n->force[j];
+                float g = s->base[1] - s->par[2];
                 if (!(g > p[1])) continue;
                 /* below the base: pushed up by its depth x par0 / 100, at most par1; the vertical speed is kept
                  * within par6 / 10. The bounce sounds of B+0xb8 (callback B+0xc8, 0x4b49c6/0x4b4a51) are left out */
-                double v = (g - p[1]) * kb;
+                float v = (g - p[1]) * kb;
                 if (v > cap) v = cap;
-                p[1] = (float)(v + p[1]);
-                double lim = (double)s->par[6] * 0.1f;
-                if ((double)p[1] - n->prev[j][1] > lim) p[1] = (float)(lim + n->prev[j][1]);
-                if ((double)s->par[6] * -0.1f > (double)p[1] - n->prev[j][1])
-                    p[1] = (float)((double)n->prev[j][1] - (double)s->par[6] * 0.1f);
+                p[1] = v + p[1];
+                float lim = s->par[6] * 0.1f;
+                if (p[1] - n->prev[j][1] > lim) p[1] = lim + n->prev[j][1];
+                if (s->par[6] * -0.1f > p[1] - n->prev[j][1])
+                    p[1] = n->prev[j][1] - s->par[6] * 0.1f;
             }
             /* node 0's point 0 back towards its anchor (whose y follows it), unless the instance has a trajectory */
             float *p0 = s->node[0].cur[0];
             s->anchor[1] = p0[1];
-            float d[3] = { (float)((double)s->anchor[0] - p0[0]), (float)((double)s->anchor[1] - p0[1]),
-                           (float)((double)s->anchor[2] - p0[2]) };
-            float dist = (float)sqrt(((double)d[2] * d[2] + (double)d[1] * d[1]) + (double)d[0] * d[0]);
+            float d[3] = { s->anchor[0] - p0[0], s->anchor[1] - p0[1], s->anchor[2] - p0[2] };
+            float dist = sqrtf((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]);
             if (!s->traj && dist > ANCHOR) {
-                double f = ((double)dist - ANCHOR) * ANCHORK;
-                for (int c = 0; c < 3; c++) p0[c] = (float)((double)d[c] * f + p0[c]);
+                float f = (dist - ANCHOR) * ANCHORK;
+                for (int c = 0; c < 3; c++) p0[c] = d[c] * f + p0[c];
             }
             for (int pass = 0; pass < PASSES; pass++) {
                 for (uint32_t e = n->nedge; e-- > 0;) edge_fix(n, &n->edge[e], k);
@@ -280,8 +278,8 @@ static void soft_step(Soft *s, const float target[3])
             }
         }
         for (uint32_t j = 0; j < n->n; j++) {   /* x and z keep 98 % of their velocity (0x4b50a5) */
-            n->prev[j][0] = (float)(((double)n->cur[j][0] - n->prev[j][0]) * STEP + n->prev[j][0]);
-            n->prev[j][2] = (float)(((double)n->cur[j][2] - n->prev[j][2]) * STEP + n->prev[j][2]);
+            n->prev[j][0] = (n->cur[j][0] - n->prev[j][0]) * STEP + n->prev[j][0];
+            n->prev[j][2] = (n->cur[j][2] - n->prev[j][2]) * STEP + n->prev[j][2];
         }
     }
 }
@@ -290,42 +288,40 @@ void soft_tick(Soft *s, float dt, const float follow[3], const float target[3])
 {
     if (!s->active) return;
     if (follow) memcpy(s->base, follow, sizeof s->base);
-    s->acc = (float)((double)dt + s->acc);
+    s->acc += dt;
     while (!(s->acc < STEP)) {
         soft_step(s, target);
-        s->acc = (float)((double)s->acc - STEP);
+        s->acc -= STEP;
     }
     /* the instance's matrix: W applied to node 0's first three points about its centroid (0x4b32b6) */
     const SoftNode *n0 = &s->node[0];
-    double cx;
-    float cy, cz;
+    float cx, cy, cz;
     centroid(n0, &cx, &cy, &cz);
     float q[3][3];
     for (int i = 0; i < 3; i++) {
-        q[i][0] = (float)((double)n0->cur[i][0] - cx);
-        q[i][1] = (float)((double)n0->cur[i][1] - cy);
-        q[i][2] = (float)((double)n0->cur[i][2] - cz);
+        q[i][0] = n0->cur[i][0] - cx;
+        q[i][1] = n0->cur[i][1] - cy;
+        q[i][2] = n0->cur[i][2] - cz;
     }
     const float *W = s->W;
     for (int r = 0; r < 3; r++)
         for (int c = 0; c < 3; c++)   /* the original's row r, column c: here rows[c][r] */
-            s->rows[c][r] = (float)(((double)q[2][c] * W[3 * r + 2] + (double)q[1][c] * W[3 * r + 1]) +
-                                    (double)q[0][c] * W[3 * r]);
-    s->rows[0][3] = (float)((((double)q[2][0] * W[11] + (double)q[1][0] * W[10]) + (double)q[0][0] * W[9]) + cx);
-    s->rows[1][3] = (float)((((double)q[2][1] * W[11] + (double)q[1][1] * W[10]) + (double)q[0][1] * W[9]) + cy);
-    s->rows[2][3] = (float)((((double)q[2][2] * W[11] + (double)q[1][2] * W[10]) + (double)q[0][2] * W[9]) + cz);
+            s->rows[c][r] = (q[2][c] * W[3 * r + 2] + q[1][c] * W[3 * r + 1]) + q[0][c] * W[3 * r];
+    s->rows[0][3] = ((q[2][0] * W[11] + q[1][0] * W[10]) + q[0][0] * W[9]) + cx;
+    s->rows[1][3] = ((q[2][1] * W[11] + q[1][1] * W[10]) + q[0][1] * W[9]) + cy;
+    s->rows[2][3] = ((q[2][2] * W[11] + q[1][2] * W[10]) + q[0][2] * W[9]) + cz;
 }
 
 void soft_press(Soft *s, const float p[3])
 {
-    double R = s->par[3];
+    float R = s->par[3];
     for (uint32_t i = 0; i < s->nnode; i++) {
         SoftNode *n = &s->node[i];
         for (uint32_t j = 0; j < n->n; j++) {
-            double dx = (double)n->cur[j][0] - p[0], dz = (double)n->cur[j][2] - p[2];
-            double d = sqrt(dz * dz + dx * dx);
+            float dx = n->cur[j][0] - p[0], dz = n->cur[j][2] - p[2];
+            float d = sqrtf(dz * dz + dx * dx);
             if (d > R) d = R;
-            n->force[j] = (float)(((R - d) / R * s->par[4] + s->par[5]) * 0.1f);
+            n->force[j] = ((R - d) / R * s->par[4] + s->par[5]) * 0.1f;   /* x her (0, 1, 0)'s y (0x4795ef) */
         }
     }
 }
