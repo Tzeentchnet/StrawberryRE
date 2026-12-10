@@ -302,6 +302,67 @@ pairing, not the frame. A second frame of 0.007 s by default (the untraced machi
 the music's start either (Level_01 0.58 s, the original's 0.59; MG_01 0.49 → 0.48 with the load frame's last 0.01 s
 added on the levels without the page), so both were left out.
 
+**The original's frames** (2026-12-11). `tools/vmtrace.py` logs `# F T dt C` at every tick, whatever
+`--quiet-ticks`. T is the tick's time. dt and C are the clock object `[0x50d174]`'s `+0x28`, the frame's own dt
+(App::UpdateTime's), and its `+0x20`, the clock after the frame. On a fresh blendcmp run of Level_03, every frame has
+C(k) = C(k − 1) + dt(k), and 3,189 of its 3,190 frames have T(k) = floor(100 × (C(k) − dt(k))); the other is a
+rounding at a boundary.
+
+The tools' own logs carry the dts too:
+- **mgcmp's MG lines** (the ride's frame `0x47e2f0`) have the frame's own dt. Their labels fit floor(100 × the sum of
+  the dts before) on 4,095 to 8,531 frames, except for 44 to 107 at a boundary's rounding. Paired one frame later,
+  500 to 8,500 miss.
+- **movecmp's POS lines** (her update's entry `0x451e10`) have the frame before's dt (`[0x55a110]`, which `0x487a70`
+  sets later in Game::Frame). So frame k takes line k + 1's dt.
+
+`StrawberryRE.exe --view --vm-frames FILE` runs those frames (`vm_frames_load`, "T dt" lines from the frame before
+the first at 10 on):
+- Frame k runs under its label T(k) with its dt, after the tick that ended frame k − 1, at T(k − 1).
+- A time with two frames ticks twice. A time with none is not ticked (`vf_skip`), and the animation events count it
+  as they count a gap's times (`nskip`).
+- The drain's sound time is the next frame's label (`vm_next_tick`).
+- A later frame under the same label has its clock (`frame_now`) half of the earlier frames' dt on, at most
+  0.0045 s.
+- Under page 0x20, the first line's frame is the one that closes the page. Its UpdateTime still has the page's bit, so
+  her update does not move her (every page level's original logs her at her start until the frame after it), and the
+  soft presses do not tick (`frame_p`, [SOFT_PRESS.md](SOFT_PRESS.md) §4). The tick at 0's walk (331) moves her from
+  the next frame on.
+- On the Garden, MG_01 and MG_06, the viewer's ticks 1..9 are the load's frame, and the first line's frame is the
+  second frame.
+- Past the last line, the viewer's own 0.01 s frames go on.
+
+Without `--vm-frames`, the logs are byte-equal to before. The compare tools take `--frames` (`vmtrace.frame_args`):
+the run's `# F` lines, else the POS or MG dts of the tool's own log (`log_frames`).
+
+Results with `--frames`, against the saved originals:
+
+| Check | Before (no flag / `--stalls`) | With `--frames` |
+|---|---|---|
+| movecmp Level_07, ticks on her path | 123 / 123 of 925 | 925 of 925 |
+| movecmp MG_02 | 1,686 / 1,686 of 1,968 | 1,968 of 1,968 |
+| movecmp Garden | 132 / 262 of 1,971 | 770 of 1,971 |
+| movecmp Level_01, 02, 04, 06, 08 | — | within 0.02 off the path |
+| mgcmp largest point gap, MG_01 | 54 / 62 | 1.3 |
+| mgcmp MG_03 | 68 / 68 | 0.7 |
+| mgcmp MG_05 (her stop, [MINIGAME.md](MINIGAME.md) §5) | 382 / 382 | 1.4 |
+| mgcmp MG_06 | 572 / 111 | 1.5 |
+| live camcmp MG_05 over 20 s, eye median | 4.10 / 4.55 | 2.48 |
+| same run, look-at median | 10.0 | 1.90 |
+| same run, forward median | 0.023° | 0.002° |
+| blendcmp Level_03, her cycle | −0.01 to −0.02 s | −0.01 s; the last two blends exact |
+
+Still off with `--frames`:
+- Level_03, 415 of 580: the soft presses' launch heights on jumps 2 and 3 (5 to 6 units off), and the bumper at
+  2.22 s, where the viewer falls at 2.15.
+- The Garden's waypoint turn at 1.52 s (positions 0.006 apart).
+- Level_05's gap of 1,157, the same with or without the flags.
+
+Tried and left out:
+- Pairing the frames by label (`--vm-frames-label`: each frame after a tick at its own label, as the viewer's own
+  frames are): worse than the original's order.
+- The closing page frame's rule (her moves off) without the replay: it helped Level_03's blends, but Level_08's path
+  fell from 100 to 29 %.
+
 **Frame.** `Game::VMFrame` (`0x402600`) runs these steps:
 
 1. `VM::Tick` (`0x447880`):

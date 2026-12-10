@@ -200,7 +200,10 @@ at z −5352.57 against −5373.45. In the camera run (`cam_orig_MG_05.txt`, ano
 −5359.88, 7.3 from the first: the frame rate's share differs from run to run. The slide's eye stops at her point on
 its path (CAMERA.md §3.2), so camcmp's eye gap from 10 s is this 13.1 (9.6 without `--stalls`). Expected from the
 frames' length alone: about 15 units (part of a frame at the crossing and the two frames of the chain, 0.01 against
-0.007 s, at 2000 a second). Not ported: the viewer would have to run the original's frames between its ticks.
+0.007 s, at 2000 a second). The viewer's default 0.01 s frames keep this gap. With the original's frames
+(`--frames`, [VM.md](VM.md) §5, 2026-12-11), it stops her on the original's point: over 40 s of the saved run,
+mgcmp's largest point gap goes from 382 to 1.35 (MG_01 54 → 1.3, MG_03 68 → 0.7, MG_06 572 → 1.5). Over 20 s of a
+live camcmp run, the eye median goes from 4.10 to 2.48.
 
 ## 6. Not ported
 

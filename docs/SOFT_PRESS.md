@@ -117,7 +117,8 @@ The parameters:
 listed object with `+8` bit 0x80 (it passed its cull) and kind 1 that has a behaviour, it calls slot 9. If that returns
 1, as the soft press's does, the behaviour ticks only when the player's position (App`+0x9c`, `+0xc`) is less than 800
 from the object (squared distance below 640,000, `0x4bb25c`). Otherwise it always ticks. Nothing ticks while App`+0x190`
-has bit 8.
+has bit 8. Under `--vm-frames`, the viewer skips the tick in the frame that closes page 0x20 (`frame_p`, [VM.md](VM.md)
+§5).
 
 **The tick**, when active (B`+4`):
 

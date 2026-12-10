@@ -82,6 +82,7 @@ KEYBUF_ESP = 8             # buf is at [esp+8] there
 DIK = {'ESCAPE': 0x01, 'RETURN': 0x1c, 'SPACE': 0x39, 'UP': 0xc8, 'DOWN': 0xd0, 'LEFT': 0xcb, 'RIGHT': 0xcd,
        'LCONTROL': 0x1d, 'LSHIFT': 0x2a, 'TAB': 0x0f}
 VAR_TIME = 0x51f5d4
+CLOCK = 0x50d174           # the clock: +0x20 the game's clock, +0x28 the frame's dt (App::UpdateTime 0x402470)
 VAR_FRAME = 0x4cb454
 LEVEL_TABLE = 0x4c585c     # 18 pointers to "\StrawData\<lvl>\<lvl>.gel"; 0..14 playable, 15..17 are LvlMenu
 PLAYABLE = 15
@@ -221,6 +222,66 @@ def add_stalls_arg(ap):
     ap.add_argument('--stalls', action='store_true',
                     help="the viewer skips the VM ticks the original's run skipped (its long frames: the music's "
                          'start, the tracer), read from its vmtrace log (StrawberryRE.exe --vm-gaps)')
+    ap.add_argument('--frames', action='store_true',
+                    help="the viewer runs the original's run's frames, their VM times and dt (StrawberryRE.exe "
+                         "--vm-frames), from its vmtrace log's '# F' lines or the tool's own log (frame_args)")
+    ap.add_argument('--frames-label', action='store_true', help=argparse.SUPPRESS)
+
+
+def level_frames(trace, level):
+    """[(time, dt)]: LEVEL's frames in its run's vmtrace log ('# F' lines after the level's last LOAD), from the
+    one before the first at 10 (the frame that closes page 0x20, or the load's) on; [] for a trace from before them (2026-12-11)"""
+    want = ('\\%s\\code' % level).lower()
+    on, fr = False, []
+    with open(trace, encoding='utf-8', errors='replace') as f:
+        for ln in f:
+            if ln.startswith('LOAD '):
+                on = ln.rstrip().lower().endswith(want)
+                if on:
+                    fr = []
+            elif on and ln.startswith('# F '):
+                p = ln.split()
+                fr.append((int(p[2]), float(p[3])))
+    return fr[max(0, next((k for k, (t, _) in enumerate(fr) if t >= 10), len(fr)) - 1):]
+
+
+def log_frames(log):
+    """[(time, dt)]: the frames of a tool's log of the original that logs every frame (movecmp's POS lines: the start
+    of her update), from the one before the first at 10 on. The line's dt is the game's [0x55a110], which 0x487a70 sets later in
+    Game::Frame: the frame before's; the frame's own (App::UpdateTime's) is the next line's. mgcmp's MG lines (the ride's
+    frame 0x47e2f0, after 0x487a70) have the frame's own: their labels are floor(100 x the sum of the dts before)"""
+    fr, mg = [], False
+    with open(log, encoding='utf-8', errors='replace') as f:
+        for ln in f:
+            if ln.startswith('POS ') and ' dt=' in ln:
+                p = ln.split()
+                fr.append((int(p[1]), float(p[-1][3:])))
+            elif ln.startswith('MG ') and ' dt=' in ln:
+                mg = True
+                fr.append((int(ln.split()[1]), float(ln.split(' dt=')[1].split()[0])))
+    if not mg:
+        fr = [(t, d) for (t, _), (_, d) in zip(fr, fr[1:])]
+    return fr[max(0, next((k for k, (t, _) in enumerate(fr) if t >= 10), len(fr)) - 1):]
+
+
+def frame_args(a, orig):
+    """with --frames, the viewer's arguments that run the original's frames (--vm-frames and a file of 'time dt'
+    lines, DIR/frames_<x>_<tag>.txt): from the run's vmtrace log, else from the tool's log where it has them"""
+    d, base = os.path.split(orig)
+    x, tag = base[:-4].split('_orig_', 1)
+    trace = next((p for p in (os.path.join(d, 'trace_%s_%s.txt' % (x, tag)), os.path.join(d, 'trace_%s_%s.txt' % (x, a.level)))
+                  if os.path.exists(p)), None)
+    fr, src = (level_frames(trace, a.level), 'its # F lines') if trace else ([], '-')
+    if not fr and os.path.exists(orig):
+        fr, src = log_frames(orig), 'the dt of %s' % base
+    if not fr:
+        print('--frames: no frames of the original for %s: the viewer ticks every 0.01 s' % base)
+        return []
+    path = os.path.join(d, 'frames_%s_%s.txt' % (x, tag))
+    with open(path, 'w') as f:
+        f.writelines('%d %.5f\n' % q for q in fr)
+    print("--frames: %d frames of the original (%s), %d VM times" % (len(fr), src, len(set(t for t, _ in fr))))
+    return ['--vm-frames', path] + (['--vm-frames-label'] if getattr(a, 'frames_label', False) else [])
 
 
 def stall_args(a, orig):
@@ -228,6 +289,8 @@ def stall_args(a, orig):
     them. orig is the tool's log of the original (DIR/<x>_orig_<tag>.txt); its run's vmtrace log is DIR/trace_<x>_<tag>.txt
     (or DIR/trace_<x>_<LEVEL>.txt). The gaps go to DIR/gaps_<x>_<tag>.txt, with a line '10 10' when the run ticked twice
     at 10 (twice_at_10)"""
+    if getattr(a, 'frames', False):
+        return frame_args(a, orig)
     if not getattr(a, 'stalls', False):
         return []
     d, base = os.path.split(orig)
@@ -301,6 +364,9 @@ def main(argv=None, setup=None):
         if prev is not None and prev + 1 < t < prev + 1000:   # not the first tick of a level, which may still see
             dbg.log('# GAP %d %d' % (prev, t))                # the last level's time (below 0 or far ahead)
         st['prev'] = t
+        clk = dbg.u32(CLOCK)   # the frame's dt and clock (App::UpdateTime 0x402470), whatever --quiet-ticks
+        if clk:
+            dbg.log('# F %d %.6f %.6f' % ((t,) + struct.unpack('<2f', dbg.read(clk + 0x28, 4) + dbg.read(clk + 0x20, 4))))
         if a.quiet_ticks:
             st['tick'] = line
         else:

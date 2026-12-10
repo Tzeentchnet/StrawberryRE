@@ -213,6 +213,12 @@ the lag in ticks.
 | MG_02 | 1,946 of 1,949 ticks of 20 s within 1 unit since the slide (§10; 1,534 before it against the same run, 1,505 before the sweep of §8.3), with the teleport's facing and reverse (§4). The 3 off are the teleport's first frames. Before the slide, the 45° slope at 3.8 s left her about 12 off the path until 8 s, and from 13 s a volume she reached at another time started a scripted run (331 at 600) late |
 | Level_03 | 4 s: the path within 0.73 through three jumps, a bumper and the walk after it; the jumps start and land at the original's heights, on the soft presses (§8.4) |
 
+`--frames` (2026-12-11, [VM.md](VM.md) §5) makes the viewer run the original's frames, each with its own dt, so the
+two step alike. Same-label positions then match: Level_01, 02, 04, 06, 07 and 08 are within 0.02 of the original's
+path. Level_07 has 925 of 925 ticks on it (123 without the flag), MG_02 1,968 of 1,968, and the Garden 770 of 1,971
+(the waypoint turn at 1.52 s). On Level_03, her jumps start, peak and first land as in the original. The soft presses
+launch jumps 2 and 3 5 to 6 units off, and the bumper at 2.22 s is missed: the viewer falls at 2.15.
+
 The animation requests (tools/animcmp.py, FORMAT_ANI.md §9) gain from her movement: Level_02 13 of 15 with the
 bumper (10 with the walk alone, 9 before), Level_04 7 of 7,
 MG_02 13 of 17 (12 of 18 before the slide, 11 before the jump and the sweep, 10 before the Ways), Level_03 19 of 32 against a later run of the

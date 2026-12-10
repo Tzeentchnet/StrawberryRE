@@ -2155,3 +2155,25 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       compare tools' numbers are unchanged.
     - **Not done.** Level_03's blends (her cycle shorter by 0.01 to 0.02 s) and Level_07's event 33 a tick late
       (ROADMAP §7).
+101. ~~The original's frames (Phase 5).~~ Done 2026-12-11 ([docs/VM.md](VM.md) §5, the original's frames;
+    [MINIGAME.md](MINIGAME.md) §5; [PLAYER_MOVE.md](PLAYER_MOVE.md) §6; [SOFT_PRESS.md](SOFT_PRESS.md) §4):
+    - **Traced.** `tools/vmtrace.py` logs `# F T dt C` at every tick: the clock object `[0x50d174]`'s `+0x28` (the
+      frame's own dt) and `+0x20` (the clock after it). On a fresh Level_03 run, 3,189 of 3,190 frames' labels are
+      floor(100 × the clock at its start). mgcmp's MG lines carry the frame's own dt (their labels fit the sum of the dts before),
+      and movecmp's POS lines carry the frame before's (`[0x55a110]`), so frame k takes line k + 1's.
+    - **Ported.** `--vm-frames FILE` (`vm_frames_load`, `vf_skip`) runs the original's frames, each with its own dt
+      under its label, after the tick that ended the frame before. Under page 0x20, the first is the frame that closes
+      the page: her update does not move her in it, and the soft presses do not tick (`frame_p`). The compare tools
+      take `--frames` (`vmtrace.frame_args`, `level_frames`, `log_frames`). Without the flag, the 60 s logs of all 15
+      levels are byte-equal to the last build's.
+    - **Checked** with `--frames`:
+      - movecmp: her path within 0.02 on Level_01, 02, 04, 06, 07 and 08. Level_07 has 123 → 925 of 925 ticks on it,
+        MG_02 1,686 → 1,968 of 1,968, the Garden 132 → 770 of 1,971.
+      - mgcmp, largest point gap: MG_01 54 → 1.3, MG_03 68 → 0.7, MG_06 572 → 1.5, MG_05 382 → 1.4 (her stop, ROADMAP
+        step 3).
+      - A live camcmp MG_05 over 20 s: eye median 4.10 → 2.48, look-at 10.0 → 1.90.
+      - blendcmp Level_03: her cycle −0.01 s (was −0.02); the last two blends exact.
+    - **Tried and left out.** Pairing the frames by label (`--vm-frames-label`). The closing page frame's rule without
+      the replay: Level_08's path fell from 100 to 29 %.
+    - **Not done.** Level_03's soft-press launch heights and its bumper at 2.22 s, and the Garden's turn at 1.52 s.
+      Fresh `# F` runs for the per-tick tools (ROADMAP §7).

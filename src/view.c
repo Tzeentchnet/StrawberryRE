@@ -24,6 +24,9 @@
  * --vm-gaps FILE skips the VM's ticks that a run of the original skipped (its "# GAP A B" lines, tools/vmtrace.py), so
  * the compare tools line up after its long frames (vm_gap, docs/VM.md §5); a line "10 10" says that run ticked twice
  * at 10 (vm_frame_x_dt).
+ * --vm-frames FILE runs the frames of a run of the original instead of one 0.01 s frame per VM time (its "T dt" lines,
+ * tools/vmtrace.py frame_args): each frame with its own dt after a tick at the frame before's label (vm_frames_load,
+ * docs/VM.md §5).
  * The characters are drawn as the original draws them (FORMAT_VSH.md §4.4): objects whose +0x128 has 0x20 go through
  * SkinnedCartoon and the toon ramp, lit by the key light that follows the camera when they ask for lights (0x41).
  * SPDX-License-Identifier: GPL-3.0-or-later */
@@ -351,6 +354,7 @@ typedef struct {
     int preroll;         /* --time's ticks before the first frame: App's fades move by the ticks, nothing is drawn */
     int first_frame;     /* ticks 1..9, the level's first frame of 0.1 s, before the VM's tick at 0 (script_run) */
     int frame_x;         /* the frame between the ticks at 0 and 10 (script_run) */
+    int frame_p;         /* --vm-frames: frame_x is the one that closes page 0x20 (the page's bit at its UpdateTime) */
     int page20;          /* the level starts under page 0x20 (the character's "confirm"): every level but the Garden,
                           * MG_01 and MG_06 from the menus (0x408f96, 0x408594) and from App::NextLevel. Its first
                           * frame of 0.1 s is that page's, where the game's dt [0x55a110] is 0 (docs/VM.md §5) */
@@ -392,6 +396,13 @@ typedef struct {
     int twice10;         /* --vm-gaps' "10 10": the original's run ticked twice at 10, so its frame between
                           * the ticks at 0 and 10 was the machine's and the next one carries the jump from 10 */
     int32_t nskip;       /* the VM times the gaps skipped so far: t - nskip counts the frames (obj_events) */
+    struct { int32_t t, tick; float dt; } *vf;   /* --vm-frames: the original's frames from the second on
+                          * (vm_frames_load): each runs under its label t after a tick at tick (the frame before's
+                          * label), with the dt dt */
+    int nvf, vfi;        /* their count, the next to run */
+    int vf_cur;          /* the one whose tick ran last (vm_next_tick) */
+    float vf_x;          /* the second frame's dt (the frame between the ticks at 0 and 10) */
+    float vf_off;        /* a later frame after a tick at the same time: the dt of the ones before it (frame_now) */
     float fdt;           /* the frame's dt (App::UpdateTime 0x402470, the game's [0x55a110]): a tick's 0.01 s, or the
                           * long frame of a --vm-gaps gap */
 } World;
@@ -426,6 +437,8 @@ static void world_free(RhiDevice *dev, World *w)
 {
     free(w->gap);
     w->gap = NULL, w->ngap = 0;
+    free(w->vf);
+    w->vf = NULL, w->nvf = w->vfi = 0;
     if (w->ttex) {
         for (uint32_t i = 0; i < w->bank.nimg + w->bank.npages; i++)
             if (w->ttex[i] && dev) rhi_texture_destroy(dev, w->ttex[i]);
@@ -5617,6 +5630,63 @@ static int vm_gaps_load(World *w, const wchar_t *path)
     return 0;
 }
 
+/* --vm-frames FILE: the original's frames, one line "T dt" each, in order (tools/vmtrace.py frame_args): T the VM time
+ * it ran under, which is also the tick that ends it (Game::VMFrame 0x402600 ticks at the time the frame before set),
+ * dt App::UpdateTime's (0x402470: +0x28). The lines from the frame that closes page 0x20 (or the load's frame) on: its
+ * frames last the machine's 0.006 to 0.008 s, one or two a VM time, and the tracer's long ones skip times (docs/VM.md
+ * §5), so what counts a frame's dt crosses its thresholds in other frames than the viewer's whole ticks (Level_03's
+ * jumps, PLAYER_MOVE.md §8). The viewer runs them in the original's order: frame k under its label T(k), after the
+ * tick that ended frame k - 1, at T(k - 1), so a time with two frames ticks twice and a time with none is not ticked
+ * (as a --vm-gaps gap). Under page 0x20 the frame that closes the page is the viewer's frame_x, with that frame's dt
+ * and her moves off (the page's bit at its UpdateTime), and the second frame comes after it with no tick (the tick at
+ * 0 was before frame_x); on the Garden, MG_01 and MG_06 the viewer's ticks 1..9 are the load's frame and frame_x is
+ * the second. Past the last frame the viewer's own 0.01 s frames go on. by_label (--vm-frames-label, a test) ticks
+ * before each frame at its own label, as the viewer's own frame T follows its tick at T. Returns -1 when the file
+ * cannot be read */
+static int vm_frames_load(World *w, const wchar_t *path, int by_label)
+{
+    FILE *f = _wfopen(path, L"r");
+    if (!f) return -1;
+    char ln[256];
+    int cap = 0, n = 0;
+    int32_t *t = NULL;
+    float *d = NULL;
+    w->vf_x = -1.0f;
+    while (fgets(ln, sizeof ln, f)) {
+        int32_t a;
+        float b;
+        if (sscanf(ln, "%d %f", &a, &b) != 2 || !(b >= 0.0f)) continue;
+        if (a < VM_FIRST_JUMP) {   /* the frame that closes the page, or the load's */
+            if (!n) w->vf_x = b;
+            continue;
+        }
+        if (n == cap) {
+            cap = cap ? cap * 2 : 1024;
+            int32_t *t2 = realloc(t, (size_t)cap * sizeof *t);
+            if (t2) t = t2;
+            float *d2 = realloc(d, (size_t)cap * sizeof *d);
+            if (d2) d = d2;
+            if (!t2 || !d2) break;
+        }
+        t[n] = a, d[n] = b, n++;
+    }
+    fclose(f);
+    if (n > 0 && (w->vf = malloc((size_t)n * sizeof *w->vf)) != NULL) {
+        for (int j = 0; j < n; j++)
+            w->vf[j].t = t[j], w->vf[j].tick = by_label ? t[j] : j ? t[j - 1] : -1, w->vf[j].dt = d[j];
+        w->nvf = n, w->vfi = 0, w->vf_cur = -1;
+    }
+    free(t);
+    free(d);
+    return 0;
+}
+
+/* --vm-frames: the time t (after the tick at 10) has no frame of the original's after it, so no tick */
+static int vf_skip(const World *w, int32_t t)
+{
+    return w->nvf && t > VM_FIRST_JUMP && w->vfi < w->nvf && w->vf[w->vfi].t > t;
+}
+
 /* --vm-gaps at time t: -1 inside a gap (A < t < B), where the original had no frame and no tick; B - A at its start
  * A; else 0. So the threads that wait for a time up to B wake at B's tick */
 static int vm_gap(const World *w, int32_t t)
@@ -5631,6 +5701,7 @@ static int vm_gap(const World *w, int32_t t)
 /* the VM's tick after the one at t */
 static int32_t vm_next_tick(const World *w, int32_t t)
 {
+    if (w->nvf && t >= VM_FIRST_JUMP && w->vf_cur + 1 < w->nvf) return w->vf[w->vf_cur + 1].t;   /* --vm-frames */
     int g = vm_gap(w, t);
     return g > 0 ? t + g : t + 1;
 }
@@ -5685,7 +5756,9 @@ static void walk_pose(World *w, float now)
  * blend's weight) see two frames, and its logs still round to 10 */
 static float frame_now(const World *w, const Script *sc)
 {
-    return (float)sc->vm->time * 0.01f - (w->frame_x ? 0.0025f : 0.0f);
+    /* --vm-frames: a later frame after a tick at the same time is half its predecessors' dt on, within the tick's
+     * rounding as the frame_x's quarter tick */
+    return (float)sc->vm->time * 0.01f - (w->frame_x ? 0.0025f : 0.0f) + (w->vf_off < 0.009f ? w->vf_off : 0.009f) * 0.5f;
 }
 
 /* The cameras' step of a frame (0x4025d0, after the players' update and before the list): see script_run. paused:
@@ -5780,7 +5853,7 @@ static void game_frame(World *w, Script *sc)
         voice_tick(&w->voice, &vh, w->fdt);
         if (w->have_text) textbox_tick(&w->box, &w->font, w->fdt, voice_get_var, w);
     }
-    soft_tick_all(w, w->fdt);
+    if (!w->frame_p) soft_tick_all(w, w->fdt);   /* not under the page's bit (SOFT_PRESS.md §4) */
     /* 0x402b50: the music director (0x456c30) and the sound events (0x456300) with the game's dt; the manager's
      * frame runs with the window's (below), or here without one. The first frame's runs after its VM's tick at 0
      * (script_run, at 10). The ambience (Game::Frame 0x40318b, before 0x487a70 sets the game's dt) reads the
@@ -5826,7 +5899,8 @@ static void script_run(World *w, Script *sc, int32_t t)
     }
     w->fdt = 0.01f;
     while (sc->vm->time < t) {
-        if (w->ngap && sc->vm->time + 1 >= VM_FIRST_JUMP && vm_gap(w, sc->vm->time + 1) < 0) {
+        if (sc->vm->time + 1 >= VM_FIRST_JUMP
+            && ((w->ngap && vm_gap(w, sc->vm->time + 1) < 0) || vf_skip(w, sc->vm->time + 1))) {
             sc->vm->time++;   /* --vm-gaps: inside the original's long frame, no frame and no tick (vm_gap) */
             w->nskip++;
             g_facetime = sc->vm->time;
@@ -5904,20 +5978,55 @@ static void script_run(World *w, Script *sc, int32_t t)
                  * test at 10, which ran a tick late without it). Its dt: vm_frame_x_dt. Its animation events count
                  * it as a frame of its own (nskip) */
                 w->fdt = vm_frame_x_dt(w);
+                float walk_speed = w->player.speed;
+                int walk = w->player.walk, still = 0;
+                if (w->nvf && w->page20 && w->vf_x >= 0) {
+                    /* --vm-frames under page 0x20: the frame that closes the page, whose UpdateTime still has the
+                     * page's bit, so her update does not move her (every page level's original logs her at her start
+                     * until the frame after it, movecmp); her walk of the tick at 0 (331), which comes after its
+                     * update in the original, is the next frame's */
+                    w->fdt = w->vf_x, still = w->frame_p = 1;
+                    w->player.speed = 0, w->player.walk = 0;
+                } else if (w->nvf) {   /* the Garden, MG_01, MG_06: the load's frame is ticks 1..9 here, this the second */
+                    w->vf_cur = 0;
+                    w->fdt = w->vf[w->vfi++].dt;
+                }
                 w->frame_x = 1;
                 game_frame(w, sc);
-                w->frame_x = 0;
+                w->frame_x = w->frame_p = 0;
+                if (still) w->player.speed = walk_speed, w->player.walk = walk;
                 w->nskip--;
             }
-            eko_tick(sc->vm);
-            /* Game::VMFrame drains after it set the next tick's time (0x402600): what the drain plays carries it
-             * (SOUND.md §5). The VM's own time stays the tick's here (set to the next, camcmp Level_01 0.053 -> 0.283) */
-            snd_set_time(vm_next_tick(w, sc->vm->time));
-            script_drain(w, sc);
-            snd_set_time(sc->vm->time);
+            for (int k = 0;; k++) {   /* --vm-frames: each of the original's frames after a tick of its own */
+                int32_t now_t = sc->vm->time, next_t = -1;
+                if (w->nvf && w->vfi < w->nvf && w->vf[w->vfi].t == now_t) {
+                    w->vf_cur = w->vfi;
+                    sc->vm->time = w->vf[w->vfi].tick;   /* the frame before's label (-1: the second frame's,
+                                                          * the tick at 0 above) */
+                    if (sc->vm->time != now_t) next_t = now_t;
+                }
+                if (k) w->nskip--;   /* a second frame at this time: obj_events count it */
+                if (sc->vm->time >= 0) eko_tick(sc->vm);
+                /* Game::VMFrame drains after it set the next tick's time (0x402600): what the drain plays carries it
+                 * (SOUND.md §5). The VM's own time stays the tick's here (set to the next, camcmp Level_01 0.053 ->
+                 * 0.283) */
+                snd_set_time(next_t >= 0 ? next_t : vm_next_tick(w, sc->vm->time));
+                script_drain(w, sc);
+                sc->vm->time = now_t;
+                snd_set_time(sc->vm->time);
+                if (!w->nvf || w->vfi >= w->nvf) break;
+                if (w->vf[w->vfi].t != sc->vm->time) goto ticked;   /* none after the tick at 10 (MG_01: 0, 10, 14) */
+                w->fdt = w->vf[w->vfi++].dt;
+                game_frame(w, sc);
+                w->vf_off += w->fdt;
+                if (w->vfi >= w->nvf || w->vf[w->vfi].t != sc->vm->time) goto ticked;
+            }
         }
         w->fdt = vm_frame_dt(w, sc->vm->time);   /* its dt: a tick's, or the original's long frame (--vm-gaps) */
         game_frame(w, sc);
+        continue;
+    ticked:
+        w->vf_off = 0.0f;
     }
 }
 
@@ -7077,6 +7186,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     const wchar_t *seedrep = NULL;   /* --seed-replay */
     const wchar_t *whrep = NULL;     /* --wand-hud-replay */
     const wchar_t *vmgaps = NULL;    /* --vm-gaps */
+    const wchar_t *vmframes = NULL;  /* --vm-frames */
+    int vmframes_label = 0;          /* --vm-frames-label */
     float setpos[3] = { 0, 0, 0 };
     Press press[MAX_PRESS];
     double run_t = 0;   /* seconds of the run, over every level: --press's clock */
@@ -7143,6 +7254,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--seed-replay") && i + 1 < argc) seedrep = argv[++i];   /* a test */
         else if (!wcscmp(a, L"--wand-hud-replay") && i + 1 < argc) whrep = argv[++i];   /* a test */
         else if (!wcscmp(a, L"--vm-gaps") && i + 1 < argc) vmgaps = argv[++i];   /* the original's skipped ticks */
+        else if (!wcscmp(a, L"--vm-frames") && i + 1 < argc) vmframes = argv[++i];   /* the original's frames */
+        else if (!wcscmp(a, L"--vm-frames-label")) vmframes_label = 1;   /* a test: the tick before at the frame's own */
         else if (!wcscmp(a, L"--give-seeds") && i + 1 < argc) give_n = _wtoi(argv[++i]);   /* a test, with --set-pos */
         else if (!wcscmp(a, L"--npc-speed") && i + 1 < argc) npc_speed = (float)_wtof(argv[++i]);   /* a test */
         else if (!wcscmp(a, L"--difficulty") && i + 1 < argc) {   /* 0..4, what the scripts ask with 1181 */
@@ -7228,7 +7341,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--menu-page N] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
                 L"                [--menu-raw ORIG.raw] [--press S:KEY[:D][,S:KEY[:D]..]] [--press-vm]\n"
                 L"                [--shot-at S] [--save GAME.SAV]\n"
-                L"                [--slot 0..3] [--vm-gaps FILE]\n"
+                L"                [--slot 0..3] [--vm-gaps FILE] [--vm-frames FILE]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
                 L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key).\n"
                 L"On the other levels P pauses (page 0x1a; --menu-page 0x1a, 0x1d or 0x1e starts paused there).\n"
@@ -7483,7 +7596,11 @@ next_level:
         say_err(L"%ls: cannot read\n", vmgaps);
         return 1;
     }
-    vmgaps = NULL;   /* the command line's level only: the next level's VM starts over */
+    if (vmframes && vm_frames_load(&w, vmframes, vmframes_label) < 0) {
+        say_err(L"%ls: cannot read\n", vmframes);
+        return 1;
+    }
+    vmgaps = vmframes = NULL;   /* the command line's level only: the next level's VM starts over */
     if (whrep && wand_hud_replay_load(&w, whrep) < 0) {
         say_err(L"%ls: cannot read\n", whrep);
         return 1;

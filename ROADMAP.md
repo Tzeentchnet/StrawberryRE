@@ -331,16 +331,16 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–100 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–101 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. Level_03's blends 0.01 to 0.03 s early from 0.77 s (blendcmp, with or without `--stalls`): her cycle 1007 → 1009
-   → 1004 is shorter in the viewer (0.70 and 0.57 s between its blends against the original's 0.71 and 0.59), so it
-   is the clip's length against the frames' dt, not a label. Next: a per-frame trace of her clip's clock and phase
-   (`0x443986`) over 0.1 .. 2.2 s. Also Level_07's sound event 33 (soundcmp), queued in the drain after the viewer's
-   tick at 88, the original's at 87.
-2. The compare tools' pairing at a gap: the viewer labels its long frame A − 1 and the next one A, where the original
-   labels them A and B (VM.md §5). Pairing by the frames' order around a gap rather than by label would show what is
-   left of mgcmp's largest gaps under `--stalls` (MG_01 62, MG_06 111).
-3. The original's frames between the ticks (0.006 to 0.008 s, one or two per VM time) for the comparisons that
-   depend on the frame rate: MG_05's stop (13 to 21 units, [docs/MINIGAME.md](docs/MINIGAME.md) §5) and with it
-   camcmp's MG_05 eye gap from 10 s.
+1. Level_03 under `--frames` (415 of 580 ticks on her path): the soft presses launch jumps 2 and 3 5 to 6 units off
+   the original's height (the third lands at 209 against 210), and the viewer misses the bumper at 2.22 s and falls
+   at 2.15 instead (blendcmp's two unmatched blends). Next: a per-frame trace of the presses' bodies (B`+0x24`, the
+   0.02 s steps) against the original's frames. Also the Garden's waypoint turn at 1.52 s (0.006 apart), and Level_07's
+   sound event 33 (soundcmp), queued in the drain after the viewer's tick at 88, the original's at 87.
+2. Fresh runs of the original with the `# F` lines for the tools that log per tick, not per frame (camcmp, animcmp,
+   npccmp, soundcmp, voicecmp, wakecmp), then the whole compare suite with `--frames`. None of the saved traces in
+   `out/shots` has them; only this step's two fresh runs (blendcmp Level_03, camcmp MG_05) do. `--frames` also
+   settles the old pairing question at a gap, since the viewer's labels are then the original's.
+3. Without the flags the viewer still runs one 0.01 s frame per VM time. Whether the game build should run the
+   machine's real frames (App::UpdateTime's dt, one or two a VM time) is left for Phase 7; MG_05's stop depends on it.
