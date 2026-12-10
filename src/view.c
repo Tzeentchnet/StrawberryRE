@@ -312,6 +312,7 @@ typedef struct {
     uint32_t soft_log[8];    /* --soft-log: object slots whose SOFT line --anim-log writes from the start (movecmp --soft) */
     int nsoft_log;
     int ride_log;            /* --ride-log: the ride's MGX line (its MG line at full precision; mgcmp) */
+    int cam_logx;            /* --cam-log: the camera's CAMX line (its CAM line at full precision; camcmp) */
     struct { int32_t t; float clock, x, y; } *whrep;   /* --wand-hud-replay: the original's clocks (wandhudcmp) */
     int nwhrep;
     FILE *seedrep;           /* --seed-replay: the original's SEED lines (tools/seedcmp.py), their speeds used here */
@@ -332,6 +333,7 @@ typedef struct {
         float local[3];  /* +0x320: the contact point in the node's frame (the inverse of its posed matrix) */
         float pt[3];     /* +0x32c: the contact point (her feet on the hit) */
         float nloc[3];   /* +0x330: the hit's normal in the node's frame, as inv (pt + n) - inv pt */
+        float n[3];      /* +0x30: the hit's normal, (0, 1, 0) after 0x4b6aa0: the ground test's ray off the world */
     } plat;
     Dialog *dial;        /* [0x558638]: the type-110 holder of the dialogue cards (src/dialog.c), NULL = none */
     DialogCam cam;       /* the camera object as the frame leaves it for 0x45c920 */
@@ -407,12 +409,15 @@ typedef struct {
     int twice10;         /* --vm-gaps' "10 10": the original's run ticked twice at 10, so its frame between
                           * the ticks at 0 and 10 was the machine's and the next one carries the jump from 10 */
     int32_t nskip;       /* the VM times the gaps skipped so far: t - nskip counts the frames (obj_events) */
-    struct { int32_t t, tick; float dt; } *vf;   /* --vm-frames: the original's frames from the second on
+    struct { int32_t t, tick; float dt, clock; } *vf;   /* --vm-frames: the original's frames from the second on
                           * (vm_frames_load): each runs under its label t after a tick at tick (the frame before's
-                          * label), with the dt dt */
+                          * label), with the dt dt and the clock [0x50d174]+0x20 (-1 when the file has none) */
     int nvf, vfi;        /* their count, the next to run */
     int vf_cur;          /* the one whose tick ran last (vm_next_tick) */
     float vf_x;          /* the second frame's dt (the frame between the ticks at 0 and 10) */
+    float vf_x_clock;    /* and its clock */
+    float clock;         /* --vm-frames with clocks: the original's clock in the frame that runs or ran last (the
+                          * animations' now: frame_now, vm_now); < 0 = none, the VM's time stands in for it */
     float vf_off;        /* a later frame after a tick at the same time: the dt of the ones before it (frame_now) */
     float fdt;           /* the frame's dt (App::UpdateTime 0x402470, the game's [0x55a110]): a tick's 0.01 s, or the
                           * long frame of a --vm-gaps gap */
@@ -982,12 +987,27 @@ static Obj *msg_obj(World *w, uint32_t arg)   /* the object an instance argument
     return w->obj && slot < w->ins.nslots ? &w->obj[slot] : NULL;
 }
 
+/* the time a message of the tick at t starts an animation at: under --vm-frames with clocks the original's clock in
+ * the frame whose VMFrame ran the tick (the frame before the next one's), else the tick's time */
+static float vm_now(const World *w, int32_t t)
+{
+    return w->clock >= 0 ? w->clock : (float)t * 0.01f;
+}
+
+/* the VM time a frame at now runs under (the label of its logs and the ticks its tests compare with): under
+ * --vm-frames with clocks the VM's own (now is the original's clock, a tick or two past it: Level_03's frames at 10
+ * read 0.1087 and 0.1717), else now's */
+static int32_t frame_t(const World *w, float now)
+{
+    return w->clock >= 0 ? g_facetime : (int32_t)lroundf(now * 100);
+}
+
 static int script_anim(World *w, Script *sc, const EkoMsg *m)   /* 1 = defer */
 {
     Obj *o = msg_obj(w, m->args[0]);
     if (!w->astate || !o || o->model < 0) return 0;
     int r = anim_msg(&w->astate[o->model][o->inst], &w->ins.model[o->model], m->id, m->args, m->nargs,
-                     sc->vm->time * 0.01f);
+                     vm_now(w, sc->vm->time));
     if (!r) sc->anim_applied++;
     return r;
 }
@@ -1191,28 +1211,46 @@ static void player_place(World *w, const float pos[3], int drop, float now)
     if (drop) player_drop(w, now);
 }
 
-/* the level's reset 0x450c40 after its init script: her .ins position onto the Way (0x451690, every Way exists by
- * then; her start 0x4513c0 snapped her to those made before her), then dropped onto the floor (0x479910) */
+/* After the init script, 0x44b6a0 -> 0x450cb0 then the reset 0x450c40 (docs/PLAYER_MOVE.md §4). Each runs her start
+ * 0x4513c0, whose Way snap 0x451690 (two forward Way queries; every Way exists by then) writes her feet +0x240 and her
+ * +0x414 from where she stands, and faces her along +0x414 (0x479b70):
+ * - 0x450cb0: her feet = +0x408 (the .ins position), the start, the follow camera's start again from her +0x40 (minus
+ *   her facing before that start: the one her creation's start left; cam_restart), the drop 0x479910;
+ * - 0x450c40: the start again, from the feet the drop left (so her facing is the Way's there: Garden's x 0.568243444,
+ *   not the 0.568242192 the .ins position gives), then her feet = +0x3fc (the .ins position), the snap alone, the
+ *   drop. Both drops find the same floor */
 static void instance_rows(const InsInstance *in, float rows[3][4]);
+static void plat_reset(World *w);
 
 static void player_begin(World *w)
 {
     if (w->player_slot < 0 || w->player_started) return;
     const Obj *o = &w->obj[w->player_slot];
-    memcpy(w->player.pos, w->ins.model[o->model].inst[o->inst].pos, sizeof w->player.pos);
+    const float *ins = w->ins.model[o->model].inst[o->inst].pos;
     /* +0x414: the ctor's minus her +0x40 axis (0x4507c5, normalised; her scale is 1 then), which a Way's snap
      * replaces; her facing from it (0x451457). In the original her start runs after the init script's messages, so
      * this also faces her after message 335 (the mini-games: no Way, she turns onto the ride's curve from here) */
     Mat34 im;
     instance_rows(&w->ins.model[o->model].inst[o->inst], im.m);
     float dir[3] = { -im.m[0][1], -im.m[1][1], -im.m[2][1] };
+    /* 0x450f79's +0x40: minus her facing as the start at her creation left it (the start below sets +0x40 from
+     * the facing it finds, before its snap: Level_02's (-1, 0, 0), not the Way's) */
+    const float ax[3] = { -w->player.face[0], 0, -w->player.face[2] };
+    memcpy(w->player.pos, ins, sizeof w->player.pos);   /* 0x450cb0 */
     player_way_snap(&w->ways, w->player.pos, dir);
+    player_face(&w->player, dir);
+    cam_restart(&w->camera, ax);
+    player_drop(w, 0);
+    player_way_snap(&w->ways, w->player.pos, dir);   /* 0x450c40: the start from her feet */
     player_face(&w->player, dir);
     w->player.reverse = 0;   /* 0x4514fe */
     /* 0x45146f: her controller's slot 6 (+0x7dc, 0x4359d0) drops what was posted before her start: the creation's
      * request 0 and the init's (MG_05's ride start 0x44), so the ride's first 0x4c (1009) wins in the frame that
      * closes page 0x20 */
     if (o->ctl) o->ctl->nreq = 0, o->ctl->hold = 0, o->ctl->cur = -1;
+    plat_reset(w);   /* 0x451578: the start's reset of her contact +0x314 */
+    memcpy(w->player.pos, ins, sizeof w->player.pos);   /* +0x3fc, the snap alone */
+    player_way_snap(&w->ways, w->player.pos, dir);
     player_drop(w, 0);
     w->player_started = 1;
 }
@@ -1817,7 +1855,7 @@ static void player_sweep(World *w, float now, const float start[3], const float 
             if (!wall_test(w, S, PLAYER_RADIUS, up, down, now, push)) break;
             if (w->animlog)   /* as tools/movecmp.py logs the original's: S before the push */
                 fprintf(w->animlog, "WALL %d S=%.3f,%.3f,%.3f up=%g down=%g push=%.4f,%.4f,%.4f inst=%d\n",
-                        (int)lroundf(now * 100), S[0], S[1], S[2], up, down, push[0], push[1], push[2], w->wall_inst);
+                        (int)frame_t(w, now), S[0], S[1], S[2], up, down, push[0], push[1], push[2], w->wall_inst);
             S[0] = push[0] * 0.9f + S[0];   /* 0x4b79b0, 0x4bbd40; y only through a tilted frame */
             S[2] = push[2] * 0.9f + S[2];
             if (pass >= 5 || !(push[2] * push[2] + push[0] * push[0] > 25.0f)) break;
@@ -1888,6 +1926,13 @@ static void mat34_inverse_x87(const Mat34 *a, Mat34 *o)
     o->m[0][3] = v[9], o->m[1][3] = v[10], o->m[2][3] = v[11];
 }
 
+/* 0x4b6aa0: no contact (type 0) and the normal +0x30 up */
+static void plat_reset(World *w)
+{
+    w->plat.slot = -1;
+    w->plat.n[0] = 0, w->plat.n[1] = 1, w->plat.n[2] = 0;
+}
+
 /* 0x4b6ef0 from the ground test: the contact on object slot (her feet pt on its press node nd), or the world's / none
  * (slot -1). The point goes into the node's frame through the inverse of its posed matrix (0x4a9e60). The contact's
  * normal in that frame (+0x24) is not kept: nothing the port runs reads it */
@@ -1895,6 +1940,7 @@ static void plat_store(World *w, int32_t slot, int32_t press, const float pt[3],
 {
     w->plat.slot = -1;
     memcpy(w->plat.pt, pt, sizeof w->plat.pt);   /* +0x32c, on the world's floor too */
+    memcpy(w->plat.n, n, sizeof w->plat.n);      /* +0x30 (0x4b6f23) */
     if (slot < 0 || (uint32_t)slot >= w->ins.nslots) return;
     Obj *o = &w->obj[slot];
     if (o->model < 0 || press < 0 || (uint32_t)press >= w->ins.model[o->model].npress) return;
@@ -1970,9 +2016,9 @@ static void player_move(World *w, float now)
     player_sweep(w, now, p->pos, t, s);
     memcpy(p->pos, s, sizeof s);   /* the sweep's out is her feet +0x240; the ground test below moves them again */
     player_contacts(w);
-    float n[3] = { 0, 1, 0 };   /* 0x479474: her contact's normal (0x4b6d40) */
-    if (!plat_normal(w, now, n) && p->on_ground && (p->ground[0] || p->ground[1] || p->ground[2]))
-        memcpy(n, p->ground, sizeof n);
+    float n[3];   /* 0x479474: her contact's normal (0x4b6d40): off an object, the one the record keeps (+0x30), up after
+                   * her start's reset (Garden's first frame casts the ray straight down: her feet 2.71348572) */
+    if (!plat_normal(w, now, n)) memcpy(n, w->plat.n, sizeof n);
     /* 0x479479: the ray's start, 43 along n from her feet; the ground test 0x4b7210 then casts the ray 0x416410 to
      * 2.2 past her feet (q), all in floats (the x87 at 24 bits) */
     float pt[3], q[3];
@@ -2041,7 +2087,7 @@ static void player_move(World *w, float now)
         }
     }
     if (ground) plat_store(w, contact, hit_type == 3 ? hit_node : -1, p->pos, p->ground, now);   /* 0x4b7353, 0x4b740e */
-    else w->plat.slot = -1;   /* 0x4b6aa0 */
+    else plat_reset(w);
     player_slope(p, plane);   /* 0x4798a0, still with the last frame's +0x26c */
     p->on_ground = (uint8_t)ground;
     p->above = (float)((double)p->pos[1] - p->floor_y);
@@ -2336,7 +2382,7 @@ static void class_start(World *w, Obj *o)
         instance_rows(in, rows);
         for (int k = 0; k < 3; k++)
             for (int r = 0; r < 3; r++) rot[k][r] = in->scale[k] != 0 ? rows[r][k] / in->scale[k] : rows[r][k];
-        NpcHost h = { w, g_facetime * 0.01f };
+        NpcHost h = { w, vm_now(w, g_facetime) };
         npc_init(o->npc, in->pos, rot, npc_floor, &h);
         o->npc->chat_bird = o->type == 100;   /* +0x2fb: the ctor's 1, SetTypeInstance's 0x463050(0) for type 101 */
         o->placed = 0;
@@ -2408,10 +2454,18 @@ static void class_start(World *w, Obj *o)
         w->logged_req = -2;
         const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
         w->player_id = in->id;
-        memcpy(w->player.pos, in->pos, sizeof w->player.pos);   /* +0x240; her start snaps it to a Way when there is
-                                                                  * one, none yet at this point (0x451690) */
-        memcpy(w->cam_target, in->pos, sizeof w->cam_target);   /* 0x450854: her +0x2d0 too, which the init's
-                                                                  * 526 reads before her start (MG_05) */
+        memcpy(w->player.pos, in->pos, sizeof w->player.pos);   /* +0x240 */
+        {   /* her start 0x4513c0 from the ctor: the snap 0x451690 to the Ways made before her (the init's 1200s so
+             * far: Garden's, none on Level_02), +0x414 (the ctor's minus her +0x40 axis when there is none) and her
+             * facing from it, which 0x450cb0's camera restart reads (player_begin) */
+            Mat34 im;
+            instance_rows(in, im.m);
+            float dir[3] = { -im.m[0][1], -im.m[1][1], -im.m[2][1] };
+            player_way_snap(&w->ways, w->player.pos, dir);
+            player_face(&w->player, dir);
+        }
+        memcpy(w->cam_target, w->player.pos, sizeof w->cam_target);   /* 0x450854, 0x4514f8: her +0x2d0, which the
+                                                                        * init's 526 reads before her start (MG_05) */
         w->player_started = 0;
     } else
         anim_ctl_init(o->ctl, flyer_anims, sizeof flyer_anims / sizeof flyer_anims[0]);
@@ -2692,7 +2746,7 @@ static void plant_tick_all(World *w, float dt, float now)
         Obj *o = &w->obj[p->slot];
         Obj *l[2] = { p->leaf[0] >= 0 ? &w->obj[p->leaf[0]] : NULL, p->leaf[1] >= 0 ? &w->obj[p->leaf[1]] : NULL };
         if (w->animlog) {   /* tools/plantcmp.py: as the previous tick left it */
-            fprintf(w->animlog, "PLANT %d %d %d %.4f %.4f %.4f %.4f %d %.3f %.3f %.3f %.4f %.4f %.4f", (int)lroundf(now * 100),
+            fprintf(w->animlog, "PLANT %d %d %d %.4f %.4f %.4f %.4f %d %.3f %.3f %.3f %.4f %.4f %.4f", (int)frame_t(w, now),
                     p->slot, p->state, p->t, p->age, p->scale, o->clear, o->sector, p->pos[0], p->pos[1], p->pos[2],
                     p->axis[0][0], p->axis[0][1], p->axis[0][2]);
             for (int k = 0; k < 2; k++) {
@@ -2847,7 +2901,7 @@ static void tool_plant(World *w, float now, const float at[3], const float b[3],
     snd_event(9, o, p->pos);   /* 0x483f2d, after the sparkle 0x493ce0 (not ported) */
     if (w->animlog)
         fprintf(w->animlog, "PLANTED %d %d %.3f %.3f %.3f %.4f %.4f %.4f %.3f %.3f %.3f %d\n",
-                (int)lroundf(now * 100), p->slot, at[0], at[1], at[2], b[0], b[1], b[2], probe[0], probe[1],
+                (int)frame_t(w, now), p->slot, at[0], at[1], at[2], b[0], b[1], b[2], probe[0], probe[1],
                 probe[2], rev);
 }
 
@@ -3596,7 +3650,7 @@ static void seed_tick(World *w, Obj *o, float now, float dt)
     if (r & SEED_END) obj_detach(w, (uint32_t)(o - w->obj));
     seed_place(w, o);
     if (w->animlog)
-        fprintf(w->animlog, "SEEDFLY %d %d %.3f %.3f %.3f %.3f\n", (int)lroundf(now * 100), (int)(o - w->obj),
+        fprintf(w->animlog, "SEEDFLY %d %d %.3f %.3f %.3f %.3f\n", (int)frame_t(w, now), (int)(o - w->obj),
                 o->seed.pos[0], o->seed.pos[1], o->seed.pos[2], o->seed.left);
 }
 
@@ -3612,7 +3666,7 @@ static void seed_mg_tick(World *w, Obj *o, float now, float dt)
     if (r & SEED_END) obj_detach(w, (uint32_t)(o - w->obj));
     seed_place(w, o);
     if (w->animlog)
-        fprintf(w->animlog, "MGFLY %d %d %.3f %.3f %.3f %.4f %d %.3f %.3f %.3f\n", (int)lroundf(now * 100),
+        fprintf(w->animlog, "MGFLY %d %d %.3f %.3f %.3f %.4f %d %.3f %.3f %.3f\n", (int)frame_t(w, now),
                 (int)(o - w->obj), o->seed.pos[0], o->seed.pos[1], o->seed.pos[2], o->seed.left, w->player_slot, a[0],
                 a[1], a[2]);
 }
@@ -3753,7 +3807,7 @@ static void player_hurt(World *w, int kind, int32_t obj)
                     w->vm ? w->vm->time : 0, at[0], at[1], at[2], cam[0].r[0], cam[0].r[1], cam[0].r[2], cam[0].u[0],
                     cam[0].u[1], cam[0].u[2], cam[0].f[0], cam[0].f[1], cam[0].f[2]);
     }
-    seeds_drop(w, 5, w->vm ? w->vm->time * 0.01f : 0.0f);
+    seeds_drop(w, 5, w->vm ? vm_now(w, w->vm->time) : 0.0f);
     ride_end(w);
     player_hurt_lock(p, (float)((double)p->push_t + 0.1f), 0);
     p->gait = -1;
@@ -4178,7 +4232,7 @@ static void class_tick(World *w, float now, int mode)
         InsAnimState *st = &w->astate[o->model][o->inst];
         const InsModel *md = &w->ins.model[o->model];
         int me = o->type == 1 && (int32_t)i == w->player_slot;
-        int32_t t = (int32_t)lroundf(now * 100);
+        int32_t t = frame_t(w, now);
         if (o->type == 20 && o->seed.fly && o->sector >= 0) {
             if (!mini_game(w->level_index)) seed_tick(w, o, now, w->fdt);
             else seed_mg_tick(w, o, now, w->fdt);
@@ -4223,6 +4277,14 @@ static void class_tick(World *w, float now, int mode)
                                                                          * the first after the page (MG_03, MG_05) */
                 ride_tick(w, t, now, w->fdt);
         } else if (me) {
+            /* the load's frame is one frame of 0.1 s in the original, the viewer's ticks 1..9: her update runs once,
+             * over all of it, as the ride's above (Garden: her feet's y 2.71350098 -> 2.71348572 on the floor's
+             * slope, not 2.71349716 after the first of nine 0.01 s steps; camcmp's look-at) */
+            const float fdt_tick = w->fdt;
+            if (w->first_frame && !w->page20) {
+                if (t != 1) goto her_done;
+                w->fdt = 0.1f;   /* [0x4bb240] */
+            }
             if (o->face) face_tick(o->face, w->fdt, st->slot[0]);   /* 0x451e48: first in her update */
             if (w->animlog)   /* her feet and this frame's walk as her update finds them (tools/movecmp.py) */
                 fprintf(w->animlog, "POS %d %.3f %.3f %.3f %g %d state=%d way=%d rev=%d dir=%.4f,%.4f,%.4f "
@@ -4450,6 +4512,8 @@ static void class_tick(World *w, float now, int mode)
             ride_place(w);   /* 0x452e13 */
             if (w->wallrep && w->animlog) wall_replay(w, t, now);
             if (w->rayrep && w->animlog) ray_replay(w, t, now);
+        her_done:
+            w->fdt = fdt_tick;
         }
         else {
             /* slot 6 (0x463a90) from 0x402990, which walks the frame's list only (gel+0x44): an NPC off it stands
@@ -4586,7 +4650,7 @@ static void tool_tick_all(World *w, float dt, float now)
     posed = player_cam_target(w, now, 0);
     if (w->animlog && w->tools.ctl[0].obj >= 0) {   /* the original's INFO line: tool index, +0xd4, layers */
         const AniBlend *b = w->astate ? w->astate[me->model][me->inst].blend : NULL;
-        fprintf(w->animlog, "INFO %d tool %d anim %d layers %u feet %.3f %.3f %.3f\n", (int)lroundf(now * 100),
+        fprintf(w->animlog, "INFO %d tool %d anim %d layers %u feet %.3f %.3f %.3f\n", (int)frame_t(w, now),
                 w->player.tool, anim, b ? b->nlayer : 0, w->player.pos[0], w->player.pos[1], w->player.pos[2]);
     }
     for (int k = 0; k < TOOL_NCTL; k++) {
@@ -4619,7 +4683,7 @@ static void tool_tick_all(World *w, float dt, float now)
             const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
             float ax[3];
             for (int rr = 0; rr < 3; rr++) ax[rr] = o->placed && in->scale[0] ? o->rows[rr][0] / in->scale[0] : 0.0f;
-            fprintf(w->animlog, "TOOL %d %d %d %d %.4f %d %.3f %.3f %.3f %.4f %.4f %.4f\n", (int)lroundf(now * 100), k,
+            fprintf(w->animlog, "TOOL %d %d %d %d %.4f %d %.3f %.3f %.3f %.4f %.4f %.4f\n", (int)frame_t(w, now), k,
                     slot, w->tools.ctl[k].on, o->clear, o->sector, o->placed ? o->rows[0][3] : 0.0f,
                     o->placed ? o->rows[1][3] : 0.0f, o->placed ? o->rows[2][3] : 0.0f, ax[0], ax[1], ax[2]);
         }
@@ -4733,9 +4797,9 @@ static void obj_volume(World *w, EkoVM *vm, Obj *o, const float pt[3], uint32_t 
         }
         if (w->animlog && inside != had) {
             if (perso)
-                fprintf(w->animlog, "VOL %d %s %u\n", (int)lroundf(now * 100), inside ? "enter" : "leave", in->vol[v]);
+                fprintf(w->animlog, "VOL %d %s %u\n", (int)frame_t(w, now), inside ? "enter" : "leave", in->vol[v]);
             else
-                fprintf(w->animlog, "NVOL %d %s %u %u\n", (int)lroundf(now * 100), inside ? "enter" : "leave",
+                fprintf(w->animlog, "NVOL %d %s %u %u\n", (int)frame_t(w, now), inside ? "enter" : "leave",
                         in->vol[v], actor);
         }
     }
@@ -4806,7 +4870,7 @@ static void mocap_msg(World *w, Script *sc, Obj *o, const EkoMsg *m)
     InsAnimState *st = &w->astate[t->model][t->inst];
     const InsModel *md = &w->ins.model[t->model];
     int32_t a = 1000 + (int32_t)m->args[1], q = m->id == 447 ? a : -1;
-    anim_play(st, md, sc->vm->time * 0.01f, 1.0f, a, q, q, q);
+    anim_play(st, md, vm_now(w, sc->vm->time), 1.0f, a, q, q, q);
     if (m->nargs >= 4) eko_set_var(sc->vm, m->args[3], (int32_t)((double)anim_pass_len(st, md, a) * 100.0));
     sc->anim_applied++;
 }
@@ -4970,7 +5034,7 @@ static HudIn hud_in(World *w)
  * --anim-log: TAKE time slot type count gauge */
 static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
 {
-    float now = sc->vm->time * 0.01f;
+    float now = vm_now(w, sc->vm->time);
     int taken = 0;
     if (o->type == 20) {
         if ((taken = collect_take(&w->coll, (int32_t)slot, o->seed.left, now))) {
@@ -5251,14 +5315,14 @@ static void script_drain(World *w, Script *sc)
                 Obj *ti = msg_obj(w, m->args[1]);
                 if (ti && ti->model >= 0) {
                     const InsInstance *in = &w->ins.model[ti->model].inst[ti->inst];
-                    MgHost h = ride_host(w, vm->time * 0.01f);
+                    MgHost h = ride_host(w, vm_now(w, vm->time));
                     ride_start(&w->ride, (const float (*)[3])in->traj, (int32_t)in->ntraj, w->level_index, &h,
                                w->player.pos, w->player.face, &w->mg_time);
                 }
             } else if (m->id == 336 && m->nargs >= 2)   /* [player, n] (0x4545d7): +0xa90 */
                 w->ride.speed = (float)(int32_t)m->args[1];
             else if (m->id == 337) {   /* (0x45480d) the hop, 0x47f750 */
-                MgHost h = ride_host(w, vm->time * 0.01f);
+                MgHost h = ride_host(w, vm_now(w, vm->time));
                 ride_hop(&w->ride, &h);
             }
             continue;
@@ -5329,9 +5393,9 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 1 && (int32_t)slot == w->player_slot && m->nargs >= 3 && m->args[2] <= 2 && b &&
                 b->model >= 0) {
                 float face[3];
-                if (obj_marker_dir(w, b, vm->time * 0.01f, face)) player_face(&w->player, face);   /* 0x4546f9 */
+                if (obj_marker_dir(w, b, vm_now(w, vm->time), face)) player_face(&w->player, face);   /* 0x4546f9 */
                 const float *to = w->ins.model[b->model].inst[b->inst].pos;
-                player_place(w, to, m->args[2] != 2, vm->time * 0.01f);
+                player_place(w, to, m->args[2] != 2, vm_now(w, vm->time));
                 eko_actor_leave_all(vm, w->player_id);
                 memcpy(w->ride.pt, to, sizeof w->ride.pt);   /* 0x47f950: the ride's point +0xa80, ride or not (MG_05's
                                                               * restart at 20.70 s puts it back at 1417) */
@@ -5351,7 +5415,7 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 1 && (int32_t)slot == w->player_slot && m->nargs >= 4 && b && b->model >= 0) {
                 const Obj *mid = msg_obj(w, m->args[2]);
                 float dir[3], end[3];
-                if (!mid || mid->model < 0 || !obj_marker_dir(w, b, vm->time * 0.01f, dir)) break;
+                if (!mid || mid->model < 0 || !obj_marker_dir(w, b, vm_now(w, vm->time), dir)) break;
                 dir[1] = 0;
                 double l = sqrt((double)dir[2] * dir[2] + (double)dir[0] * dir[0]);
                 if (l > 0) {
@@ -5361,13 +5425,13 @@ static void script_drain(World *w, Script *sc)
                 memcpy(end, w->ins.model[b->model].inst[b->inst].pos, sizeof end);
                 if (w->floor_stamp) {
                     GelFloor f;
-                    floor_query(w, end, vm->time * 0.01f, &f);
+                    floor_query(w, end, vm_now(w, vm->time), &f);
                     end[1] = f.height;
                 }
                 player_bumper(&w->player, end, w->ins.model[mid->model].inst[mid->inst].pos, dir,
                               (float)((double)(int32_t)m->args[3] * 0.01f));
                 if (o->model >= 0 && w->astate)   /* 0x47da78: a 0.3 s blend into the flight */
-                    ani_blend_start(w->astate[o->model][o->inst].blend, 0.3f, vm->time * 0.01f);
+                    ani_blend_start(w->astate[o->model][o->inst].blend, 0.3f, vm_now(w, vm->time));
             }
             break;
         case 315:   /* [way, prio], WAY_2D's handler 0x46f000 */
@@ -5409,7 +5473,7 @@ static void script_drain(World *w, Script *sc)
         case 373: case 374: case 375: case 376:   /* 373 [owner, i, t] shows card i (src/dialog.c) */
             if (o->type == 110 && w->dial && (int32_t)slot == w->dial->self) {
                 DialogHost h = dial_host(w);
-                dialog_msg(w->dial, &h, m->id, m->args, (uint32_t)m->nargs, vm->time * 0.01f);
+                dialog_msg(w->dial, &h, m->id, m->args, (uint32_t)m->nargs, vm_now(w, vm->time));
             }
             break;
         case 302:   /* [owner, sub, a, n], the handler 0x4626e0 of types 100 and 101 (vtable 0x4bd7dc; 102 reaches it
@@ -5470,7 +5534,7 @@ static void script_drain(World *w, Script *sc)
         case 417:   /* [owner, n] 0x45d430: the swarm comes */
             if (o->type == 320 && w->swarm.alive && w->player_slot >= 0) {
                 SwarmHost h = swarm_host(w);
-                swarm_start(&w->swarm, &h, (int32_t)m->args[1], vm->time * 0.01f);
+                swarm_start(&w->swarm, &h, (int32_t)m->args[1], vm_now(w, vm->time));
                 if (w->animlog) fprintf(w->animlog, "SWMSG %d 417 %d\n", vm->time, (int32_t)m->args[1]);
             }
             break;
@@ -5484,7 +5548,7 @@ static void script_drain(World *w, Script *sc)
             o->look |= (uint32_t)m->args[1] & 0x63;
             break;
         case 21: case 23: case 24: case 25:   /* the base handler 0x43a7d0 (cases 16..19): the texture list */
-            tex_msg(&o->tex, m->id, m->args, (uint32_t)m->nargs, vm->time * 0.01f);
+            tex_msg(&o->tex, m->id, m->args, (uint32_t)m->nargs, vm_now(w, vm->time));
             break;
         case 450: case 451: case 452:   /* 0x47c3d0, from type 200's handler 0x4620a0 and the player's 0x454230 */
             if (o->face) face_msg(o->face, m->id, m->args, (uint32_t)m->nargs);
@@ -5559,7 +5623,7 @@ static void script_drain(World *w, Script *sc)
                 int a;
                 float f;
                 obj_base(w, o, &rest);   /* the init keeps the matrix as it is (0x4b217a) */
-                obj_pose_at(w, o, &rest, vm->time * 0.01f, &a, &f);
+                obj_pose_at(w, o, &rest, vm_now(w, vm->time), &a, &f);
                 soft_free(o->soft);
                 o->soft = soft_new(&w->ins.model[o->model], (const float (*)[4])rest.m, w->pose,
                                    w->ins.model[o->model].inst[o->inst].traj != NULL);
@@ -5574,7 +5638,7 @@ static void script_drain(World *w, Script *sc)
                 int a;
                 float f;
                 memcpy(rest.m, o->soft->rest, sizeof rest.m);
-                obj_pose_at(w, o, &rest, vm->time * 0.01f, &a, &f);
+                obj_pose_at(w, o, &rest, vm_now(w, vm->time), &a, &f);
                 soft_reset(o->soft, &w->ins.model[o->model], w->pose);
             } else if ((m->args[1] == 1 || m->args[1] == 2) && m->nargs >= 3 && msg_obj(w, m->args[2])) {
                 if (m->args[1] == 1) o->soft->follow = (int32_t)(m->args[2] & 0xffffff);
@@ -5776,14 +5840,15 @@ static int vm_frames_load(World *w, const wchar_t *path, int by_label)
     char ln[256];
     int cap = 0, n = 0;
     int32_t *t = NULL;
-    float *d = NULL;
+    float *d = NULL, *c = NULL;
     w->vf_x = -1.0f;
+    w->vf_x_clock = -1.0f;
     while (fgets(ln, sizeof ln, f)) {
         int32_t a;
-        float b;
-        if (sscanf(ln, "%d %f", &a, &b) != 2 || !(b >= 0.0f)) continue;
+        float b, k = -1.0f;
+        if (sscanf(ln, "%d %f %f", &a, &b, &k) < 2 || !(b >= 0.0f)) continue;
         if (a < VM_FIRST_JUMP) {   /* the frame that closes the page, or the load's */
-            if (!n) w->vf_x = b;
+            if (!n) w->vf_x = b, w->vf_x_clock = k;
             continue;
         }
         if (n == cap) {
@@ -5792,18 +5857,22 @@ static int vm_frames_load(World *w, const wchar_t *path, int by_label)
             if (t2) t = t2;
             float *d2 = realloc(d, (size_t)cap * sizeof *d);
             if (d2) d = d2;
-            if (!t2 || !d2) break;
+            float *c2 = realloc(c, (size_t)cap * sizeof *c);
+            if (c2) c = c2;
+            if (!t2 || !d2 || !c2) break;
         }
-        t[n] = a, d[n] = b, n++;
+        t[n] = a, d[n] = b, c[n] = k, n++;
     }
     fclose(f);
     if (n > 0 && (w->vf = malloc((size_t)n * sizeof *w->vf)) != NULL) {
         for (int j = 0; j < n; j++)
-            w->vf[j].t = t[j], w->vf[j].tick = by_label ? t[j] : j ? t[j - 1] : -1, w->vf[j].dt = d[j];
+            w->vf[j].t = t[j], w->vf[j].tick = by_label ? t[j] : j ? t[j - 1] : -1, w->vf[j].dt = d[j],
+            w->vf[j].clock = c[j];
         w->nvf = n, w->vfi = 0, w->vf_cur = -1;
     }
     free(t);
     free(d);
+    free(c);
     return 0;
 }
 
@@ -5884,6 +5953,7 @@ static float frame_now(const World *w, const Script *sc)
 {
     /* --vm-frames: a later frame after a tick at the same time is half its predecessors' dt on, within the tick's
      * rounding as the frame_x's quarter tick */
+    if (w->clock >= 0) return w->clock;   /* the original's own clock */
     return (float)sc->vm->time * 0.01f - (w->frame_x ? 0.0025f : 0.0f) + (w->vf_off < 0.009f ? w->vf_off : 0.009f) * 0.5f;
 }
 
@@ -5896,8 +5966,12 @@ static void cam_frame(World *w, Script *sc, int paused)
          * 0x40c300 runs the cameras. Ticks 1..9 are the original's first frame (above), so the cameras run
          * once, at 9, over its 0.09 s: the 2DCAMERA turns once a frame, whatever its length (CAMERA.md §4.2).
          * Under page 0x20 tick 9 is the frame that closes the page, the machine's (a tick) */
-        const float cdt = paused ? 0.0f : sc->vm->time < VM_FIRST_JUMP && !w->page20 ? (VM_FIRST_JUMP - 1) * 0.01f
-                                                                                      : w->fdt;
+        /* --vm-frames under page 0x20: the frame that closes the page is the file's first (frame_p, with its dt), so
+         * tick 9 is one more of the page's frames, with dt 0 (MG_05's circle: its radius 300 + 450 x that frame's
+         * and the next one's dt at 10, camcmp's CAMX) */
+        const int page9 = w->nvf && w->page20 && w->vf_x >= 0 && w->first_frame;
+        const float cdt = paused || page9 ? 0.0f : sc->vm->time < VM_FIRST_JUMP && !w->page20 ? (VM_FIRST_JUMP - 1) * 0.01f
+                                                                                               : w->fdt;
         CamHost ch = cam_host(w);
         player_cam_target(w, frame_now(w, sc), 1);   /* her slot 4 from 0x4028b0, after her update */
         if (w->player_slot >= 0) {
@@ -5913,6 +5987,7 @@ static void cam_frame(World *w, Script *sc, int paused)
         cam_tick(&w->camera, &ch, cdt);
         if (w->animlog) {
             cam_log(&w->camera, w->animlog, sc->vm->time);
+            if (w->cam_logx) cam_logx(&w->camera, w->animlog, sc->vm->time, cdt);
             if (w->cam_stick != w->cam_stick_log)   /* STICK t on: the feed's +0x78, when it changes */
                 fprintf(w->animlog, "STICK %d %d\n", sc->vm->time, w->cam_stick), w->cam_stick_log = w->cam_stick;
         }
@@ -5935,6 +6010,12 @@ static void game_frame(World *w, Script *sc)
             if (!cam_interp_step(&w->vip[k].ip, w->vip_dt, v)) w->vip[k].on = 0;
             eko_set_var(sc->vm, w->vip[k].var, (int32_t)v[0]);   /* _ftol */
         }
+    /* Game::Frame 0x4032ef of the frame before, also after its VM tick: 0x487a70 -> 0x48d700 steps the particle
+     * pool with that frame's dt. So what the tick's messages put in the pool is stepped once before the next
+     * frame's cameras: the shake's timer (0x4895d0) gives the scripts' holder its step, and the next frame's camera
+     * swings (MG_05's shake of 3.65 s: its clock is the dt of the frame that sent it at the next camera; camcmp) */
+    part_frame(w->part, w->vip_dt);
+    if (w->animlog) part_log(w, sc->vm->time);
     /* Game::Frame 0x403000 from here (the VM's tick above ends the last one, 0x402600): the dynamic list
      * (0x402780), the players' update with her volume query (0x4028b0), the cameras (0x4025d0), the frame's list
      * and its cull (0x4026a0), then the walk 0x402990 over that list */
@@ -5972,9 +6053,8 @@ static void game_frame(World *w, Script *sc)
         dialog_tick(w->dial, &h, &w->cam, w->fdt, now);
         dial_log_cam(w);
     }
-    part_frame(w->part, w->fdt);   /* Game::Frame 0x4032ef: 0x487a70 -> 0x48d700 with the game's dt */
-    if (w->animlog) part_log(w, sc->vm->time);
-    w->vip_dt = w->fdt;   /* the VarInterpolators' step, after this frame's VM tick: at the next game_frame's start */
+    w->vip_dt = w->fdt;   /* the VarInterpolators' and the particles' step, after this frame's VM tick: at the next
+                           * game_frame's start */
     {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
         HudIn hi = hud_in(w);
         hud_tick(&w->hud, &hi, w->fdt);
@@ -6030,6 +6110,9 @@ static void script_run(World *w, Script *sc, int32_t t)
         if (w->preroll) tick_list(w);   /* the "confirm" screen's last list (docs/NPC.md §6.1, step 4) */
         class_tick(w, 0.0f, CT_NPC);
         sc->tick0_due = w->first_frame = 1;   /* the VM's tick at 0 comes after that frame's walk: below, at 10 */
+        /* --vm-frames with clocks: the load's frame (or under page 0x20 the page's frames and the one that closes it)
+         * reads the clock of the file's first frame, 0.1 (the load's), which the page's frames do not advance */
+        if (w->nvf && w->vf_x_clock >= 0) w->clock = w->vf_x_clock;
     }
     /* --vm-frames: the drain reads the last frame's dt (her +0x3ec, [0x55a110]) even when no frame ran since the
      * last call (Level_03's jump at 17 after the long frame at 10: its first step 0.0695, not 0.01) */
@@ -6122,9 +6205,11 @@ static void script_run(World *w, Script *sc, int32_t t)
                      * until the frame after it, movecmp); her walk of the tick at 0 (331), which comes after its
                      * update in the original, is the next frame's */
                     w->fdt = w->vf_x, still = w->frame_p = 1;
+                    w->clock = w->vf_x_clock;
                     w->player.speed = 0, w->player.walk = 0;
                 } else if (w->nvf) {   /* the Garden, MG_01, MG_06: the load's frame is ticks 1..9 here, this the second */
                     w->vf_cur = 0;
+                    w->clock = w->vf[w->vfi].clock;
                     w->fdt = w->vf[w->vfi++].dt;
                 }
                 w->frame_x = 1;
@@ -6152,6 +6237,7 @@ static void script_run(World *w, Script *sc, int32_t t)
                 snd_set_time(sc->vm->time);
                 if (!w->nvf || w->vfi >= w->nvf) break;
                 if (w->vf[w->vfi].t != sc->vm->time) goto ticked;   /* none after the tick at 10 (MG_01: 0, 10, 14) */
+                w->clock = w->vf[w->vfi].clock;   /* its UpdateTime: the tick before it ran in the frame before's */
                 w->fdt = w->vf[w->vfi++].dt;
                 game_frame(w, sc);
                 w->vf_off += w->fdt;
@@ -6159,6 +6245,7 @@ static void script_run(World *w, Script *sc, int32_t t)
             }
         }
         w->fdt = vm_frame_dt(w, sc->vm->time);   /* its dt: a tick's, or the original's long frame (--vm-gaps) */
+        w->clock = -1.0f;   /* the viewer's own frames */
         game_frame(w, sc);
         continue;
     ticked:
@@ -6454,7 +6541,7 @@ static void tick_list(World *w)
     const VisEntry *e = cull_world(w, at, &sect, &floor);
     /* the list's cull with camera 0's view (its holder, as the window draws it) at the original's 640 x 480 (the
      * shots' frustum (P00, P11) = (1.428, 1.904)); only the free eye's point without it */
-    CullView cv = { .now = w->vm ? w->vm->time * 0.01f : 0, .eye = at };
+    CullView cv = { .now = w->vm ? vm_now(w, w->vm->time) : 0, .eye = at };
     if (w->game_cam && !w->pre_eye_fixed) {
         const CamHolder *ch = cam_cur(&w->camera);
         float yaw = atan2f(ch->f[0], ch->f[2]), pitch = asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]);
@@ -7328,6 +7415,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     uint32_t soft_log[8] = { 0 };   /* --soft-log */
     int nsoft_log = 0;
     int ride_log = 0;   /* --ride-log */
+    int cam_logx = 0;   /* --cam-log */
     int give_n = 0;          /* --give-seeds */
     const wchar_t *seedrep = NULL;   /* --seed-replay */
     const wchar_t *whrep = NULL;     /* --wand-hud-replay */
@@ -7404,6 +7492,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 else break;
             }
         }
+        else if (!wcscmp(a, L"--cam-log")) cam_logx = 1;   /* a test: the camera's CAMX lines (tools/camcmp.py) */
         else if (!wcscmp(a, L"--ride-log")) ride_log = 1;   /* a test: the ride's MGX lines (tools/mgcmp.py) */
         else if (!wcscmp(a, L"--seed-replay") && i + 1 < argc) seedrep = argv[++i];   /* a test */
         else if (!wcscmp(a, L"--wand-hud-replay") && i + 1 < argc) whrep = argv[++i];   /* a test */
@@ -7558,6 +7647,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
 next_level:
     memset(&w, 0, sizeof w);
     w.fdt = 0.01f;
+    w.clock = -1.0f;   /* the VM's time stands in for the original's clock (frame_now) */
     {
         static ParticlePool g_part;
         w.part = &g_part;   /* the pool's lists are emptied with the level (0x48d610 from 0x4879b0, in LoadLevel at 0x40679d) */
@@ -7747,6 +7837,7 @@ next_level:
     memcpy(w.soft_log, soft_log, sizeof soft_log);
     w.nsoft_log = nsoft_log;
     w.ride_log = ride_log;
+    w.cam_logx = cam_logx;
     w.give_seeds = give_n;
     memcpy(w.setpos, setpos, sizeof setpos);
     if (vmgaps && vm_gaps_load(&w, vmgaps) < 0) {

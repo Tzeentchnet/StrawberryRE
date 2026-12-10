@@ -3,7 +3,9 @@
  * and messages 500..564 (0x40d260). Not ported: kinds 1 (the free camera's input), 3 and 4 (522, 527: along a path),
  * 5 (523, 530), 7 (524, an animation) and 9 (525), messages 505's zoom from a script (none sends it), 520, 540..542;
  * the free holder's yaw and pitch (input), the shake 0x40e720; the stick's part of 0x44bc40 but MG_02's.
- * The x87 code keeps its sums in 80 bits and stores floats: the port keeps doubles where the stack does.
+ * The x87 runs at 24 bits (control word 0x007f, PLAYER_MOVE.md §8.5), so every operation rounds to a float: the port
+ * computes in float, in the original's order. fsin, fcos and fpatan are not rounded until the next operation or
+ * store, so their results stay double up to there.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "camera.h"
 #include "way.h"
@@ -45,8 +47,14 @@ static void ip_start_speed(CamInterp *ip, float speed, int fn, const float from[
 
 static float ip_fn(int fn, float u)   /* 0x413580 */
 {
-    if (fn == 1) return (float)((exp((double)u) - 1.0) / (exp(1.0) - 1.0));
-    if (fn == 2) return (float)log10((double)u * 9.0 + 1.0);
+    if (fn == 1) {   /* (e^u - 1) / (e - 1), each power as 2^(x log2 e): frndint, f2xm1 + 1, fscale */
+        float x = (float)((double)u * 1.4426950408889634), i = rintf(x);
+        float e = ldexpf((float)exp2((double)(x - i)), (int)i) - 1.0f;
+        float y = (float)(1.4426950408889634 * 1.0), j = rintf(y);   /* [0x4bbe38] */
+        float d = ldexpf((float)exp2((double)(y - j)), (int)j) - 1.0f;
+        return e / d;
+    }
+    if (fn == 2) return (float)log10((double)(u * 9.0f + 1.0f));   /* 0x4bbe04; fyl2x of lg 2 */
     return u;
 }
 
@@ -67,16 +75,15 @@ static int ip_step(CamInterp *ip, float dt, float out[3])
     for (int k = 0; k < 3; k++) ip->d[k] = ip->to[k] - ip->from[k];
     float u;
     if (ip->by_speed) {
-        double x = (double)ip->to[0] - ip->from[0], y = (double)ip->to[1] - ip->from[1],
-               z = (double)ip->to[2] - ip->from[2];
-        double len = sqrt(z * z + y * y + x * x);
-        ip->dist = (float)len;
+        float x = ip->to[0] - ip->from[0], y = ip->to[1] - ip->from[1], z = ip->to[2] - ip->from[2];
+        float len = sqrtf((z * z + y * y) + x * x);
+        ip->dist = len;
         if (!(len > 0)) {
             memcpy(out, ip->to, 3 * sizeof(float));
             ip->state = 2;
             return 2;
         }
-        u = (float)(ip->t / (len / ip->len));
+        u = ip->t / (len / ip->len);
     } else u = ip->t / ip->len;
     if (!(u < 1)) {
         memcpy(out, ip->to, 3 * sizeof(float));
@@ -103,40 +110,41 @@ int cam_interp_step(CamInterp *ip, float dt, float out[3]) { return ip_step(ip, 
 
 /* the 3 x 3 of 0x40f660 for q (x, y, z, w): conjugated, then scaled by 2 / |q|^2 (q need not be a unit); out[3i + j]
  * as stored. A vector v turns as v'_j = sum_i v_i out[3i + j] */
-static void quat_mat(const float q[4], double out[9])
+static void quat_mat(const float q[4], float out[9])
 {
-    double X = -q[0], Y = -q[1], Z = -q[2], W = q[3];
-    double n = W * W + Z * Z + Y * Y + X * X;
-    double k = n == 0 ? 1.0 : 2.0 / n;
-    double kX = (float)(k * X), kY = (float)(k * Y), kZ = k * Z;
-    double WkX = (float)(W * kX), WkY = (float)(W * kY), WkZ = (float)(W * kZ);
-    double XkX = (float)(kX * X), XkY = (float)(kY * X), XkZ = (float)(kZ * X);
-    double YkY = (float)(kY * Y), YkZ = (float)(kZ * Y), ZkZ = kZ * Z;
-    out[0] = (float)(1 - (ZkZ + YkY));
-    out[3] = (float)(XkY - WkZ);
-    out[6] = (float)(XkZ + WkY);
-    out[1] = (float)(XkY + WkZ);
-    out[4] = (float)(1 - (ZkZ + XkX));
-    out[7] = (float)(YkZ - WkX);
-    out[2] = (float)(XkZ - WkY);
-    out[5] = (float)(YkZ + WkX);
-    out[8] = (float)(1 - (XkX + YkY));
+    float X = -q[0], Y = -q[1], Z = -q[2], W = q[3];
+    float n = ((W * W + Z * Z) + Y * Y) + X * X;
+    float k = n == 0 ? 1.0f : 2.0f / n;   /* 0x4bbdc0 */
+    float kX = k * X, kY = k * Y, kZ = k * Z;
+    float WkX = kX * W, WkY = kY * W, WkZ = kZ * W;
+    float XkX = kX * X, XkY = kY * X, XkZ = kZ * X;
+    float YkY = kY * Y, YkZ = kZ * Y, ZkZ = kZ * Z;
+    out[0] = 1.0f - (ZkZ + YkY);
+    out[3] = XkY - WkZ;
+    out[6] = XkZ + WkY;
+    out[1] = XkY + WkZ;
+    out[4] = 1.0f - (ZkZ + XkX);
+    out[7] = YkZ - WkX;
+    out[2] = XkZ - WkY;
+    out[5] = YkZ + WkX;
+    out[8] = 1.0f - (YkY + XkX);
 }
 
-static void mat_apply(const double m[9], const float v[3], float out[3])
+/* as its callers sum it (0x40ffab, 0x40eed9, 0x40e9a2): (m[6 + j] v.z + m[3 + j] v.y) + m[j] v.x */
+static void mat_apply(const float m[9], const float v[3], float out[3])
 {
-    double x = m[0] * v[0] + m[3] * v[1] + m[6] * v[2];
-    double y = m[1] * v[0] + m[4] * v[1] + m[7] * v[2];
-    double z = m[2] * v[0] + m[5] * v[1] + m[8] * v[2];
-    out[0] = (float)x, out[1] = (float)y, out[2] = (float)z;
+    float x = (m[6] * v[2] + m[3] * v[1]) + m[0] * v[0];
+    float y = (m[7] * v[2] + m[4] * v[1]) + m[1] * v[0];
+    float z = (m[8] * v[2] + m[5] * v[1]) + m[2] * v[0];
+    out[0] = x, out[1] = y, out[2] = z;
 }
 
 static void normalize(float v[3])   /* 0x40e8a0 */
 {
-    double l = sqrt((double)v[2] * v[2] + (double)v[1] * v[1] + (double)v[0] * v[0]);
+    float l = sqrtf((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]);
     if (l > 0) {
-        double k = 1.0 / l;
-        v[0] = (float)(k * v[0]), v[1] = (float)(k * v[1]), v[2] = (float)(k * v[2]);
+        float k = 1.0f / l;
+        v[0] = k * v[0], v[1] = k * v[1], v[2] = k * v[2];
     }
 }
 
@@ -145,62 +153,75 @@ static void normalize(float v[3])   /* 0x40e8a0 */
  * 2 atan(tan(h/2) sin theta), not h */
 static void turn_toward(const float a[3], const float b[3], float t, float out[3])
 {
-    float dot = (float)((double)a[0] * b[0] + (double)b[2] * a[2] + (double)b[1] * a[1]);
-    if (dot > 0.9998999834060669f) {
-        double s = 1.0 - t;
-        out[0] = (float)(s * a[0] + (double)t * b[0]);
-        out[1] = (float)((double)t * b[1] + s * a[1]);
-        out[2] = (float)((double)t * b[2] + s * a[2]);
-        normalize(out);
+    float d = (a[0] * b[0] + b[2] * a[2]) + b[1] * a[1];
+    if (d > 0.9999f) {   /* 0x4bbdcc */
+        float u = 1.0f - t;
+        float v0 = u * a[0] + t * b[0], v1 = t * b[1] + u * a[1], v2 = t * b[2] + u * a[2];
+        out[0] = v0, out[1] = v1, out[2] = v2;
+        float l = sqrtf((v0 * v0 + v1 * v1) + v2 * v2);
+        if (!(l > 0)) return;
+        float inv = 1.0f / l;
+        out[0] = inv * v0, out[1] = inv * v1, out[2] = inv * v2;
         return;
     }
-    double ax, ay, az;
-    if (dot < -0.9998999834060669f) ax = 0, ay = 1, az = 0;
+    float ax, ay, az;
+    if (d < -0.9999f) ax = 0, ay = 1, az = 0;   /* 0x4bbdc8 */
     else {
-        ax = (double)b[1] * a[2] - (double)b[2] * a[1];
-        ay = (float)((double)b[2] * a[0] - (double)b[0] * a[2]);
-        az = (float)((double)b[0] * a[1] - (double)b[1] * a[0]);
+        ax = b[1] * a[2] - b[2] * a[1];
+        ay = b[2] * a[0] - b[0] * a[2];
+        az = b[0] * a[1] - b[1] * a[0];
     }
-    double theta = atan2(sqrt(fabs(1.0 - (double)dot * dot)), (double)dot);
-    theta = (float)theta;
-    double h = theta * t * 0.07500000298023224;
-    if (!(h <= theta)) h = theta;
-    float half = (float)(h * 0.5);
-    float s = (float)sin((double)half);
-    float q[4] = { (float)(s * ax), (float)(s * ay), (float)(s * az), (float)cos((double)half) };
-    double m[9];
-    quat_mat(q, m);
-    mat_apply(m, a, out);
+    double ang = atan2((double)sqrtf(fabsf(1.0f - d * d)), (double)d);
+    float full = (float)ang;
+    float turn = (float)(ang * (double)t) * 0.075000003f;   /* 0x4bbdc4 */
+    if (turn > full) turn = full;
+    float half = turn * 0.5f;   /* 0x4bbd50 */
+    double sn = sin((double)half);
+    float s = (float)sn, c = (float)cos((double)half);
+    /* the quaternion (-s axis, c) and its matrix (0x40f660's sums, inline); the rows sum as (m0 a.x + m2 a.z) + m1 a.y */
+    float qx = -(float)((double)ax * sn), qy = -(s * ay), qz = -(s * az);
+    float n2 = ((c * c + qz * qz) + qy * qy) + qx * qx;
+    float k = n2 == 0 ? 1.0f : 2.0f / n2;   /* 0x4bbdc0 */
+    float xs = k * qx, ys = k * qy, zs = k * qz;
+    float wx = c * xs, wy = c * ys, wz = c * zs, xx = xs * qx, xy = ys * qx, xz = zs * qx, yy = ys * qy,
+          yz = zs * qy, zz = zs * qz;
+    float m00 = 1.0f - (zz + yy), m01 = xy - wz, m02 = xz + wy;
+    float m10 = xy + wz, m11 = 1.0f - (zz + xx), m12 = yz - wx;
+    float m20 = xz - wy, m21 = yz + wx, m22 = 1.0f - (yy + xx);
+    float r0 = (m00 * a[0] + m02 * a[2]) + m01 * a[1];
+    float r1 = (m10 * a[0] + m12 * a[2]) + m11 * a[1];
+    float r2 = (m20 * a[0] + m22 * a[2]) + m21 * a[1];
+    out[0] = r0, out[1] = r1, out[2] = r2;
 }
 
 /* ---- kind 6, the circle ---- */
 
-#define PI_F 3.14159274101257324        /* 0x4bbddc */
-#define TWO_PI_F 6.28318548202514648    /* 0x4bbde0 */
+#define PI_F 3.14159274f        /* 0x4bbddc */
+#define TWO_PI_F 6.28318548f    /* 0x4bbde0 */
 
 /* 0x4474e0: the yaw of a direction, so that (cos a, 0, sin a) points along it, in [0, 2 pi] */
 static float yaw_of(const float v[3])
 {
-    double r = TWO_PI_F - ((atan2((double)v[0], (double)v[2]) + PI_F) + 1.57079637050628662);
-    if (r - 1.0 == r) return 0;
-    while (r > TWO_PI_F) r -= TWO_PI_F;
-    while (r < 0) r += TWO_PI_F;
-    return (float)r;
+    float r = TWO_PI_F - ((float)(atan2((double)v[0], (double)v[2]) + (double)PI_F) + 1.57079637f);   /* 0x4bc400 */
+    if (r - 1.0f == r) return 0;
+    while (r > TWO_PI_F) r = r - TWO_PI_F;
+    while (r < 0) r = r + TWO_PI_F;
+    return r;
 }
 
 /* 0x4473c0(a, b): +1 or -1, the way of the shorter turn from a to b */
 static float turn_sign(float a, float b)
 {
-    double d = (double)b - a;
-    if (fabs(d) < PI_F) return d > 0 ? 1.0f : -1.0f;
+    float d = b - a;
+    if (fabsf(d) < PI_F) return d > 0 ? 1.0f : -1.0f;
     return d < 0 ? 1.0f : -1.0f;
 }
 
 /* 0x447400(a, b): the angle between a and b, at most pi */
-static double turn_dist(float a, float b)
+static float turn_dist(float a, float b)
 {
-    double hi = a > b ? a : b, lo = a > b ? b : a;
-    float d = (float)(hi - lo);
+    float hi = a > b ? a : b, lo = a > b ? b : a;
+    float d = hi - lo;
     if (d > PI_F) return (TWO_PI_F - hi) + lo;
     return d;
 }
@@ -224,43 +245,46 @@ static void circle_init(CamCircle *c, const float *dir)
 static void circle_update(CamCircle *c, const CamHost *host, float dt, float out[3])
 {
     if (!c->seek && !c->go)
-        c->a = (float)((double)c->spin * c->input * dt + c->a);
+        c->a = (c->spin * c->input) * dt + c->a;
     else {
         float ty = yaw_of(c->dir);
         float s = turn_sign(c->a, ty);
-        double g = turn_dist(c->a, ty) * 0.31830987334251404;   /* 0x4bbde8: 1 / pi */
-        if (g < 0.2f) g = 0.2f;
+        float g = turn_dist(c->a, ty) * 0.318309873f;   /* 0x4bbde8: 1 / pi */
+        if (g < 0.2f) g = 0.2f;   /* 0x4bbde4 */
         else if (g > 1) g = 1;
-        double a = g * c->speed * s * dt + c->a;
-        c->a = (float)a;
-        if (!(a < TWO_PI_F)) c->a = (float)(a - TWO_PI_F);
-        if (c->a < 0) c->a = (float)((double)c->a + TWO_PI_F);
+        float a = ((g * c->speed) * s) * dt + c->a;
+        c->a = a;
+        if (!(a < TWO_PI_F)) c->a = a - TWO_PI_F;
+        if (c->a < 0) c->a = c->a + TWO_PI_F;
         if (turn_sign(c->a, ty) != s) c->a = ty;   /* past it */
         int done = 0;
         if (c->snap) c->a = ty, done = 1;
         else if (s > 0) {
-            if (!(c->a < ty) && (double)c->a - ty < PI_F) c->a = ty, done = 1;
+            if (!(c->a < ty) && c->a - ty < PI_F) c->a = ty, done = 1;
         } else if (s < 0) {
-            if (!(c->a > ty) && (double)ty - c->a < PI_F) c->a = ty, done = 1;
+            if (!(c->a > ty) && ty - c->a < PI_F) c->a = ty, done = 1;
         }
         if (done) c->seek = 0, c->go = 0;
     }
-    if (!(c->a < TWO_PI_F)) c->a = (float)((double)c->a - TWO_PI_F);
-    if (c->a < 0) c->a = (float)((double)c->a + TWO_PI_F);
+    if (!(c->a < TWO_PI_F)) c->a = c->a - TWO_PI_F;
+    if (c->a < 0) c->a = c->a + TWO_PI_F;
     float v[3] = { (float)cos((double)c->a), 0, (float)sin((double)c->a) };
-    float ax[3] = { v[2], 0, -v[0] };   /* 0x4103d0: v x (0, -1, 0) */
-    double half = (double)c->tilt * 0.5, sh = sin(half);
-    float q[4] = { (float)(ax[0] * sh), (float)(ax[1] * sh), (float)(ax[2] * sh), (float)cos(half) };
-    double m[9];
+    const float dn[3] = { 0, -1, 0 };   /* 0x4103d0: v x (0, -1, 0) */
+    float ax[3] = { v[1] * dn[2] - v[2] * dn[1], v[2] * dn[0] - v[0] * dn[2], v[0] * dn[1] - v[1] * dn[0] };
+    float half = c->tilt * 0.5f;
+    double sh = sin((double)half);   /* the axis takes the sine before it is rounded */
+    float q[4] = { (float)((double)ax[0] * sh), (float)((double)ax[1] * sh), (float)((double)ax[2] * sh),
+                   (float)cos((double)half) };
+    float m[9];
     quat_mat(q, m);
     float rv[3];
     mat_apply(m, v, rv);
     if (c->r < c->rmax) {   /* 450 a second (0x4bbdd8) */
-        c->r = (float)((double)dt * 450.0 + c->r);
+        c->r = dt * 450.0f + c->r;
         if (c->r > c->rmax) c->r = c->rmax;
     }
     if (c->r > c->rmax) {
-        c->r = (float)((double)c->r - (double)dt * 450.0);
+        c->r = c->r - dt * 450.0f;
         if (c->r < c->rmax) c->r = c->rmax;
     }
     float off[3] = { c->r * rv[0], c->r * rv[1], c->r * rv[2] };
@@ -278,19 +302,30 @@ static void circle_update(CamCircle *c, const CamHost *host, float dt, float out
         if (t == 2 || t == 3) {
             hit = 1;
             float u[3] = { off[0], off[1], off[2] };
-            normalize(u);
+            float l = sqrtf((u[1] * u[1] + u[2] * u[2]) + u[0] * u[0]);   /* 0x41016b */
+            if (l > 0) {
+                float il = 1.0f / l;
+                u[0] = il * u[0], u[1] = il * u[1], u[2] = u[2] * il;
+            }
             for (int k = 0; k < 3; k++) off[k] = c->rmax * u[k], out[k] = p[k] + off[k];
             float f2, n2[3];
             t = host->ray(host->ctx, p, out, &f2, n2);
             if (t == 2 || t == 3) frac = f2;
             for (int k = 0; k < 3; k++) off[k] = frac * off[k];
-            c->r = (float)sqrt((double)off[0] * off[0] + (double)off[1] * off[1] + (double)off[2] * off[2]);
+            /* 0x410275: the radius is the cut offset's length; the offset is then its unit vector times it again */
+            l = sqrtf((off[1] * off[1] + off[2] * off[2]) + off[0] * off[0]);
+            c->r = l;
+            if (l > 0) {
+                float il = 1.0f / l;
+                off[0] = off[0] * il, off[1] = il * off[1], off[2] = il * off[2];
+            }
+            for (int k = 0; k < 3; k++) off[k] = l * off[k];
             for (int k = 0; k < 3; k++) out[k] = p[k] + off[k];
         }
     }
     if (c->ceil_on && out[1] > c->ceil_y) out[1] = c->ceil_y;
     if (hit)   /* 5 along the plane's normal (0x4bbdd4) */
-        for (int k = 0; k < 3; k++) out[k] = (float)((double)n[k] * 5.0 + out[k]);
+        for (int k = 0; k < 3; k++) out[k] = n[k] * 5.0f + out[k];
     /* then the sphere push 0x415360(out, 10): not ported (the setter's eye is the next frame's no more) */
 }
 
@@ -332,31 +367,29 @@ static int32_t rail_point(const CamRail *r, float out[3])
     float q[3], v[3] = { 0, 0, 0 };
     if (r->ref.p) memcpy(v, r->ref.p, sizeof v);
     path_nearest(&r->path, r->ref.p, q);
-    double dx = (double)v[0] - q[0], dy = (double)v[1] - q[1];
-    float dz = (float)((double)v[2] - q[2]);
-    double L = sqrt((double)dz * dz + dy * dy + dx * dx);
-    double k = L > r->pull ? r->pull / L : 1.0;
-    float px = (float)((double)(float)(dx * k) + q[0]), pz = (float)((double)q[2] + dz * k);
+    float dx = v[0] - q[0], dy = v[1] - q[1], dz = v[2] - q[2];
+    float L = sqrtf((dz * dz + dy * dy) + dx * dx);
+    float k = L > r->pull ? r->pull / L : 1.0f;
+    float px = dx * k + q[0], pz = q[2] + dz * k;
     for (int32_t i = 0; i + 1 < r->path.n; i++) {
         const float *c = r->path.pt[i], *nx = r->path.pt[i + 1];
-        double ex = (double)nx[0] - c[0], ey = (double)nx[1] - c[1];
-        float ez = (float)((double)nx[2] - c[2]);
-        double l = sqrt((double)ez * ez + ey * ey + ex * ex);
+        float ex = nx[0] - c[0], ey = nx[1] - c[1], ez = nx[2] - c[2];
+        float l = sqrtf((ez * ez + ey * ey) + ex * ex);
         if (l > 0) {
-            double il = 1.0 / l;
-            ex *= il, ey *= il, ez = (float)(ez * il);
+            float il = 1.0f / l;
+            ex = ex * il, ey = ey * il, ez = ez * il;
         }
-        double ux = (double)q[0] - c[0], uy = (double)q[1] - c[1], uz = (double)q[2] - c[2];
-        double m = sqrt(uz * uz + uy * uy + ux * ux);
+        float ux = q[0] - c[0], uy = q[1] - c[1], uz = q[2] - c[2];
+        float m = sqrtf((uz * uz + uy * uy) + ux * ux);
         if (m > 0) {
-            double im = 1.0 / m;
-            ux *= im, uy *= im, uz *= im;
+            float im = 1.0f / m;
+            ux = ux * im, uy = uy * im, uz = uz * im;
         }
-        if (uz * ez + uy * ey + ux * ex > 0.9990000128746033) {
+        if ((uz * ez + uy * ey) + ux * ex > 0.999000013f) {   /* 0x4bbda8 */
             float b = -r->back;
-            out[0] = (float)(b * ex + px);
+            out[0] = ex * b + px;
             out[1] = q[1];
-            out[2] = (float)((double)(float)(ez * b) + pz);
+            out[2] = ez * b + pz;
             return i + 1;
         }
     }
@@ -414,8 +447,8 @@ static void follow_init(CamMotion *m, const float axis[3])
     m->r194 = 1;
     d->coef = 0.5f;
     {
-        float q[4] = { 0, (float)-sin(0.7853999733924866), 0, (float)cos(0.7853999733924866) };
-        double r[9];
+        float q[4] = { 0, (float)-sin(0.7853999733924866), 0, (float)cos(0.7853999733924866) };   /* [0x4bbdb0] */
+        float r[9];
         quat_mat(q, r);
         mat_apply(r, axis, d->side0);
     }
@@ -432,6 +465,15 @@ static void follow_init(CamMotion *m, const float axis[3])
     ip_start(&d->iback, 1, 2, d->back, d->back);
     d->blend[0] = 200, d->blend[1] = 0, d->blend[2] = 0;
     ip_start(&d->iblend, 1, 2, d->blend, d->blend);
+}
+
+/* 0x450cb0 (her restart after the init script, from 0x44b6a0): her start (vt 8), then, with no saved camera (her
+ * +0x420, which SavePos.bin's restore sets: not ported), 0x40e930 on the selected holder's motion with her +0x40.
+ * So a 2DCAMERA an init script's 528 started from her .ins axis starts again from her facing on the Way (Garden:
+ * (0, 0, -1), then (-0.568, 0, 0.823)), whatever the holder's kind */
+void cam_restart(Camera *c, const float axis[3])
+{
+    follow_init(&c->h[c->sel == 2 ? CAM_CINE : c->sel == 0 ? CAM_FREE : CAM_SCRIPT].m, axis);
 }
 
 /* 0x40eb10 (p, v, kind, n): message 560 [cam, p, v, kind, n]; v = -1 is the default. Each value glides from where
@@ -492,11 +534,17 @@ static void follow_update(CamMotion *m, float dt, float out[3])
         } while (d->acc > 0);
     }
     float sgn = m->bwd ? 1.0f : -1.0f;
-    normalize(w);
+    {   /* 0x40ee47: its own sum, z first */
+        float l = sqrtf((w[2] * w[2] + w[1] * w[1]) + w[0] * w[0]);
+        if (l > 0) {
+            float il = 1.0f / l;
+            w[0] = il * w[0], w[1] = w[1] * il, w[2] = w[2] * il;
+        }
+    }
     float side[3];
     {
-        float q[4] = { 0, (float)(sin(0.7853999733924866) * sgn), 0, (float)cos(0.7853999733924866) };
-        double r[9];
+        float q[4] = { 0, (float)sin(0.7853999733924866) * sgn, 0, (float)cos(0.7853999733924866) };
+        float r[9];
         quat_mat(q, r);
         mat_apply(r, w, side);
     }
@@ -611,11 +659,11 @@ static void shake_step(CamHolder *h, float out[3])
     h->shake_dt = 0;
     if (h->shake_t > h->shake_len) return;
     h->shake_on = 1;
-    double dx = (double)h->at[0] - h->eye[0], dy = (double)h->at[1] - h->eye[1], dz = (double)h->at[2] - h->eye[2];
-    float k = (float)(1.0 / ((double)h->shake_len + 1.0));
-    double d = sqrt(dz * dz + dy * dy + dx * dx);
-    double a = d * (1.0 / ((double)h->shake_t + 1.0) - k) * h->shake_amp / (1.0 - k);
-    out[1] = (float)(sin((double)h->shake_t * 50.0) * a);   /* 0x4bbdac */
+    float dx = h->at[0] - h->eye[0], dy = h->at[1] - h->eye[1], dz = h->at[2] - h->eye[2];
+    float k = 1.0f / (h->shake_len + 1.0f);
+    float d = sqrtf((dz * dz + dy * dy) + dx * dx);
+    float a = ((d * (1.0f / (h->shake_t + 1.0f) - k)) * h->shake_amp) / (1.0f - k);
+    out[1] = (float)(sin((double)(h->shake_t * 50.0f)) * (double)a);   /* 0x4bbdac; the sine is not rounded first */
 }
 
 void cam_shake(Camera *c, float len, float amp)   /* 0x40e720 */
@@ -649,32 +697,32 @@ static void holder_script(CamHolder *h, const CamHost *host, float dt)
     /* the axes look at the look-at + the shake; +0x15e0 itself keeps the look-at */
     float at[3] = { sh[0] + h->at[0], sh[1] + h->at[1], sh[2] + h->at[2] };
     float f[3] = { at[0] - h->eye[0], at[1] - h->eye[1], at[2] - h->eye[2] };
-    double l = sqrt((double)f[2] * f[2] + (double)f[1] * f[1] + (double)f[0] * f[0]);
+    float l = sqrtf((f[2] * f[2] + f[1] * f[1]) + f[0] * f[0]);
     if (l > 0) {
-        double k = 1.0 / l;
-        f[0] = (float)(k * f[0]), f[1] = (float)(k * f[1]), f[2] = (float)(k * f[2]);
+        float k = 1.0f / l;
+        f[0] = f[0] * k, f[1] = f[1] * k, f[2] = f[2] * k;
     }
     const float *U = h->up;
-    double dot = fabs((double)f[2] * U[2] + (double)f[1] * U[1] + (double)f[0] * U[0]);
+    float dot = fabsf((f[2] * U[2] + f[1] * U[1]) + f[0] * U[0]);
     memcpy(h->f, f, sizeof h->f);
-    if (dot < 0.9990000128746033) {
-        h->r[0] = (float)((double)f[2] * U[1] - (double)f[1] * U[2]);
-        h->r[1] = (float)((double)f[0] * U[2] - (double)f[2] * U[0]);
-        h->r[2] = (float)((double)f[1] * U[0] - (double)f[0] * U[1]);
-        normalize(h->r);
-        h->u[0] = (float)((double)f[1] * h->r[2] - (double)f[2] * h->r[1]);
-        h->u[1] = (float)((double)f[2] * h->r[0] - (double)f[0] * h->r[2]);
-        h->u[2] = (float)((double)f[0] * h->r[1] - (double)f[1] * h->r[0]);
+    if (dot < 0.999000013f) {   /* 0x4bbda8 */
+        h->r[0] = f[2] * U[1] - f[1] * U[2];
+        h->r[1] = f[0] * U[2] - f[2] * U[0];
+        h->r[2] = f[1] * U[0] - f[0] * U[1];
+        normalize(h->r);   /* inline at 0x40e632, the same sum */
+        h->u[0] = f[1] * h->r[2] - f[2] * h->r[1];
+        h->u[1] = f[2] * h->r[0] - f[0] * h->r[2];
+        h->u[2] = f[0] * h->r[1] - f[1] * h->r[0];
     } else {   /* 0x40e8f0, 0x40e8a0: up from the last right */
-        h->u[0] = (float)((double)h->r[2] * f[1] - (double)h->r[1] * f[2]);
-        h->u[1] = (float)((double)h->r[0] * f[2] - (double)h->r[2] * f[0]);
-        h->u[2] = (float)((double)h->r[1] * f[0] - (double)h->r[0] * f[1]);
+        h->u[0] = h->r[2] * f[1] - h->r[1] * f[2];
+        h->u[1] = h->r[0] * f[2] - h->r[2] * f[0];
+        h->u[2] = h->r[1] * f[0] - h->r[0] * f[1];
         normalize(h->u);
     }
     if (h->zoom) {   /* message 505: the fov that keeps zoom_w across at the look-at's distance (0x40e860) */
-        double dx = (double)h->eye[0] - h->at[0], dy = (double)h->eye[1] - h->at[1], dz = (double)h->eye[2] - h->at[2];
-        double dist = sqrt(dz * dz + dy * dy + dx * dx);
-        h->fov = (float)(atan((h->zoom_w * 0.5) / dist) * 114.59155273437500);
+        float dx = h->eye[0] - h->at[0], dy = h->eye[1] - h->at[1], dz = h->eye[2] - h->at[2];
+        float dist = sqrtf((dz * dz + dy * dy) + dx * dx);
+        h->fov = (float)(atan((double)((h->zoom_w * 0.5f) / dist)) * (double)114.591553f);   /* 0x4bbda4 */
     }
 }
 
@@ -862,8 +910,7 @@ int cam_msg(Camera *c, const CamHost *host, uint32_t id, const uint32_t *a, int 
         ref_set(host, &r, a[1]);
         if (r.slot < 0 || !r.p) break;   /* "SET_CAMERA_MOTION_CIRCLE : IdInstance non valide" */
         const float *eye = cam_cur(c)->eye;   /* 0x40c070 */
-        float d[3] = { (float)((double)eye[0] - r.p[0]), (float)((double)eye[1] - r.p[1]),
-                       (float)((double)eye[2] - r.p[2]) };
+        float d[3] = { eye[0] - r.p[0], eye[1] - r.p[1], eye[2] - r.p[2] };
         normalize(d);
         if (r.p == r.v) r.p = NULL;
         circle_set(h, host, &r, d);
@@ -925,26 +972,26 @@ static void feed_circle(Camera *c, CamMotion *m, float dt, const float axis40[3]
     case 5: k->rmax = 250; break;   /* MG_03 */
     case 10: k->h = 200, k->rmax = 810; break;   /* MG_05 */
     case 3: {   /* MG_02: the tilt by the stick's y (0x18 up, 0x19 down) in 0.2 .. 0.7, the turn by its x */
-        if (stick[2] < -0.2f) k->tilt = (float)(-(double)stick[2] * dt + k->tilt);
-        else if (stick[3] > 0.2f) k->tilt = (float)((double)k->tilt - (double)stick[3] * dt);
+        if (stick[2] < -0.2f) k->tilt = -stick[2] * dt + k->tilt;
+        else if (stick[3] > 0.2f) k->tilt = k->tilt - stick[3] * dt;
         if (k->tilt > 0.699999988079071f) k->tilt = 0.699999988079071f;
         if (k->tilt < 0.2f) k->tilt = 0.2f;
         if (stick[0] < -0.2f) {
-            c->mg02_yaw = (float)(-(double)stick[0] * dt + c->mg02_yaw);
+            c->mg02_yaw = -stick[0] * dt + c->mg02_yaw;
             if (c->mg02_yaw > 1.5f) c->mg02_yaw = 1.5f;
         } else if (stick[1] > 0.2f) {
-            c->mg02_yaw = (float)((double)c->mg02_yaw - (double)stick[1] * dt);
+            c->mg02_yaw = c->mg02_yaw - stick[1] * dt;
             if (c->mg02_yaw < -1.5f) c->mg02_yaw = -1.5f;
         }
-        double half = (double)c->mg02_yaw * 0.5;
-        float q[4] = { 0, (float)sin(half), 0, (float)cos(half) };
-        double r[9];
+        float half = c->mg02_yaw * 0.5f;
+        float q[4] = { 0, (float)sin((double)half), 0, (float)cos((double)half) };
+        float r[9];
         quat_mat(q, r);
-        k->dir[0] = (float)(r[0] * -1.0), k->dir[1] = (float)(r[1] * -1.0), k->dir[2] = (float)(r[2] * -1.0);
+        k->dir[0] = r[0] * -1.0f, k->dir[1] = r[1] * -1.0f, k->dir[2] = r[2] * -1.0f;
         CamHolder *hb = &c->h[CAM_SCRIPT];   /* 0x40c030 -> 0x40e380: the look-at's offset */
-        hb->off[0] = 0, hb->off[1] = (float)((1.0 - k->tilt) * 350.0), hb->off[2] = 0;
+        hb->off[0] = 0, hb->off[1] = (1.0f - k->tilt) * 350.0f, hb->off[2] = 0;   /* 0x4bc4d8 */
         k->seek = 1;
-        k->h = (float)((double)k->tilt * 1000.0);
+        k->h = k->tilt * 1000.0f;   /* 0x4bbe20 */
         k->rmax = 800;
         k->snap = 1;
         break;
@@ -965,10 +1012,10 @@ void cam_feed(Camera *c, float dt, const float face[3], uint8_t reverse, float t
      * by y x dt x 2a down to 1 (action 0x19, above 0.2); else it drifts to 1 at a per second */
     float a = m->fol.dcur[0] * 0.0012499999720603228f, a2 = a + a;
     if (stick_on && stick[2] < -0.2f) {
-        m->r194 = (float)(-(double)stick[2] * dt * a2 + m->r194);
+        m->r194 = (-stick[2] * dt) * a2 + m->r194;
         if (m->r194 > a2) m->r194 = a2;
     } else if (stick_on && stick[3] > 0.2f) {
-        m->r194 = (float)((double)m->r194 - (double)stick[3] * dt * a2);
+        m->r194 = m->r194 - (stick[3] * dt) * a2;
         if (m->r194 < 1) m->r194 = 1;
     } else if (m->r194 > 1) {
         m->r194 = m->r194 - a * dt;
@@ -1003,6 +1050,15 @@ const CamHolder *cam_cur(const Camera *c)   /* 0x40bfe0 */
 int cam_live(const Camera *c)
 {
     return c->sel == 2 ? c->cine >= 0 : cam_cur(c)->m.kind != 0;
+}
+
+/* --cam-log: the CAM line at full precision with the frame's dt, as camcmp's CAMX line of the original */
+void cam_logx(const Camera *c, FILE *f, int32_t t, float dt)
+{
+    const CamHolder *h = cam_cur(c);
+    fprintf(f, "CAMX %d %d %d %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", t, c->sel,
+            h->m.kind, h->eye[0], h->eye[1], h->eye[2], h->f[0], h->f[1], h->f[2], h->u[0], h->u[1], h->u[2], h->fov,
+            h->at[0], h->at[1], h->at[2], dt);
 }
 
 void cam_log(const Camera *c, FILE *f, int32_t t)

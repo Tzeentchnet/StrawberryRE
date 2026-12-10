@@ -94,6 +94,9 @@ def run_original(a, path):
                 t, sel, kind, ' '.join('%.3f' % x for x in fv(dbg, h + 0x30)),
                 ' '.join('%.5f' % x for x in fv(dbg, h + 0x24)), ' '.join('%.5f' % x for x in fv(dbg, h + 0x18)),
                 f32(dbg, h + 4), ' '.join('%.3f' % x for x in fv(dbg, h + 0x15e0))))
+            out.write('CAMX %d %d %d %s\n' % (t, sel, kind, ' '.join('%.9g' % x for x in (
+                fv(dbg, h + 0x30) + fv(dbg, h + 0x24) + fv(dbg, h + 0x18) + [f32(dbg, h + 4)] + fv(dbg, h + 0x15e0)
+                + [f32(dbg, dbg.u32(vmtrace.CLOCK) + 0x28)]))))
             if kind == 10:
                 d = m + 0x1330
                 bwd = dbg.read(d + 4, 1)
@@ -157,6 +160,47 @@ def run_original(a, path):
     out.close()
     if not st['done']:
         sys.exit('the original did not reach %g s of %s (see %s)' % (a.seconds, a.level, path))
+
+
+CAMX = 'sel kind ex ey ez fx fy fz ux uy uz fov lx ly lz'.split()
+
+
+def load_x(path):
+    """the CAMX lines by (VM time, nth frame at that time)"""
+    rows, nth = {}, {}
+    for line in open(path):
+        w = line.split()
+        if len(w) < 3 or w[0] != 'CAMX':
+            continue
+        t = int(w[1])
+        nth[t] = nth.get(t, 0) + 1
+        rows[(t, nth[t])] = [float(x) for x in w[2:]]
+    return rows
+
+
+def compare_x(level, orig, view, show=5):
+    """under --frames the viewer runs the original's frames: its CAMX lines against the original's, frame by frame
+    from the first after the VM's time 10, every field at full precision"""
+    o, v = load_x(orig), load_x(view)
+    ks = [k for k in sorted(o) if k[0] > 10 and k in v]
+    if not ks:
+        return
+    exact, count, first, worst = 0, {}, {}, {}
+    for k in ks:
+        bad = [i for i in range(len(CAMX)) if o[k][i] != v[k][i]]
+        if not bad:
+            exact += 1
+            continue
+        for i in bad:
+            count[i] = count.get(i, 0) + 1
+            first.setdefault(i, k[0])
+            worst[i] = max(worst.get(i, 0.0), abs(o[k][i] - v[k][i]))
+        if show > 0:
+            show -= 1
+            print('  %5d.%d %s (dt %.9g/%.9g)' % (k[0], k[1], ' '.join(
+                '%s %.9g/%.9g' % (CAMX[i], o[k][i], v[k][i]) for i in bad), o[k][-1], v[k][-1]))
+    print('%s: the CAMX lines equal in %d of %d frames%s' % (level, exact, len(ks), ''.join(
+        '; %s in %d (from %d, at most %.3g)' % (CAMX[i], count[i], first[i], worst[i]) for i in sorted(count))))
 
 
 def load(path):
@@ -270,7 +314,7 @@ def main():
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
     cmd = [exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
-           '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
+           '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view, '--cam-log']
     press = []
     if a.keys:
         import movecmp
@@ -349,6 +393,8 @@ def main():
                     if round(x[0] - (0 if name == 'original' else a.shift * 100)) in ts and x[1] == 1]
             if turn:
                 print('    it turns the axis by up to %.4f deg' % max(turn))
+    if a.frames:
+        compare_x(a.level, orig, view)
 
 
 if __name__ == '__main__':

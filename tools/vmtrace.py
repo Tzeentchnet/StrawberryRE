@@ -229,8 +229,9 @@ def add_stalls_arg(ap):
 
 
 def level_frames(trace, level):
-    """[(time, dt)]: LEVEL's frames in its run's vmtrace log ('# F' lines after the level's last LOAD), from the
-    one before the first at 10 (the frame that closes page 0x20, or the load's) on; [] for a trace from before them (2026-12-11)"""
+    """[(time, dt, clock)]: LEVEL's frames in its run's vmtrace log ('# F' lines after the level's last LOAD), from the
+    one before the first at 10 (the frame that closes page 0x20, or the load's) on; [] for a trace from before them
+    (2026-12-11). The clock is [0x50d174]+0x20 in that frame (its start + its dt), what the animations' clock reads"""
     want = ('\\%s\\code' % level).lower()
     on, fr = False, []
     with open(trace, encoding='utf-8', errors='replace') as f:
@@ -241,8 +242,8 @@ def level_frames(trace, level):
                     fr = []
             elif on and ln.startswith('# F '):
                 p = ln.split()
-                fr.append((int(p[2]), float(p[3])))
-    return fr[max(0, next((k for k, (t, _) in enumerate(fr) if t >= 10), len(fr)) - 1):]
+                fr.append((int(p[2]), float(p[3])) + ((float(p[4]),) if len(p) > 4 else ()))
+    return fr[max(0, next((k for k, q in enumerate(fr) if q[0] >= 10), len(fr)) - 1):]
 
 
 def log_frames(log):
@@ -266,7 +267,8 @@ def log_frames(log):
 
 def frame_args(a, orig):
     """with --frames, the viewer's arguments that run the original's frames (--vm-frames and a file of 'time dt'
-    lines, DIR/frames_<x>_<tag>.txt): from the run's vmtrace log, else from the tool's log where it has them"""
+    lines, DIR/frames_<x>_<tag>.txt, with the frame's clock as a third column from a vmtrace log): from the run's
+    vmtrace log, else from the tool's log where it has them"""
     d, base = os.path.split(orig)
     x, tag = base[:-4].split('_orig_', 1)
     trace = next((p for p in (os.path.join(d, 'trace_%s_%s.txt' % (x, tag)), os.path.join(d, 'trace_%s_%s.txt' % (x, a.level)))
@@ -279,8 +281,8 @@ def frame_args(a, orig):
         return []
     path = os.path.join(d, 'frames_%s_%s.txt' % (x, tag))
     with open(path, 'w') as f:
-        f.writelines('%d %.9g\n' % q for q in fr)
-    print("--frames: %d frames of the original (%s), %d VM times" % (len(fr), src, len(set(t for t, _ in fr))))
+        f.writelines(' '.join(['%d' % q[0]] + ['%.9g' % x for x in q[1:]]) + '\n' for q in fr)
+    print("--frames: %d frames of the original (%s), %d VM times" % (len(fr), src, len(set(q[0] for q in fr))))
     return ['--vm-frames', path] + (['--vm-frames-label'] if getattr(a, 'frames_label', False) else [])
 
 

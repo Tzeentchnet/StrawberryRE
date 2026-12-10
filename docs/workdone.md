@@ -2336,3 +2336,45 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - `tools/constcmp.py`: 170 match, none off.
     - **Not done.** The hop (message 337) is not in the runs. The HUD's ring is up to 5 pixels off (its projection).
       The cameras, NPCs and wand in float (ROADMAP §7).
+107. ~~The cameras in float (Phase 5).~~ Done 2026-12-10 ([docs/CAMERA.md](CAMERA.md) §7–9,
+    [docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §4, §8.3, [docs/VM.md](VM.md) §5):
+    - **Traced.** `tools/camcmp.py` writes a CAMX line each frame on both sides under `--frames` (the original after
+      the cameras' update `0x44c833`, the viewer with `--cam-log`): the selected holder's eye, look-at and axes at nine
+      digits. It counts the frames whose fields all equal the original's. Fresh runs with `# F` lines: the Garden,
+      Level_01, MG_01, MG_05. `tools/vmtrace.py` passes the `# F` lines' clock C on (`frame_args`: "T dt C").
+    - **Found.**
+      - After the init script `0x450cb0` re-inits the follow camera (`0x40e930`) along her `+0x40`, the negated facing
+        from before its start, unless the saved state `+0x420` is set. The viewer never did, and the Garden's eye was
+        1,560 units off.
+      - That facing is what her creation's start left. The creation's start snaps her against the Ways made so far:
+        the Garden's exist then, Level_02's do not.
+      - Her first ground ray after her start runs along the contact record's normal `+0x30`, which the start's reset
+        `0x4b6aa0` sets to (0, 1, 0). The viewer cast it along the floor's normal, and the Garden's feet were 64 ulps
+        off.
+      - The facing setter `0x479b70` normalizes in float.
+      - Under `--frames`, the cinematic holder (Level_01) needs the original's clock `+0x20` as the frame's time.
+        The animations a tick starts begin at the clock of the frame that ran it.
+    - **Ported.**
+      - `src/camera.c` in float, in the original's order. `cam_restart` (`0x450cb0`'s re-init) and `cam_logx`.
+      - `src/view.c`:
+        - her creation's snap and facing;
+        - `player_begin` as `0x450cb0` then `0x450c40`;
+        - the contact's normal (`plat.n`, `plat_reset`);
+        - her one update of 0.1 s in the load's frame;
+        - the clock C as `frame_now` and `vm_now` under `--vm-frames`;
+        - `frame_t`, which keeps the logs' and tests' labels at the VM's time.
+      - `src/player.c`: `player_face` in float.
+    - **Checked.**
+      - camcmp `--frames`: Garden 249 of 249 CAMX frames equal, MG_01 248 of 248, MG_05 244 of 244. Level_01: the eye
+        in all 250 frames, the axes within 1.5e-7.
+      - Level_03 under `--frames`: her POSX lines 832 of 832 and the four presses in every frame, on both fresh runs,
+        as before.
+      - movecmp `--frames`: Level_02 0.25 → 0.00 off the path, y 0.12 → 0.05; the rest equal. mgcmp `--frames`:
+        equal.
+      - The compare suite without the flags: camcmp Level_02's eye 5.659 → 5.607, Level_07's 2.402 → 2.403,
+        toolcmp Level_02 1.866 → 1.856. With `--stalls`: 5.477 → 5.312, 2.106 → 2.107, 2.186 → 2.137. The rest are
+        equal.
+      - Without the flags, Level_03's 2 s log is byte-equal to the last build's. All 15 levels run 60 s.
+        `tools/constcmp.py`: 187 match, none off.
+    - **Not done.** The cinematic node's pose in float, `0x450cb0`'s branch on `+0x420`, and fresh `# F` runs of
+      the other camera levels. The NPCs and the wand in float (ROADMAP §7).

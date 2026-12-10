@@ -397,7 +397,12 @@ holder B.
   - `cam_hold` and `cam_circle` are the forks' snaps (`src/ride.c` sets `Forks.cam_hold` / `cam_circle`, the viewer
     runs them).
   - `cam_cur` is `0x40bfe0`'s holder.
-  - `cam_log` writes `tools/camcmp.py`'s lines.
+  - `cam_log` writes `tools/camcmp.py`'s lines, and `cam_logx` its CAMX lines (the selected holder's eye, look-at
+    and axes at nine digits).
+  - Since step 107 it computes in float, in the original's order (the x87 runs at 24 bits): the quaternion's matrix,
+    the normalize, the turn toward, the yaw, the circle, the rail, the follow, the shake and the scripts' holder.
+  - `cam_restart` is `0x450cb0`'s re-init of the follow (`0x40e930` along her `+0x40` from before that start,
+    PLAYER_MOVE.md §4); `player_begin` calls it.
 - **`src/particle.c`** has the shake's timer: `part_shake` takes the entry of list T, and its update calls the
   host's `shake` with the pool's dt.
 - **`src/level/ins.c`** keeps the CAMERA points (`Ins.camera`).
@@ -426,8 +431,18 @@ holder B.
     those actions, so in the original it writes action 0x18 or 0x19 into player 0's table (`[0x559f98]`) at the
     feed's entry. The FOL lines' M+0x194 are then compared.
   - `--keys` holds keys in both runs, as `tools/movecmp.py` does.
+  - With `--frames`, both sides log a CAMX line each frame (the original after `0x44c833`, the viewer with
+    `--cam-log`), and camcmp counts the frames whose fields all equal the original's.
 
 ## 8. Checked
+
+**In float, under `--frames`** (step 107, fresh runs of the original with `# F` lines). The CAMX lines equal the
+original's in every frame: Garden 249 of 249, MG_01 248 of 248, MG_05 244 of 244. On Level_01 (holder C) the eye
+equals the original's in all 250 frames, and the axes are within 1.5e-7 (the cinematic node's pose, §9). Before
+`cam_restart` the Garden's eye was 1,560 units off: the follow kept the init script's place.
+
+Without the flag, camcmp Level_02's eye median went from 5.659 to 5.607 (`--stalls` 5.477 → 5.312) and Level_07's
+from 2.402 to 2.403 (2.106 → 2.107). The rest are unchanged.
 
 These are `tools/camcmp.py --shift 0.1` results. The original's first frame takes 0.10 s of VM time, and voicecmp,
 facecmp and blendcmp show the same −0.10 s. Each level's largest gap is in its first frame, before the original's
@@ -535,7 +550,8 @@ movecmp Level_02 has one tick fewer within 1 unit (953 of 973, 954 before), and 
 - The second stick's x outside MG_02's kind 6 (kind 9 alone reads it), and messages 540..542 (§3.6).
 - Cameras 1..3, and so a shake of another camera than 0 (its timer runs, nothing shakes).
 - Her loss handler `0x453890` and its 560; the feed's reset `0x44b760` when she starts again (the stick's switch
-  back to 1).
+  back to 1). `0x450cb0`'s camera re-init is ported (`cam_restart`), but not its branch on the saved state `+0x420`.
+- The cinematic node's pose is not in float: under `--frames` Level_01's holder C axes are up to 1.5e-7 off.
 - RouteMessage's 525 → 526 and 542.
 - Holder A's yaw and pitch.
 - The follow writes its lead into the target vector. For objects other than the player, the viewer refreshes that

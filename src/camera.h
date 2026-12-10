@@ -195,6 +195,9 @@ void cam_feed(Camera *c, float dt, const float face[3], uint8_t reverse, float t
               const float stick[4], int stick_on);
 /* 0x40e720 on camera 0's scripts' holder: the shake's length and size, its clock at 0 (0x489570, 0x489530) */
 void cam_shake(Camera *c, float len, float amp);
+/* 0x450cb0 after the init script, once her start has run: the follow's start 0x40e930 again, on the motion of the
+ * holder the selector gives (0x40bfe0), with her +0x40 axis as her start left it */
+void cam_restart(Camera *c, const float axis[3]);
 /* 0x40dbf0 -> 0x40e750 on that holder: the step the shake's timer (the particle pool's list T, 0x4895d0) leaves in
  * each frame it lives; the holder's next frame adds it to the clock */
 void cam_shake_step(Camera *c, float dt);
@@ -214,5 +217,6 @@ const CamHolder *cam_cur(const Camera *c);
 int cam_live(const Camera *c);
 /* tools/camcmp.py's CAM, FOL, CIR and SHK lines */
 void cam_log(const Camera *c, FILE *f, int32_t t);
+void cam_logx(const Camera *c, FILE *f, int32_t t, float dt);
 
 #endif

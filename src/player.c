@@ -517,12 +517,12 @@ void player_face(Player *p, const float dir[3])
 {
     float v[3] = { 0, 0, 1 };
     if (dir) v[0] = dir[0], v[2] = dir[2];
-    double len = sqrt((double)v[0] * v[0] + (double)v[2] * v[2]);
+    float len = sqrtf((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]);   /* 0x479bba: in float, y 0 */
     if (len > 0) {
-        double k = 1.0 / len;
-        v[0] = (float)(k * v[0]), v[2] = (float)(k * v[2]);
+        float k = 1.0f / len;
+        v[0] = k * v[0], v[2] = k * v[2];
     }
-    if (sqrt((double)v[0] * v[0] + (double)v[2] * v[2]) < 0.01f) v[0] = 1, v[2] = 0;   /* 0x4bb28c */
+    if (sqrtf((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]) < 0.01f) v[0] = 1, v[2] = 0;   /* 0x4bb28c */
     memcpy(p->face, v, sizeof v);
     memcpy(p->face_to, v, sizeof v);   /* 0x479c4f */
     p->turn_left = 0;   /* 0x479c94 */

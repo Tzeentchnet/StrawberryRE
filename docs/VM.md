@@ -315,14 +315,18 @@ The tools' own logs carry the dts too:
 - **movecmp's POS lines** (her update's entry `0x451e10`) have the frame before's dt (`[0x55a110]`, which `0x487a70`
   sets later in Game::Frame). So frame k takes line k + 1's dt.
 
-`StrawberryRE.exe --view --vm-frames FILE` runs those frames (`vm_frames_load`, "T dt" lines from the frame before
+`StrawberryRE.exe --view --vm-frames FILE` runs those frames (`vm_frames_load`, "T dt [C]" lines from the frame before
 the first at 10 on):
 - Frame k runs under its label T(k) with its dt, after the tick that ended frame k − 1, at T(k − 1).
 - A time with two frames ticks twice. A time with none is not ticked (`vf_skip`), and the animation events count it
   as they count a gap's times (`nskip`).
 - The drain's sound time is the next frame's label (`vm_next_tick`).
-- A later frame under the same label has its clock (`frame_now`) half of the earlier frames' dt on, at most
-  0.0045 s.
+- With the C column (`frame_args` writes it from a run's `# F` lines, step 107), a frame's clock (`frame_now`) is C,
+  the original's own, and the load's frame (or the page's) reads the first line's. What a tick's messages start
+  (an animation's start, a pose, a blend) takes the clock of the frame that ran the tick (`vm_now`). The logs and the
+  ticks the classes compare with keep the VM's time (`frame_t`), not round(100 × C): Level_03's two frames at 10 read
+  0.1087 and 0.1717. Level_01's cinematic eye equals the original's in all 250 frames with it.
+- Without C, a later frame under the same label has its clock half of the earlier frames' dt on, at most 0.0045 s.
 - Under page 0x20, the first line's frame is the one that closes the page. Its UpdateTime still has the page's bit, so
   her update does not move her (every page level's original logs her at her start until the frame after it). The
   soft presses take their first tick in it, with its dt (`frame_p`; B`+0x24` on Level_03, [SOFT_PRESS.md](SOFT_PRESS.md)

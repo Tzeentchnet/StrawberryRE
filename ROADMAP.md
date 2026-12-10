@@ -331,15 +331,16 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–106 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–107 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
-   to a float. Since steps 103 to 106 the soft presses, her physics (the sweep, the ground test on the real ray, the
-   floor and ray queries, the jumper), the Ways and the rides are in float. On fresh runs under `--frames` her POSX
-   lines and all four presses of Level_03 equal the original's in every frame, and so do the rides' MGX lines on all
-   four mini-games (`tools/constcmp.py` checks the constants). Next the cameras (camcmp), then the NPCs and the
-   wand, each measured under `--frames`. Still left out: her sweep's frame `+0x2a8` in the walls, the ride's hop in
-   a run, the HUD ring's 5 pixels.
+   to a float. Since steps 103 to 107 the soft presses, her physics (the sweep, the ground test on the real ray, the
+   floor and ray queries, the jumper), the Ways, the rides and the cameras are in float. On fresh runs under
+   `--frames` her POSX lines and all four presses of Level_03 equal the original's in every frame. So do the rides'
+   MGX lines on all four mini-games, and the cameras' CAMX lines on the Garden, MG_01 and MG_05; on Level_01 the
+   cinematic eye does too (`tools/constcmp.py` checks the constants). Next the NPCs (npccmp) and the wand
+   (toolcmp), each measured under `--frames`. Still left out: the cinematic node's pose (axes 1.5e-7 off), her
+   sweep's frame `+0x2a8` in the walls, the ride's hop in a run, the HUD ring's 5 pixels.
 2. Level_03's landing blends (blendcmp `--frames`: 1007 → 1009 and 1009 → 1004 0.01 to 0.03 s early). Level_07's
    sound event 33 (soundcmp), queued in the drain after the viewer's tick at 88, the original's at 87.
 3. Fresh runs of the original with the `# F` lines for the tools that log per tick, not per frame (camcmp, animcmp,

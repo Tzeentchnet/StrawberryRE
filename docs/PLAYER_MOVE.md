@@ -132,6 +132,15 @@ under `+0x204` = 0.71), and she slides down it (§10).
   (whose slot 2 `0x451680` is the start once more): pos = the `.ins` position (`+0x3fc`), `0x451690` again, now with
   every Way, then `0x479910`. So the requests posted before (the creation's 0, MG_05's ride start 0x44) are dropped,
   and her first request is the first frame's (2026-12-09; the viewer's `player_begin`).
+
+  In detail (traced 2026-12-10, step 107):
+  - The creation's start snaps her against the Ways made so far: the Garden's exist, Level_02's do not. The facing it
+    leaves is what `0x450cb0` hands the camera.
+  - `0x450cb0` starts her from `+0x408`, then re-inits the follow camera (`0x40e930`) along her `+0x40`, the negated
+    facing from before this start, unless the saved state `+0x420` is set. Then it drops her (`0x479910`).
+  - The reset `0x450c40` starts her from the dropped feet: feet = `+0x3fc`, the snap, then the drop. On the way
+    `0x451578` resets her contact record (`0x4b6aa0`: type 0, normal `+0x30` = (0, 1, 0)).
+  - The facing setter `0x479b70` normalizes in float (`0x479bba`), and so does `player_face`.
 - **The drop** `0x479910`. Her y goes up by `+0x184` (43; the port used 85 until the jump was ported, which gave the
   same floors on the levels compared). The floor query (§5) runs from there and y goes down by its dist. With no floor
   at all, dist is 0 and she stays 43 higher. `+0x26c` = 1, `+0x264` = her feet, and the jumper is reset (`0x44cb40`:
@@ -386,7 +395,9 @@ height (85) above her feet.
 3. Her feet = S − 85.
 
 The ground test `0x4b7210`(−1, feet + 43 n, 43, her object, n) follows, n being her contact's normal (`0x4b6d40`): the
-floor's she stood on, or (0, 1, 0), which `0x4b6aa0` puts there whenever she is not on the ground. On an object it is
+floor's she stood on, or (0, 1, 0), which `0x4b6aa0` puts there whenever she is not on the ground. It is the contact
+record's `+0x30` (`0x4b6ef0` stores it at `0x4b6f23`), so her first ground ray after her start runs along (0, 1, 0)
+whatever the floor's slope (the Garden's feet were 64 ulps off before the viewer kept it). On an object it is
 not the stored plane: `0x4b6ef0` keeps the contact point and the point + normal in the press node's frame, and
 `0x4b6d40` carries both through the node's pose now (`0x438490`) and takes their difference, so the normal turns with
 a soft press. It casts a ray
