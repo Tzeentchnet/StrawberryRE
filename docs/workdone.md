@@ -2037,3 +2037,36 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       which matched by chance), and the seeds' velocities there differ as before (the stream is not in step,
       MINIGAME.md §7).
     - **Not done.** The stall of the music's start is not modelled (ROADMAP §7).
+97. ~~The original's stalls (Phase 5).~~ Done 2026-12-09 ([docs/VM.md](VM.md) §5, the stalls; [NPC.md](NPC.md) §7;
+    [SOUND.md](SOUND.md) §5):
+    - **Traced.** The wall clock of `vmtrace.py`'s TICK lines on Level_07: the tick at 58 at 13.196 s, the one at 59 at
+      13.277 s, the one at 68 at 13.286 s. `Game::VMFrame` ends a frame (it ticks at the time the frame before set,
+      then sets the time from this frame's clock), so the frame between the ticks T(i-1) and T(i) has the dt
+      T(i+1) - T(i): the frame after 58 starts the music and lasts 0.08 s, the next one takes it as its dt (camcmp's
+      eye moves 49 there, 6 in a frame; movecmp's walk 38) and ticks at 59, then 68. Every frame still has its tick:
+      the scripts' 331 (her walk for one frame, sent from a volume test once a tick) moves her over the long dt.
+      Skipping the ticks alone, with the viewer's 0.01 s frames in between, left her standing 0.08 s (camcmp
+      Level_07 eye median 2.37 → 27.6), and so did a long frame placed after the tick at 59.
+    - **Ported.** `tools/vmtrace.py` writes `# GAP A B` (the level's ticks at A, then B > A + 1, whatever
+      `--quiet-ticks`). `StrawberryRE.exe --view --vm-gaps FILE` (`vm_gaps_load`, `vm_gap`, `vm_frame_dt`): the frame
+      after the tick before A runs with dt (B - A) / 100 s, A + 1 .. B - 1 run nothing, a gap from 10 gives its dt to
+      the frame after 10. The frame's steps take `World.fdt` instead of 0.01 (46 calls: the classes, her update and
+      tools, the NPCs, the cameras, the particles, the HUD, the voice lines, the sounds); the animation events count
+      frames (`World.nskip`). The compare tools that run the viewer over time (27: anim .. wandpart) take `--stalls`
+      (`vmtrace.add_stalls_arg`, `stall_args`): the run's `# GAP` lines, or for an older trace its TICK lines and the
+      tool's own log, where that logs every frame (gaps of at most 11 between 10 VM times on each side 6 of 10 seen).
+    - **Checked.** Without `--vm-gaps` the viewer's 60 s logs are byte-equal to the last build's on all 15 levels. A
+      live camcmp Level_07 (3 s) with its `# GAP` lines (10 → 15, 59 → 67, 71 → 76): the eye median over 0.59..0.80 s
+      7.17 → 2.10, over 0.80..1.50 s 5.09 → 1.53, over 0.20..0.59 s 1.17 → 2.51 (the gap from 10), over 0.10..3.00 s
+      3.20 → 2.47. A live npccmp Level_07 `--every 0.01` (4 s): 1110 +0.05..+0.06 → +0.00..+0.01 s; the others'
+      largest gaps 0.10 → 0.37 at 0.15 and 0.59 s. The saved originals with `--stalls` against without: camcmp eye
+      median Garden 3.85 → 1.31, MG_01 3.54 → 0.46, Level_07 2.37 → 2.09 (forward 0.016 → 0.006 deg), MG_06 25.16 →
+      24.53, Level_02 5.76 → 6.30, MG_05 9.04 → 12.57; Level_06's shakes at 12.18 / 15.18 s (the original's 12.18 /
+      15.19; were 12.11 / 15.11) and its kind-10 switch at 17.58 s (17.59; was 17.51); voicecmp Level_06 −0.08 → −0.01
+      s, MG_02 −0.01..+0.01 → −0.01..+0.06 s; movecmp Garden 132 → 262 of 1971 ticks within 1 unit, MG_02 1686 → 1643;
+      npccmp Level_07 1110 +0.09..+0.10 → +0.01 s. facecmp's check of the viewer's blinks assumes 0.01 s frames and
+      flags the long ones.
+    - **Not done.** The frame between the ticks at 0 and 10 is not the viewer's: on Level_02 her walk (331 from a
+      volume test that the tick at 10 wakes with her `pvolin` of that frame) starts at 11 instead of 10, and with the
+      run's gap 10 → 15 at 15 (camcmp's shake 2.49 → 2.53 s, the original's 2.48). The original's two frames at one
+      VM time (the tracer's 0.005 s frames) are one tick in the viewer.

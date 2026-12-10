@@ -290,6 +290,7 @@ def main():
     ap.add_argument('--out', default=os.path.join(root, 'out', 'shots'))
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
+    vmtrace.add_stalls_arg(ap)
     ap.add_argument('--watch', default='2181,2182,2468,2469,2470,999',
                     help='slots whose +0x174 and place on the frame\'s list the original\'s run logs (PSEEN, PLIST)')
     ap.add_argument('--list-at', default='',
@@ -307,7 +308,8 @@ def main():
                                      os.path.join(root, 'StrawberryRE.exe')) if os.path.exists(p)), None)
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
-    cmd = [exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
+    cmd = [exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
+           '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
     if a.set_pos:
         cmd += ['--set-pos', a.set_pos]
     if a.list_at:

@@ -120,6 +120,7 @@ def main():
     ap.add_argument('--out', default=os.path.join(root, 'out', 'shots'))
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
+    vmtrace.add_stalls_arg(ap)
     ap.add_argument('--orig-only', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -135,7 +136,8 @@ def main():
         sys.exit('no StrawberryRE.exe: build.bat dev')
     replay = os.path.join(a.out, 'mgseed_replay_%s.txt' % a.level)
     for log, extra in ((view, []), (replay, ['--seed-replay', orig])):
-        rc = subprocess.call([exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log',
+        rc = subprocess.call([exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
+                              '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log',
                               log] + extra)
         if rc:
             sys.exit('%s exited with %d' % (exe, rc))

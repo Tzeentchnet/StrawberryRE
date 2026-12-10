@@ -40,6 +40,9 @@ Lines:
   TICK time=<1/100 s> frame=N  VM::Tick 0x447880 (time is the value set after the previous tick, docs/VM.md §2)
     SEND id [args]             a queued record, at the drain loop 0x40265e (init round 2 and every frame)
     SENDNOW id [args]          an immediate record (op 64), at its callback 0x4036f0
+  # GAP <a> <b>                the level's VM ticked at a, then next at b > a + 1: a long frame (the music's start,
+                               the tracer), so the times between never ticked (docs/VM.md §5). Written whatever
+                               --quiet-ticks; StrawberryRE.exe --view --vm-gaps reads them (stall_args below)
   TICKEND                      VM::Tick has returned (0x402608 in Game::VMFrame); left out with --quiet-ticks for a
                                tick that sent nothing
   RAND <seed>                  a RANDOM op (0x4493b4): the CRT rand() seed before its draw, which the engine also
@@ -141,6 +144,87 @@ def fmt_record(dbg, rec):
     return '%u [%s]' % (mid, ', '.join(fmt_arg(x, strs) for x in w[2:2 + nargs]))
 
 
+def log_times(path):
+    """the VM times (1/100 s) of a compare tool's log of the original: each line's first or second field"""
+    r = set()
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for ln in f:
+            p = ln.split()
+            for x in p[:2]:
+                if x.isdigit():
+                    r.add(int(x))
+                    break
+    return r
+
+
+def level_gaps(trace, level, log=None):
+    """[(a, b)]: the VM times a .. b of LEVEL's run between which the original did not tick (a >= 10), and where they
+    came from. From the trace's '# GAP' lines after the level's last LOAD; a trace from before them (2026-12-09) has
+    only its TICK lines, which --quiet-ticks thins out, so the gaps come from those and the times of the tool's own
+    log of the same run (log): exact where that logs every frame (camcmp's CAM, movecmp's POS, mgcmp, toolcmp), so only
+    the gaps of at most 11 between 10 VM times on each side that are 6 of 10 seen are kept"""
+    want = ('\\%s\\code' % level).lower()
+    lvl = on = False   # the level's last load; a later load of another level ends it
+    gaps, ticks = [], set()
+    with open(trace, encoding='utf-8', errors='replace') as f:
+        for ln in f:
+            if ln.startswith('LOAD '):
+                on = ln.rstrip().lower().endswith(want)
+                if on:
+                    lvl, gaps, ticks = True, [], set()
+                continue
+            if not on:
+                pass
+            elif ln.startswith('# GAP '):
+                p = ln.split()
+                gaps.append((int(p[2]), int(p[3])))
+            elif ln.startswith('TICK time='):
+                ticks.add(int(ln.split()[1][5:]))
+    if not lvl:
+        return [], 'no LOAD of %s in %s' % (level, trace)
+    if gaps:
+        return [g for g in gaps if g[0] >= 10], 'its GAP lines'
+    have = ticks | (log_times(log) if log and os.path.exists(log) else set())
+    times = sorted(have)
+    have |= set(range(1, 10))   # never ticked: the level's first frame (docs/VM.md 5)
+
+    def dense(lo, hi):   # the original's frames seen at 6 of these 10 VM times
+        return sum(1 for x in range(lo, hi) if x in have) >= 6
+
+    # a frame lasts at most 0.1 s ([0x4bb240], docs/ANALYSE.md 4.2), so a longer gap is a stretch neither logged
+    gaps = [(p, t) for p, t in zip(times, times[1:])
+            if t > p + 1 and p >= 10 and t - p <= 11 and dense(p - 10, p) and dense(t + 1, t + 11)]
+    return gaps, 'its TICK lines and %s (an older trace: the gaps where they log every frame)' % os.path.basename(log or '-')
+
+
+def add_stalls_arg(ap):
+    ap.add_argument('--stalls', action='store_true',
+                    help="the viewer skips the VM ticks the original's run skipped (its long frames: the music's "
+                         'start, the tracer), read from its vmtrace log (StrawberryRE.exe --vm-gaps)')
+
+
+def stall_args(a, orig):
+    """with --stalls, the viewer's arguments that skip the ticks the original's run skipped: --vm-gaps and a file of
+    them. orig is the tool's log of the original (DIR/<x>_orig_<tag>.txt); its run's vmtrace log is DIR/trace_<x>_<tag>.txt
+    (or DIR/trace_<x>_<LEVEL>.txt). The gaps go to DIR/gaps_<x>_<tag>.txt"""
+    if not getattr(a, 'stalls', False):
+        return []
+    d, base = os.path.split(orig)
+    x, tag = base[:-4].split('_orig_', 1)
+    trace = next((p for p in (os.path.join(d, 'trace_%s_%s.txt' % (x, tag)), os.path.join(d, 'trace_%s_%s.txt' % (x, a.level)))
+                  if os.path.exists(p)), None)
+    if not trace:
+        print('--stalls: no trace_%s_%s.txt next to %s: the viewer ticks every 0.01 s' % (x, tag, base))
+        return []
+    gaps, src = level_gaps(trace, a.level, orig)
+    path = os.path.join(d, 'gaps_%s_%s.txt' % (x, tag))
+    with open(path, 'w') as f:
+        f.writelines('%d %d\n' % g for g in gaps)
+    print("--stalls: %d gaps in the original's ticks (%s), %d VM times not ticked; the first: %s"
+          % (len(gaps), src, sum(q - p - 1 for p, q in gaps), ' '.join('%d->%d' % g for g in gaps[:6]) or '-'))
+    return ['--vm-gaps', path]
+
+
 def main(argv=None, setup=None):
     # setup(dbg, args), if given, runs before the game starts: other probes add their own breakpoints there
     here = os.path.dirname(os.path.abspath(__file__))
@@ -167,7 +251,7 @@ def main(argv=None, setup=None):
     gamedir = os.path.abspath(a.gamedir)
     exe = os.path.join(gamedir, 'Strawberry.exe')
     dbg = Debugger(exe, gamedir, out)
-    st = {'tick': None, 'init': None, 'held': (), 'goto': bool(a.goto), 'mark': 0, 'arrived': None}
+    st = {'tick': None, 'init': None, 'held': (), 'goto': bool(a.goto), 'mark': 0, 'arrived': None, 'prev': None}
 
     def flush_tick():
         # with --quiet-ticks the TICK line is written only once the tick sends something
@@ -192,6 +276,10 @@ def main(argv=None, setup=None):
     def on_tick(ctx):
         dbg.ntick += 1
         line = 'TICK time=%s frame=%s t=%.3f' % (dbg.u32(VAR_TIME), dbg.u32(VAR_FRAME), time.perf_counter() - dbg.t0)
+        t, prev = dbg.u32(VAR_TIME), st['prev']
+        if prev is not None and prev + 1 < t < prev + 1000:   # not the first tick of a level, which may still see
+            dbg.log('# GAP %d %d' % (prev, t))                # the last level's time (below 0 or far ahead)
+        st['prev'] = t
         if a.quiet_ticks:
             st['tick'] = line
         else:
@@ -214,6 +302,7 @@ def main(argv=None, setup=None):
     def on_load(ctx):
         path = dbg.cstr(dbg.u32(ctx.Esp + 4))
         dbg.log('LOAD %s' % path)
+        st['prev'] = None
         if a.goto and st['arrived'] is None and ('\\%s\\' % a.goto).lower() in path.lower():
             st['arrived'] = dbg.ntick
             dbg.log('# --goto: %s loaded' % a.goto)

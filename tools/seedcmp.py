@@ -165,6 +165,7 @@ def main():
     ap.add_argument('--out', default=os.path.join(root, 'out', 'shots'))
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
+    vmtrace.add_stalls_arg(ap)
     ap.add_argument('-v', '--verbose', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -174,7 +175,8 @@ def main():
                                      os.path.join(root, 'StrawberryRE.exe')) if os.path.exists(p)), None)
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
-    cmd = [exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view, '--mute',
+    cmd = [exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
+           '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view, '--mute',
            '--set-pos', a.set_pos, '--give-seeds', str(a.seeds)]
     rc = subprocess.call(cmd, stdout=subprocess.DEVNULL)
     if rc:

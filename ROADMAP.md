@@ -331,8 +331,9 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–96 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–97 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The original's stalls: the music's start (0.06 to 0.11 s under the tracer, [docs/SOUND.md](docs/SOUND.md) §5)
-   delays the threads that wait for a time inside it. A compare tool could read the original's ticks from its
-   trace and skip the same VM times in the viewer, so the comparisons after it line up.
+1. The frame between the ticks at 0 and 10: the original runs one (its walk, her volume query), the viewer runs both
+   ticks back to back ([docs/VM.md](docs/VM.md) §5). On Level_02 her walk starts a tick late, and with a run's gap
+   from 10 (`--stalls`) at the gap's end.
+2. MG_05's camera with `--stalls` (eye median 9.04 → 12.57 on the saved run): the kind-3 motion over a long frame.

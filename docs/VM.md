@@ -243,6 +243,23 @@ the cameras, the frame's list and its cull, then the walk over that list in its 
 Before, her query and the list came at the end of the tick and the walk ran in slot order with the previous tick's
 list.
 
+**The stalls** (2026-12-09). `Game::VMFrame` ends a frame: it ticks at the time the frame before set, then sets the
+time from this frame's clock. So the frame between the ticks T(i-1) and T(i) has the dt T(i+1) - T(i), and a long
+frame shows as a jump in the ticks' times. Traced on Level_07 with the wall clock of `vmtrace.py`'s TICK lines: the
+frame after the tick at 58 starts the music (SOUND.md §5) and lasts 0.08 s; the next frame takes it as its dt (the eye
+moves 49 where a frame moves it 6, her walk 38) and ticks at 59; the one after that ticks at 68. Times 60..67 never
+tick, and a thread that waits for one of them wakes at 68. The tracer's breakpoints make such frames too (Level_02:
+the ticks 10, 10, 15). Every frame is still preceded by a tick: the scripts' 331 (her walk for one frame), sent once a
+tick, moves her over the long frame's whole dt. `tools/vmtrace.py` writes `# GAP A B` when the level's VM ticks at A,
+then at B > A + 1. `StrawberryRE.exe --view --vm-gaps FILE` replays them (`vm_gap`, `vm_frame_dt`): the frame after
+the tick before A runs with dt (B - A) / 100 s (`World.fdt`, which the frame's steps take instead of 0.01), the times
+A + 1 .. B - 1 run nothing, and the animation events count frames, not VM times (`World.nskip`). A gap from 10 gives
+its dt to the frame after 10, since the viewer runs the ticks at 0 and 10 back to back (the frame between them, which
+the original has, is not modelled). The compare tools take `--stalls` (`vmtrace.stall_args`): the gaps from their
+run's trace, or for a trace from before the `# GAP` lines, from its TICK lines and the tool's own log where that logs
+every frame (a frame lasts at most 0.1 s, so a gap of more than 11 is a stretch neither logged). Without `--vm-gaps`
+the viewer's logs are byte-equal to before.
+
 **Frame.** `Game::VMFrame` (`0x402600`) runs these steps:
 
 1. `VM::Tick` (`0x447880`):

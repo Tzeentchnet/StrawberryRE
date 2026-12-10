@@ -281,7 +281,8 @@ ten traced runs, 0.064 s on MG_02 and 0.067 s on Level_08 (timed per call of App
 `0x456c30`, the stream's start; no `CreateFileA` is seen, the WAV opens through `mmio`). The next frame's dt takes
 it, so the VM's next tick jumps (Level_07: 59 → 66, or 60 → 70), and a thread waiting for a time in between wakes
 late. Level_07's NPC 1110 waits for 60 (302 sub-ids 42 [2000] and 45): it starts 0.06 to 0.10 s late in the
-original, which `tools/npccmp.py` shows as the viewer that far ahead (NPC.md §7). The viewer has no stall. The title (`0x42d300(0, 1)`) plays at the
+original, which `tools/npccmp.py` shows as the viewer that far ahead (NPC.md §7). The viewer has no stall of its own:
+the compare tools' `--stalls` replay a run's long frames (`--vm-gaps`, VM.md §5). The title (`0x42d300(0, 1)`) plays at the
 trailer's end (`0x40206d`, `0x402175`: App::BootStep's paths for videos 10 and 20 only, VIDEO.md §3). After the logos
 App::BootStep goes to the language page by `0x40210a`, which plays nothing: the language page is silent (live, 55 s
 from the start with no `0x42d300`). The other callers of `0x456ce0`: the player

@@ -228,6 +228,7 @@ def main():
     ap.add_argument('--exe')
     ap.add_argument('--keys', default='')
     ap.add_argument('--view-only', action='store_true')
+    vmtrace.add_stalls_arg(ap)
     ap.add_argument('--obj', type=int, help='log this slot each ride frame (MGOBJ) from --obj-from to --obj-to')
     ap.add_argument('--obj-from', type=int, default=0, help='VM time (1/100 s)')
     ap.add_argument('--obj-to', type=int, default=1 << 30)
@@ -244,7 +245,8 @@ def main():
                                      os.path.join(root, 'StrawberryRE.exe')) if os.path.exists(p)), None)
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
-    cmd = [exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
+    cmd = [exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
+           '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
     if a.keys:
         cmd += ['--press-vm', '--press', movecmp.view_press(a.keys)]
     rc = subprocess.call(cmd)

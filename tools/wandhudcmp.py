@@ -31,6 +31,7 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import wandcmp  # noqa: E402
+import vmtrace  # noqa: E402
 
 BP_SPRITE = 0x457c10          # (x, y, entry*, sx, sy, colour, flag, tex)
 SPRITES = 0x4cdc98            # the sprite table, 20 bytes an entry
@@ -173,6 +174,7 @@ def main():
     ap.add_argument('--out', default=os.path.join(root, 'out', 'shots'))
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
+    vmtrace.add_stalls_arg(ap)
     ap.add_argument('--all-quads', action='store_true',
                     help="log every plain quad of list 4, not only the HUD's images (their img = -texture)")
     ap.add_argument('-v', '--verbose', action='store_true')
@@ -193,7 +195,8 @@ def main():
     for title, extra, path in (('its own clock and camera', [], view),
                                ("the original's clock replayed (--wand-hud-replay)",
                                 ['--wand-hud-replay', orig], view.replace('.txt', '_replay.txt'))):
-        cmd = [exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--press-vm',
+        cmd = [exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
+               '--dir', a.gamedir, '--time', str(a.seconds), '--press-vm',
                '--press', wandcmp.view_keys(a.keys), '--anim-log', path, '--mute', '--set-pos', a.set_pos] + extra
         rc = subprocess.call(cmd, stdout=subprocess.DEVNULL)
         if rc:

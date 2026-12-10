@@ -146,6 +146,7 @@ def main():
     ap.add_argument('--out', default=os.path.join(root, 'out', 'shots'))
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
+    vmtrace.add_stalls_arg(ap)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     orig = os.path.join(a.out, 'anim_orig_%s.txt' % a.level)
@@ -157,7 +158,8 @@ def main():
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
     info, _, _ = load(orig)
-    cmd = [exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
+    cmd = [exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
+           '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
     if info.get('tool') == '0':
         cmd.append('--early-save')
     rc = subprocess.call(cmd)

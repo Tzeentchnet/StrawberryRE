@@ -304,6 +304,9 @@ once before its first list.
   track). All ten saved Level_07 traces have that long frame after 58 or 59 (0.065 to 0.11 s), so 1110's lead of
   0.06 to 0.10 s is the original's stall, which the viewer does not have. The walk `0x4805a0` was checked against
   `follow` (src/npc.c) instruction by instruction: the slow-down, the 700/s ramp, the samples and the carry match.
+  With `--stalls` (the run's gaps replayed, VM.md §5; 2026-12-09) a fresh 4 s run puts 1110 at +0.00..+0.01 s (+0.05
+  ..+0.06 without), and the saved run's at +0.01 s (+0.09..+0.10); the others' largest gaps grow at the long frames
+  (0.10 → 0.37 off the track at 0.15 and 0.59 s, the heading's turn over one long step).
 - **MG_02**, 30 s, every step: 160, 198 and 205 within 0.00..+0.01 s, 199 −0.02..−0.01 s. The 0.04 s lead of 160
   in an earlier run was a stall of that run.
 - **Level_08**, 10 s: all 5 within 0.85. The largest gaps are at the stops: arriving at a point with a wait, the

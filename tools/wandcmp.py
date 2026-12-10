@@ -290,6 +290,7 @@ def main():
     ap.add_argument('--out', default=os.path.join(root, 'out', 'shots'))
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
+    vmtrace.add_stalls_arg(ap)
     ap.add_argument('--tag')
     ap.add_argument('--set-pos', help='T:X,Y,Z: her feet moved there at VM time T s, in both (a test)')
     ap.add_argument('--tip', action='store_true', help="the wand's position and her blender's layers")
@@ -305,7 +306,8 @@ def main():
                                      os.path.join(root, 'StrawberryRE.exe')) if os.path.exists(p)), None)
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
-    cmd = [exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--press-vm',
+    cmd = [exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
+           '--dir', a.gamedir, '--time', str(a.seconds), '--press-vm',
            '--press', view_keys(a.keys), '--anim-log', view, '--mute']
     if a.set_pos:
         cmd += ['--set-pos', a.set_pos]

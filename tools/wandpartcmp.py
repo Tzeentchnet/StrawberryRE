@@ -34,6 +34,7 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import wandcmp  # noqa: E402
+import vmtrace  # noqa: E402
 
 BP_FRAME = 0x487abf           # 0x487a70, just after the pool's walk 0x48d700
 POOL = 0x5cd0cc
@@ -282,6 +283,7 @@ def main():
     ap.add_argument('--out', default=os.path.join(root, 'out', 'shots'))
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
+    vmtrace.add_stalls_arg(ap)
     ap.add_argument('-v', '--verbose', action='store_true')
     a = ap.parse_args()
     keys, pos, secs = RUNS[a.run]
@@ -299,7 +301,8 @@ def main():
                                      os.path.join(root, 'StrawberryRE.exe')) if os.path.exists(p)), None)
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
-    cmd = [exe, '--view', a.level, '--dir', a.gamedir, '--time', str(a.seconds), '--press-vm',
+    cmd = [exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
+           '--dir', a.gamedir, '--time', str(a.seconds), '--press-vm',
            '--press', wandcmp.view_keys(a.keys), '--anim-log', view, '--mute', '--set-pos', a.set_pos]
     rc = subprocess.call(cmd, stdout=subprocess.DEVNULL)
     if rc:
