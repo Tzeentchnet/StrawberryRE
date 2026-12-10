@@ -157,6 +157,16 @@ per instance:
 The loader then sets `inst+0x14c = S`, `inst+8 = (flags & 0xc1) | 1`, looks up the world cell (`0x413a50`, "An object
 outside the world").
 
+**The rotation** (`0x41e04a`). The file's x, y, z are stored negated, then negated back: R is built from the file's
+own (x, y, z, w). With s = 2 / (((w² + z²) + y²) + x²), or 1 for 0, the products are wx = w·(s x), wy = w·(s y),
+wz = w·(s z), xx = (s x)·x, xy = (s y)·x, xz = (s z)·x, yy = (s y)·y, yz = (s z)·y and zz = (s z)·z. The
+columns at `+0x34`, `+0x40` and `+0x4c` are then (1 − (zz + yy), xy + wz, xz − wy), (xy − wz, 1 − (zz + xx), yz + wx)
+and (xz + wy, yz − wx, 1 − (yy + xx)). The quaternions need not be unit length: Level_01's 2458 is (1.4142135, 0, 0,
+−1.4142135). The x87 runs at 24-bit precision there, as Direct3D leaves it, so every operation rounds to a float,
+and a right angle comes out exact: 2458's columns are (1, 0, 0), (0, 0, −1) and (0, 1, 0) in the original
+(movecmp's ONM line). At 53 bits that would give 5.96e-8 and −0.99999994. The viewer's `instance_rows` follows this
+in floats (2026-12-11).
+
 ## 4. Trajectory (`0x41c610`, 0x18 bytes) — *Woody*
 
 ```

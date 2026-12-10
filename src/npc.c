@@ -1,5 +1,6 @@
-/* npc.c - the NPCs of types 100 and 101 along their NpcPaths (npc.h, docs/NPC.md). The x87 code runs at 53-bit
- * precision: double for what stays on its stack, float where it stores.
+/* npc.c - the NPCs of types 100 and 101 along their NpcPaths (npc.h, docs/NPC.md). The original's x87 runs at
+ * 24-bit precision (Direct3D's; docs/PLAYER_MOVE.md): double here for what stays on its stack and float where it
+ * stores is an approximation of that.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include <math.h>
 #include <string.h>

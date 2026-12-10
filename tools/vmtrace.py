@@ -279,7 +279,7 @@ def frame_args(a, orig):
         return []
     path = os.path.join(d, 'frames_%s_%s.txt' % (x, tag))
     with open(path, 'w') as f:
-        f.writelines('%d %.5f\n' % q for q in fr)
+        f.writelines('%d %.9g\n' % q for q in fr)
     print("--frames: %d frames of the original (%s), %d VM times" % (len(fr), src, len(set(t for t, _ in fr))))
     return ['--vm-frames', path] + (['--vm-frames-label'] if getattr(a, 'frames_label', False) else [])
 
@@ -366,7 +366,7 @@ def main(argv=None, setup=None):
         st['prev'] = t
         clk = dbg.u32(CLOCK)   # the frame's dt and clock (App::UpdateTime 0x402470), whatever --quiet-ticks
         if clk:
-            dbg.log('# F %d %.6f %.6f' % ((t,) + struct.unpack('<2f', dbg.read(clk + 0x28, 4) + dbg.read(clk + 0x20, 4))))
+            dbg.log('# F %d %.9g %.9g' % ((t,) + struct.unpack('<2f', dbg.read(clk + 0x28, 4) + dbg.read(clk + 0x20, 4))))
         if a.quiet_ticks:
             st['tick'] = line
         else:

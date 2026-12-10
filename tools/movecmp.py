@@ -6,11 +6,12 @@
 # line per tick with the same position. Written for ROADMAP Phase 5 (docs/PLAYER_MOVE.md).
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/movecmp.py LEVEL [GAME_DIR] [--seconds N] [--out DIR] [--exe PATH] [--view-only] [--every T]
-                          [--keys "T:KEY[:D] ..."] [--tag NAME]
+                          [--keys "T:KEY[:D] ..."] [--tag NAME] [--soft N[,N..]]
   LEVEL: Garden, Level_01..08, MG_01..06. N: seconds of level time to compare (default 20).
   Writes DIR/move_orig_LEVEL.txt and DIR/move_view_LEVEL.txt (default out/shots), then compares them.
   --view-only: keep the original's log from an earlier run. --every T: print every T ticks (default 25) and every
   tick where the gap grows past 1 unit.
+  --soft N[,N..]: log these soft presses (SOFT lines) from the start, not only from when she stands on them.
   --keys: her input, the same in both: KEY (LEFT, RIGHT, UP, DOWN, SPACE) held from T to T+D s (default 0.15) of the
   level's VM time (vmtrace.py --keys-vm, StrawberryRE.exe --press-vm). --tag NAME: the logs are move_*_LEVEL_NAME.txt,
   so runs with keys keep the plain ones. Both logs get an INPUT line per update: the steering's input ramp S+0x58, its
@@ -60,7 +61,7 @@ def run_original(a, path):
 
             def u(o):
                 return struct.unpack_from('<I', b, o)[0]
-            out.write('POS %d %.3f %.3f %.3f %g %d state=%d ground=%d on=%d way=%d dir=%.4f,%.4f,%.4f dt=%.5f\n' % (
+            out.write('POS %d %.3f %.3f %.3f %g %d state=%d ground=%d on=%d way=%d dir=%.4f,%.4f,%.4f dt=%.9g\n' % (
                 t, f(0x240), f(0x244), f(0x248), f(0x2a0), b[0x2a4], u(0x25c), b[0x26c], u(0x314), b[0x77c],
                 f(0x674), f(0x678), f(0x67c), f(0x3ec)))
             out.write('FACE %d rev=%d f10=%.4f,%.4f,%.4f f1c=%.4f,%.4f,%.4f f34=%.4f,%.4f,%.4f\n' % (
@@ -81,7 +82,28 @@ def run_original(a, path):
                                     f(0x744), f(0x748), u(0x74c), b[0x28c], u(0x770)))
             # what she stands on: the contact +0x314 (0 the world, 2 an object) and its object +0x318 (its id +4)
             cobj = u(0x318)
-            out.write('ON %d type=%d obj=%08x id=%08x\n' % (t, u(0x314), cobj, dbg.u32(cobj + 4) if cobj else 0))
+            if a.soft and not st.get('soft0'):   # --soft: these objects' SOFT lines from her first update on
+                st['soft0'] = True
+                tab = dbg.u32(dbg.u32(0x4eb1b8) + 0x40)
+                for idx in a.soft:
+                    ob = dbg.u32(tab + 4 * idx)
+                    if ob and dbg.u32(ob + 4) & 0xffffff == idx:
+                        st.setdefault('touched', {})[ob] = idx
+                    else:
+                        print('--soft: no object %d' % idx)
+            # ... and the contact 0x4b6ef0 keeps for the platform motion 0x4b6ac0: its press node +0x31c, the point in
+            # that node's frame +0x320 and in the world +0x32c (docs/SOFT_PRESS.md §5)
+            out.write('ON %d type=%d obj=%08x id=%08x node=%d loc=%.9g,%.9g,%.9g pt=%.9g,%.9g,%.9g\n' % (
+                t, u(0x314), cobj, dbg.u32(cobj + 4) if cobj else 0, struct.unpack_from('<i', b, 0x31c)[0], f(0x320),
+                f(0x324), f(0x328), f(0x32c), f(0x330), f(0x334)))
+            node = struct.unpack_from('<i', b, 0x31c)[0]
+            if cobj and u(0x314) == 2 and node >= 0 and a.contact_matrix:
+                # the node's posed matrix (0x438490): the pool [clock]+0x2c, entry +0x68 + the model's +0x58[node]
+                k = dbg.u32(dbg.u32(dbg.u32(cobj + 0x14c) + 0x58) + 4 * node) + dbg.u32(cobj + 0x68)
+                mm = struct.unpack('<12f', dbg.read(dbg.u32(dbg.u32(0x50d174) + 0x2c) + 48 * k - 0x30, 48))
+                im = struct.unpack('<12f', dbg.read(cobj + 0x34, 48))   # its inst+0x34..+0x54 and the scale +0x58
+                out.write('ONM %d %s inst %s\n' % (t, ' '.join('%.9g' % v for v in mm),
+                                                    ' '.join('%.9g' % v for v in im)))
             # the objects she has stood on (docs/SOFT_PRESS.md): their position +0xc and matrix +0x34..+0x54, which
             # the soft press of message 122 [inst, 3] (behaviour +0x98) rewrites, and its node 0's point 0
             if cobj and u(0x314) == 2:
@@ -90,12 +112,14 @@ def run_original(a, path):
                 m = struct.unpack('<3f', dbg.read(ob + 0xc, 12)) + struct.unpack('<9f', dbg.read(ob + 0x34, 36))
                 beh = dbg.u32(ob + 0x98)
                 p0 = (0.0, 0.0, 0.0)
+                acc = 0.0
                 if beh and dbg.u32(beh) == 0x4bc354:
                     nodes = dbg.u32(beh + 0x20)
                     p0 = struct.unpack('<3f', dbg.read(dbg.u32(nodes + 0x10), 12))
-                out.write('SOFT %d %u %s p0=%.3f,%.3f,%.3f beh=%08x\n' % (
+                    acc = struct.unpack('<f', dbg.read(beh + 0x24, 4))[0]   # B+0x24: the 0.02 s steps' clock
+                out.write('SOFT %d %u %s p0=%.3f,%.3f,%.3f beh=%08x acc=%.9g\n' % (
                     t, slot, ' '.join('%.5f' % v if i >= 3 else '%.3f' % v for i, v in enumerate(m)), p0[0], p0[1],
-                    p0[2], dbg.u32(beh) if beh else 0))
+                    p0[2], dbg.u32(beh) if beh else 0, acc))
             # her input (docs/PLAYER_MOVE.md §12): the ramp S+0x58 (+0x6a4: dir, speed +0x6b0, target +0x6b4, full
             # +0x6b8, the times into it +0x6c8/+0x6cc, mode +0x6d0), its state S+0xc (+0x658), S+0x129..S+0x12b
             # (+0x775..+0x777), the half turn S+0x134 (+0x780) and its wait S+0x138 (+0x784), S+0x114 (+0x760), the
@@ -107,6 +131,9 @@ def run_original(a, path):
                           struct.unpack_from('<i', b, 0x7f4)[0], struct.unpack_from('<i', b, 0xd4)[0]))
             if not st.get('par'):
                 st['par'] = True
+                # the x87 control word in her update: precision bits 8-9 (0 = 24-bit, 2 = 53-bit, 3 = 64-bit)
+                cw = ctx.FloatSave.ControlWord & 0xffff
+                out.write('FPU cw=%04x precision=%d\n' % (cw, {0: 24, 2: 53, 3: 64}.get((cw >> 8) & 3, 0)))
                 out.write('PAR %s\n' % ' '.join('%g' % f(0x184 + 4 * i) for i in range(0x2f)))
                 out.write('SCALE %g\n' % f(0x60))
             if t > a.seconds * 100:
@@ -205,6 +232,9 @@ def main():
     ap.add_argument('--every', type=int, default=25)
     ap.add_argument('--keys', default='')
     ap.add_argument('--tag', default='')
+    ap.add_argument('--contact-matrix', action='store_true', help=argparse.SUPPRESS)   # ONM lines: a test
+    ap.add_argument('--soft', type=lambda v: [int(x) for x in v.split(',')], default=[],
+                    help='N[,N..]: these objects\' SOFT lines from the start, not only once she stands on them')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     orig = os.path.join(a.out, 'move_orig_%s.txt' % name(a))
@@ -219,6 +249,8 @@ def main():
            '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
     if a.keys:
         cmd += ['--press-vm', '--press', view_press(a.keys)]
+    if a.soft:
+        cmd += ['--soft-log', ','.join(map(str, a.soft))]
     rc = subprocess.call(cmd)
     if rc:
         sys.exit('%s exited with %d' % (exe, rc))

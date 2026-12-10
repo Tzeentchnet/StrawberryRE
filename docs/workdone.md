@@ -2177,3 +2177,39 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       the replay: Level_08's path fell from 100 to 29 %.
     - **Not done.** Level_03's soft-press launch heights and its bumper at 2.22 s, and the Garden's turn at 1.52 s.
       Fresh `# F` runs for the per-tick tools (ROADMAP §7).
+102. ~~Level_03 under the original's frames (Phase 5).~~ Done 2026-12-11 ([docs/SOFT_PRESS.md](SOFT_PRESS.md) §4–6;
+    [PLAYER_MOVE.md](PLAYER_MOVE.md) §7.2, §8.1, §8.3; [VM.md](VM.md) §5; [FORMAT_INS.md](FORMAT_INS.md) §3):
+    - **Traced.** movecmp logs the presses' B`+0x24` (SOFT `acc=`), the frames' dt at full precision (POS, vmtrace's
+      `# F`), her contact record (ON: `+0x31c`, `+0x320`, `+0x32c`), with `--soft N,..` the given presses from the
+      start, and the x87 control word (FPU). Three Level_03 runs of the original: the saved one and two fresh ones.
+    - **Found.**
+      - The presses' first tick is in the frame that closes page 0x20, with its dt (B`+0x24` = 0.0070425 at the next
+        frame). The viewer ticked them in tick 9 with 0.01 s instead, so every press stepped about 0.003 s early.
+      - A scripted jump's first step takes the dt of the frame that the tick ends (her `+0x3ec`), not 0.01.
+      - The platform motion (`0x4b6ef0`, `0x4b6ac0`) carries her down a press that sinks 2.53 in one step, past the
+        ground test's 2.2.
+      - Her physics runs during the bumper's flight, and its ground test lifts her weight off the press.
+      - The presses tick only on the frame's list, past its cull.
+      - The x87 runs at 24-bit precision (control word 0x007f: Direct3D's, the device created with flags 0x44), not
+        53. LoadIns's rotation (`0x41e04a`) gives exact right angles only at 24 bits.
+    - **Ported.** `frame_p` ticks the presses and tick 9 does not (with `--vm-frames` under the page). Message 338
+      passes `w->fdt`. `plat_store` / `plat_motion` / `mat34_inverse_x87` (in floats). Her physics after
+      `player_fly`, with no step and her pace from where the flight put her. `soft_tick_all` checks `Obj.stamp` and
+      `Obj.drawn`. `instance_rows` follows `0x41e04a` in floats. `--soft-log` (a test).
+    - **Checked**, with `--frames`:
+      - Level_03: her path within 0.08 at every tick (580 of 580; 415 before), and 575 / 576 of 576 on the fresh
+        runs. B`+0x24` is the original's to 7 digits in every frame, and the four presses are within 0.01 to 0.17
+        (1162 was 2.15, 1165 28.7).
+      - Level_02 and Level_04 at 100 % (largest height gap 1.50 → 0.55 and 0.09).
+      - The other levels and the rides unchanged. blendcmp Level_03: 11 of 12 the same (10), the bumper's blends
+        at 2.22 s exact.
+
+      Without the flag, the compare tools are unchanged but for Level_03:
+      - with `--stalls`, faces 0.52 → 0.05, voices 3.05 → 0.13 s, tools 0.98 → 0.55, path 71.7 → 64.8 %;
+      - its jumps' launch heights depend on the presses' 0.02 s steps, which the viewer's 0.01 s frames place
+        elsewhere.
+
+      Her start on Level_01 now holds at −366.346 as in the original; with the platform motion and the old rotation
+      it walked 0.13 in 60 s. All 15 levels run 60 s.
+    - **Not done.** The port's double intermediates where the original rounds every operation to a float. Level_03's
+      landing blends 0.01 to 0.03 s early (ROADMAP §7).

@@ -5,8 +5,10 @@ under the player and spring back. Examples are Level_03's mushrooms and the many
 scripts list. Ported in `src/soft.c` and `src/view.c` (`--view`), checked live against the original with
 `tools/movecmp.py` (§6). Written for ROADMAP Phase 5 (2026-12-04).
 
-The x87 code runs at 53-bit precision: the port keeps in `double` what stays on the FPU stack and rounds to `float`
-where the original stores.
+The x87 runs at 24-bit precision: Direct3D sets it so when the device is created without `D3DCREATE_FPU_PRESERVE`
+(the flags are 0x44), and `tools/movecmp.py` reads the control word 0x007f in her update (2026-12-11). So every x87
+operation rounds to a float. The port keeps in `double` what stays on the FPU stack and rounds to `float` where the
+original stores: an approximation, off by a rounding at most per operation (ROADMAP §7).
 
 ## 1. Message 122 and the behaviours
 
@@ -117,8 +119,16 @@ The parameters:
 listed object with `+8` bit 0x80 (it passed its cull) and kind 1 that has a behaviour, it calls slot 9. If that returns
 1, as the soft press's does, the behaviour ticks only when the player's position (App`+0x9c`, `+0xc`) is less than 800
 from the object (squared distance below 640,000, `0x4bb25c`). Otherwise it always ticks. Nothing ticks while App`+0x190`
-has bit 8. Under `--vm-frames`, the viewer skips the tick in the frame that closes page 0x20 (`frame_p`, [VM.md](VM.md)
-§5).
+has bit 8.
+
+The viewer (2026-12-11) takes the frame's list and its cull from `tick_list` (`Obj.stamp`, `Obj.drawn`): before the
+first list, every attached press within 800 ticks. On Level_03, 1162 stops at 1.46 s in both, where she is still
+about 630 from it; on distance alone the viewer ticked it until 1.67 s.
+
+Under page 0x20 the first tick is in the frame that closes the page, with that frame's dt: on a fresh Level_03 run,
+B`+0x24` is 0 under the page and 0.0070425 s, that frame's dt, at the next frame. With `--vm-frames` the viewer ticks
+the presses in that frame (`frame_p`) and not in its tick 9 ([VM.md](VM.md) §5). It had ticked them in tick 9 with
+0.01 s, so every press stepped about 0.003 s early (one frame early at times) for the whole run.
 
 **The tick**, when active (B`+4`):
 
@@ -163,6 +173,24 @@ Her physics `0x478f50`, after the ground test (`0x4795b9`):
 The ground test makes the object her contact whenever the floor it settles on is an instance's (`0x4b731e`: floor type
 3 in `0x4ec1f0`): from the ray, or from the floor under the ray's start. A floor of the world makes the contact 0.
 
+**The platform motion** (ported 2026-12-11). On every hit the ground test keeps the contact (`0x4b6ef0`, her `+0x314`
+record C; type 3 in C`+0` keeps the old one):
+
+- an object hit: C`+4` = the object, C`+8` = its press node (`0x4ec208`), C`+0x18` = the hit point (her feet),
+  C`+0xc` = that point in the node's frame (the inverse of its posed matrix, `0x4a9e60`), C`+0x30` = the floor's
+  normal and C`+0x24` the normal in the node's frame; then type 2;
+- a world hit: the same with no object, type 0;
+- no hit: `0x4b6aa0` clears C`+0`, C`+4` and the normal (0, 1, 0).
+
+Her physics (`0x4791aa`) then aims the sweep at her feet + the platform motion (`0x4b6ac0`) + the step. The motion is
+C`+0xc` through the node's posed matrix now (`0x438490`; the object is posed first when its `+0x64` is not the
+frame's count), less C`+0x18`; 0 without an object. A press ticks after her update, so she rides it down one frame
+later: on Level_03 at 2.17 s 1165 sinks 2.53 in one step, past the ground test's reach of 2.2. Without the motion,
+she stayed up and fell after it.
+
+`0x4a9e60` (M, s1, s2, s3, out) inverts by cofactors. `0x4b6ef0` passes the scales 1, 2 and 3, which are unequal, so
+the general path runs (`mat34_inverse_x87`). With equal scales it returns the transpose over s².
+
 **The press** `0x4b5600`(0, p, dir). For each point, d = its distance to p in xz, at most R = B`+0xa4`. Its force =
 (((R − d) / R) · B`+0xa8` + B`+0xac`) · 0.1 · dir.y. With the init's parameters that is up to 3 a substep under her
 feet, and nothing 300 away. The force stays until the next physics frame lifts it, so it acts in every step in between.
@@ -170,10 +198,25 @@ feet, and nothing 300 away. The force stays until the next physics frame lifts i
 ## 6. Check
 
 `tools/movecmp.py` also logs, per frame, every object she has stood on (contact type 2): its position `+0xc`, its
-matrix `+0x34..+0x54`, and its behaviour's node 0 point 0 (SOFT lines). The viewer's `--anim-log` writes the same for
-the soft presses she has stood on. Each body springs from its reset on, before she reaches it. The original's first
-frames shift its clock as they shift her path ([PLAYER_MOVE.md](PLAYER_MOVE.md) §6), so the tool aligns the two by the lag that best
-fits the object's height over its first 2 s.
+matrix `+0x34..+0x54`, its behaviour's node 0 point 0 and B`+0x24` (SOFT lines, `acc=`). The viewer's `--anim-log`
+writes the same for the soft presses she has stood on. `--soft N[,N..]` logs those objects from the start
+(`StrawberryRE.exe --soft-log`). Each body springs from its reset on, before she reaches it. The tool aligns the two
+by the lag that best fits the object's height over its first 2 s.
+
+**With the original's frames** (`--frames`, 2026-12-11), on three runs of Level_03 (the saved one and two fresh ones):
+B`+0x24` is the original's to 7 digits in every frame, and all four presses are within 0.01 to 0.17 of it for the
+whole run, 1162 included. Her path is within 0.08 of the original's at every tick (580 of 580; 415 before). It took
+these fixes:
+
+- the presses' first tick in the frame that closes the page (§4);
+- the first step of a scripted jump with the frame's dt ([PLAYER_MOVE.md](PLAYER_MOVE.md) §8.1);
+- the platform motion (§5);
+- her physics during the bumper's flight, whose ground test lifts her weight off 1165 at 2.22 s
+  ([PLAYER_MOVE.md](PLAYER_MOVE.md) §7.2);
+- the cull (§4).
+
+**Without it** (the table below, from 2026-12-04), the viewer's 0.01 s frames step the presses at other moments than
+the original's, and her jumps start 5 or 6 units off.
 
 Level_03, 4 s: the mushroom she starts on (1162) and the three she jumps to (1163, 1164, 1165):
 
@@ -197,8 +240,4 @@ the static floor left her 8–11 lower. The second jump starts at −116.96 and 
 
 - The world collision (B`+0xb4`, message 123 [inst, 4, 7, n]) and its pushes D.
 - The bounce sounds (B`+0xb8`, the callback B`+0xc8`, B`+0xcc`).
-- The cull's part in the tick: the viewer has no game camera, so it ticks every attached soft press within 800 of the
-  player, seen or not.
 - Behaviour kinds 1 (`0x4bc324`) and the rest (`0x4bc384`).
-- The platform motion her contact keeps (`0x4b6ef0` stores the contact in the object's press node frame, `0x4b6ac0`
-  moves her with it); she follows the sinking floor through the sweep and the ground test.

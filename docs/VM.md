@@ -324,9 +324,9 @@ the first at 10 on):
 - A later frame under the same label has its clock (`frame_now`) half of the earlier frames' dt on, at most
   0.0045 s.
 - Under page 0x20, the first line's frame is the one that closes the page. Its UpdateTime still has the page's bit, so
-  her update does not move her (every page level's original logs her at her start until the frame after it), and the
-  soft presses do not tick (`frame_p`, [SOFT_PRESS.md](SOFT_PRESS.md) §4). The tick at 0's walk (331) moves her from
-  the next frame on.
+  her update does not move her (every page level's original logs her at her start until the frame after it). The
+  soft presses take their first tick in it, with its dt (`frame_p`; B`+0x24` on Level_03, [SOFT_PRESS.md](SOFT_PRESS.md)
+  §4), and not in the viewer's tick 9. The tick at 0's walk (331) moves her from the next frame on.
 - On the Garden, MG_01 and MG_06, the viewer's ticks 1..9 are the load's frame, and the first line's frame is the
   second frame.
 - Past the last line, the viewer's own 0.01 s frames go on.

@@ -331,16 +331,20 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–101 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–102 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. Level_03 under `--frames` (415 of 580 ticks on her path): the soft presses launch jumps 2 and 3 5 to 6 units off
-   the original's height (the third lands at 209 against 210), and the viewer misses the bumper at 2.22 s and falls
-   at 2.15 instead (blendcmp's two unmatched blends). Next: a per-frame trace of the presses' bodies (B`+0x24`, the
-   0.02 s steps) against the original's frames. Also the Garden's waypoint turn at 1.52 s (0.006 apart), and Level_07's
-   sound event 33 (soundcmp), queued in the drain after the viewer's tick at 88, the original's at 87.
-2. Fresh runs of the original with the `# F` lines for the tools that log per tick, not per frame (camcmp, animcmp,
+1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
+   to a float. The port keeps doubles for what stays on the FPU stack (soft.c, way.c, npc.c, player.c, camera.c,
+   view.c's queries), which is off by a rounding per operation. Move one module at a time to float arithmetic and
+   measure each with the compare tools under `--frames`: the soft presses first (movecmp's SOFT lines carry B`+0x24`
+   and the bodies per frame), then her sweep and floor queries, the Ways, the rides (mgcmp).
+2. Level_03's landing blends (blendcmp `--frames`: 1007 → 1009 and 1009 → 1004 0.01 to 0.03 s early). The Garden's
+   waypoint turn at 1.52 s (770 of 1,971 under `--frames`). Level_07's sound event 33 (soundcmp), queued in the drain
+   after the viewer's tick at 88, the original's at 87.
+3. Fresh runs of the original with the `# F` lines for the tools that log per tick, not per frame (camcmp, animcmp,
    npccmp, soundcmp, voicecmp, wakecmp), then the whole compare suite with `--frames`. None of the saved traces in
-   `out/shots` has them; only this step's two fresh runs (blendcmp Level_03, camcmp MG_05) do. `--frames` also
-   settles the old pairing question at a gap, since the viewer's labels are then the original's.
-3. Without the flags the viewer still runs one 0.01 s frame per VM time. Whether the game build should run the
-   machine's real frames (App::UpdateTime's dt, one or two a VM time) is left for Phase 7; MG_05's stop depends on it.
+   `out/shots` has them; only blendcmp Level_03's and camcmp MG_05's fresh runs do. `--frames` also settles the old
+   pairing question at a gap, since the viewer's labels are then the original's.
+4. Without the flags the viewer still runs one 0.01 s frame per VM time. Whether the game build should run the
+   machine's real frames (App::UpdateTime's dt, one or two a VM time) is left for Phase 7; MG_05's stop and Level_03's
+   jump heights depend on it.

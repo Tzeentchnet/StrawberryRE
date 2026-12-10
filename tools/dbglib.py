@@ -31,6 +31,7 @@ STATUS_WX86_BREAKPOINT = 0x4000001F
 STATUS_WX86_SINGLE_STEP = 0x4000001E
 CONTEXT_i386 = 0x10000
 CONTEXT_CONTROL_INTEGER = CONTEXT_i386 | 0x1 | 0x2
+CONTEXT_FLOATING_POINT = CONTEXT_i386 | 0x8   # get_ctx's FloatSave: the x87 control word (its precision, bits 8-9)
 TF = 0x100
 
 # --- structures ------------------------------------------------------------
@@ -126,7 +127,7 @@ class Debugger:
             h = k32.OpenThread(THREAD_ALL_ACCESS, False, tid); self.threads[tid] = h
         return h
     def get_ctx(self, tid):
-        ctx = WOW64_CONTEXT(); ctx.ContextFlags = CONTEXT_CONTROL_INTEGER
+        ctx = WOW64_CONTEXT(); ctx.ContextFlags = CONTEXT_CONTROL_INTEGER | CONTEXT_FLOATING_POINT
         if not k32.Wow64GetThreadContext(self.thread(tid), ctypes.byref(ctx)):
             raise OSError(ctypes.get_last_error(), 'Wow64GetThreadContext')
         return ctx

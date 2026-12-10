@@ -2,8 +2,8 @@
  *
  * Slots: 0 dtor 0x43bc50, 1 tick 0x4b3210, 2 reset 0x4b25b0, 3 lift 0x4b55b0, 5 press 0x4b5600, 6 message 123
  * 0x4b5120, 9 0x44f750 (returns 1: tick only within 800 of the player), 11 init 0x4b2160.
- * The x87 code runs at 53-bit precision: what stays on the FPU stack is kept in double, what the original stores is
- * rounded to float.
+ * The original's x87 runs at 24-bit precision (Direct3D's; docs/SOFT_PRESS.md): keeping in double what stays on the
+ * FPU stack and rounding to float what the original stores is an approximation of that.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include <math.h>

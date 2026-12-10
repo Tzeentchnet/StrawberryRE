@@ -10,8 +10,11 @@ soft presses that sink under her, such as Level_03's mushrooms ([SOFT_PRESS.md](
 walls (§9) and the slide down slopes that are too steep (§10). Her input since 2026-12-06 (§12): the walk and the half
 turn from the arrows, the jump button, and the clip choice's walk and run. What is left is in §11.
 
-The x87 code runs at 53-bit precision: the port keeps in `double` what stays on the FPU stack and rounds to `float`
-where the original stores.
+The x87 runs at 24-bit precision: Direct3D sets it so when the device is created without `D3DCREATE_FPU_PRESERVE`,
+and movecmp reads the control word 0x007f in her update (its FPU line, 2026-12-11). So every operation rounds to a
+float. The port keeps in `double` what stays on the FPU stack and rounds to `float` where the original stores: an
+approximation, off by a rounding at most per operation (ROADMAP §7). The newer code (the platform motion, the
+instances' rotation) is in floats.
 
 ## 1. Her fields
 
@@ -216,8 +219,11 @@ the lag in ticks.
 `--frames` (2026-12-11, [VM.md](VM.md) §5) makes the viewer run the original's frames, each with its own dt, so the
 two step alike. Same-label positions then match: Level_01, 02, 04, 06, 07 and 08 are within 0.02 of the original's
 path. Level_07 has 925 of 925 ticks on it (123 without the flag), MG_02 1,968 of 1,968, and the Garden 770 of 1,971
-(the waypoint turn at 1.52 s). On Level_03, her jumps start, peak and first land as in the original. The soft presses
-launch jumps 2 and 3 5 to 6 units off, and the bumper at 2.22 s is missed: the viewer falls at 2.15.
+(the waypoint turn at 1.52 s). On Level_03, since 2026-12-11, her path is within 0.08 of the original's at every tick (580 of 580; 415 before, and
+575 to 576 of 576 on two fresh runs). Her three jumps start and land at the original's heights, and the bumper at
+2.22 s flies her on its curve. Five fixes did it: the soft presses' first tick, the scripted jump's first step, the
+platform motion, her physics in the flight, and the presses' cull ([SOFT_PRESS.md](SOFT_PRESS.md) §6). Level_02
+and Level_04 come to 100 % as well (largest height gap 1.50 → 0.55 and 0.09).
 
 The animation requests (tools/animcmp.py, FORMAT_ANI.md §9) gain from her movement: Level_02 13 of 15 with the
 bumper (10 with the walk alone, 9 before), Level_04 7 of 7,
@@ -247,8 +253,12 @@ marker's direction, second point minus first, flattened and normalized, is the d
 
 ### 7.2 The flight `0x47d500`
 
-Her update calls it in state 3 in place of state 0 (`0x452358`); the physics `0x478f50` still runs after it, and the
-positions logged live lie on the curve, so the port leaves the physics out while she flies. Each frame:
+Her update calls it in state 3 in place of state 0 (`0x452358`), and the physics `0x478f50` still runs after it. The
+step `+0x250` is 0 from the flight's first frame (movecmp), so the physics sweeps her in place. It runs the ground
+test, which finds her in the air once the curve lifts her, clears her contact and lifts her weight off the soft press
+she left. It also sets her pace `+0x298` to 0, the distance it moved her. The positions logged live lie on the curve.
+The port runs it too (2026-12-11). Without it, Level_03's 1165 kept her weight after the bumper at 2.22 s and sank
+up to 20 units deeper than the original's. Each frame:
 
 1. Request 47 (clip 1028, priority 2000) is posted.
 2. tn = `+0xc48` + dt, u = 2 tn / `+0xc4c` (a float): each leg takes half the length.
@@ -303,7 +313,8 @@ sweep, the ground test).
 It resets her controller (slot 6) and clears `+0x2fc`. Kind 0: the hold `+0x278` = 0 (forced, `0x4541d0`), the big jump
 (set 1), sound 7. Kind 1: the jump (set 0). Any other kind logs "START_JUMPER : Type de saut inconnu !!!". Both go
 through `0x44d150`: J`+0x2c` = 0, J`+0x4e` = 0, then `0x44d0d0` (the set; state 0; the rise from its start; **one step
-of the last frame's dt at once**; J`+0x4c` = 0; a voice 0x48 + `rand() % 6`, and 0x64 when `+0xd28` > 0) and J`+0x34`
+of the last frame's dt at once**, her `+0x3ec` as her update in the frame that this tick ends left it (the
+viewer's frame dt in the drain; it had 0.01 s); J`+0x4c` = 0; a voice 0x48 + `rand() % 6`, and 0x64 when `+0xd28` > 0) and J`+0x34`
 = 1: a scripted jump cannot be cut short. Live on Level_03 the first update after it shows t = −0.29912 =
 −0.30937 + one dt.
 
@@ -355,7 +366,7 @@ step `0x44cf00` uses 0 for the speed down past the parabola: she hovers ([TOOLS.
 ### 8.3 The sweep and the ground test
 
 Her physics `0x478f50` asks the sweep `0x4b7490`(feet `+0x240`, start `+0x308`, target = feet + platform motion
-(`0x4b6ac0`, none) + step, radius `+0x188` (50), height 170, 32, 20, —, frame `+0x2a8`). Its centre S is half the
+(`0x4b6ac0`: her contact object's motion since the last ground test, [SOFT_PRESS.md](SOFT_PRESS.md) §5) + step, radius `+0x188` (50), height 170, 32, 20, —, frame `+0x2a8`). Its centre S is half the
 height (85) above her feet.
 
 1. **The mode.** The target more than 0.1 above the start: rising (3); more than 0.1 below: falling (2); else 0. The
@@ -600,8 +611,7 @@ The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, M
 
 ## 11. Not ported
 
-- The sweep's head check (two rays `0x416410` up to 11 above her head), the platform motion (`0x4b6ac0`); her
-  ground test on the real ray `0x416410` (§8.3, §10.6), which is ported now ([RAY.md](RAY.md)) but not used there;
+- The sweep's head check (two rays `0x416410` up to 11 above her head); her ground test on the real ray `0x416410` (§8.3, §10.6), which is ported now ([RAY.md](RAY.md)) but not used there;
   the walls' dynamic list but for the dream plant, and the frame `+0x2a8` (§9). Two places where the walls differ
   showed up with her input (§12.6): an object's walls (Level_07's instance 12) at the foot of a fall, and her landing
   at the foot of the wall she ran against.

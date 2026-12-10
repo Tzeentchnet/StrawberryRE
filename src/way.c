@@ -1,5 +1,6 @@
-/* way.c - the Ways and the player's query 0x46ec10 (way.h, docs/PLAYER_MOVE.md §2). The x87 code runs at 53-bit
- * precision: double for what stays on its stack, float where it stores.
+/* way.c - the Ways and the player's query 0x46ec10 (way.h, docs/PLAYER_MOVE.md §2). The original's x87 runs at
+ * 24-bit precision (Direct3D's; docs/PLAYER_MOVE.md): double here for what stays on its stack and float where it
+ * stores is an approximation of that.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include <math.h>
 #include <string.h>

@@ -309,6 +309,8 @@ typedef struct {
     float setpos[3];
     int32_t list_log[8];     /* --list-log: the VM times (1/100 s) whose list --anim-log writes (OLIST) */
     int nlist_log;
+    uint32_t soft_log[8];    /* --soft-log: object slots whose SOFT line --anim-log writes from the start (movecmp --soft) */
+    int nsoft_log;
     struct { int32_t t; float clock, x, y; } *whrep;   /* --wand-hud-replay: the original's clocks (wandhudcmp) */
     int nwhrep;
     FILE *seedrep;           /* --seed-replay: the original's SEED lines (tools/seedcmp.py), their speeds used here */
@@ -323,6 +325,12 @@ typedef struct {
     int32_t contact;     /* her contact's object (+0x318) after the last physics, -1 = the world or none */
     int64_t col_contact; /* +0x54: the VM collision she presses (0x4b7210's events), -1 = none */
     int32_t soft_last;   /* +0x3d4: the last object with a behaviour she pressed, -1 = none */
+    struct {             /* her contact +0x314 as 0x4b6ef0 keeps it for the platform motion 0x4b6ac0 */
+        int32_t slot;    /* +0x318: the object, -1 = the world or none (type 0, 0x4b6aa0) */
+        uint32_t nd;     /* +0x31c: its press node's index (0x4ec208), here the node itself */
+        float local[3];  /* +0x320: the contact point in the node's frame (the inverse of its posed matrix) */
+        float pt[3];     /* +0x32c: the contact point (her feet on the hit) */
+    } plat;
     Dialog *dial;        /* [0x558638]: the type-110 holder of the dialogue cards (src/dialog.c), NULL = none */
     DialogCam cam;       /* the camera object as the frame leaves it for 0x45c920 */
     Voice voice;         /* App+0x132c: the voice lines and their subtitle box (src/voice.c) */
@@ -928,7 +936,7 @@ static int obj_setup(World *w)
         o->mask = 0xffffffffu;
     }
     w->cut[0] = 4000, w->cut[1] = 1200, w->cut[2] = 400;
-    w->contact = w->soft_last = -1;
+    w->contact = w->soft_last = w->plat.slot = -1;
     w->col_contact = -1;
     w->sbox = -1;
     w->bfly = -1;
@@ -1865,11 +1873,82 @@ static void player_contacts(World *w)
  * 13 units aside, over another polygon). Then 0x4798a0 keeps the floor's normal for the slide (player_slope). Without
  * a floor in reach it asks the floor under the ray's start: within 43.2 she is still on the ground, flat (no floor at
  * all counts, at the ray's start). +0x264 is the floor's height, +0x268 her feet above it */
+/* 0x4a9e60's general path (its scales unequal: 0x4b6ef0 passes 1, 2, 3) at the game's 24-bit x87, so in floats: the
+ * inverse by cofactors, the six products of the last two columns first, the reciprocal of the determinant (0 for a
+ * zero determinant), then the translation from the inverse's entries. mat34_inverse keeps doubles, which the
+ * original never has */
+static void mat34_inverse_x87(const Mat34 *a, Mat34 *o)
+{
+    const float (*m)[4] = a->m;
+    /* the original's column order: M0..M2 the x column, M3..M5 y, M6..M8 z, then the translation */
+    const float M0 = m[0][0], M1 = m[1][0], M2 = m[2][0], M3 = m[0][1], M4 = m[1][1], M5 = m[2][1];
+    const float M6 = m[0][2], M7 = m[1][2], M8 = m[2][2], T9 = m[0][3], T10 = m[1][3], T11 = m[2][3];
+    float f8 = M8 * M4, fc = M7 * M5, f14 = M8 * M3, f18 = M7 * M3, f10 = M6 * M5, f1c = M6 * M4;
+    float det = ((((f8 * M0 - fc * M0) - f14 * M1) + f10 * M1) + f18 * M2) - f1c * M2;
+    float r = det == 0 ? det : 1.0f / det;
+    float v[12];
+    v[0] = (f8 - fc) * r, v[1] = (M7 * M2 - M8 * M1) * r, v[2] = (M5 * M1 - M4 * M2) * r;
+    v[3] = (f10 - f14) * r, v[4] = (M8 * M0 - M6 * M2) * r, v[5] = (M3 * M2 - M5 * M0) * r;
+    v[6] = (f18 - f1c) * r, v[7] = (M6 * M1 - M7 * M0) * r, v[8] = (M4 * M0 - M3 * M1) * r;
+    v[10] = -((v[7] * T11 + T10 * v[4]) + v[1] * T9);
+    v[11] = -((T9 * v[2] + T10 * v[5]) + T11 * v[8]);
+    v[9] = -((T9 * v[0] + T10 * v[3]) + T11 * v[6]);
+    for (int k = 0; k < 3; k++)
+        o->m[0][k] = v[3 * k], o->m[1][k] = v[3 * k + 1], o->m[2][k] = v[3 * k + 2];
+    o->m[0][3] = v[9], o->m[1][3] = v[10], o->m[2][3] = v[11];
+}
+
+/* 0x4b6ef0 from the ground test: the contact on object slot (her feet pt on its press node nd), or the world's / none
+ * (slot -1). The point goes into the node's frame through the inverse of its posed matrix (0x4a9e60). The contact's
+ * normal in that frame (+0x24) is not kept: nothing the port runs reads it */
+static void plat_store(World *w, int32_t slot, int32_t press, const float pt[3], float now)
+{
+    w->plat.slot = -1;
+    if (slot < 0 || (uint32_t)slot >= w->ins.nslots) return;
+    Obj *o = &w->obj[slot];
+    if (o->model < 0 || press < 0 || (uint32_t)press >= w->ins.model[o->model].npress) return;
+    int anim;
+    float frame;
+    obj_pose(w, o, now, &anim, &frame);
+    uint32_t nd = w->ins.model[o->model].press[press];
+    Mat34 inv;
+    mat34_inverse_x87(&w->pose[nd], &inv);
+    const float (*a)[4] = inv.m;
+    for (int r = 0; r < 3; r++)
+        w->plat.local[r] = ((a[r][2] * pt[2] + a[r][1] * pt[1]) + a[r][0] * pt[0]) + a[r][3];
+    memcpy(w->plat.pt, pt, sizeof w->plat.pt);
+    w->plat.nd = nd;
+    w->plat.slot = slot;
+}
+
+/* 0x4b6ac0, the platform motion: the contact point carried by its node's pose now (0x438490, the object posed first
+ * when it was not this frame), less where it was. Zero on the world or in the air. A soft press she stands on sinks
+ * between her updates (its tick comes after hers, SOFT_PRESS.md §4), and this carries her down with it: a step of
+ * 2.53 at Level_03's 2.17 s, past the ground test's 2.2 */
+static void plat_motion(World *w, float now, float mv[3])
+{
+    mv[0] = mv[1] = mv[2] = 0.0f;
+    if (w->plat.slot < 0) return;
+    Obj *o = &w->obj[w->plat.slot];
+    if (o->model < 0) return;
+    int anim;
+    float frame;
+    obj_pose(w, o, now, &anim, &frame);
+    const float (*m)[4] = w->pose[w->plat.nd].m;
+    const float *l = w->plat.local;
+    for (int r = 0; r < 3; r++) {
+        float q = ((m[r][2] * l[2] + m[r][1] * l[1]) + m[r][0] * l[0]) + m[r][3];
+        mv[r] = q - w->plat.pt[r];
+    }
+}
+
 static void player_move(World *w, float now)
 {
     Player *p = &w->player;
-    float t[3], s[3];
-    for (int i = 0; i < 3; i++) t[i] = (float)((double)p->pos[i] + p->step[i]);
+    float t[3], s[3], mv[3];
+    /* 0x4791aa: the sweep's target, her feet + the platform motion + the step */
+    plat_motion(w, now, mv);
+    for (int i = 0; i < 3; i++) t[i] = (p->pos[i] + mv[i]) + p->step[i];
     if (!w->floor_stamp) {
         memcpy(p->pos, t, sizeof t);
         return;
@@ -1964,6 +2043,8 @@ static void player_move(World *w, float now)
             w->col_contact = col;
         }
     }
+    if (ground) plat_store(w, contact, hit->type == 3 ? hit->poly : -1, p->pos, now);   /* 0x4b7353, 0x4b740e */
+    else w->plat.slot = -1;   /* 0x4b6aa0 */
     player_slope(p, plane);   /* 0x4798a0, still with the last frame's +0x26c */
     p->on_ground = (uint8_t)ground;
     p->above = (float)((double)p->pos[1] - p->floor_y);
@@ -4141,11 +4222,13 @@ static void class_tick(World *w, float now, int mode)
             if (w->animlog)   /* the soft presses she has stood on: their matrix and position (tools/movecmp.py) */
                 for (uint32_t k = 0; k < w->ins.nslots; k++) {
                     const Obj *so = &w->obj[k];
-                    if (!so->touched || !so->soft) continue;
+                    int listed = 0;
+                    for (int q = 0; q < w->nsoft_log; q++) listed |= w->soft_log[q] == k;
+                    if (!(so->touched || listed) || !so->soft) continue;
                     const float (*r)[4] = so->soft->rows;
-                    fprintf(w->animlog, "SOFT %d %u %.3f %.3f %.3f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f\n", t, k,
-                            r[0][3], r[1][3], r[2][3], r[0][0], r[1][0], r[2][0], r[0][1], r[1][1], r[2][1], r[0][2],
-                            r[1][2], r[2][2]);
+                    fprintf(w->animlog, "SOFT %d %u %.3f %.3f %.3f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f "
+                            "acc=%.9g\n", t, k, r[0][3], r[1][3], r[2][3], r[0][0], r[1][0], r[2][0], r[0][1], r[1][1],
+                            r[2][1], r[0][2], r[1][2], r[2][2], so->soft->acc);
                 }
             if (w->animlog) {
                 const Jumper *j = &w->player.jump;
@@ -4303,6 +4386,17 @@ static void class_tick(World *w, float now, int mode)
             if (w->player.state == 3) {
                 player_fly(&w->player, &w->ways, o->ctl, w->fdt);   /* 0x47d500 */
                 if (w->player.state != 3) ani_blend_start(st->blend, 0.3f, now);   /* 0x47d8b8: the landing's */
+                /* her physics 0x478f50 still runs after the flight, with no step (+0x250 is 0 from the flight's
+                 * first frame, movecmp): the sweep in place, the ground test, which finds her in the air once the
+                 * curve lifts her and lifts her weight off the soft press she left (Level_03's 1165 at 2.22 s), and
+                 * +0x298 = 0, the distance it moved her */
+                float p1[3];
+                memcpy(p1, w->player.pos, sizeof p1);
+                memset(w->player.step, 0, sizeof w->player.step);
+                player_move(w, now);
+                double dx = (double)w->player.pos[0] - p1[0], dy = (double)w->player.pos[1] - p1[1],
+                       dz = (double)w->player.pos[2] - p1[2];
+                w->player.pace = (float)(sqrt(dz * dz + dy * dy + dx * dx) / w->fdt / w->player.speed_ref);
             } else {
                 PlayerIn pin = { 0 };   /* 0x47a29c: the value of the first of each pair that is down */
                 pin.y = input_active(it, ACT_UP) ? input_value(it, ACT_UP) :
@@ -4512,6 +4606,7 @@ static void soft_tick_all(World *w, float dt)
     for (uint32_t i = 0; i < w->ins.nslots; i++) {
         Obj *o = &w->obj[i];
         if (!o->soft || o->sector < 0) continue;
+        if (w->stamp && (o->stamp != w->stamp || !o->drawn)) continue;   /* on the frame's list, past its cull */
         Mat34 b;
         obj_base(w, o, &b);
         if (w->player_slot >= 0) {
@@ -5215,8 +5310,10 @@ static void script_drain(World *w, Script *sc)
             }
             break;
         case 338:   /* [player, kind] (0x4542c0, START_JUMPER): the scripts make her jump (src/player.c) */
+            /* the start's step 0x44d0d0 takes her +0x3ec, the dt of her update in the frame this tick ends (w->fdt
+             * in the drain; movecmp Level_03 under --frames: J+0x20 -0.30937 -> -0.30126 with the frame's 0.00811) */
             if (o->type == 1 && (int32_t)slot == w->player_slot && o->ctl &&
-                !player_jump_msg(&w->player, o->ctl, m->args[1], 0.01f))
+                !player_jump_msg(&w->player, o->ctl, m->args[1], w->fdt))
                 fprintf(stderr, "START_JUMPER : Type de saut inconnu !!!\n");
             break;
         case 410:   /* [player, target, middle, cs] (0x45481b): the bumper. The target's first marker (0x4372c0, mask 1)
@@ -5853,7 +5950,10 @@ static void game_frame(World *w, Script *sc)
         voice_tick(&w->voice, &vh, w->fdt);
         if (w->have_text) textbox_tick(&w->box, &w->font, w->fdt, voice_get_var, w);
     }
-    if (!w->frame_p) soft_tick_all(w, w->fdt);   /* not under the page's bit (SOFT_PRESS.md §4) */
+    /* under page 0x20 with --vm-frames the presses' first tick is in the frame that closes the page (frame_p), with
+     * its dt (movecmp's acc: B+0x24 is that frame's 0.0070425 s at Level_03's next frame), not in tick 9's 0.01 s
+     * (SOFT_PRESS.md §4) */
+    if (!(w->nvf && w->page20 && w->vf_x >= 0 && w->first_frame)) soft_tick_all(w, w->fdt);
     /* 0x402b50: the music director (0x456c30) and the sound events (0x456300) with the game's dt; the manager's
      * frame runs with the window's (below), or here without one. The first frame's runs after its VM's tick at 0
      * (script_run, at 10). The ambience (Game::Frame 0x40318b, before 0x487a70 sets the game's dt) reads the
@@ -6120,17 +6220,24 @@ typedef struct {            /* c0..c64, register by register (game.hlsl, cbuffer
 
 /* The instance's world matrix as the three rows the shader dots (pos, 1) with: R(quat) * scale + position. The
  * engine negates the file quaternion's x, y, z and builds a row-vector matrix (FORMAT_INS.md §3), which is this
- * column-vector rotation; the Blender export places the models the same way and lays over the original's picture. */
+ * column-vector rotation; the Blender export places the models the same way and lays over the original's picture.
+ * R as LoadIns builds inst+0x34..+0x54 (0x41e04a), with the x87 at 24 bits as Direct3D leaves it (movecmp's FPU line:
+ * control word 0x007f, so every operation rounds to a float): the quaternion negated twice, s = 2 / |q|^2 (1 for 0),
+ * then the products and the nine sums. Exact zeros and ones come out where the turn is a right angle (Level_01's
+ * start object, whose file quaternion (1.4142135, 0, 0, -1.4142135) gives x (1, 0, 0), y (0, 0, -1) as in the
+ * original; the formula this replaced made -1.2e-7 and -1.00000012 there, and the platform motion through that
+ * walked her 0.13 in 60 s) */
 static void instance_rows(const InsInstance *in, float rows[3][4])
 {
-    float x = in->quat[0], y = in->quat[1], z = in->quat[2], q = in->quat[3];
-    float n = sqrtf(x * x + y * y + z * z + q * q);
-    if (n > 0) x /= n, y /= n, z /= n, q /= n;
-    else x = y = z = 0, q = 1;
-    float R[3][3] = {
-        { 1 - 2 * (y * y + z * z), 2 * (x * y - z * q), 2 * (x * z + y * q) },
-        { 2 * (x * y + z * q), 1 - 2 * (x * x + z * z), 2 * (y * z - x * q) },
-        { 2 * (x * z - y * q), 2 * (y * z + x * q), 1 - 2 * (x * x + y * y) },
+    const float x = in->quat[0], y = in->quat[1], z = in->quat[2], w = in->quat[3];
+    float n = ((w * w + z * z) + y * y) + x * x;
+    float sc = n == 0 ? 1.0f : 2.0f / n;
+    float A = sc * x, B = sc * y, C = sc * z;
+    float wx = w * A, wy = w * B, wz = w * C, xx = A * x, xy = B * x, xz = C * x, yy = B * y, yz = C * y, zz = C * z;
+    const float R[3][3] = {   /* column c is inst+0x34 + 12 c */
+        { 1.0f - (zz + yy), xy - wz, xz + wy },
+        { xy + wz, 1.0f - (zz + xx), yz - wx },
+        { xz - wy, yz + wx, 1.0f - (yy + xx) },
     };
     for (int r = 0; r < 3; r++) {
         for (int c = 0; c < 3; c++) rows[r][c] = R[r][c] * in->scale[c];
@@ -7182,6 +7289,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     double setpos_t = -1;    /* --set-pos */
     int32_t list_log[8] = { 0 };   /* --list-log */
     int nlist_log = 0;
+    uint32_t soft_log[8] = { 0 };   /* --soft-log */
+    int nsoft_log = 0;
     int give_n = 0;          /* --give-seeds */
     const wchar_t *seedrep = NULL;   /* --seed-replay */
     const wchar_t *whrep = NULL;     /* --wand-hud-replay */
@@ -7247,6 +7356,13 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--list-log") && i + 1 < argc) {   /* S[,S..], a test: the frame's list at VM time S */
             for (wchar_t *q = argv[++i]; *q && nlist_log < 8;) {
                 list_log[nlist_log++] = (int32_t)lround(wcstod(q, &q) * 100);
+                if (*q == L',') q++;
+                else break;
+            }
+        }
+        else if (!wcscmp(a, L"--soft-log") && i + 1 < argc) {   /* N[,N..], a test: these soft presses' SOFT lines */
+            for (wchar_t *q = argv[++i]; *q && nsoft_log < 8;) {
+                soft_log[nsoft_log++] = (uint32_t)wcstoul(q, &q, 10);
                 if (*q == L',') q++;
                 else break;
             }
@@ -7590,6 +7706,8 @@ next_level:
     w.setpos_t = setpos_t;
     memcpy(w.list_log, list_log, sizeof list_log);
     w.nlist_log = nlist_log;
+    memcpy(w.soft_log, soft_log, sizeof soft_log);
+    w.nsoft_log = nsoft_log;
     w.give_seeds = give_n;
     memcpy(w.setpos, setpos, sizeof setpos);
     if (vmgaps && vm_gaps_load(&w, vmgaps) < 0) {
