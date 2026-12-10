@@ -316,7 +316,7 @@ void ins_skin(const InsModel *m, const Mat34 *pose, uint32_t node, float rows[3]
 void anim_state_init(InsAnimState *s);
 /* instance messages 1..5, 7, 8 (arg[0] = the instance); returns 1 = not now, offer it again next frame */
 int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *arg, uint32_t nargs, float now);
-void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float *frame);
+void anim_clock(InsAnimState *s, const InsModel *m, float now, float dt, int *anim, float *frame);
 /* the animation and frame of the clock's last call, without running it (an object already posed in its frame) */
 void anim_held(const InsAnimState *s, const InsModel *m, int *anim, float *frame);
 /* 0x435200 (base slot 5), for an instance posed in frame (the clock's frame count +0x00): the CSTM events of the mocap

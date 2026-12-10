@@ -4109,7 +4109,7 @@ static void class_tick(World *w, float now, int mode)
                 int a;
                 float f;
                 face_tick(o->face, w->fdt, st->slot[0]);
-                anim_clock(st, md, now, &a, &f);
+                anim_clock(st, md, now, w->fdt, &a, &f);
                 obj_events(w, o, st, t);
             }
             continue;
@@ -4332,7 +4332,7 @@ static void class_tick(World *w, float now, int mode)
             int32_t from = b ? b->last : -1;
             float frac = b ? b->frac : 0;
             int own = b && b->dur >= 0 && b->start == now;   /* started before the clock: one of her own calls */
-            anim_clock(st, md, now, &a, &f);
+            anim_clock(st, md, now, w->fdt, &a, &f);
             o->pgen = w->pose_gen;   /* +0x64: the list's cull and the walk find it posed (obj_clock); they are all
                                       * pinned (types 1, 100, 101), so no relink is lost */
             if (me && b && w->pose) {   /* her clock poses her once a frame, which fills the blend's slot (0x441f70):
@@ -6237,7 +6237,7 @@ static void obj_base(const World *w, const Obj *o, Mat34 *base)
 static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame)
 {
     const InsModel *md = &w->ins.model[o->model];
-    anim_clock(&w->astate[o->model][o->inst], md, now, anim, frame);
+    anim_clock(&w->astate[o->model][o->inst], md, now, w->fdt, anim, frame);
     anim_pose(&w->astate[o->model][o->inst], md, &w->names, *anim, *frame, base, w->pose);
 }
 
@@ -6683,7 +6683,7 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
         for (uint32_t ii = 0; ii < w->ins.model[mi].ninst; ii++) {
             int a;
             float f;
-            anim_clock(&w->astate[mi][ii], &w->ins.model[mi], now, &a, &f);
+            anim_clock(&w->astate[mi][ii], &w->ins.model[mi], now, w->fdt, &a, &f);
         }
     int32_t *faded = malloc((w->nlisted ? w->nlisted : 1) * sizeof *faded);
     uint32_t nfaded = 0;

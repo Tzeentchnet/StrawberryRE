@@ -2106,4 +2106,30 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Not done.** The music's start and Level_03's blends: with the second frame the director's sum of dt is the
       original's clock in the usual shape (0, 10, 11), so the tick left looks like the viewer's labels of the frames
       after it, not their dt (ROADMAP §7). The wake's particles on MG_01 and MG_06 log NaN positions (`WAKE` p0/p1,
-      `PART`), already in the last build's logs.
+      `PART`), already in the last build's logs.99. ~~The wake's NaN and MG_05's camera (Phase 5).~~ Done 2026-12-10 ([docs/FORMAT_INS.md](FORMAT_INS.md), the
+    clock; [MINIGAME.md](MINIGAME.md) §5, MG_05's stop; [VM.md](VM.md) §5, the frames' labels):
+    - **The NaN.** Her pose on MG_01 and MG_06 went NaN at 0.43 s: her ride clip (1000, looped, speed 1) was started
+      at 0.01 in the load frame's walk and clocked at 0, so its phase was below 0, and the clock's wrap, which adds
+      the whole passes to the start for a phase below 0 as for one above 1 (right for a backward clip only), moved the
+      start further ahead on each frame until it was infinite at 0.42 s. The original guards it before the phase
+      (`0x443986`): a running clip whose start is later than the clock (`[0x50d174]+0x20`) starts a frame's dt
+      (`+0x28`) before it. Ported: `anim_clock` takes the frame's dt and does the same.
+    - **Checked.** The 60 s logs of the other 13 levels are byte-equal to the last build's; MG_01 and MG_06 change
+      only in their WAKE and PART lines and, on MG_06, in the two crashes she no longer has: mgseedcmp's drops on
+      MG_06 are the original's three (1887, 2489, 3083; the viewer a tick earlier), where the last build had two more
+      at 20.93 and 22.99 s. tools/wakecmp.py, which stopped on the NaN, runs again: her markers' points from her
+      `+0xc` within a median 2.0 / 1.6 (worst 3.1) of the original's on MG_01 and 2.0 / 1.6 on MG_06 (worst 10 with
+      `--stalls`). The other compare tools' numbers are unchanged.
+    - **MG_05's camera** (ROADMAP §7 item 1, eye median 13.1 with `--stalls`, 9.6 without). Not the slide: from 10 s
+      its eye stands at her point on its path, and she stops 13.1 further along the rail than in the original's run
+      (20.9 in mgcmp's run of the original, whose own stop is 7.3 from the camera run's). Her ramp to 0 starts from
+      volume 609 (SENDNOW 1100, then 336 every tick), so the stop depends on the frames' length at the crossing and
+      along the two-frame chain to the ride: about 15 units at 0.01 against 0.007 s. Not ported (the original's frames
+      between the ticks).
+    - **The frames' labels.** `tools/framelabels.py` (new) fits the original's rule on the MG lines' dt: a frame's
+      VM time is floor(100 × the clock at its start), on four rides within 2e-4 s. The viewer's frames fit it too
+      without `--stalls`; at a gap its long frame is labelled A − 1 where the original's is A (the same frame between
+      the ticks at A − 1 and A). Tried and left out: the long frame after the tick at A (the rides' labels right,
+      mgcmp's largest gap MG_01 62 → 26, MG_06 111 → 22, but the ticks wrong: camcmp Garden 1.31 → 5.16, MG_01 0.43 →
+      1.55, animcmp Level_07 17 → 28), and a second frame of 0.007 s by default (Level_03's walk 61.6 → 71.7 %,
+      Level_08's 100 → 29 %, the music's start unchanged on Level_01 and a tick earlier on MG_01).

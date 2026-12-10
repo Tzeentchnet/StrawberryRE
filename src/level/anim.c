@@ -375,7 +375,7 @@ static void blend_count(InsAnimState *s, const InsModel *m, AniBlend *b, float n
     b->frac = phase;
 }
 
-void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float *frame)
+void anim_clock(InsAnimState *s, const InsModel *m, float now, float dt, int *anim, float *frame)
 {
     AniBlend *b = s->blend;
     if (b && b->sync && now != b->sync_now) {   /* the count's 0x435ce0 of the last frame */
@@ -384,6 +384,11 @@ void anim_clock(InsAnimState *s, const InsModel *m, float now, int *anim, float 
     }
     float L = anim_len(s, m, s->slot[0]), phase;
     s->now = now;
+    /* 0x443986: a running clip whose start is later than the clock ([0x50d174]+0x20) starts a frame's dt (+0x28)
+     * before it. Without it a forward clip has a phase below 0, and the wrap below (whose sign is a backward clip's,
+     * as in the original) moves the start further on each frame until it overflows: MG_01's and MG_06's wake took
+     * NaN from her markers at 0.43 s */
+    if (s->speed != 0 && s->start > now) s->start = now - dt;
     if (s->speed != 0 && L > 0) {
         s->ended = 0;
         phase = s->speed > 0 ? (now - s->start) / (L / s->speed) : 1 - (now - s->start) / -(L / s->speed);

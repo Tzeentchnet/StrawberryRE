@@ -331,11 +331,16 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–98 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–99 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. MG_05's camera with `--stalls` (eye median 9.04 → 13.13 on the saved run, 12.57 before step 98): the kind-3 motion
-   over a long frame.
-2. The frames' labels after the second frame: since step 98 the music starts a tick before the original's on every
-   level (MG_01 0.49 s against 0.50, Level_01 0.58 against 0.59) and Level_03's blends from 0.77 s come 0.01 s early,
-   though the director's sum of dt is the original's clock ([docs/VM.md](docs/VM.md) §5, the second frame).
-3. The wake's particles on MG_01 and MG_06 log NaN positions (`WAKE` p0/p1, `PART`), in step 97's build too.
+1. The music's start a tick before the original's (MG_01 0.49 s against 0.50, Level_01 0.58 against 0.59) and
+   Level_03's blends from 0.77 s 0.01 s early: neither the second frame's dt nor the long frames' place moves them
+   ([docs/VM.md](docs/VM.md) §5, the frames' labels). Next: a per-frame trace of the director (`0x456c30`) with
+   `tools/frametrace.py` over the first 0.7 s, its sum of dt against App's clock and the label of the frame that
+   starts the stream.
+2. The compare tools' pairing at a gap: the viewer labels its long frame A − 1 and the next one A, where the original
+   labels them A and B (VM.md §5). Pairing by the frames' order around a gap rather than by label would show what is
+   left of mgcmp's largest gaps under `--stalls` (MG_01 62, MG_06 111).
+3. The original's frames between the ticks (0.006 to 0.008 s, one or two per VM time) for the comparisons that
+   depend on the frame rate: MG_05's stop (13 to 21 units, [docs/MINIGAME.md](docs/MINIGAME.md) §5) and with it
+   camcmp's MG_05 eye gap from 10 s.

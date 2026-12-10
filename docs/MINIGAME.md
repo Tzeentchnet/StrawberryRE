@@ -189,6 +189,19 @@ function kind − 1. Each frame `0x472ca0` (from `0x44baf0`, Game::Frame `0x4032
 entry and sets var to the value truncated. The entry is freed when the step answers 0. MG_01's script, for example,
 takes the speed from 1000 to 0 over 3.5 s, and MG_05's from 2000 to 0 over 2 s.
 
+**MG_05's stop** (2026-12-10). The ramp starts when her volume query finds her in volume 609 (`VOL_ACTOR_F2 609 1`):
+SENDNOW 1100 [61, 2000, 0, 1, 200], then 336 [1, var 61] every tick for 2 s (`DURING 200`). So the place she stops at
+depends on the frames' length three times: the frame that first finds her in 609 (she moves 2000 × dt a frame), the
+frame after the tick that sends 1100 (the ramp's first step), and the frame after the next tick (whose ride takes the
+336). The original's frames last 0.006 to 0.008 s (its MG lines' dt), the viewer's 0.01 s. In the saved run
+(`mg_orig_MG_05.txt`) the original found her in 609 in a frame that ended 16003.7 units along her way, the viewer one
+frame later at 16021.7; the ramp's first step reached the ride at 5.602 s of the clock against 5.617 s, and she stops
+at z −5352.57 against −5373.45. In the camera run (`cam_orig_MG_05.txt`, another run of the original) she stops at
+−5359.88, 7.3 from the first: the frame rate's share differs from run to run. The slide's eye stops at her point on
+its path (CAMERA.md §3.2), so camcmp's eye gap from 10 s is this 13.1 (9.6 without `--stalls`). Expected from the
+frames' length alone: about 15 units (part of a frame at the crossing and the two frames of the chain, 0.01 against
+0.007 s, at 2000 a second). Not ported: the viewer would have to run the original's frames between its ticks.
+
 ## 6. Not ported
 
 - `0x451ce0`'s outfit sync.

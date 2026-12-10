@@ -284,6 +284,22 @@ run's trace, or for a trace from before the `# GAP` lines, from its TICK lines a
 every frame (a frame lasts at most 0.1 s, so a gap of more than 11 is a stretch neither logged). Without `--vm-gaps`
 the viewer's logs are byte-equal to before.
 
+**The frames' labels** (2026-12-10, `tools/framelabels.py` on the MG lines' dt of mgcmp's saved originals: MG_01,
+MG_03, MG_05, MG_06, 4,095 to 8,531 frames). The VM time a frame runs under, which the compare tools log, is
+floor(100 × C), C the sum of the dt of the frames before it, the load frame's 0.1 s included, within the logged dt's
+rounding (2e-4 s). So the original's frames labelled T start at a clock in [T / 100, (T + 1) / 100), one or two of them
+a label at the machine's 0.006 .. 0.008 s, each ending with a tick at T. The viewer runs one frame of 0.01 s per VM
+time, after that time's tick: its frame labelled T starts at T / 100 (T / 100 + 0.007 with `10 10`), which fits the
+same rule, but in tick order it is the original's frame that ends with the next tick. At a gap A → B the viewer's long
+frame comes after the tick at A − 1 and before the one at A, as the original's does (on Level_07 the frame with the
+long dt ticks at 59, then a frame of the machine's ticks at 68), but it is labelled A − 1 where the original labels it
+A, and its next frame A where the original's is B. Moving the long frame after the tick at A instead (tried
+2026-12-10) puts the labels right for the rides (mgcmp's largest point gap with `--stalls` MG_01 62 → 26, MG_06 111 →
+22) and the ticks wrong (camcmp Garden 1.31 → 5.16, MG_01 0.43 → 1.55, animcmp Level_07 17 → 28): it is the tools'
+pairing, not the frame. A second frame of 0.007 s by default (the untraced machine's shape 0, 10, 10, 11) did not move
+the music's start either (Level_01 0.58 s, the original's 0.59; MG_01 0.49 → 0.48 with the load frame's last 0.01 s
+added on the levels without the page), so both were left out.
+
 **Frame.** `Game::VMFrame` (`0x402600`) runs these steps:
 
 1. `VM::Tick` (`0x447880`):

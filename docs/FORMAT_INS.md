@@ -220,6 +220,12 @@ start time, `+0xd0` position in seconds, `+0xd4..+0xe0` the animation and its qu
 ended". The length of animation `a` is `duration / 4096` s (`GetAnimDuration` `0x435920`; mocap ids ≥ 1000 take the
 `.ani` clip's). Phase, wrap and queue are Woody's. The frame handed to the pose is `nframes × phase` for `.ins`
 animations, and the time in seconds for mocap ids (`0x43de80` → `0x43e730`, [FORMAT_ANI.md](FORMAT_ANI.md) §4).
+Before the phase, a running clip (speed not 0) whose start is later than the clock (`[0x50d174]+0x20`) starts a
+frame's dt (`+0x28`) before it (`0x443986`). The wrap that follows adds the whole passes to the start for a phase
+below 0 as for one above 1, which is right for a backward clip only; without that guard a forward clip with a start
+ahead of the clock moves it further ahead on each frame until it overflows (the port lacked it until 2026-12-10:
+MG_01's and MG_06's ride clip, started at 0.01 and clocked at 0, had an infinite start from 0.42 s and her markers
+gave the wake NaN).
 
 **PlayAnim messages** (instance handler `0x43a7d0`, vtable `0x4bc270` slot 15; arg 0 is the instance): the ids are
 Woody's 1–5, with 7 and 8 in place of Woody's 12 and 13 (wait for `+0xc0`, then as 3 and 4). One change: message 1
