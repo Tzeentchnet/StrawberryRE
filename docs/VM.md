@@ -266,7 +266,9 @@ slot's identity and threw her tools 20 units off.
 frame), then `Game::Frame`'s: the frame count (`App::UpdateTime`), the dynamic list, her update with her volume query,
 the cameras, the frame's list and its cull, then the walk over that list in its order (CAMERA.md §2, FORMAT_INS.md §9).
 Before, her query and the list came at the end of the tick and the walk ran in slot order with the previous tick's
-list.
+list. The frame's sound step (`0x402b50`, SOUND.md §5) and the drain run in the original after Game::VMFrame set the
+next tick's time: the viewer logs what they play with the time of its next tick (2026-12-10; the VM's own time in its
+drain stays the tick's).
 
 **The stalls** (2026-12-09). `Game::VMFrame` ends a frame: it ticks at the time the frame before set, then sets the
 time from this frame's clock. So the frame between the ticks T(i-1) and T(i) has the dt T(i+1) - T(i), and a long

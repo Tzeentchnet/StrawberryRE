@@ -10,6 +10,9 @@
         App::UpdateTime 0x402470 at 0x402562, after it stored the frame's dt and clocks (the clock +0x10 takes the dt
         only while App+0x190 bit 8 is clear); 'UTskip' at 0x402573, its early return (bits 2 set, 4 clear)
     # FT GameFrame vm=<VM time>   Game::Frame 0x403000's entry
+    # FT DIR vm=<VM time> t=<App+0x60> dt=<[0x55a110]>   the music director 0x456c30's entry, in the sound step
+        0x402b50 at Game::Frame's end (after its VMFrame set the next tick's time and 0x487a70 the game's dt)
+    # FT MPLAY vm=<VM time> id=<music>   the music stream's play 0x42d300
   The TICK lines (VM::Tick) come at the end of each frame's Game::VMFrame."""
 import argparse
 import os
@@ -22,6 +25,9 @@ import vmtrace  # noqa: E402
 BP_UT = 0x402562        # App::UpdateTime 0x402470 after +0x20 / +0x24 are stored (esi = App)
 BP_UT_SKIP = 0x402573   # its early return
 BP_FRAME = 0x403000     # Game::Frame
+BP_DIR = 0x456c30       # the music director's tick (ecx = App+0x5c {mode, t})
+BP_MPLAY = 0x42d300     # the music stream's play (its first argument the music)
+POOL_DT = 0x55a110      # the game's dt of the frame (0x487a70)
 
 
 def main():
@@ -61,7 +67,20 @@ def main():
             if st['lvl'] and t <= a.upto * 100:
                 dbg.log('# FT GameFrame vm=%d' % t)
 
+        def on_dir(ctx):
+            t = dbg.u32(vmtrace.VAR_TIME)
+            if st['lvl'] and t <= a.upto * 100:
+                dbg.log('# FT DIR vm=%d t=%.6f dt=%.6f mode=%d' % (t, f32(dbg, ctx.Ecx + 4), f32(dbg, POOL_DT),
+                                                                  dbg.u32(ctx.Ecx)))
+
+        def on_mplay(ctx):
+            t = dbg.u32(vmtrace.VAR_TIME)
+            if st['lvl'] and t <= a.upto * 100:
+                dbg.log('# FT MPLAY vm=%d id=%d' % (t, dbg.u32(ctx.Esp + 4)))
+
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
+        dbg.pre_bps[BP_DIR] = on_dir
+        dbg.pre_bps[BP_MPLAY] = on_mplay
         dbg.pre_bps[BP_UT] = lambda ctx: on_ut(ctx, 'UT')
         dbg.pre_bps[BP_UT_SKIP] = lambda ctx: on_ut(ctx, 'UTskip')
         dbg.pre_bps[BP_FRAME] = on_frame

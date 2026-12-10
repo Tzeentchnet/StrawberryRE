@@ -2106,7 +2106,8 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Not done.** The music's start and Level_03's blends: with the second frame the director's sum of dt is the
       original's clock in the usual shape (0, 10, 11), so the tick left looks like the viewer's labels of the frames
       after it, not their dt (ROADMAP §7). The wake's particles on MG_01 and MG_06 log NaN positions (`WAKE` p0/p1,
-      `PART`), already in the last build's logs.99. ~~The wake's NaN and MG_05's camera (Phase 5).~~ Done 2026-12-10 ([docs/FORMAT_INS.md](FORMAT_INS.md), the
+      `PART`), already in the last build's logs.
+99. ~~The wake's NaN and MG_05's camera (Phase 5).~~ Done 2026-12-10 ([docs/FORMAT_INS.md](FORMAT_INS.md), the
     clock; [MINIGAME.md](MINIGAME.md) §5, MG_05's stop; [VM.md](VM.md) §5, the frames' labels):
     - **The NaN.** Her pose on MG_01 and MG_06 went NaN at 0.43 s: her ride clip (1000, looped, speed 1) was started
       at 0.01 in the load frame's walk and clocked at 0, so its phase was below 0, and the clock's wrap, which adds
@@ -2133,3 +2134,24 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       mgcmp's largest gap MG_01 62 → 26, MG_06 111 → 22, but the ticks wrong: camcmp Garden 1.31 → 5.16, MG_01 0.43 →
       1.55, animcmp Level_07 17 → 28), and a second frame of 0.007 s by default (Level_03's walk 61.6 → 71.7 %,
       Level_08's 100 → 29 %, the music's start unchanged on Level_01 and a tick earlier on MG_01).
+100. ~~The music's start (Phase 5).~~ Done 2026-12-10 ([docs/SOUND.md](SOUND.md) §5, the sound step's time;
+    [VM.md](VM.md) §5):
+    - **Traced.** `tools/frametrace.py` logs the director's tick (`0x456c30`: `App+0x60`, `[0x55a110]`, the VM's
+      time) and the music's play (`0x42d300`) per frame; run on Level_01, MG_01 and Level_07. Game::Frame runs the
+      sound step `0x402b50` after its VMFrame ticked and set the next tick's time (`DIR vm=58` after `TICK 57`), with
+      the frame's own dt. It counts MG_01's load frame (0.1 s), or the page's closing frame (0.0069 / 0.0068 s, not
+      in the clock), and every frame after; the music at 50, 59 and 60, the original's soundcmp runs' times.
+    - **Not the count.** The viewer's director had the original's count (float32: it fires in its frames 49 and 58)
+      but logged its frame's own time, where the original's carries the next tick's; the same for every queued event
+      the step plays (the original's queue at 224, play at 225; the viewer's both at 238).
+    - **Ported.** `game_frame` runs the sound step with the sound's time at the next tick's (`vm_next_tick`; the
+      second frame's 10, or its jump with `--vm-gaps` when the VM ticked once at 10), and `script_run` the drain after
+      each tick. Tried and left out: the VM's own time at the next tick's in the drain (as at 0): camcmp Level_01's
+      eye median 0.053 → 0.283, soundcmp Level_01 worse.
+    - **Checked.** soundcmp: the music at 0.59 s on Level_01 (was 0.58; the original 0.59) and 0.59 on Level_07 (was
+      0.58; the original's 0.60 is its frames' jitter at the crossing), MG_01 0.50 in the 60 s log (was 0.49); exact
+      matches Level_01 26 → 32 (her first voice line's six lines at 0.11 s), Level_07 19 → 20; the same with
+      `--stalls`. The 60 s logs of all 15 levels differ from the last build's in their sound lines only; the other 26
+      compare tools' numbers are unchanged.
+    - **Not done.** Level_03's blends (her cycle shorter by 0.01 to 0.02 s) and Level_07's event 33 a tick late
+      (ROADMAP §7).

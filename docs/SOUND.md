@@ -276,7 +276,21 @@ frame is the load's 0.1 s; on the other levels it is the machine's (0.007 s), wh
 viewer ran the director in its ticks 1..9 and started them all at 0.51 s; it now gives the first frame's sound
 step its dt once, after the tick at 0 (`script_run`): MG_01 0.50 s, Level_01 0.59 s, Level_07 0.59 s. Since the
 second frame runs between the ticks at 0 and 10 (2026-12-10, VM.md §5) and counts its dt, a tick earlier: MG_01 0.49 s,
-Level_01 and Level_07 0.58 s (ROADMAP §7).
+Level_01 and Level_07 0.58 s.
+
+**The sound step's time** (traced 2026-12-10 with `tools/frametrace.py`'s `DIR` and `MPLAY` lines: `0x456c30`'s
+`App+0x60` and `[0x55a110]`, the VM's time, per frame). Game::Frame runs `0x402b50` last (`0x4032fd`), after its
+VMFrame (`0x403223`) ticked and set the next tick's time and after `0x487a70` set the game's dt: the director's frame
+after `TICK 57` runs at 58. It counts the frame's own dt: on MG_01 the load frame's 0.1 s (at 10), then every
+frame's; under page 0x20 the page's frames' 0 and the closing frame's dt (Level_01 0.0069 s, Level_07 0.0068 s, at
+10), which the clock does not take. It reaches 0 at MG_01's clock 0.5026 (at 50), Level_01's 0.5988 (59) and
+Level_07's 0.6002 (60), so what the sound step plays (the music, the queued events' `SPLAY`: queued at 224, played at
+225) carries the next tick's time. The viewer's director had the original's count (float32: 41 frames of 0.01 s
+after MG_01's 0.1, 50 after Level_01's closing 0.01) but logged its frame's own time. It now runs the step with the
+time of its next tick (`vm_next_tick`; the second frame's 10, or its jump with `--vm-gaps` when the VM ticked once
+at 10), and the drain after a tick with that time in the sound's log (the VM's own time in the drain stays the tick's:
+set to the next one, camcmp Level_01's eye median went 0.053 → 0.283). MG_01 0.50 s, Level_01 0.59 s, Level_07 0.59 s
+(the original's frames of 0.006 to 0.010 s put its crossing just past 0.60, where 0.01 s frames sit on it).
 
 **The music's stall.** The frame that starts the music is long in the original: 0.065 to 0.11 s on Level_07 over
 ten traced runs, 0.064 s on MG_02 and 0.067 s on Level_08 (timed per call of App::Frame and Game::Frame: all of it in

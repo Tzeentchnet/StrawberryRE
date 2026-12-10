@@ -5785,9 +5785,14 @@ static void game_frame(World *w, Script *sc)
      * frame runs with the window's (below), or here without one. The first frame's runs after its VM's tick at 0
      * (script_run, at 10). The ambience (Game::Frame 0x40318b, before 0x487a70 sets the game's dt) reads the
      * last frame's: under page 0x20 the first frame's 0.1 s is the page's, with the game's dt 0 */
-    if (!w->first_frame) {
+    if (!w->first_frame) {   /* the original runs it after its VMFrame set the next tick's time (0x4032fd after
+         * 0x403223; frametrace: TICK 57, then DIR vm=58), so what it plays carries the next tick's: the frame
+         * between the ticks at 0 and 10 the 10 it set again (twice10, the untraced machine's), or its jump */
+        snd_set_time(w->frame_x ? (w->twice10 || !w->ngap ? VM_FIRST_JUMP : vm_next_tick(w, VM_FIRST_JUMP))
+                                : vm_next_tick(w, sc->vm->time));
         snd_director_tick(w->fdt, snd_level(w));
         snd_events_tick(w->fdt);
+        snd_set_time(sc->vm->time);
     }
     if (!(w->first_frame && w->page20)) snd_amb_tick(w->fdt);
     if (w->animlog) snd_frame(w->fdt);
@@ -5888,8 +5893,8 @@ static void script_run(World *w, Script *sc, int32_t t)
                 {   /* that frame's 0x402b50 (below): the queue plays what its walk at time 0 queued (Level_01's
                      * NPCs' loops at 0.10 s, which the threads at 10 stop) and the director counts its dt: the load's
                      * 0.1 s, or under page 0x20 the machine's (0.007 s under the debugger; a tick here), as page
-                     * 0x20's frames have none. Level_01's and Level_07's music at 0.59 / 0.60 s, MG_01's at 0.50 (the
-                     * viewer's a tick earlier since the second frame below counts its dt: ROADMAP §7) */
+                     * 0x20's frames have none. Level_01's and Level_07's music at 0.59 / 0.60 s, MG_01's at 0.50, in
+                     * the frame that ends at that time (game_frame's sound step logs its next tick's) */
                     float fdt = w->page20 ? 0.01f : VM_FIRST_JUMP * 0.01f;
                     snd_director_tick(fdt, snd_level(w));
                     snd_events_tick(fdt);
@@ -5905,7 +5910,11 @@ static void script_run(World *w, Script *sc, int32_t t)
                 w->nskip--;
             }
             eko_tick(sc->vm);
+            /* Game::VMFrame drains after it set the next tick's time (0x402600): what the drain plays carries it
+             * (SOUND.md §5). The VM's own time stays the tick's here (set to the next, camcmp Level_01 0.053 -> 0.283) */
+            snd_set_time(vm_next_tick(w, sc->vm->time));
             script_drain(w, sc);
+            snd_set_time(sc->vm->time);
         }
         w->fdt = vm_frame_dt(w, sc->vm->time);   /* its dt: a tick's, or the original's long frame (--vm-gaps) */
         game_frame(w, sc);

@@ -331,13 +331,13 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–99 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–100 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The music's start a tick before the original's (MG_01 0.49 s against 0.50, Level_01 0.58 against 0.59) and
-   Level_03's blends from 0.77 s 0.01 s early: neither the second frame's dt nor the long frames' place moves them
-   ([docs/VM.md](docs/VM.md) §5, the frames' labels). Next: a per-frame trace of the director (`0x456c30`) with
-   `tools/frametrace.py` over the first 0.7 s, its sum of dt against App's clock and the label of the frame that
-   starts the stream.
+1. Level_03's blends 0.01 to 0.03 s early from 0.77 s (blendcmp, with or without `--stalls`): her cycle 1007 → 1009
+   → 1004 is shorter in the viewer (0.70 and 0.57 s between its blends against the original's 0.71 and 0.59), so it
+   is the clip's length against the frames' dt, not a label. Next: a per-frame trace of her clip's clock and phase
+   (`0x443986`) over 0.1 .. 2.2 s. Also Level_07's sound event 33 (soundcmp), queued in the drain after the viewer's
+   tick at 88, the original's at 87.
 2. The compare tools' pairing at a gap: the viewer labels its long frame A − 1 and the next one A, where the original
    labels them A and B (VM.md §5). Pairing by the frames' order around a gap rather than by label would show what is
    left of mgcmp's largest gaps under `--stalls` (MG_01 62, MG_06 111).
