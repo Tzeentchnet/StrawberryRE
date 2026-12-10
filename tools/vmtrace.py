@@ -157,21 +157,38 @@ def log_times(path):
     return r
 
 
+def twice_at_10(seq):
+    """seq: the level's (time, frame) of its TICK lines. After the level's load the VM ticks at 0 (MainLoad), at 0
+    again (the first frame of the game, or the one that closes page 0x20), then at 10 at the end of the frame between
+    them (docs/VM.md 5). That frame sets the next tick's time from its clock: on most runs it lasts the machine's
+    0.006 .. 0.008 s and the VM ticks at 10 once more, the frame after it carrying the jump (Level_02: 0, 10, 10, 15);
+    or it is itself the tracer's long frame (MG_01: 0, 10, 14). True for the first. --quiet-ticks leaves out a tick
+    that sent nothing: a frame count that skips one after the tick at 10 is taken as a second tick at 10"""
+    z = next((k for k, (t, _) in enumerate(seq) if t == 0), None)   # MainLoad's (an earlier level's last may precede)
+    i = None if z is None else next((k for k in range(z, len(seq)) if seq[k][0] >= 10), None)
+    if i is None or i + 1 >= len(seq) or seq[i][0] != 10:
+        return False
+    (t0, f0), (t1, f1) = seq[i], seq[i + 1]
+    return t1 == 10 or (f0 >= 0 and f1 > f0 + 1)
+
+
 def level_gaps(trace, level, log=None):
     """[(a, b)]: the VM times a .. b of LEVEL's run between which the original did not tick (a >= 10), and where they
     came from. From the trace's '# GAP' lines after the level's last LOAD; a trace from before them (2026-12-09) has
     only its TICK lines, which --quiet-ticks thins out, so the gaps come from those and the times of the tool's own
     log of the same run (log): exact where that logs every frame (camcmp's CAM, movecmp's POS, mgcmp, toolcmp), so only
-    the gaps of at most 11 between 10 VM times on each side that are 6 of 10 seen are kept"""
+    the gaps of at most 11 between 10 VM times on each side that are 6 of 10 seen are kept.
+    (10, 10) is not a gap: the original ticked twice at 10 (twice_at_10), so its frame between the ticks at 0 and 10
+    was short and the next one carries the jump from 10"""
     want = ('\\%s\\code' % level).lower()
     lvl = on = False   # the level's last load; a later load of another level ends it
-    gaps, ticks = [], set()
+    gaps, ticks, seq = [], set(), []
     with open(trace, encoding='utf-8', errors='replace') as f:
         for ln in f:
             if ln.startswith('LOAD '):
                 on = ln.rstrip().lower().endswith(want)
                 if on:
-                    lvl, gaps, ticks = True, [], set()
+                    lvl, gaps, ticks, seq = True, [], set(), []
                 continue
             if not on:
                 pass
@@ -179,11 +196,14 @@ def level_gaps(trace, level, log=None):
                 p = ln.split()
                 gaps.append((int(p[2]), int(p[3])))
             elif ln.startswith('TICK time='):
-                ticks.add(int(ln.split()[1][5:]))
+                p = ln.split()
+                ticks.add(int(p[1][5:]))
+                seq.append((int(p[1][5:]), int(p[2][6:]) if p[2].startswith('frame=') else -1))
     if not lvl:
         return [], 'no LOAD of %s in %s' % (level, trace)
+    twice = [(10, 10)] if twice_at_10(seq) else []
     if gaps:
-        return [g for g in gaps if g[0] >= 10], 'its GAP lines'
+        return twice + [g for g in gaps if g[0] >= 10], 'its GAP lines'
     have = ticks | (log_times(log) if log and os.path.exists(log) else set())
     times = sorted(have)
     have |= set(range(1, 10))   # never ticked: the level's first frame (docs/VM.md 5)
@@ -194,7 +214,7 @@ def level_gaps(trace, level, log=None):
     # a frame lasts at most 0.1 s ([0x4bb240], docs/ANALYSE.md 4.2), so a longer gap is a stretch neither logged
     gaps = [(p, t) for p, t in zip(times, times[1:])
             if t > p + 1 and p >= 10 and t - p <= 11 and dense(p - 10, p) and dense(t + 1, t + 11)]
-    return gaps, 'its TICK lines and %s (an older trace: the gaps where they log every frame)' % os.path.basename(log or '-')
+    return twice + gaps, 'its TICK lines and %s (an older trace: the gaps where they log every frame)' % os.path.basename(log or '-')
 
 
 def add_stalls_arg(ap):
@@ -206,7 +226,8 @@ def add_stalls_arg(ap):
 def stall_args(a, orig):
     """with --stalls, the viewer's arguments that skip the ticks the original's run skipped: --vm-gaps and a file of
     them. orig is the tool's log of the original (DIR/<x>_orig_<tag>.txt); its run's vmtrace log is DIR/trace_<x>_<tag>.txt
-    (or DIR/trace_<x>_<LEVEL>.txt). The gaps go to DIR/gaps_<x>_<tag>.txt"""
+    (or DIR/trace_<x>_<LEVEL>.txt). The gaps go to DIR/gaps_<x>_<tag>.txt, with a line '10 10' when the run ticked twice
+    at 10 (twice_at_10)"""
     if not getattr(a, 'stalls', False):
         return []
     d, base = os.path.split(orig)
@@ -221,7 +242,7 @@ def stall_args(a, orig):
     with open(path, 'w') as f:
         f.writelines('%d %d\n' % g for g in gaps)
     print("--stalls: %d gaps in the original's ticks (%s), %d VM times not ticked; the first: %s"
-          % (len(gaps), src, sum(q - p - 1 for p, q in gaps), ' '.join('%d->%d' % g for g in gaps[:6]) or '-'))
+          % (len(gaps), src, sum(q - p - 1 for p, q in gaps if q > p), ' '.join('%d->%d' % g for g in gaps[:6]) or '-'))
     return ['--vm-gaps', path]
 
 

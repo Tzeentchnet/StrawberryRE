@@ -2070,3 +2070,40 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       volume test that the tick at 10 wakes with her `pvolin` of that frame) starts at 11 instead of 10, and with the
       run's gap 10 → 15 at 15 (camcmp's shake 2.49 → 2.53 s, the original's 2.48). The original's two frames at one
       VM time (the tracer's 0.005 s frames) are one tick in the viewer.
+98. ~~The frame between the ticks at 0 and 10 (Phase 5).~~ Done 2026-12-10 ([docs/VM.md](VM.md) §5, the second frame):
+    - **Traced.** A per-frame trace of the original on Level_02 and MG_01 (`tools/frametrace.py`, new:
+      App::UpdateTime's dt and clock, App+0 and App+0x190 at `0x402562`, Game::Frame's entry, with `vmtrace`'s ticks):
+      the frame that closes page 0x20 keeps its clock at the load's 0.1 s (bit 8 still set at its UpdateTime), ticks
+      at 0 and sets 10; the second frame lasts the machine's 0.00687 s, runs her volume query (`EV pvolin`), ticks at
+      10 (the threads behind `DELAY 1`) and sets 10 again; the frame after it ticks at 10 once more. On MG_01 (no
+      page) the load frame ticks at 0 and the second frame lasts 0.046 s under the tracer, ticks at 10 and sets 14.
+      The 108 saved traces have two shapes after the tick at 0: the VM ticks twice at 10, the frame after the second
+      one carrying the jump (Level_02's camera run: 0, 10, 10, 15), or the second frame is itself the tracer's long
+      one (MG_01: 0, 10, 14; Level_08's walk: 0, 10, 11).
+    - **Ported.** `game_frame` (the tick's `Game::Frame`, split out of `script_run`) runs the second frame after the
+      tick at 0 and the load frame's sound step: her update and volume query, the cameras, the list, the walk, the
+      classes, the director. Its dt (`vm_frame_x_dt`): 0.007 s when the original ticked twice at 10 (`--vm-gaps`' `10
+      10`, `tools/vmtrace.py` `twice_at_10` from the trace's TICK lines and frame counts; the frame after the tick at
+      10 then carries a gap from 10, as before), else the jump from 10 its own tick sets (0.01 s without `--vm-gaps`).
+      Its clock is a quarter tick before 10 (`frame_now`), so a blend started in it is not taken for one started in
+      the next frame, and it counts as a frame of its own in the animation events (`nskip`). It ticks the faces of its
+      list's friends only, as the load frame does (`frame_x`). Her clock now poses her every frame: on Level_02 (no
+      camera mark, no tool before 10) her walk's blend at 10 started from the blend slot's identity and put her tools
+      20 units off.
+    - **Checked** against the saved originals (the compare tools, `--view-only`), the last build against this one,
+      without and with `--stalls`: Level_02 her walk requested at 10 (was 11; the original's PBLEND 1000 → 1004 at
+      0.10), blendcmp Level_02 +0.01 / +0.04..+0.05 → +0.00..+0.01 / +0.00..+0.04 s, the shake at 2.48 s (the
+      original's; was 2.49 / 2.53), camcmp Level_02 eye median 5.76 → 5.61 / 6.30 → 5.31, pickfxcmp Level_02's sparkle
+      at the original's tick (1 / 4 ticks off before); movecmp Level_08 280 → 967 of 967 ticks within 1 unit, with
+      `--stalls` Level_03 358 → 416 of 580 and MG_02 1643 → 1686 of 1968; toolcmp Level_08 track median 0.66 → 0.29 /
+      0.10, Level_02 0.95 → 1.86 / 3.47 → 2.14; with `--stalls` camcmp MG_06 eye median 24.53 → 13.56, MG_01 0.457 →
+      0.429, mgcmp's largest point gap MG_06 567 → 111 and MG_01 90 → 62, animcmp Level_07 15 of 16 → 15 of 15
+      requests aligned (picks 7 → 6, the original's), soundcmp Level_07 160 → 162 of 197. Worse: the music starts a
+      tick earlier on every level (MG_01, the Garden, MG_06 0.49 s, the original's 0.50; Level_01 and Level_07 0.58,
+      the original's 0.59 and 0.60), Level_03's blends from 0.77 s 0.01 s earlier (-0.02..-0.01), camcmp MG_05 9.04 →
+      9.60 / 12.57 → 13.13, Level_07 2.37 → 2.40 / 2.09 → 2.11; MG_02's blinks moved with the rand() draws of the
+      extra frame (facecmp 33 → 35 face sets).
+    - **Not done.** The music's start and Level_03's blends: with the second frame the director's sum of dt is the
+      original's clock in the usual shape (0, 10, 11), so the tick left looks like the viewer's labels of the frames
+      after it, not their dt (ROADMAP §7). The wake's particles on MG_01 and MG_06 log NaN positions (`WAKE` p0/p1,
+      `PART`), already in the last build's logs.

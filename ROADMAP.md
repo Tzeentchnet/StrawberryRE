@@ -331,9 +331,11 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–97 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–98 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
-1. The frame between the ticks at 0 and 10: the original runs one (its walk, her volume query), the viewer runs both
-   ticks back to back ([docs/VM.md](docs/VM.md) §5). On Level_02 her walk starts a tick late, and with a run's gap
-   from 10 (`--stalls`) at the gap's end.
-2. MG_05's camera with `--stalls` (eye median 9.04 → 12.57 on the saved run): the kind-3 motion over a long frame.
+1. MG_05's camera with `--stalls` (eye median 9.04 → 13.13 on the saved run, 12.57 before step 98): the kind-3 motion
+   over a long frame.
+2. The frames' labels after the second frame: since step 98 the music starts a tick before the original's on every
+   level (MG_01 0.49 s against 0.50, Level_01 0.58 against 0.59) and Level_03's blends from 0.77 s come 0.01 s early,
+   though the director's sum of dt is the original's clock ([docs/VM.md](docs/VM.md) §5, the second frame).
+3. The wake's particles on MG_01 and MG_06 log NaN positions (`WAKE` p0/p1, `PART`), in step 97's build too.

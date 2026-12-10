@@ -274,7 +274,9 @@ page 0x20 is up, so the 0.5 s count from the first frame that ticks the VM. On t
 frame is the load's 0.1 s; on the other levels it is the machine's (0.007 s), while the VM's time is already 10
 (VM.md §5). MG_01's music starts at 0.50 s of the VM's time, Level_01's at 0.59 s and Level_07's at 0.60 s. The
 viewer ran the director in its ticks 1..9 and started them all at 0.51 s; it now gives the first frame's sound
-step its dt once, after the tick at 0 (`script_run`): MG_01 0.50 s, Level_01 0.59 s, Level_07 0.59 s.
+step its dt once, after the tick at 0 (`script_run`): MG_01 0.50 s, Level_01 0.59 s, Level_07 0.59 s. Since the
+second frame runs between the ticks at 0 and 10 (2026-12-10, VM.md §5) and counts its dt, a tick earlier: MG_01 0.49 s,
+Level_01 and Level_07 0.58 s (ROADMAP §7).
 
 **The music's stall.** The frame that starts the music is long in the original: 0.065 to 0.11 s on Level_07 over
 ten traced runs, 0.064 s on MG_02 and 0.067 s on Level_08 (timed per call of App::Frame and Game::Frame: all of it in

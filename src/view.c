@@ -22,7 +22,8 @@
  * --anim-log FILE runs the code and the classes for --time S without a window and logs the player's requests, picks
  * and volume changes (tools/animcmp.py), and the faces and events (tools/facecmp.py).
  * --vm-gaps FILE skips the VM's ticks that a run of the original skipped (its "# GAP A B" lines, tools/vmtrace.py), so
- * the compare tools line up after its long frames (vm_gap, docs/VM.md §5).
+ * the compare tools line up after its long frames (vm_gap, docs/VM.md §5); a line "10 10" says that run ticked twice
+ * at 10 (vm_frame_x_dt).
  * The characters are drawn as the original draws them (FORMAT_VSH.md §4.4): objects whose +0x128 has 0x20 go through
  * SkinnedCartoon and the toon ramp, lit by the key light that follows the camera when they ask for lights (0x41).
  * SPDX-License-Identifier: GPL-3.0-or-later */
@@ -349,6 +350,7 @@ typedef struct {
     int nscreen;
     int preroll;         /* --time's ticks before the first frame: App's fades move by the ticks, nothing is drawn */
     int first_frame;     /* ticks 1..9, the level's first frame of 0.1 s, before the VM's tick at 0 (script_run) */
+    int frame_x;         /* the frame between the ticks at 0 and 10 (script_run) */
     int page20;          /* the level starts under page 0x20 (the character's "confirm"): every level but the Garden,
                           * MG_01 and MG_06 from the menus (0x408f96, 0x408594) and from App::NextLevel. Its first
                           * frame of 0.1 s is that page's, where the game's dt [0x55a110] is 0 (docs/VM.md §5) */
@@ -387,6 +389,8 @@ typedef struct {
     int32_t (*gap)[2];   /* --vm-gaps: the original's run ticked its VM at gap[k][0], then next at gap[k][1] (its
                           * long frames: the music's start, the tracer); the times between run nothing (vm_gap) */
     int ngap;
+    int twice10;         /* --vm-gaps' "10 10": the original's run ticked twice at 10, so its frame between
+                          * the ticks at 0 and 10 was the machine's and the next one carries the jump from 10 */
     int32_t nskip;       /* the VM times the gaps skipped so far: t - nskip counts the frames (obj_events) */
     float fdt;           /* the frame's dt (App::UpdateTime 0x402470, the game's [0x55a110]): a tick's 0.01 s, or the
                           * long frame of a --vm-gaps gap */
@@ -4098,9 +4102,10 @@ static void class_tick(World *w, float now, int mode)
                           * original ticks the frame's listed objects (0x402990), the viewer every attached one (its
                           * lists lack the friends in the dialogs) but in the first frame, whose list (the "confirm"
                           * screen's last) is the original's: Level_02's 1166 is attached until the tick at 0 and out
-                          * of view, and its first blink is at 3.12 s */
+                          * of view, and its first blink is at 3.12 s. So in the frame between the ticks at 0 and 10
+                          * (frame_x), whose list is its own */
             if (o->type == 200 && o->face && o->sector >= 0 &&
-                (!w->first_frame || !w->stamp || o->stamp == w->stamp)) {
+                (!(w->first_frame || w->frame_x) || !w->stamp || o->stamp == w->stamp)) {
                 int a;
                 float f;
                 face_tick(o->face, w->fdt, st->slot[0]);
@@ -4330,6 +4335,13 @@ static void class_tick(World *w, float now, int mode)
             anim_clock(st, md, now, &a, &f);
             o->pgen = w->pose_gen;   /* +0x64: the list's cull and the walk find it posed (obj_clock); they are all
                                       * pinned (types 1, 100, 101), so no relink is lost */
+            if (me && b && w->pose) {   /* her clock poses her once a frame, which fills the blend's slot (0x441f70):
+                                         * a blend started in a frame after one that did not pose her (no tool, no
+                                         * camera mark: Level_02's walk at 10) blended from the slot's identity */
+                Mat34 base;
+                obj_base(w, o, &base);
+                anim_pose(st, md, &w->names, a, f, &base, w->pose);
+            }
             if (me && b && w->animlog) {   /* tools/blendcmp.py: 0x442390 and 0x435ce0 */
                 if (b->dur >= 0 && b->start == now)
                     fprintf(w->animlog, "PBLEND %d %d %.4f %d %d %s\n", t, (int)i, b->dur, from, st->slot[0],
@@ -5589,7 +5601,9 @@ static int vm_gaps_load(World *w, const wchar_t *path)
     while (fgets(ln, sizeof ln, f)) {
         const char *s = strstr(ln, "GAP");
         int32_t a, b;
-        if (sscanf(s ? s + 3 : ln, "%d %d", &a, &b) != 2 || a < VM_FIRST_JUMP || b <= a + 1) continue;
+        if (sscanf(s ? s + 3 : ln, "%d %d", &a, &b) != 2) continue;
+        if (a == VM_FIRST_JUMP && b == a) w->twice10 = 1;   /* tools/vmtrace.py twice_at_10 */
+        if (a < VM_FIRST_JUMP || b <= a + 1) continue;
         if (w->ngap == cap) {
             cap = cap ? cap * 2 : 64;
             int32_t (*g)[2] = realloc(w->gap, (size_t)cap * sizeof *g);
@@ -5627,14 +5641,27 @@ static int32_t vm_next_tick(const World *w, int32_t t)
  * tick at 58 starts the music and lasts 0.08 s, the next one takes it as its dt (the eye moves 49, her walk 38) and
  * ticks at 59, the one after that ticks at 68. The viewer runs that long frame after its tick at 58: its walk, timers,
  * the 2DCAMERA's one turn and her walk of the scripts' 331 (sent once a tick) over (68 - 59) / 100 s. The frame
- * between the ticks at 0 and 10 is not the viewer's (script_run runs both ticks at 10): a gap from 10 gives its dt
- * to the frame after 10. 0.01 s without --vm-gaps */
+ * between the ticks at 0 and 10 (script_run, vm_frame_x_dt) either was the long one, or ticked at 10 and set 10 again
+ * (twice10): then the frame after the viewer's tick at 10 is the original's second at 10, and a gap from 10 is its
+ * dt. 0.01 s without --vm-gaps */
 static float vm_frame_dt(const World *w, int32_t t)
 {
     if (!w->ngap || t < VM_FIRST_JUMP) return 0.01f;
     int32_t n1 = vm_next_tick(w, t), n2 = vm_next_tick(w, n1), d = n2 - n1;
-    if (t == VM_FIRST_JUMP) d += n1 - t - 1;
+    if (t == VM_FIRST_JUMP && w->twice10) d += n1 - t - 1;
     return d == 1 ? 0.01f : (float)d * 0.01f;
+}
+
+/* The dt of the frame between the ticks at 0 and 10 (script_run). Traced per frame on Level_02 (App::UpdateTime's dt
+ * and clock with vmtrace's ticks; docs/VM.md 5): the frame that closes page 0x20 ticks at 0 with the clock still at the
+ * load's 0.1 s, the next one lasts the machine's 0.0069 s (0.0061 .. 0.0084 on MG_03, Level_07) and ticks at 10, and
+ * the VM ticks at 10 again at the end of the frame after it (0, 10, 10, 15 under the tracer). On other runs that frame
+ * is itself the tracer's long one (MG_01: 0, 10, 14; Level_08: 0, 10, 11). With --vm-gaps' "10 10" (twice10) the
+ * first: 0.007 s; else the jump from 10 its tick sets, a tick's 0.01 s without --vm-gaps */
+static float vm_frame_x_dt(const World *w)
+{
+    if (w->twice10) return 0.007f;
+    return (float)(vm_next_tick(w, VM_FIRST_JUMP) - VM_FIRST_JUMP) * 0.01f;
 }
 
 /* The second loop of the walk 0x402990 (0x4029f6): slot 3 of each listed object whose cull passed (+8 bit 0x80), in
@@ -5652,6 +5679,15 @@ static void walk_pose(World *w, float now)
     }
 }
 
+/* The clock of a frame: its VM time. The frame between the ticks at 0 and 10 (frame_x) runs at 10 as the next one
+ * does, where the original's clocks differ (0.1 s plus that frame's dt, then plus the next one's): it takes a quarter
+ * tick less, so the tests of a clock against the frame's (a blend started this frame 0x442390, the sync 0x435ce0, the
+ * blend's weight) see two frames, and its logs still round to 10 */
+static float frame_now(const World *w, const Script *sc)
+{
+    return (float)sc->vm->time * 0.01f - (w->frame_x ? 0.0025f : 0.0f);
+}
+
 /* The cameras' step of a frame (0x4025d0, after the players' update and before the list): see script_run. paused:
  * a frame under page 0x20 (App+0x190 bit 8), whose cameras run with dt 0 (docs/VM.md §5) */
 static void cam_frame(World *w, Script *sc, int paused)
@@ -5664,7 +5700,7 @@ static void cam_frame(World *w, Script *sc, int paused)
         const float cdt = paused ? 0.0f : sc->vm->time < VM_FIRST_JUMP && !w->page20 ? (VM_FIRST_JUMP - 1) * 0.01f
                                                                                       : w->fdt;
         CamHost ch = cam_host(w);
-        player_cam_target(w, sc->vm->time * 0.01f, 1);   /* her slot 4 from 0x4028b0, after her update */
+        player_cam_target(w, frame_now(w, sc), 1);   /* her slot 4 from 0x4028b0, after her update */
         if (w->player_slot >= 0) {
             const Player *p = &w->player;
             float ax[3] = { p->face[0] * -1.0f, p->face[1] * -1.0f, p->face[2] * -1.0f };   /* her +0x40 */
@@ -5674,13 +5710,91 @@ static void cam_frame(World *w, Script *sc, int paused)
             cam_feed(&w->camera, cdt, p->face, p->reverse, p->half_turn, ax, st, w->cam_stick);   /* +0x134 */
         }
         cam_refresh(w, &w->camera);
-        w->cam_now = sc->vm->time * 0.01f;
+        w->cam_now = frame_now(w, sc);
         cam_tick(&w->camera, &ch, cdt);
         if (w->animlog) {
             cam_log(&w->camera, w->animlog, sc->vm->time);
             if (w->cam_stick != w->cam_stick_log)   /* STICK t on: the feed's +0x78, when it changes */
                 fprintf(w->animlog, "STICK %d %d\n", sc->vm->time, w->cam_stick), w->cam_stick_log = w->cam_stick;
         }
+    }
+}
+
+/* Game::Frame 0x403000 after the VM tick that ended the last frame (script_run), with w->fdt its dt */
+static void game_frame(World *w, Script *sc)
+{
+    const float now = frame_now(w, sc);
+    /* App::UpdateTime 0x402470: a new frame, whose count the clocks test (obj_clock); ticks 1..9 are the first */
+    if (sc->vm->time >= VM_FIRST_JUMP) w->pose_gen++;
+    /* Game::Frame 0x403000 from here (the VM's tick above ends the last one, 0x402600): the dynamic list
+     * (0x402780), the players' update with her volume query (0x4028b0), the cameras (0x4025d0), the frame's list
+     * and its cull (0x4026a0), then the walk 0x402990 over that list */
+    dyn_list(w);
+    class_tick(w, now, CT_HER);
+    player_volumes(w, sc->vm, now);   /* 0x479700 in her update; the VM's next tick has them */
+    cam_frame(w, sc, 0);
+    if (w->preroll) tick_list(w);
+    class_tick(w, now, CT_WALK);
+    for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)   /* 0x402990 after her update: type 8's slot 6 */
+        if (w->obj[i].type == 8) {   /* --anim-log: MOTE t slot idx n phase seed, on each spawn (tools/wakecmp.py) */
+            int fire = !((float)((double)w->obj[i].mote.clock - w->fdt) > 0);
+            part_mote_tick(w->part, &w->obj[i].mote, w->nmote, w->fdt);
+            if (fire && w->animlog)
+                fprintf(w->animlog, "MOTE %d %u idx=%d n=%d phase=%.4f seed=%u\n", sc->vm->time, i,
+                        w->obj[i].mote.idx, w->nmote, w->obj[i].mote.phase, crt_rand_seed());
+        }
+    walk_pose(w, now);   /* 0x402990's second loop */
+    plant_tick_all(w, w->fdt, now);   /* slot 6 of type 60, before the fades it ends with */
+    box_tick(w, now);   /* slot 6 of type 350, her box */
+    clear_tick_all(w, w->fdt);
+    pick_fx_tick(w, sc->vm->time);
+    tool_tick_all(w, w->fdt, now);
+    fork_tick(&w->forks, w->ride.on ? &w->ride : NULL, w->fdt, fork_branch_pos, w);   /* Game::Frame 0x403000 */
+    if (w->forks.cam_circle) {   /* 0x45dcc4: kind 6 about her slot 16 vector, behind her */
+        CamHost ch = cam_host(w);
+        const float *f = w->player.face;
+        float d[3] = { f[0] * -1.0f, f[1] * -1.0f, f[2] * -1.0f };
+        if (w->player_slot >= 0) cam_circle(&w->camera, &ch, (uint32_t)w->player_slot, d);
+        w->forks.cam_circle = 0;
+    }
+    swarm_frame(w, now);   /* Game::Frame 0x403154 */
+    if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
+        DialogHost h = dial_host(w);
+        dialog_tick(w->dial, &h, &w->cam, w->fdt, now);
+        dial_log_cam(w);
+    }
+    for (int k = 0; k < 64; k++)   /* Game::Frame 0x4032c6: 0x44baf0 -> 0x472ca0 with the game's dt */
+        if (w->vip[k].on) {
+            float v[3];
+            if (!cam_interp_step(&w->vip[k].ip, w->fdt, v)) w->vip[k].on = 0;
+            eko_set_var(sc->vm, w->vip[k].var, (int32_t)v[0]);   /* _ftol */
+        }
+    part_frame(w->part, w->fdt);   /* Game::Frame 0x4032ef: 0x487a70 -> 0x48d700 with the game's dt */
+    if (w->animlog) part_log(w, sc->vm->time);
+    {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
+        HudIn hi = hud_in(w);
+        hud_tick(&w->hud, &hi, w->fdt);
+    }
+    {   /* 0x44cac0 from 0x402d10, the end of Game::Frame (0x4032f6): the voice lines, then the text box */
+        VoiceHost vh = voice_host(w);
+        voice_tick(&w->voice, &vh, w->fdt);
+        if (w->have_text) textbox_tick(&w->box, &w->font, w->fdt, voice_get_var, w);
+    }
+    soft_tick_all(w, w->fdt);
+    /* 0x402b50: the music director (0x456c30) and the sound events (0x456300) with the game's dt; the manager's
+     * frame runs with the window's (below), or here without one. The first frame's runs after its VM's tick at 0
+     * (script_run, at 10). The ambience (Game::Frame 0x40318b, before 0x487a70 sets the game's dt) reads the
+     * last frame's: under page 0x20 the first frame's 0.1 s is the page's, with the game's dt 0 */
+    if (!w->first_frame) {
+        snd_director_tick(w->fdt, snd_level(w));
+        snd_events_tick(w->fdt);
+    }
+    if (!(w->first_frame && w->page20)) snd_amb_tick(w->fdt);
+    if (w->animlog) snd_frame(w->fdt);
+    if (w->preroll) {   /* no frame drawn: App::Frame's 0x44d1c0 would have moved them by the frames' dt; in the
+                         * menus App::StateMachine draws them with dt 0 (0x408079) */
+        if (w->in_game) menu_fades_advance(&w->menu, w->fdt);
+        w->nscreen = 0;
     }
 }
 
@@ -5762,9 +5876,8 @@ static void script_run(World *w, Script *sc, int32_t t)
                                                 * ticks at 0 and sets its time to 10, the clock (vmtrace: TICK time=0,
                                                 * then 10). So times 1..9 never tick, the walk of 1..9 here is that
                                                 * frame's, what tick 0 starts begins at 0.1 s, and the threads behind
-                                                * DELAY 1 resume at 10. The second frame (between the ticks at 0 and
-                                                * 10) is the machine's: 0.007 to 0.056 s under the debugger, none here
-                                                * (docs/VM.md §5) */
+                                                * DELAY 1 resume at 10. The second frame, between the ticks at 0 and
+                                                * 10, runs after the tick at 0 below (vm_frame_x_dt, docs/VM.md §5) */
             if (sc->tick0_due) {
                 sc->tick0_due = w->first_frame = 0;
                 int32_t now = sc->vm->time;
@@ -5775,89 +5888,27 @@ static void script_run(World *w, Script *sc, int32_t t)
                 {   /* that frame's 0x402b50 (below): the queue plays what its walk at time 0 queued (Level_01's
                      * NPCs' loops at 0.10 s, which the threads at 10 stop) and the director counts its dt: the load's
                      * 0.1 s, or under page 0x20 the machine's (0.007 s under the debugger; a tick here), as page
-                     * 0x20's frames have none. Level_01's and Level_07's music at 0.59 / 0.60 s, MG_01's at 0.50 */
+                     * 0x20's frames have none. Level_01's and Level_07's music at 0.59 / 0.60 s, MG_01's at 0.50 (the
+                     * viewer's a tick earlier since the second frame below counts its dt: ROADMAP §7) */
                     float fdt = w->page20 ? 0.01f : VM_FIRST_JUMP * 0.01f;
                     snd_director_tick(fdt, snd_level(w));
                     snd_events_tick(fdt);
                 }
-                dyn_list(w);
+                /* the second frame, between the ticks at 0 and 10 (Game::Frame, then its VMFrame ticks at 10): its
+                 * walk, her update and her volume query, which the tick at 10 reads (Level_02's 331 from a volume
+                 * test at 10, which ran a tick late without it). Its dt: vm_frame_x_dt. Its animation events count
+                 * it as a frame of its own (nskip) */
+                w->fdt = vm_frame_x_dt(w);
+                w->frame_x = 1;
+                game_frame(w, sc);
+                w->frame_x = 0;
+                w->nskip--;
             }
             eko_tick(sc->vm);
             script_drain(w, sc);
         }
-        /* App::UpdateTime 0x402470: a new frame, whose count the clocks test (obj_clock); ticks 1..9 are the first */
-        if (sc->vm->time >= VM_FIRST_JUMP) w->pose_gen++;
         w->fdt = vm_frame_dt(w, sc->vm->time);   /* its dt: a tick's, or the original's long frame (--vm-gaps) */
-        /* Game::Frame 0x403000 from here (the VM's tick above ends the last one, 0x402600): the dynamic list
-         * (0x402780), the players' update with her volume query (0x4028b0), the cameras (0x4025d0), the frame's list
-         * and its cull (0x4026a0), then the walk 0x402990 over that list */
-        dyn_list(w);
-        class_tick(w, sc->vm->time * 0.01f, CT_HER);
-        player_volumes(w, sc->vm, sc->vm->time * 0.01f);   /* 0x479700 in her update; the VM's next tick has them */
-        cam_frame(w, sc, 0);
-        if (w->preroll) tick_list(w);
-        class_tick(w, sc->vm->time * 0.01f, CT_WALK);
-        for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)   /* 0x402990 after her update: type 8's slot 6 */
-            if (w->obj[i].type == 8) {   /* --anim-log: MOTE t slot idx n phase seed, on each spawn (tools/wakecmp.py) */
-                int fire = !((float)((double)w->obj[i].mote.clock - w->fdt) > 0);
-                part_mote_tick(w->part, &w->obj[i].mote, w->nmote, w->fdt);
-                if (fire && w->animlog)
-                    fprintf(w->animlog, "MOTE %d %u idx=%d n=%d phase=%.4f seed=%u\n", sc->vm->time, i,
-                            w->obj[i].mote.idx, w->nmote, w->obj[i].mote.phase, crt_rand_seed());
-            }
-        walk_pose(w, sc->vm->time * 0.01f);   /* 0x402990's second loop */
-        plant_tick_all(w, w->fdt, sc->vm->time * 0.01f);   /* slot 6 of type 60, before the fades it ends with */
-        box_tick(w, sc->vm->time * 0.01f);   /* slot 6 of type 350, her box */
-        clear_tick_all(w, w->fdt);
-        pick_fx_tick(w, sc->vm->time);
-        tool_tick_all(w, w->fdt, sc->vm->time * 0.01f);
-        fork_tick(&w->forks, w->ride.on ? &w->ride : NULL, w->fdt, fork_branch_pos, w);   /* Game::Frame 0x403000 */
-        if (w->forks.cam_circle) {   /* 0x45dcc4: kind 6 about her slot 16 vector, behind her */
-            CamHost ch = cam_host(w);
-            const float *f = w->player.face;
-            float d[3] = { f[0] * -1.0f, f[1] * -1.0f, f[2] * -1.0f };
-            if (w->player_slot >= 0) cam_circle(&w->camera, &ch, (uint32_t)w->player_slot, d);
-            w->forks.cam_circle = 0;
-        }
-        swarm_frame(w, sc->vm->time * 0.01f);   /* Game::Frame 0x403154 */
-        if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
-            DialogHost h = dial_host(w);
-            dialog_tick(w->dial, &h, &w->cam, w->fdt, sc->vm->time * 0.01f);
-            dial_log_cam(w);
-        }
-        for (int k = 0; k < 64; k++)   /* Game::Frame 0x4032c6: 0x44baf0 -> 0x472ca0 with the game's dt */
-            if (w->vip[k].on) {
-                float v[3];
-                if (!cam_interp_step(&w->vip[k].ip, w->fdt, v)) w->vip[k].on = 0;
-                eko_set_var(sc->vm, w->vip[k].var, (int32_t)v[0]);   /* _ftol */
-            }
-        part_frame(w->part, w->fdt);   /* Game::Frame 0x4032ef: 0x487a70 -> 0x48d700 with the game's dt */
-        if (w->animlog) part_log(w, sc->vm->time);
-        {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
-            HudIn hi = hud_in(w);
-            hud_tick(&w->hud, &hi, w->fdt);
-        }
-        {   /* 0x44cac0 from 0x402d10, the end of Game::Frame (0x4032f6): the voice lines, then the text box */
-            VoiceHost vh = voice_host(w);
-            voice_tick(&w->voice, &vh, w->fdt);
-            if (w->have_text) textbox_tick(&w->box, &w->font, w->fdt, voice_get_var, w);
-        }
-        soft_tick_all(w, w->fdt);
-        /* 0x402b50: the music director (0x456c30) and the sound events (0x456300) with the game's dt; the manager's
-         * frame runs with the window's (below), or here without one. The first frame's runs after its VM's tick at 0
-         * (script_run, at 10). The ambience (Game::Frame 0x40318b, before 0x487a70 sets the game's dt) reads the
-         * last frame's: under page 0x20 the first frame's 0.1 s is the page's, with the game's dt 0 */
-        if (!w->first_frame) {
-            snd_director_tick(w->fdt, snd_level(w));
-            snd_events_tick(w->fdt);
-        }
-        if (!(w->first_frame && w->page20)) snd_amb_tick(w->fdt);
-        if (w->animlog) snd_frame(w->fdt);
-        if (w->preroll) {   /* no frame drawn: App::Frame's 0x44d1c0 would have moved them by the frames' dt; in the
-                             * menus App::StateMachine draws them with dt 0 (0x408079) */
-            if (w->in_game) menu_fades_advance(&w->menu, w->fdt);
-            w->nscreen = 0;
-        }
+        game_frame(w, sc);
     }
 }
 

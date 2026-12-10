@@ -227,8 +227,8 @@ at 0.50 s of the VM's time and Level_01's and Level_07's at 0.59 and 0.60 s.
 
 The viewer (`script_run`, 2026-12-09) walks ticks 1..9 without the VM, then runs the tick at 0 (with the time at 0,
 then 10 for the drain) and the tick at 10. Its cameras run once in that frame, at 9 with dt 0.09, since the 2DCAMERA
-turns once a frame (CAMERA.md §4.2). The second frame is a tick. Before this the viewer ticked at 1..9 and ran about
-0.09 s ahead of the original in every comparison (the `--shift 0.1` of CAMERA.md §8). The sound step of that frame
+turns once a frame (CAMERA.md §4.2). The second frame runs between the two ticks (below, since 2026-12-10). Before
+this the viewer ticked at 1..9 and ran about 0.09 s ahead of the original in every comparison (the `--shift 0.1` of CAMERA.md §8). The sound step of that frame
 (`0x402b50`: the director and the event queue) runs once, after the tick at 0's drain and before the tick at 10,
 with the load's 0.1 s, or a tick's 0.01 s under page 0x20 (`World.page20`; 2026-12-09). Under page 0x20 the ambience
 (`0x45b9d0`, which reads the last frame's game dt) skips ticks 1..9. On the Garden, MG_01 and MG_06 ticks 1..9 run as
@@ -236,6 +236,31 @@ the load frame's walk. Under page 0x20 (2026-12-09) tick 1 is the page's first f
 frame over 0.1 s, the cameras with dt 0, the list, the pickups' sphere test and throws, the voice lines and the text
 box with dt 0, nothing else; ticks 2..8 are the page's later frames and run nothing; tick 9 is the frame that closes
 the page, a whole tick (its cameras with 0.01 s, no ride frame), before the VM's tick at 0.
+
+**The second frame** (traced 2026-12-10 on Level_02 and MG_01 with `tools/frametrace.py`: App::UpdateTime's dt
+`+0x28`, its clock `+0x20`, App+0 and App+0x190 at `0x402562`, Game::Frame's entry and `vmtrace`'s ticks, per frame).
+The load's frame takes the 0.1 s into the clock with App+0x190 0x11; the page's frames (0x19) leave it at 0.1. The
+frame that closes the page has App+0 1 but still bit 8 at its UpdateTime, so its clock stands at 0.1; it runs
+Game::Frame (her volume query: `EV pvolin`), ticks at 0 and sets the time to 10. The next frame, the second, has
+App+0x190 0x11 and the machine's dt (0.00687 s; clock 0.10687): its Game::Frame and her volume query run, then the VM
+ticks at 10, where the threads behind `DELAY 1` wake (302, 1180, 473 ...) and read what that query found, and sets the
+time to 10 again. The frame after it ticks at 10 a second time (0.037 s under the tracer, then 14). On MG_01 (no page)
+the load frame (App+0 1, 0x11) ticks at 0 and sets 10, and the second frame lasts 0.046 s under the tracer, ticks at
+10 and sets 14. Every saved trace (`out/shots/trace_*`, 108 runs) has one of two shapes after its tick at 0: the
+second frame sets 10 and the VM ticks twice at 10 (0, 10, 10, 15 on Level_02's camera run), the frame after it
+carrying the jump; or the second frame is itself the tracer's long one and sets the jump (0, 10, 14 on MG_01; 0, 10,
+11 on Level_08's walk). The viewer ran the ticks at 0 and 10 back to back, so the tick at 10 did not see the second
+frame's query: on Level_02 her walk (331 from a volume test that the tick at 10 wakes) started at 11.
+
+The viewer (2026-12-10, `script_run`) runs the second frame after the tick at 0 and the load frame's sound step, a
+whole `Game::Frame` (`game_frame`) at the time 10, with a quarter tick less as its clock (`frame_now`: the tests of a
+clock against the frame's, a blend started this frame or the sync, see two frames) and its own frame in the animation
+events' count. It ticks the faces of its list's friends only, as the load frame does. Its dt (`vm_frame_x_dt`): with
+`--vm-gaps`' line `10 10` (`vmtrace.twice_at_10`, from the trace's TICK lines and their frame counts) the machine's
+0.007 s, the frame after the tick at 10 then carrying a gap from 10; otherwise the jump from 10 its tick sets, a
+tick's 0.01 s without `--vm-gaps`. Her clock now poses her every frame (it fills the blend's slots, `0x441f70`):
+Level_02's model has no camera mark and no tool until the tick at 10, so her walk's blend there started from the
+slot's identity and threw her tools 20 units off.
 
 **A tick's order in the viewer** (since 2026-12-09) is the VM's tick and its drain (the end of the original's last
 frame), then `Game::Frame`'s: the frame count (`App::UpdateTime`), the dynamic list, her update with her volume query,
@@ -253,9 +278,8 @@ the ticks 10, 10, 15). Every frame is still preceded by a tick: the scripts' 331
 tick, moves her over the long frame's whole dt. `tools/vmtrace.py` writes `# GAP A B` when the level's VM ticks at A,
 then at B > A + 1. `StrawberryRE.exe --view --vm-gaps FILE` replays them (`vm_gap`, `vm_frame_dt`): the frame after
 the tick before A runs with dt (B - A) / 100 s (`World.fdt`, which the frame's steps take instead of 0.01), the times
-A + 1 .. B - 1 run nothing, and the animation events count frames, not VM times (`World.nskip`). A gap from 10 gives
-its dt to the frame after 10, since the viewer runs the ticks at 0 and 10 back to back (the frame between them, which
-the original has, is not modelled). The compare tools take `--stalls` (`vmtrace.stall_args`): the gaps from their
+A + 1 .. B - 1 run nothing, and the animation events count frames, not VM times (`World.nskip`). A gap from 10 goes
+to the second frame or to the one after it (below, the second frame). The compare tools take `--stalls` (`vmtrace.stall_args`): the gaps from their
 run's trace, or for a trace from before the `# GAP` lines, from its TICK lines and the tool's own log where that logs
 every frame (a frame lasts at most 0.1 s, so a gap of more than 11 is a stretch neither logged). Without `--vm-gaps`
 the viewer's logs are byte-equal to before.
