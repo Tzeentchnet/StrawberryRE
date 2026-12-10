@@ -91,5 +91,5 @@ writes both results. 8 s each (2026-12-06):
 
 The three that differ, and Level_03's larger gaps, are where the objects stand, not the ray: Level_03's instance 1165
 moves (the original hit it at 2.65 s, the viewer's had moved off), and Level_07's first ray comes before the viewer's
-first frame. The port still stands in for the ray with the floor query in her ground test (PLAYER_MOVE.md §8); the
-head check and the camera's rays are not ported.
+first frame. Her ground test casts the ray since step 104 (PLAYER_MOVE.md §8.3), and both halves are in `float` in
+the original's order (PLAYER_MOVE.md §8.5). The head check and the camera's rays are not ported.

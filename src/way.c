@@ -1,6 +1,6 @@
 /* way.c - the Ways and the player's query 0x46ec10 (way.h, docs/PLAYER_MOVE.md §2). The original's x87 runs at
- * 24-bit precision (Direct3D's; docs/PLAYER_MOVE.md): double here for what stays on its stack and float where it
- * stores is an approximation of that.
+ * 24-bit precision (Direct3D's; docs/PLAYER_MOVE.md), so each operation rounds to a float: the code is in floats,
+ * in the original's order of operations.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include <math.h>
 #include <string.h>
@@ -38,14 +38,13 @@ int32_t poly_nearest(const float (*pt)[3], int32_t n, const float q[3], float ou
     if (start < 0 || start > n - 2) start = 0;
     int32_t last = end != -1 ? end : n - 1;
     int bl = 0, cl = 0;
-    for (int32_t i = start; i < last; i++) {
+    for (int32_t i = start; i < last; i++) {   /* floats throughout (the x87 at 24 bits) */
         const float *a = pt[i], *b = pt[i + 1];
-        double dx = (double)b[0] - a[0];
-        float dy = (float)((double)b[1] - a[1]), dz = (float)((double)b[2] - a[2]);
-        float len = (float)sqrt((double)dz * dz + (double)dy * dy + dx * dx);
-        float inv = (float)(1.0 / sqrt((double)len * len));
-        float ux = (float)(dx * inv), uy = (float)((double)dy * inv), uz = (float)((double)dz * inv);
-        float t = (float)(((double)q[2] - a[2]) * uz + ((double)q[1] - a[1]) * uy + ((double)q[0] - a[0]) * ux);
+        float dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+        float len = sqrtf((dz * dz + dy * dy) + dx * dx);
+        float inv = 1.0f / sqrtf(len * len);
+        float ux = dx * inv, uy = dy * inv, uz = dz * inv;
+        float t = ((q[2] - a[2]) * uz + (q[1] - a[1]) * uy) + (q[0] - a[0]) * ux;
         int skip = 0;
         float c[3];
         if (!(t > 0)) {
@@ -57,16 +56,16 @@ int32_t poly_nearest(const float (*pt)[3], int32_t n, const float q[3], float ou
             memcpy(c, b, sizeof c);
             bl = 0, cl = 1;
         } else {
-            c[0] = (float)((double)ux * t + a[0]);
-            c[1] = (float)((double)uy * t + a[1]);
-            c[2] = (float)((double)uz * t + a[2]);
+            c[0] = ux * t + a[0];
+            c[1] = uy * t + a[1];
+            c[2] = uz * t + a[2];
             bl = cl = 0;
         }
         if (skip && !flag) continue;
-        double ex = (double)c[0] - q[0], ey = (double)c[1] - q[1], ez = (double)c[2] - q[2];
-        double d2 = ez * ez + ey * ey + ex * ex;
+        float ex = c[0] - q[0], ey = c[1] - q[1], ez = c[2] - q[2];
+        float d2 = (ez * ez + ey * ey) + ex * ex;
         if (!(d2 <= best)) continue;
-        best = (float)d2;
+        best = d2;
         memcpy(out, c, 3 * sizeof *out);
         res = i;
     }
@@ -84,29 +83,29 @@ int32_t poly_nearest_xz(const float (*pt)[3], int32_t n, const float q[3], float
     int32_t res = -1;
     if (start < 0 || start > n - 2) start = 0;
     int32_t last = end != -1 ? end : n - 1;
-    for (int32_t i = start; i < last; i++) {
+    for (int32_t i = start; i < last; i++) {   /* floats throughout */
         const float *a = pt[i], *b = pt[i + 1];
-        float dx = (float)((double)b[0] - a[0]), dz = (float)((double)b[2] - a[2]);
-        float lensq = (float)((double)dz * dz + (double)dx * dx);
-        double l = sqrt((double)dx * dx + (double)dz * dz);   /* 0x40e8a0, y = 0 */
+        float dx = b[0] - a[0], dz = b[2] - a[2];
+        float lensq = dz * dz + dx * dx;
+        float l = sqrtf((dx * dx + 0.0f) + dz * dz);   /* 0x40e8a0, y = 0 */
         float ux = dx, uz = dz;
         if (l > 0) {
-            double inv = 1.0 / l;
-            ux = (float)(inv * dx), uz = (float)(inv * dz);
+            float inv = 1.0f / l;
+            ux = inv * dx, uz = inv * dz;
         }
-        float t = (float)(((double)q[2] - a[2]) * uz + ((double)q[0] - a[0]) * ux);
+        float t = (q[2] - a[2]) * uz + (q[0] - a[0]) * ux;
         float c[3];
         if (!(t > 0)) memcpy(c, a, sizeof c);
-        else if (!(sqrt((double)lensq) > t)) memcpy(c, b, sizeof c);
+        else if (!(sqrtf(lensq) > t)) memcpy(c, b, sizeof c);
         else {
-            c[0] = (float)((double)ux * t + a[0]);
+            c[0] = ux * t + a[0];
             c[1] = a[1];
-            c[2] = (float)((double)uz * t + a[2]);
+            c[2] = uz * t + a[2];
         }
-        double ex = (double)c[0] - q[0], ez = (double)c[2] - q[2];
-        double d2 = ez * ez + ex * ex;
+        float ex = c[0] - q[0], ez = c[2] - q[2];
+        float d2 = ez * ez + ex * ex;
         if (!(d2 <= best)) continue;
-        best = (float)d2;
+        best = d2;
         memcpy(out, c, 3 * sizeof *out);
         res = i;
     }
@@ -115,24 +114,29 @@ int32_t poly_nearest_xz(const float (*pt)[3], int32_t n, const float q[3], float
     return 0;
 }
 
-/* 0x4aa0d0 + 0x4aa1d0(ctrl, out, n, a, b): n points of the Catmull-Rom segment between P1 and P2, t from a by
- * (b - a) / (n - 1): 0.5 (c3 t^3 + c2 t^2 + c1 t + c0) with c0 = 2 P1, c1 = P2 - P0, c2 = 2 P0 - 5 P1 + 4 P2 - P3,
- * c3 = 3 P1 - P0 - 3 P2 + P3, each stored as a float; t is summed on the x87 stack */
+/* 0x4aa0d0: c0 = 2 P1, c1 = P2 - P0, c2 = 2 P0 - 5 P1 + 4 P2 - P3, c3 = 3 P1 - P0 - 3 P2 + P3, in floats left to
+ * right (the x87 at 24 bits) */
+static void catmull_coef(const float P[4][3], float c[4][3])
+{
+    for (int k = 0; k < 3; k++) {
+        c[0][k] = P[1][k] + P[1][k];
+        c[1][k] = P[2][k] - P[0][k];
+        c[2][k] = (((P[0][k] + P[0][k]) - P[1][k] * 5.0f) + P[2][k] * 4.0f) - P[3][k];
+        c[3][k] = ((P[1][k] * 3.0f - P[0][k]) - P[2][k] * 3.0f) + P[3][k];
+    }
+}
+
+/* 0x4aa1d0(ctrl, out, n, a, b): n points of the Catmull-Rom segment between P1 and P2, t from a by (b - a) / (n - 1)
+ * (summed on the x87 stack): 0.5 (c3 t^3 + c2 t^2 + c1 t + c0) */
 static void catmull(const float P[4][3], float (*out)[3], int n, float a, float b)
 {
     float c[4][3];
-    for (int k = 0; k < 3; k++) {
-        c[0][k] = (float)((double)P[1][k] + P[1][k]);
-        c[1][k] = (float)((double)P[2][k] - P[0][k]);
-        c[2][k] = (float)((double)P[0][k] + P[0][k] - (double)P[1][k] * 5.0 + (double)P[2][k] * 4.0 - P[3][k]);
-        c[3][k] = (float)((double)P[1][k] * 3.0 - P[0][k] - (double)P[2][k] * 3.0 + P[3][k]);
-    }
-    float step = (float)(((double)b - a) / (n - 1));
-    double t = a;
+    catmull_coef(P, c);
+    float step = (b - a) / (float)(n - 1);
+    float t = a;
     for (int i = 0; i < n; i++, t += step) {
-        double t2 = t * t, t3 = t2 * t;
-        for (int k = 0; k < 3; k++)
-            out[i][k] = (float)(((c[3][k] * t3 + c[2][k] * t2) + c[1][k] * t + c[0][k]) * 0.5);
+        float t2 = t * t, t3 = t2 * t;
+        for (int k = 0; k < 3; k++) out[i][k] = (((c[3][k] * t3 + c[2][k] * t2) + c[1][k] * t) + c[0][k]) * 0.5f;
     }
 }
 
@@ -144,26 +148,20 @@ void way_catmull(const float P[4][3], float (*out)[3], int n, float a, float b)
 /* 0x4aa2a0(ctrl, out, t): one point of the same curve; here t^2 and t^3 are stored as floats first */
 void way_curve_point(const float P[4][3], float t, float out[3])
 {
-    float c[12], t2 = (float)((double)t * t), t3 = (float)((double)t * t * t);
-    for (int k = 0; k < 3; k++) {
-        c[k] = (float)((double)P[1][k] + P[1][k]);
-        c[3 + k] = (float)((double)P[2][k] - P[0][k]);
-        c[6 + k] = (float)((double)P[0][k] + P[0][k] - (double)P[1][k] * 5.0 + (double)P[2][k] * 4.0 - P[3][k]);
-        c[9 + k] = (float)((double)P[1][k] * 3.0 - P[0][k] - (double)P[2][k] * 3.0 + P[3][k]);
-    }
-    for (int k = 0; k < 3; k++)
-        out[k] = (float)((((double)c[9 + k] * t3 + (double)c[6 + k] * t2) + (double)c[3 + k] * t + c[k]) * 0.5);
+    float c[4][3], t2 = t * t, t3 = t2 * t;
+    catmull_coef(P, c);
+    for (int k = 0; k < 3; k++) out[k] = (((c[3][k] * t3 + c[2][k] * t2) + c[1][k] * t) + c[0][k]) * 0.5f;
 }
 
-/* 0x40e8a0 on (x, 0, z) */
+/* 0x46ef56: (x, 0, z) normalized, as 0x40e8a0 in floats */
 static void flat_normalize(float v[3])
 {
     v[1] = 0;
-    double l = sqrt((double)v[0] * v[0] + (double)v[2] * v[2]);
+    float l = sqrtf(v[0] * v[0] + v[2] * v[2]);
     if (!(l > 0)) return;
-    double inv = 1.0 / l;
-    v[0] = (float)(inv * v[0]);
-    v[2] = (float)(inv * v[2]);
+    float inv = 1.0f / l;
+    v[0] = inv * v[0];
+    v[2] = inv * v[2];
 }
 
 /* 0x46ec10. Each Way with a curve gives its nearest point (0x4402d0 over its segments 3..n-5): the first nearer
@@ -183,12 +181,12 @@ int way_query(const Ways *w, float pos[3], float dir[3], int fwd, float point[3]
         float c[3];
         int32_t k = poly_nearest(y->pt, y->n, pos, c, 3, y->n - 4, 0);
         if (k == -1) continue;
-        double ex = (double)pos[0] - c[0], ey = (double)pos[1] - c[1], ez = (double)pos[2] - c[2];
-        float d = (float)sqrt(ez * ez + ey * ey + ex * ex);
-        double diff = fabs((double)best_d - d);
+        float ex = c[0] - pos[0], ey = c[1] - pos[1], ez = c[2] - pos[2];
+        float d = sqrtf((ez * ez + ey * ey) + ex * ex);
+        float diff = fabsf(best_d - d);
         int take;
-        if (d > best_d) take = y->prio > maxprio && diff < 300.0;
-        else take = y->prio > maxprio || diff > 300.0;
+        if (d > best_d) take = y->prio > maxprio && diff < 300.0f;
+        else take = y->prio > maxprio || diff > 300.0f;
         if (!take || k <= 2 || k + 4 >= y->n) continue;
         best_d = d, best = (int32_t)i, best_k = k, maxprio = y->prio;
     }
@@ -211,9 +209,9 @@ int way_query(const Ways *w, float pos[3], float dir[3], int fwd, float point[3]
     if (a > 45) a = 45;
     if (b < 0) b = 0;
     if (b > 45) b = 45;
-    for (int i = 0; i < 3; i++) dir[i] = (float)((double)s[a][i] - pos[i]);
+    for (int i = 0; i < 3; i++) dir[i] = s[a][i] - pos[i];
     if (tangent) {
-        for (int i = 0; i < 3; i++) tangent[i] = (float)((double)s[a][i] - s[b][i]);
+        for (int i = 0; i < 3; i++) tangent[i] = s[a][i] - s[b][i];
         flat_normalize(tangent);
     }
     flat_normalize(dir);

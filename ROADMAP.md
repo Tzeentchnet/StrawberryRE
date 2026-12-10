@@ -331,17 +331,16 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–103 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–104 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
-   to a float. The port keeps doubles for what stays on the FPU stack (way.c, npc.c, player.c, camera.c, view.c's
-   queries), which is off by a rounding per operation. soft.c is in float since step 103: two of Level_03's presses
-   are bit-exact (SOFTX lines), and 1163 stays exact until she lands on it. Next, her sweep and floor queries (the
-   press's force comes from her feet), then the Ways and the rides (mgcmp), each measured under `--frames`. Still
-   open: press 1164's one-ulp step at 0.25 s ([docs/SOFT_PRESS.md](docs/SOFT_PRESS.md) §6).
-2. Level_03's landing blends (blendcmp `--frames`: 1007 → 1009 and 1009 → 1004 0.01 to 0.03 s early). The Garden's
-   waypoint turn at 1.52 s (770 of 1,971 under `--frames`). Level_07's sound event 33 (soundcmp), queued in the drain
-   after the viewer's tick at 88, the original's at 87.
+   to a float. Since steps 103 and 104 the soft presses, her physics (the sweep, the ground test on the real ray, the
+   floor and ray queries, the jumper) and the Ways are in float. On a fresh Level_03 run her path is bit-exact up to
+   her landing on press 1164 (POSX lines), and three of the four presses are exact. Next, press 1164's one-ulp step at
+   0.25 s ([docs/SOFT_PRESS.md](docs/SOFT_PRESS.md) §6), then the rides (ride.c, mgcmp) and the cameras, NPCs and
+   wand, each measured under `--frames`. Her sweep's frame `+0x2a8` in the walls is still left out.
+2. Level_03's landing blends (blendcmp `--frames`: 1007 → 1009 and 1009 → 1004 0.01 to 0.03 s early). Level_07's
+   sound event 33 (soundcmp), queued in the drain after the viewer's tick at 88, the original's at 87.
 3. Fresh runs of the original with the `# F` lines for the tools that log per tick, not per frame (camcmp, animcmp,
    npccmp, soundcmp, voicecmp, wakecmp), then the whole compare suite with `--frames`. None of the saved traces in
    `out/shots` has them; only blendcmp Level_03's and camcmp MG_05's fresh runs do. `--frames` also settles the old

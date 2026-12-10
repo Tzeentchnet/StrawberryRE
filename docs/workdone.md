@@ -2233,3 +2233,44 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Not found.** The one-ulp step on 1164: the velocity, centroids, substeps, bounce, anchor, edge passes and rest
       lengths follow the disassembly operation by operation, and the world collision B`+0xb4` is 0.
     - **Not done.** Her sweep and floor queries in float (the force under her feet), the Ways, the rides (ROADMAP §7).
+104. ~~Her physics in float (Phase 5).~~ Done 2026-12-11 ([docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §8.3, §8.5;
+    [docs/RAY.md](RAY.md) §5; [docs/SOFT_PRESS.md](SOFT_PRESS.md) §6):
+    - **Traced.** movecmp `--soft` also writes POSX lines each frame at full precision: her feet `+0x240`, the step
+      `+0x250`, `+0x264`, `+0x268`, the contact point `+0x32c`, the slope `+0x740`, the walk direction `+0x674` and
+      `+0x3ec`. The viewer's `--soft-log` writes the same, and an ONX line (its contact record) to set against the
+      original's ON line. Two fresh Level_03 runs.
+    - **Found.**
+      - Under `--frames` the drain read 0.01 for the last frame's dt when no frame had run since the last call: on a
+        fresh run, the scripted jump at tick 17 follows the long frame at 10, and its first step takes that frame's
+        0.0695 s (her `+0x3ec`).
+      - Her ground test casts the real ray `0x416410`. The port's stand-in (the floor query's planes) cannot round
+        the same way.
+      - The ray's direction is not the stored plane. `0x4b6d40` builds her contact's frame again each frame: on an
+        object, the contact point and point + normal in the press node's frame (`0x4b6ef0` keeps both) go through
+        the node's pose now, and the normal is their difference.
+      - `0x4a9e60` inverts a node with a uniform scale as the transpose over s², not by cofactors.
+      - The instance ray's world plane sums its rows in another order than the floor's does (`0x4397a8`,
+        `0x4390b7`).
+    - **Ported.** All in `float`, in the original's order of operations:
+      - `src/view.c`: the ground test on `ray_test` (`ray_meet` and `ray_plane` are gone), the ray's start n × 43 + feet
+        rounded twice, the contact normal (`plat_normal`, `plat.nloc`), `inst_floor`, `inst_ray`,
+        `mat34_inverse_scaled` (`0x4a9e60` with the object's scale `+0x58..+0x60`, `obj_scale`), the sweep;
+        `--vm-frames` keeps the last frame's dt across calls.
+      - `src/level/gel.c`: the ray's world half.
+      - `src/way.c`: the Way query and its curves (`0x4402d0`, `0x440550`, `0x4aa0d0`, `0x4aa1d0`, `0x4aa2a0`,
+        `0x46ec10`).
+      - `src/player.c`: the step along the Way (`+0x3ec` × `+0x2a0` rounded first), the jumper (`0x44cbf0`,
+        `0x44cc20`, `0x44cf00`, the cut at −0.1), the fall and rise sums.
+    - **Checked.**
+      - On the fresh Level_03 run under `--frames`, her POSX lines equal the original's in every frame up to tick
+        150, where she lands on 1164; after that her path stays within 0.0005. Before, none was exact.
+      - 1163 is bit-exact in all 834 frames of that run and in all 741 of the other fresh run. Before, it went off
+        0.25 s after she landed on it.
+      - movecmp `--frames` on every saved level: the Garden 770 → 1971 of 1971 (its waypoint turn at 1.52 s was the
+        rounding), Level_02's largest y gap 0.55 → 0.12, Level_03's off-path gap 0.08 → 0.00, the rest unchanged.
+        mgcmp unchanged.
+      - Without the flags: camcmp Garden's eye median 3.85 → 4.35 (`--stalls` 1.31 → 1.51), movecmp Garden's path
+        6.7 → 12.7 % (13.3 → 24.6 %), toolcmp within 0.04, the rest equal.
+      - All 15 levels run 60 s; over the 60 s her path is within 0.6 of the last build's, with the same log lines.
+    - **Not done.** 1164's one-ulp step at 0.25 s (it feeds her path from her landing on it); the sweep's frame
+      `+0x2a8` in the walls and the head check; `+0x50` < 0.9 in her physics (`0x4794e2`); the rides (ROADMAP §7).

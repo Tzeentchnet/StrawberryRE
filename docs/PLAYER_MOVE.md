@@ -379,7 +379,10 @@ height (85) above her feet.
 3. Her feet = S − 85.
 
 The ground test `0x4b7210`(−1, feet + 43 n, 43, her object, n) follows, n being her contact's normal (`0x4b6d40`): the
-floor's she stood on, or (0, 1, 0), which `0x4b6aa0` puts there whenever she is not on the ground. It casts a ray
+floor's she stood on, or (0, 1, 0), which `0x4b6aa0` puts there whenever she is not on the ground. On an object it is
+not the stored plane: `0x4b6ef0` keeps the contact point and the point + normal in the press node's frame, and
+`0x4b6d40` carries both through the node's pose now (`0x438490`) and takes their difference, so the normal turns with
+a soft press. It casts a ray
 `0x416410` from 43 along n to 2.2 past her feet (to feet + 43 n − 45.2 n). A world or object polygon there puts her
 feet on the hit, and the contact `+0x314` keeps its plane (`0x4b6ef0`; for an object also the object, and her
 physics then tells the object's behaviour `+0x98` where she stands, `0x4795db`). Without a hit, the floor under the ray's start: if it is within 43.2 below it,
@@ -389,9 +392,8 @@ So she lands as soon as her feet come within 2.2 of a floor: on Level_03 at 5.75
 Last, on an object's press node with a collision id, the VM's press / in / unpress events (`0x449b70`, `0x449bb0`,
 `0x449bf0`; her `+0x54`), which the scripts' collision tests wait on ([TOOLS.md](TOOLS.md) §9.3).
 
-The port stands in for the ray with the floor query: it meets the plane of the floor below the ray's start, then of
-the floor below that meeting point, until the polygon stays the same. A tilted n starts the ray up to 13 units aside,
-over another polygon, and asking only the first one dropped her off MG_02's slopes for a frame at a time.
+The port casts the same ray (`ray_test`, [RAY.md](RAY.md)) since step 104. Before, it stood in for the ray with the
+floor query's planes, which cannot round the same way.
 
 ### 8.4 Check
 
@@ -413,6 +415,24 @@ The original does not jump the same way every run: in the run animcmp logged, it
 first 3 s against three in movecmp's run, and the viewer makes three jumps.
 
 The path in xz holds within 0.79 through the three jumps, the bumper at 2.2 s and the walk after it.
+
+### 8.5 In float
+
+The x87 runs at 24 bits, so each operation rounds to a float. Her step along the Way, the jumper, the sweep, the
+ground test, the floor and ray queries (the world's and the objects'), the inverse `0x4a9e60` and the Way query are
+written in `float` in the original's order of operations (step 104). Two details that the doubles hid:
+
+- `0x4a9e60` inverts a node with a uniform scale (`+0x58` = `+0x5c` = `+0x60`) as its transpose times 1 / s²; only an
+  object with unequal scales takes the cofactors;
+- the ray's object half sums the world plane's rows in another order than the floor's (`0x4397a8`, `0x4390b7`).
+
+`tools/movecmp.py --soft` writes POSX lines (her feet, step, `+0x264`, `+0x268`, the contact point, the slope, the
+walk direction, `+0x3ec`) at full precision; the viewer's `--soft-log` writes the same and its contact record (ONX
+against the original's ON). On a fresh Level_03 run under `--frames` they are equal in every frame up to tick 150,
+where she lands on press 1164, which is itself one ulp off ([SOFT_PRESS.md](SOFT_PRESS.md) §6). Her path then stays
+within 0.0005. The Garden's path under `--frames` went from 770 to all 1971 ticks.
+
+Not in float yet: the sweep's frame `+0x2a8` in the walls (§9.1) and the head check.
 
 ## 9. The walls (`0x414e10`)
 
@@ -611,7 +631,8 @@ The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, M
 
 ## 11. Not ported
 
-- The sweep's head check (two rays `0x416410` up to 11 above her head); her ground test on the real ray `0x416410` (§8.3, §10.6), which is ported now ([RAY.md](RAY.md)) but not used there;
+- The sweep's head check (two rays `0x416410` up to 11 above her head); in her physics, `+0x50` < 0.9 after the ground
+  test (`0x4794e2`), which takes her off the ground;
   the walls' dynamic list but for the dream plant, and the frame `+0x2a8` (§9). Two places where the walls differ
   showed up with her input (§12.6): an object's walls (Level_07's instance 12) at the foot of a fall, and her landing
   at the foot of the wall she ran against.

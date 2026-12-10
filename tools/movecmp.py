@@ -13,6 +13,8 @@
   tick where the gap grows past 1 unit.
   --soft N[,N..]: log these soft presses (SOFT lines) from the start, not only from when she stands on them, and
   each frame their SOFTX line: W, node 0's points, the matrix and B+0xb4 at full precision (docs/SOFT_PRESS.md 6).
+  It also writes POSX lines each frame: her feet, step, floor, contact point, slope, walk direction and +0x3ec at
+  full precision (docs/PLAYER_MOVE.md 8.5).
   --keys: her input, the same in both: KEY (LEFT, RIGHT, UP, DOWN, SPACE) held from T to T+D s (default 0.15) of the
   level's VM time (vmtrace.py --keys-vm, StrawberryRE.exe --press-vm). --tag NAME: the logs are move_*_LEVEL_NAME.txt,
   so runs with keys keep the plain ones. Both logs get an INPUT line per update: the steering's input ramp S+0x58, its
@@ -65,6 +67,8 @@ def run_original(a, path):
             out.write('POS %d %.3f %.3f %.3f %g %d state=%d ground=%d on=%d way=%d dir=%.4f,%.4f,%.4f dt=%.9g\n' % (
                 t, f(0x240), f(0x244), f(0x248), f(0x2a0), b[0x2a4], u(0x25c), b[0x26c], u(0x314), b[0x77c],
                 f(0x674), f(0x678), f(0x67c), f(0x3ec)))
+            if a.soft:   # --soft: her feet +0x240, step +0x250, floor +0x264/+0x268, contact point +0x32c, slope +0x740, walk +0x674, dt +0x3ec
+                out.write('POSX %d %s' % (t, ' '.join('%.9g' % f(o) for o in (0x240, 0x244, 0x248, 0x250, 0x254, 0x258, 0x264, 0x268, 0x32c, 0x330, 0x334, 0x740, 0x744, 0x748, 0x674, 0x678, 0x67c, 0x3ec))) + chr(10))
             out.write('FACE %d rev=%d f10=%.4f,%.4f,%.4f f1c=%.4f,%.4f,%.4f f34=%.4f,%.4f,%.4f\n' % (
                 t, b[0x29f], f(0x65c), f(0x660), f(0x664), f(0x668), f(0x66c), f(0x670), f(0x680), f(0x684),
                 f(0x688)))

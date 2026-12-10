@@ -228,8 +228,11 @@ fresh run that logs the four presses from the start, under `--frames`:
   substeps, the bounce, the anchor, the edge passes and the rest lengths all follow the disassembly operation by
   operation, and B`+0xb4` (the world collision) is 0.
 
-On the other fresh run, 1162 matches in all 819 frames, and 1163 until 0.25 s after she lands on it: her feet,
-where the press weighs, come from her own `double` code (ROADMAP §7).
+On the other fresh run, 1162 matches in all 819 frames, and 1163 matched until 0.25 s after she landed on it: her
+feet, where the press weighs, came from her own `double` code. With her physics in float too (step 104,
+[PLAYER_MOVE.md](PLAYER_MOVE.md) §8.5), 1163 is exact in all 741 frames of that run, and in all 834 of a third fresh
+run, on which her feet equal the original's up to her landing on 1164. 1164's step at 0.25 s is still one ulp off, and
+1165 follows it through her landings.
 
 **Without `--frames`** (the table below, from 2026-12-04), the viewer's 0.01 s frames step the presses at other
 moments than the original's, and her jumps start 5 or 6 units off.

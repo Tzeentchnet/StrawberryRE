@@ -325,11 +325,13 @@ typedef struct {
     int32_t contact;     /* her contact's object (+0x318) after the last physics, -1 = the world or none */
     int64_t col_contact; /* +0x54: the VM collision she presses (0x4b7210's events), -1 = none */
     int32_t soft_last;   /* +0x3d4: the last object with a behaviour she pressed, -1 = none */
+    float press_pt[3];   /* +0x32c: where she last weighed on it (her feet), for --soft-log's POSX */
     struct {             /* her contact +0x314 as 0x4b6ef0 keeps it for the platform motion 0x4b6ac0 */
         int32_t slot;    /* +0x318: the object, -1 = the world or none (type 0, 0x4b6aa0) */
         uint32_t nd;     /* +0x31c: its press node's index (0x4ec208), here the node itself */
         float local[3];  /* +0x320: the contact point in the node's frame (the inverse of its posed matrix) */
         float pt[3];     /* +0x32c: the contact point (her feet on the hit) */
+        float nloc[3];   /* +0x330: the hit's normal in the node's frame, as inv (pt + n) - inv pt */
     } plat;
     Dialog *dial;        /* [0x558638]: the type-110 holder of the dialogue cards (src/dialog.c), NULL = none */
     DialogCam cam;       /* the camera object as the frame leaves it for 0x45c920 */
@@ -1220,6 +1222,8 @@ static int obj_bit20(const World *w, int32_t slot);
 /* the pickup classes' slot 3 is a stub (0x402ff0, ret 4): a call through it poses nothing */
 static int slot3_stub(uint32_t type) { return type == 20 || type == 21 || (type >= 23 && type <= 26); }
 static int mat34_inverse(const Mat34 *a, Mat34 *o);
+static int obj_scale(const World *w, const Obj *o, float s[3]);
+static void mat34_inverse_scaled(const Mat34 *a, const float sc[3], Mat34 *o);
 static void obj_base(const World *w, const Obj *o, Mat34 *base);
 static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame);
 static void npc_volumes(World *w, Obj *o, float now);
@@ -1273,66 +1277,62 @@ static void inst_floor(World *w, Obj *o, const float p[3], uint32_t ref, float n
     uint32_t mask = (1u << lrintf((ph < 1 ? ph : 1) * 15.0f)) << 16;   /* 0x443cd6 */
     if (!(mask & ref & 0xffff0000u)) return;
     o->fstamp = w->floor_gen;
-    const InsInstance *in = &md->inst[o->inst];
-    float q[3] = { p[0], (float)((double)p[1] - 1.0), p[2] };
+    float scl[3];
+    int uniform = obj_scale(w, o, scl);
+    float q[3] = { p[0], p[1] - 1.0f, p[2] };
+    /* floats throughout, in 0x438bd0's order (the x87 at 24 bits) */
     for (uint32_t i = 0; i < md->npress; i++) {
         uint32_t nd = md->press[i];
         const InsNode *n = &md->node[nd - 1];
         if (n->head0 & 8) continue;   /* N+4 */
         const Mat34 *M = &w->pose[nd];
         const float (*m)[4] = M->m;
-        if (in->scale[0] == in->scale[1] && in->scale[0] == in->scale[2]) {
-            float R = (float)((double)in->scale[0] * n->radius);
-            double dx = (double)p[0] - m[0][3], dz = (double)p[2] - m[2][3];
-            if ((double)R * R < dz * dz + dx * dx) continue;
-            double h = (double)m[1][3] - p[1];
+        if (uniform) {   /* 0x438d1f */
+            float R = scl[0] * n->radius;
+            float dx = p[0] - m[0][3], dz = p[2] - m[2][3];
+            if (R * R < dz * dz + dx * dx) continue;
+            float h = m[1][3] - p[1];
             if (h > 0 && h > R) continue;
         }
         Mat34 inv;
-        if (mat34_inverse(M, &inv)) continue;
+        mat34_inverse_scaled(M, scl, &inv);
         const float (*a)[4] = inv.m;
         float lp[3], d[3];
-        for (int r = 0; r < 3; r++)
-            lp[r] = (float)(((double)a[r][1] * p[1] + (double)a[r][2] * p[2]) + (double)a[r][0] * p[0] + a[r][3]);
-        double lqx = ((double)a[0][2] * q[2] + (double)a[0][0] * q[0]) + (double)a[0][1] * q[1] + a[0][3];
-        float lqy = (float)(((double)a[1][2] * q[2] + (double)a[1][0] * q[0]) + (double)a[1][1] * q[1] + a[1][3]);
-        float lqz = (float)(((double)a[2][2] * q[2] + (double)a[2][0] * q[0]) + (double)a[2][1] * q[1] + a[2][3]);
-        d[0] = (float)(lqx - lp[0]), d[1] = (float)((double)lqy - lp[1]), d[2] = (float)((double)lqz - lp[2]);
+        for (int r = 0; r < 3; r++) lp[r] = ((a[r][1] * p[1] + a[r][2] * p[2]) + a[r][0] * p[0]) + a[r][3];
+        for (int r = 0; r < 3; r++) d[r] = (((a[r][2] * q[2] + a[r][0] * q[0]) + a[r][1] * q[1]) + a[r][3]) - lp[r];
         for (uint32_t k = 0; k < n->npoly; k++) {
             const InsPoly *y = &n->poly[k];
             const float *pl = y->plane;
             if (!y->n) continue;
-            if (((double)lp[2] * pl[2] + (double)lp[1] * pl[1]) + (double)lp[0] * pl[0] + pl[3] < 0) continue;
+            if (((lp[2] * pl[2] + lp[1] * pl[1]) + lp[0] * pl[0]) + pl[3] < 0) continue;
             const float *v0 = md->pt[y->idx[y->n - 1]];
-            float ax = (float)((double)v0[0] - lp[0]), ay = (float)((double)v0[1] - lp[1]),
-                  az = (float)((double)v0[2] - lp[2]);
+            float ax = v0[0] - lp[0], ay = v0[1] - lp[1], az = v0[2] - lp[2];
             uint32_t e = 0;
             for (; e < y->n; e++) {
                 const float *v = md->pt[y->idx[e]];
-                double bx = (double)v[0] - lp[0];
-                float by = (float)((double)v[1] - lp[1]), bz = (float)((double)v[2] - lp[2]);
-                double s = ((double)bz * ay - (double)by * az) * d[0] + (bx * az - (double)bz * ax) * d[1];
-                s += ((double)by * ax - bx * ay) * d[2];
+                float bx = v[0] - lp[0], by = v[1] - lp[1], bz = v[2] - lp[2];
+                float s = (bz * ay - by * az) * d[0] + (bx * az - bz * ax) * d[1];
+                s = s + (by * ax - bx * ay) * d[2];
                 if (!(s > 0)) break;
-                ax = (float)bx, ay = by, az = bz;
+                ax = bx, ay = by, az = bz;
             }
             if (e != y->n) continue;
-            double den = ((double)d[0] * pl[0] + (double)d[2] * pl[2]) + (double)d[1] * pl[1];
-            if (!(fabs(den) > 1e-5f)) continue;   /* 0x4bbe98 */
-            double num = (((double)lp[1] * pl[1] + (double)lp[0] * pl[0]) + (double)lp[2] * pl[2]) + pl[3];
-            float t = (float)-(num / den);
+            float den = (d[0] * pl[0] + d[2] * pl[2]) + d[1] * pl[1];
+            if (!(fabsf(den) > 1e-5f)) continue;   /* 0x4bbe98 */
+            float num = ((lp[1] * pl[1] + lp[0] * pl[0]) + lp[2] * pl[2]) + pl[3];
+            float t = -(num / den);
             if (!(t < f->dist)) continue;
-            /* the plane in world space: the normal through the matrix, normalized, and a vertex */
-            double wx = ((double)pl[2] * m[0][2] + (double)pl[1] * m[0][1]) + (double)m[0][0] * pl[0];
-            float wy = (float)(((double)pl[2] * m[1][2] + (double)pl[1] * m[1][1]) + (double)m[1][0] * pl[0]);
-            float wz = (float)(((double)m[2][0] * pl[0] + (double)pl[2] * m[2][2]) + (double)pl[1] * m[2][1]);
-            float len = (float)sqrt(((double)wz * wz + (double)wy * wy) + wx * wx);
-            double nx = wx / len, ny = wy / len, nz = wz / len;
-            double vx = (((double)v0[2] * m[0][2] + (double)v0[1] * m[0][1]) + (double)v0[0] * m[0][0]) + m[0][3];
-            double vy = (((double)v0[2] * m[1][2] + (double)v0[1] * m[1][1]) + (double)v0[0] * m[1][0]) + m[1][3];
-            double vz = (((double)v0[2] * m[2][2] + (double)v0[1] * m[2][1]) + (double)v0[0] * m[2][0]) + m[2][3];
-            f->plane[0] = (float)nx, f->plane[1] = (float)ny, f->plane[2] = (float)nz;
-            f->plane[3] = (float)-((vz * nz + vy * ny) + vx * nx);
+            /* 0x4390b7: the plane in world space, the normal through the matrix, normalized, and a vertex */
+            float wx = (pl[2] * m[0][2] + pl[1] * m[0][1]) + m[0][0] * pl[0];
+            float wy = (pl[2] * m[1][2] + pl[1] * m[1][1]) + m[1][0] * pl[0];
+            float wz = (m[2][0] * pl[0] + pl[2] * m[2][2]) + pl[1] * m[2][1];
+            float len = sqrtf((wz * wz + wy * wy) + wx * wx);
+            float nx = wx / len, ny = wy / len, nz = wz / len;
+            float vx = ((v0[2] * m[0][2] + v0[1] * m[0][1]) + v0[0] * m[0][0]) + m[0][3];
+            float vy = ((m[1][0] * v0[0] + m[1][2] * v0[2]) + m[1][1] * v0[1]) + m[1][3];
+            float vz = ((v0[2] * m[2][2] + v0[1] * m[2][1]) + v0[0] * m[2][0]) + m[2][3];
+            f->plane[0] = nx, f->plane[1] = ny, f->plane[2] = nz;
+            f->plane[3] = -((vz * nz + vy * ny) + vx * nx);
             f->type = 3;
             f->dist = t;
             f->poly = (int32_t)i;
@@ -1580,20 +1580,42 @@ static int wall_test(World *w, const float c[3], float r, float up, float down, 
     return type;
 }
 
-/* the object's scale +0x58..+0x60 as far as the ray asks: uniform or not, and its value when it is */
-static int obj_uniform(const World *w, const Obj *o, float *s)
+/* the object's scale +0x58..+0x60: the instance's, or for an object a class placed, its matrix's column lengths
+ * (equal when within 1e-5). Returns whether it is uniform, as 0x4a9e60 and the queries' reach tests ask */
+static int obj_scale(const World *w, const Obj *o, float s[3])
 {
     const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
     if (!o->placed) {
-        *s = in->scale[0];
-        return in->scale[0] == in->scale[1] && in->scale[0] == in->scale[2];
+        memcpy(s, in->scale, 3 * sizeof(float));
+        return s[0] == s[1] && s[0] == s[2];
     }
     double l[3];
     for (int c = 0; c < 3; c++)
         l[c] = sqrt((double)o->rows[0][c] * o->rows[0][c] + (double)o->rows[1][c] * o->rows[1][c] +
                     (double)o->rows[2][c] * o->rows[2][c]);
-    *s = (float)l[0];
-    return fabs(l[1] - l[0]) <= 1e-5 * l[0] && fabs(l[2] - l[0]) <= 1e-5 * l[0];
+    for (int c = 0; c < 3; c++) s[c] = (float)l[c];
+    if (fabs(l[1] - l[0]) <= 1e-5 * l[0] && fabs(l[2] - l[0]) <= 1e-5 * l[0]) s[1] = s[2] = s[0];
+    return s[0] == s[1] && s[0] == s[2];
+}
+
+static void mat34_inverse_x87(const Mat34 *a, Mat34 *o);
+/* 0x4a9e60(M, sx, sy, sz, out) at the game's 24-bit x87: for a uniform scale the transpose times 1 / s^2, else the
+ * general inverse (mat34_inverse_x87); then the translation from the inverse's entries */
+static void mat34_inverse_scaled(const Mat34 *a, const float sc[3], Mat34 *o)
+{
+    if (!(sc[0] == sc[2] && sc[0] == sc[1])) {
+        mat34_inverse_x87(a, o);
+        return;
+    }
+    const float (*m)[4] = a->m;
+    float k = 1.0f / (sc[0] * sc[0]);
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++) o->m[r][c] = k * m[c][r];
+    const float (*v)[4] = o->m;
+    const float T9 = m[0][3], T10 = m[1][3], T11 = m[2][3];
+    o->m[1][3] = -((v[1][2] * T11 + T10 * v[1][1]) + v[1][0] * T9);
+    o->m[2][3] = -((T9 * v[2][0] + T10 * v[2][1]) + T11 * v[2][2]);
+    o->m[0][3] = -((T9 * v[0][0] + T10 * v[0][1]) + T11 * v[0][2]);
 }
 
 /* 0x439210 (base slot 0x24), an instance's share of the ray a -> b (docs/RAY.md §3). Skipped as the floor's 0x438bd0
@@ -1616,81 +1638,79 @@ static void inst_ray(World *w, Obj *o, const float A[3], const float B[3], uint3
     uint32_t mask = (1u << lrintf((ph < 1 ? ph : 1) * 15.0f)) << 16;   /* 0x443cd6 */
     if (!(mask & ref & 0xffff0000u)) return;
     o->fstamp = w->floor_gen;
-    float sc;
-    int uniform = obj_uniform(w, o, &sc);
+    float scl[3];
+    int uniform = obj_scale(w, o, scl);
+    const float sc = scl[0];
     for (uint32_t i = 0; i < md->npress; i++) {
         uint32_t nd = md->press[i];
         const InsNode *n = &md->node[nd - 1];
         if (n->head0 & 8) continue;   /* N+4 */
         const Mat34 *M = &w->pose[nd];
         const float (*m)[4] = M->m;
-        if (uniform) {   /* 0x43934f: the ray's line against the node's sphere */
-            double cx = (double)m[0][3] - A[0], cy = (double)m[1][3] - A[1], cz = (double)m[2][3] - A[2];
-            double dx = (double)B[0] - A[0], dy = (double)B[1] - A[1], dz = (double)B[2] - A[2];
-            float R = (float)((double)sc * n->radius);
-            float qa = (float)((dz * dz + dy * dy) + dx * dx);
-            float qb = (float)(((cy * dy + cz * dz) + cx * dx) * -2.0f);
-            double disc = (double)qb * qb - ((((cy * cy + cz * cz) + cx * cx) - (double)R * R) * qa) * 4.0f;
+        if (uniform) {   /* 0x43934f: the ray's line against the node's sphere; floats (the x87 at 24 bits) */
+            float cx = m[0][3] - A[0], cy = m[1][3] - A[1], cz = m[2][3] - A[2];
+            float dx = B[0] - A[0], dy = B[1] - A[1], dz = B[2] - A[2];
+            float R = sc * n->radius;
+            float qa = (dz * dz + dy * dy) + dx * dx;
+            float qb = ((dy * cy + dz * cz) + dx * cx) * -2.0f;
+            float disc = qb * qb - ((((cz * cz + cy * cy) + cx * cx) - R * R) * qa) * 4.0f;
             if (disc < 0) continue;
-            double sq = sqrt(disc), h = 0.5f / (double)qa;
-            double t0 = (-(double)qb - sq) * h, t1 = (sq - qb) * h;
+            float sq = sqrtf(disc), h = 0.5f / qa;
+            float t0 = (-qb - sq) * h, t1 = (sq - qb) * h;
             if (t0 > t1) {
-                double x = t0;
+                float x = t0;
                 t0 = t1, t1 = x;
             }
             if (t1 < 0 || t0 > 1) continue;
         }
         Mat34 inv;
-        if (mat34_inverse(M, &inv)) continue;
+        mat34_inverse_scaled(M, scl, &inv);
         const float (*a)[4] = inv.m;
         float l0[3], l1[3];
         for (int k = 0; k < 3; k++) {
-            l0[k] = (float)((((double)a[k][2] * A[2] + (double)a[k][0] * A[0]) + (double)a[k][1] * A[1]) + a[k][3]);
-            l1[k] = (float)((((double)a[k][0] * B[0] + (double)a[k][2] * B[2]) + (double)a[k][1] * B[1]) + a[k][3]);
+            l0[k] = ((a[k][2] * A[2] + a[k][0] * A[0]) + a[k][1] * A[1]) + a[k][3];
+            l1[k] = ((a[k][0] * B[0] + a[k][2] * B[2]) + a[k][1] * B[1]) + a[k][3];
         }
         uint32_t behind = 0;
         for (uint32_t k = 0; k < n->npoly; k++) {
             const InsPoly *y = &n->poly[k];
             const float *pl = y->plane;
-            if (((double)l0[0] * pl[0] + (double)l0[2] * pl[2]) + (double)l0[1] * pl[1] + pl[3] < 0) {
+            if (((l0[0] * pl[0] + l0[2] * pl[2]) + l0[1] * pl[1]) + pl[3] < 0) {
                 behind++;
                 continue;
             }
-            if (((double)l1[0] * pl[0] + (double)l1[2] * pl[2]) + (double)l1[1] * pl[1] + pl[3] > 0) continue;
+            if (((l1[0] * pl[0] + l1[2] * pl[2]) + l1[1] * pl[1]) + pl[3] > 0) continue;
             if (!y->n) continue;
             const float *p0 = md->pt[y->idx[0]];
             uint32_t e = 0;
             for (; e < y->n; e++) {
                 const float *p1 = md->pt[y->idx[e + 1 < y->n ? e + 1 : 0]];
-                float ux = (float)((double)p0[0] - l0[0]), uy = (float)((double)p0[1] - l0[1]),
-                      uz = (float)((double)p0[2] - l0[2]);
-                float vx = (float)((double)p1[0] - l0[0]), vy = (float)((double)p1[1] - l0[1]),
-                      vz = (float)((double)p1[2] - l0[2]);
-                float cx = (float)((double)uy * vz - (double)uz * vy), cy = (float)((double)uz * vx - (double)ux * vz);
-                double cz = (double)ux * vy - (double)uy * vx;
-                double s = -(((double)cz * l0[2] + (double)cy * l0[1]) + (double)cx * l0[0]);
-                s = ((s + cz * l1[2]) + (double)cy * l1[1]) + (double)cx * l1[0];
+                float ux = p0[0] - l0[0], uy = p0[1] - l0[1], uz = p0[2] - l0[2];
+                float vx = p1[0] - l0[0], vy = p1[1] - l0[1], vz = p1[2] - l0[2];
+                float cx = vz * uy - vy * uz, cy = vx * uz - vz * ux, cz = vy * ux - vx * uy;
+                float s = -((cz * l0[2] + cy * l0[1]) + cx * l0[0]);
+                s = ((s + cz * l1[2]) + cy * l1[1]) + cx * l1[0];
                 if (!(s > 0)) break;
                 p0 = p1;
             }
             if (e != y->n) continue;
-            double num = (((double)l0[0] * pl[0] + (double)l0[2] * pl[2]) + (double)l0[1] * pl[1]) + pl[3];
-            double den = ((((double)l1[2] - l0[2]) * pl[2] + ((double)l1[1] - l0[1]) * pl[1]) +
-                          ((double)l1[0] - l0[0]) * pl[0]);
-            float t = (float)-(num / den);
+            float num = ((l0[0] * pl[0] + l0[2] * pl[2]) + l0[1] * pl[1]) + pl[3];
+            float den = ((l1[2] - l0[2]) * pl[2] + (l1[1] - l0[1]) * pl[1]) + (l1[0] - l0[0]) * pl[0];
+            float t = -(num / den);
             int none = r->type == 0 || r->type == 1;
             if (!none && !(t < r->frac)) continue;
             const float *v0 = md->pt[y->idx[0]];   /* the plane in world space: the normal through M, a vertex */
-            double wx = ((double)pl[2] * m[0][2] + (double)pl[1] * m[0][1]) + (double)m[0][0] * pl[0];
-            float wy = (float)(((double)pl[2] * m[1][2] + (double)pl[1] * m[1][1]) + (double)m[1][0] * pl[0]);
-            float wz = (float)(((double)m[2][0] * pl[0] + (double)pl[2] * m[2][2]) + (double)pl[1] * m[2][1]);
-            float len = (float)sqrt(((double)wz * wz + (double)wy * wy) + wx * wx);
-            double nx = wx / len, ny = wy / len, nz = wz / len;
-            double vx = (((double)v0[2] * m[0][2] + (double)v0[1] * m[0][1]) + (double)v0[0] * m[0][0]) + m[0][3];
-            double vy = (((double)v0[2] * m[1][2] + (double)v0[1] * m[1][1]) + (double)v0[0] * m[1][0]) + m[1][3];
-            double vz = (((double)v0[2] * m[2][2] + (double)v0[1] * m[2][1]) + (double)v0[0] * m[2][0]) + m[2][3];
-            r->plane[0] = (float)nx, r->plane[1] = (float)ny, r->plane[2] = (float)nz;
-            r->plane[3] = (float)-((vz * nz + vy * ny) + vx * nx);
+            /* 0x4397a8, in the original's order */
+            float wx = (pl[2] * m[0][2] + pl[1] * m[0][1]) + m[0][0] * pl[0];
+            float wy = (m[1][0] * pl[0] + pl[2] * m[1][2]) + pl[1] * m[1][1];
+            float wz = (pl[2] * m[2][2] + pl[1] * m[2][1]) + m[2][0] * pl[0];
+            float len = sqrtf((wz * wz + wy * wy) + wx * wx);
+            float nx = wx / len, ny = wy / len, nz = wz / len;
+            float vx = ((m[0][2] * v0[2] + m[0][1] * v0[1]) + v0[0] * m[0][0]) + m[0][3];
+            float vy = ((m[1][2] * v0[2] + m[1][1] * v0[1]) + v0[0] * m[1][0]) + m[1][3];
+            float vz = ((m[2][0] * v0[0] + v0[2] * m[2][2]) + v0[1] * m[2][1]) + m[2][3];
+            r->plane[0] = nx, r->plane[1] = ny, r->plane[2] = nz;
+            r->plane[3] = -((vz * nz + vy * ny) + vx * nx);
             r->type = 3;
             r->frac = t;
             r->poly = (int32_t)k;
@@ -1764,83 +1784,53 @@ static void player_drop(World *w, float now)
  * Not ported: the head check (two rays 0x416410 up to 11 above her head) */
 static void player_sweep(World *w, float now, const float start[3], const float target[3], float out[3])
 {
-    const double hh = PLAYER_HALF;
+    /* in floats, in 0x4b7490's order (the x87 at 24 bits) */
+    const float hh = PLAYER_HALF;   /* the height 170 x 0.5 */
     w->cstamp++;   /* 0x4b74c1: the contacts of this sweep */
-    float S[3] = { start[0], (float)(hh + start[1]), start[2] };
-    float ty = (float)(hh + target[1]);
+    float S[3] = { start[0], hh + start[1], start[2] };
+    float ty = hh + target[1];
     int mode = 0;
-    double rise = (double)target[1] - start[1];
+    float rise = target[1] - start[1];
     if (rise > 0.1f) mode = 3;
     else if (rise < -0.1f) mode = 2;
-    float D[3] = { (float)((double)target[0] - S[0]), (float)((double)ty - S[1]), (float)((double)target[2] - S[2]) };
-    double len = sqrt(((double)D[2] * D[2] + (double)D[1] * D[1]) + (double)D[0] * D[0]) / SWEEP_STEP;
-    double nsub = floor(len) + 1.0;
-    int count = (int)(nsub + 0.5);
-    double inv = 1.0 / nsub;
-    for (int i = 0; i < 3; i++) D[i] = (float)(inv * D[i]);
+    float D[3] = { target[0] - S[0], ty - S[1], target[2] - S[2] };
+    float len = sqrtf((D[2] * D[2] + D[1] * D[1]) + D[0] * D[0]) / SWEEP_STEP;
+    float nsub = floorf(len) + 1.0f;
+    int count = (int)(nsub + 0.5f);   /* _ftol */
+    float inv = 1.0f / nsub;
+    for (int i = 0; i < 3; i++) D[i] = inv * D[i];
     memcpy(out, start, 3 * sizeof(float));
     GelFloor f;
     floor_query(w, S, now, &f);
     float stepup = 2.0f;   /* [esp+0x90]: 2, or the 6th argument + 2 on the ground (0x4b760d) */
-    if ((double)S[1] - hh - 1.0f < (double)S[1] - f.dist) {
+    if ((S[1] - hh) - 1.0f < S[1] - f.dist) {
         stepup = SWEEP_SNAP + 2.0f;
         if (mode == 0) mode = 1;
     }
     for (int k = 0; k < count; k++) {
-        for (int i = 0; i < 3; i++) S[i] = (float)((double)D[i] + S[i]);
-        float band = (float)(((double)S[1] - hh) + stepup), head = (float)(((double)S[1] - hh) + 2 * hh);
+        for (int i = 0; i < 3; i++) S[i] = D[i] + S[i];
+        float band = (S[1] - hh) + stepup, head = (S[1] - hh) + 2 * hh;
         for (int pass = 1;; pass++) {   /* 0x4b76bc */
             float push[3];
-            float up = (float)((double)head - S[1]), down = (float)((double)S[1] - band);
+            float up = head - S[1], down = S[1] - band;
             if (!wall_test(w, S, PLAYER_RADIUS, up, down, now, push)) break;
             if (w->animlog)   /* as tools/movecmp.py logs the original's: S before the push */
                 fprintf(w->animlog, "WALL %d S=%.3f,%.3f,%.3f up=%g down=%g push=%.4f,%.4f,%.4f inst=%d\n",
                         (int)lroundf(now * 100), S[0], S[1], S[2], up, down, push[0], push[1], push[2], w->wall_inst);
-            S[0] = (float)((double)push[0] * 0.9f + S[0]);   /* 0x4bbd40; y only through a tilted frame */
-            S[2] = (float)((double)push[2] * 0.9f + S[2]);
-            if (pass >= 5 || !((double)push[2] * push[2] + (double)push[0] * push[0] > 25.0f)) break;
+            S[0] = push[0] * 0.9f + S[0];   /* 0x4b79b0, 0x4bbd40; y only through a tilted frame */
+            S[2] = push[2] * 0.9f + S[2];
+            if (pass >= 5 || !(push[2] * push[2] + push[0] * push[0] > 25.0f)) break;
         }
         floor_query(w, S, now, &f);
-        float fy = f.type == 1 ? S[1] : (float)((double)S[1] - f.dist);
-        double feet = (double)S[1] - hh;
+        float fy = f.type == 1 ? S[1] : S[1] - f.dist;
+        float feet = S[1] - hh;
         if (mode == 2) {
-            if (feet < fy) S[1] = (float)((double)fy + hh);
+            if (feet < fy) S[1] = fy + hh;
         } else if (mode == 1) {
-            if (feet - fy < SWEEP_SNAP && feet > fy) S[1] = (float)((double)fy + hh);
+            if (feet - fy < SWEEP_SNAP && feet > fy) S[1] = fy + hh;
         }
-        out[0] = S[0], out[1] = (float)((double)S[1] - hh), out[2] = S[2];
+        out[0] = S[0], out[1] = S[1] - hh, out[2] = S[2];
     }
-}
-
-/* where the ray from pt along -n meets g's plane, in parts of its length reach; -HUGE_VAL when it runs away */
-static double ray_plane(const GelFloor *g, const float pt[3], const float n[3], double reach)
-{
-    double dn = ((double)g->plane[0] * n[0] + (double)g->plane[1] * n[1]) + (double)g->plane[2] * n[2];
-    double h = (((double)g->plane[0] * pt[0] + (double)g->plane[1] * pt[1]) + (double)g->plane[2] * pt[2]) +
-               g->plane[3];
-    if (!(dn > 1e-5)) return -HUGE_VAL;
-    return h / dn / reach;
-}
-
-/* the port's ray: from g, the floor under pt, to the floor under each meeting point until the polygon stays */
-static double ray_meet(World *w, float now, const float pt[3], const float q[3], const float n[3], double reach,
-                       GelFloor *g)
-{
-    double frac = -1;
-    for (int it = 0; it < 4; it++) {
-        double fr = ray_plane(g, pt, n, reach);
-        if (fr == -HUGE_VAL) break;   /* a plane the ray runs away from: the last fraction stays */
-        frac = fr;
-        if (n[0] == 0 && n[2] == 0) break;   /* straight down: the floor under the start is the one */
-        float c[3];
-        for (int i = 0; i < 3; i++) c[i] = (float)(((double)q[i] - pt[i]) * frac + pt[i]);
-        c[1] = (float)((double)c[1] + PLAYER_PROBE);
-        GelFloor h2;
-        floor_query(w, c, now, &h2);
-        if (h2.type == 1 || (h2.type == g->type && h2.poly == g->poly && h2.inst == g->inst)) break;
-        *g = h2;
-    }
-    return frac;
 }
 
 static void player_hurt(World *w, int kind, int32_t obj);
@@ -1866,13 +1856,12 @@ static void player_contacts(World *w)
 }
 
 /* Her physics 0x478f50: the sweep from her feet to feet + step, then the ground test 0x4b7210 (-1, feet + 43 n, 43,
- * n), n being the normal of the floor she stood on, or (0, 1, 0) once in the air (0x4b6aa0). It casts a ray from 43
- * along n down to 2.2 past her feet; a floor there puts her feet on it and she is on the ground (+0x26c), else she is
- * in the air. The port stands in for the ray with the floor query: it meets the plane of the floor below the ray's
- * start, then of the floor below that meeting point, until the polygon stays the same (a tilted n starts the ray up to
- * 13 units aside, over another polygon). Then 0x4798a0 keeps the floor's normal for the slide (player_slope). Without
- * a floor in reach it asks the floor under the ray's start: within 43.2 she is still on the ground, flat (no floor at
- * all counts, at the ray's start). +0x264 is the floor's height, +0x268 her feet above it */
+ * n), n being her contact's normal (0x4b6d40, plat_normal), or (0, 1, 0) once in the air (0x4b6aa0). It casts the ray
+ * 0x416410 from 43 along n down to 2.2 past her feet; a floor there puts her feet on it and she is on the ground
+ * (+0x26c), else she is in the air. Then 0x4798a0 keeps the floor's normal for the slide (player_slope). Without a
+ * floor in reach it asks the floor under the ray's start: within 43.2 she is still on the ground, flat (no floor at
+ * all counts, at the ray's start). +0x264 is the floor's height, +0x268 her feet above it. All in floats, in the
+ * original's order (the x87 at 24 bits) */
 /* 0x4a9e60's general path (its scales unequal: 0x4b6ef0 passes 1, 2, 3) at the game's 24-bit x87, so in floats: the
  * inverse by cofactors, the six products of the last two columns first, the reciprocal of the determinant (0 for a
  * zero determinant), then the translation from the inverse's entries. mat34_inverse keeps doubles, which the
@@ -1901,7 +1890,7 @@ static void mat34_inverse_x87(const Mat34 *a, Mat34 *o)
 /* 0x4b6ef0 from the ground test: the contact on object slot (her feet pt on its press node nd), or the world's / none
  * (slot -1). The point goes into the node's frame through the inverse of its posed matrix (0x4a9e60). The contact's
  * normal in that frame (+0x24) is not kept: nothing the port runs reads it */
-static void plat_store(World *w, int32_t slot, int32_t press, const float pt[3], float now)
+static void plat_store(World *w, int32_t slot, int32_t press, const float pt[3], const float n[3], float now)
 {
     w->plat.slot = -1;
     if (slot < 0 || (uint32_t)slot >= w->ins.nslots) return;
@@ -1916,6 +1905,9 @@ static void plat_store(World *w, int32_t slot, int32_t press, const float pt[3],
     const float (*a)[4] = inv.m;
     for (int r = 0; r < 3; r++)
         w->plat.local[r] = ((a[r][2] * pt[2] + a[r][1] * pt[1]) + a[r][0] * pt[0]) + a[r][3];
+    const float q[3] = { pt[0] + n[0], n[1] + pt[1], n[2] + pt[2] };   /* 0x4b6f38 */
+    for (int r = 0; r < 3; r++)
+        w->plat.nloc[r] = (((a[r][2] * q[2] + a[r][1] * q[1]) + a[r][0] * q[0]) + a[r][3]) - w->plat.local[r];
     memcpy(w->plat.pt, pt, sizeof w->plat.pt);
     w->plat.nd = nd;
     w->plat.slot = slot;
@@ -1942,6 +1934,27 @@ static void plat_motion(World *w, float now, float mv[3])
     }
 }
 
+/* 0x4b6d40's normal (+0x18 of the frame it builds): on an object, the stored point and point + normal in the press
+ * node's frame carried by its pose now (0x438490), less each other; else the plane's normal kept (+0x30) */
+static int plat_normal(World *w, float now, float n[3])
+{
+    if (w->plat.slot < 0) return 0;
+    Obj *o = &w->obj[w->plat.slot];
+    if (o->model < 0) return 0;
+    int anim;
+    float frame;
+    obj_pose(w, o, now, &anim, &frame);
+    const float (*m)[4] = w->pose[w->plat.nd].m;
+    const float *l = w->plat.local;
+    float q[3] = { l[0] + w->plat.nloc[0], l[1] + w->plat.nloc[1], l[2] + w->plat.nloc[2] };
+    for (int r = 0; r < 3; r++) {
+        float a = ((m[r][2] * l[2] + m[r][1] * l[1]) + m[r][0] * l[0]) + m[r][3];
+        float b = ((m[r][2] * q[2] + m[r][1] * q[1]) + m[r][0] * q[0]) + m[r][3];
+        n[r] = b - a;
+    }
+    return 1;
+}
+
 static void player_move(World *w, float now)
 {
     Player *p = &w->player;
@@ -1956,59 +1969,43 @@ static void player_move(World *w, float now)
     player_sweep(w, now, p->pos, t, s);
     memcpy(p->pos, s, sizeof s);   /* the sweep's out is her feet +0x240; the ground test below moves them again */
     player_contacts(w);
-    float n[3] = { 0, 1, 0 };
-    if (p->on_ground && (p->ground[0] || p->ground[1] || p->ground[2])) memcpy(n, p->ground, sizeof n);
+    float n[3] = { 0, 1, 0 };   /* 0x479474: her contact's normal (0x4b6d40) */
+    if (!plat_normal(w, now, n) && p->on_ground && (p->ground[0] || p->ground[1] || p->ground[2]))
+        memcpy(n, p->ground, sizeof n);
+    /* 0x479479: the ray's start, 43 along n from her feet; the ground test 0x4b7210 then casts the ray 0x416410 to
+     * 2.2 past her feet (q), all in floats (the x87 at 24 bits) */
     float pt[3], q[3];
-    const double reach = (double)PLAYER_PROBE + 2.2f;   /* 0x4bde28 */
-    for (int i = 0; i < 3; i++) pt[i] = (float)((double)n[i] * PLAYER_PROBE + s[i]);
-    for (int i = 0; i < 3; i++) q[i] = (float)((double)pt[i] - reach * n[i]);
-    GelFloor f, g;
-    floor_query(w, pt, now, &f);
-    const float *plane = f.type != 1 ? f.plane : NULL;   /* 0x4ec1e0 after the ground test */
-    int ground = 0;
-    int32_t contact = -1;
-    const GelFloor *hit = &f;   /* 0x4ec1f0..0x4ec208 as the ground test leaves them */
-    if (f.type != 1) {
-        /* the ray 0x416410: where it meets the floor's plane, if before its end. With a tilted n the floor under its
-         * start need not be the polygon it meets, so the floor under each meeting point is asked again until the
-         * polygon stays the same. When that ends past the ray, the polygon under her feet is tried: a ray tilted
-         * down a slope starts over the floor beyond its foot (MG_02 at 3.8 s), yet meets the slope first */
-        g = f;
-        double frac = ray_meet(w, now, pt, q, n, reach, &g);
-        if (!(frac >= 0 && frac < 1) && (n[0] != 0 || n[2] != 0)) {
-            GelFloor h;
-            float c[3] = { s[0], (float)((double)s[1] + PLAYER_PROBE), s[2] };
-            floor_query(w, c, now, &h);
-            double fr = h.type != 1 ? ray_plane(&h, pt, n, reach) : -1;
-            if (fr >= 0 && fr < 1) {
-                for (int i = 0; i < 3; i++) c[i] = (float)(((double)q[i] - pt[i]) * fr + pt[i]);
-                c[1] = (float)((double)c[1] + PLAYER_PROBE);
-                GelFloor h2;
-                floor_query(w, c, now, &h2);
-                if (h2.type == h.type && h2.poly == h.poly && h2.inst == h.inst) g = h, frac = fr;
-            }
-        }
-        if (frac >= 0 && frac < 1) {
-            plane = g.plane;   /* the ray's polygon */
-            for (int i = 0; i < 3; i++) p->pos[i] = (float)(((double)q[i] - pt[i]) * frac + pt[i]);
-            memcpy(p->ground, g.plane, sizeof p->ground);
-            p->floor_y = p->pos[1];
-            ground = 1;
-            hit = &g;
-            contact = g.type == 3 ? (int32_t)g.inst : -1;   /* 0x4b731e: an instance's floor makes it her contact */
-        }
-    }
-    if (!ground) {   /* 0x4b72c1: the floor under the ray's start */
-        double fy = (double)pt[1] - f.dist;
-        if ((double)pt[1] - (fy + PLAYER_PROBE) < 0.2f) {   /* 0x4bbde4 */
-            p->pos[0] = pt[0], p->pos[1] = (float)fy, p->pos[2] = pt[2];
+    const float reach = PLAYER_PROBE + 2.2f;   /* 0x4bde28 */
+    for (int i = 0; i < 3; i++) pt[i] = n[i] * PLAYER_PROBE + s[i];
+    for (int i = 0; i < 3; i++) q[i] = pt[i] - reach * n[i];
+    GelRay ray;
+    GelFloor f;
+    ray_test(w, pt, q, now, &ray);
+    const float *plane = NULL;   /* 0x4ec1e0 after the ground test */
+    int ground = 0, hit_type = 0;
+    int32_t contact = -1, hit_node = -1;   /* 0x4ec1f0, 0x4ec208 (an object's press node), 0x4ec204 */
+    if ((ray.type == 2 || ray.type == 3) && ray.frac < 1.0f) {   /* 0x4b7272: the ray's hit, her feet on it */
+        plane = ray.plane;
+        for (int i = 0; i < 3; i++) p->pos[i] = (q[i] - pt[i]) * ray.frac + pt[i];
+        memcpy(p->ground, ray.plane, sizeof p->ground);
+        p->floor_y = p->pos[1];
+        ground = 1;
+        hit_type = ray.type;
+        if (ray.type == 3) contact = (int32_t)ray.inst, hit_node = ray.node;   /* 0x4b731e: it becomes her contact */
+    } else {   /* 0x4b72c1: the floor under the ray's start, within 43.2 below it (0x4bbde4) */
+        floor_query(w, pt, now, &f);
+        if (f.type != 1) plane = f.plane;
+        float fy = pt[1] - f.dist;
+        hit_type = f.type;
+        if (pt[1] - (fy + PLAYER_PROBE) < 0.2f) {
+            p->pos[0] = pt[0], p->pos[1] = fy, p->pos[2] = pt[2];
             if (f.type != 1) memcpy(p->ground, f.plane, sizeof p->ground);
             p->floor_y = p->pos[1];
             ground = 1;
-            contact = f.type == 3 ? (int32_t)f.inst : -1;
+            if (f.type == 3) contact = (int32_t)f.inst, hit_node = f.poly;
         } else {
             memcpy(p->pos, s, sizeof s);
-            p->floor_y = (float)fy;
+            p->floor_y = fy;
             p->ground[0] = 0, p->ground[1] = 1, p->ground[2] = 0;   /* 0x4b6aa0 */
         }
     }
@@ -2019,12 +2016,11 @@ static void player_move(World *w, float now)
          * it, the floor query's under the ray's start (0x4ec204 the object, 0x4ec208 the press node) */
         int64_t col = -1;
         if (ground && contact >= 0 && (uint32_t)contact < w->ins.nslots) {
-            const GelFloor *h = hit;
             const Obj *o = &w->obj[contact];
             const InsModel *md = o->model >= 0 ? &w->ins.model[o->model] : NULL;
             const InsInstance *in = md ? &md->inst[o->inst] : NULL;
-            if (md && md->ncol && in->vol && h->poly >= 0 && (uint32_t)h->poly < md->npress) {
-                const InsNode *n = &md->node[md->press[h->poly] - 1];
+            if (md && md->ncol && in->vol && hit_node >= 0 && (uint32_t)hit_node < md->npress) {
+                const InsNode *n = &md->node[md->press[hit_node] - 1];
                 int32_t k = (int32_t)md->nvol + ((int32_t)n->flags >> 16);
                 if (((n->flags >> 8) & 0xff) == 1 && k >= 0 && (uint32_t)k < md->nvol + md->ncol) col = in->vol[k];
             }
@@ -2043,7 +2039,7 @@ static void player_move(World *w, float now)
             w->col_contact = col;
         }
     }
-    if (ground) plat_store(w, contact, hit->type == 3 ? hit->poly : -1, p->pos, now);   /* 0x4b7353, 0x4b740e */
+    if (ground) plat_store(w, contact, hit_type == 3 ? hit_node : -1, p->pos, p->ground, now);   /* 0x4b7353, 0x4b740e */
     else w->plat.slot = -1;   /* 0x4b6aa0 */
     player_slope(p, plane);   /* 0x4798a0, still with the last frame's +0x26c */
     p->on_ground = (uint8_t)ground;
@@ -2057,6 +2053,7 @@ static void player_move(World *w, float now)
         o->touched = 1;
         if (o->soft) {
             soft_press(o->soft, p->pos);
+            memcpy(w->press_pt, p->pos, sizeof w->press_pt);
             w->soft_last = w->contact;
         }
     }
@@ -4219,6 +4216,15 @@ static void class_tick(World *w, float now, int mode)
                         "face=%.4f,%.4f\n", t, w->player.pos[0], w->player.pos[1], w->player.pos[2], w->player.speed,
                         w->player.walk, w->player.state, w->player.on_way, w->player.reverse, w->player.walk_dir[0],
                         w->player.walk_dir[1], w->player.walk_dir[2], w->player.face[0], w->player.face[2]);
+            if (w->animlog && w->nsoft_log)   /* --soft-log: her feet, step, floor, press point, slope in full */
+                fprintf(w->animlog, "POSX %d %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", t,
+                        w->player.pos[0], w->player.pos[1], w->player.pos[2], w->player.step[0], w->player.step[1],
+                        w->player.step[2], w->player.floor_y, w->player.above, w->press_pt[0], w->press_pt[1],
+                        w->press_pt[2], w->player.slope[0], w->player.slope[1], w->player.slope[2],
+                        w->player.walk_dir[0], w->player.walk_dir[1], w->player.walk_dir[2], w->fdt);
+            if (w->animlog && w->nsoft_log)   /* --soft-log: her contact in its node's frame (+0x320) and the world */
+                fprintf(w->animlog, "ONX %d %d loc=%.9g,%.9g,%.9g pt=%.9g,%.9g,%.9g\n", t, w->plat.slot, w->plat.local[0],
+                        w->plat.local[1], w->plat.local[2], w->plat.pt[0], w->plat.pt[1], w->plat.pt[2]);
             if (w->animlog)   /* the soft presses she has stood on: their matrix and position (tools/movecmp.py) */
                 for (uint32_t k = 0; k < w->ins.nslots; k++) {
                     const Obj *so = &w->obj[k];
@@ -6007,7 +6013,9 @@ static void script_run(World *w, Script *sc, int32_t t)
         class_tick(w, 0.0f, CT_NPC);
         sc->tick0_due = w->first_frame = 1;   /* the VM's tick at 0 comes after that frame's walk: below, at 10 */
     }
-    w->fdt = 0.01f;
+    /* --vm-frames: the drain reads the last frame's dt (her +0x3ec, [0x55a110]) even when no frame ran since the
+     * last call (Level_03's jump at 17 after the long frame at 10: its first step 0.0695, not 0.01) */
+    if (!w->nvf) w->fdt = 0.01f;
     while (sc->vm->time < t) {
         if (sc->vm->time + 1 >= VM_FIRST_JUMP
             && ((w->ngap && vm_gap(w, sc->vm->time + 1) < 0) || vf_skip(w, sc->vm->time + 1))) {

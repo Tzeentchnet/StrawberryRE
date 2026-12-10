@@ -214,18 +214,18 @@ static void jump_params(Jumper *j, int32_t set)
 /* 0x44cbf0: the rise from the start of the parabola, at t = -span / time / 2 (span = 0.75 of J+0x38) */
 static void jump_rise_start(Jumper *j)
 {
-    double span = (double)j->c38 * 0.75f;   /* 0x4bc4f0 */
+    float span = j->c38 * 0.75f;   /* 0x4bc4f0; floats (the x87 at 24 bits) */
     j->ledge = 0;
     j->y = 0, j->vy = 0;
     j->below = 0;
-    j->span = (float)span;
-    j->t = (float)(span / j->time * -0.5f);   /* 0x4bc4ec */
+    j->span = span;
+    j->t = span / j->time * -0.5f;   /* 0x4bc4ec */
 }
 
 /* 0x44cc20: the fall from the top, t = 0, over a longer span (1.25 of J+0x38) */
 static void jump_fall_start(Jumper *j, uint8_t ledge)
 {
-    j->span = (float)((double)j->c38 * 1.25f);   /* 0x4bc14c */
+    j->span = j->c38 * 1.25f;   /* 0x4bc14c */
     j->ledge = ledge;
     j->y = j->height;
     j->t = 0;
@@ -237,29 +237,29 @@ static void jump_fall_start(Jumper *j, uint8_t ledge)
  * lost). Past its end (x >= 1) the speed down blends from J+0x28 to vmax over the next half of x */
 static void jump_step(Jumper *j, float dt)
 {
-    float tn = (float)((double)dt + j->t);
+    /* in floats, in 0x44cf00's order (the x87 at 24 bits) */
+    float tn = dt + j->t;
     j->t = tn;
-    double xe = tn / ((double)j->span / j->time * 0.5f);
-    float x = (float)xe;
-    double y = -(xe * x) * j->height + j->height;
+    float x = tn / (j->span / j->time * 0.5f);
+    float y = -(x * x) * j->height + j->height;
     if (!(tn < 0) && j->state == 1) {
         j->state = 3;
         jump_fall_start(j, 0);
         y = j->height;
     }
     if (!(x < 1.0f)) {
-        double v = (double)x - 1.0f;
+        float v = x - 1.0f;
         if (v > 0.5f) v = 0.5f;
-        double sp = ((double)j->vmax - j->vy) * (v + v) + j->vy;
+        float sp = (j->vmax - j->vy) * (v + v) + j->vy;
         if (j->fly) sp = 0;   /* 0x44cfa6: she hovers */
-        j->dy = (float)-(sp * dt);
+        j->dy = -(sp * dt);
         j->below = 1;
     } else {
-        j->dy = (float)(y - j->y);
+        j->dy = y - j->y;
         j->below = 0;
     }
-    j->vy = (float)-((double)j->dy / dt);
-    j->y = (float)y;
+    j->vy = -(j->dy / dt);
+    j->y = y;
 }
 
 void player_jump_reset(Player *p)
@@ -363,9 +363,9 @@ static void jump_update(Player *p, int pressed, int allowed, float dt)
         /* fall through */
     case 1:
         if (!pressed && !j->forced && j->t < -0.1f) {   /* letting go cuts the rise at t = -0.1 */
-            double x = -0.1f / ((double)j->span / j->time * 0.5f);
+            float x = -0.1f / (j->span / j->time * 0.5f);   /* 0x44cd7f */
             j->t = -0.1f;
-            j->y = (float)(-(x * x) * j->height + j->height);
+            j->y = -(x * x) * j->height + j->height;
         }
         jump_step(j, dt);
         if (p->on_ground && j->t > -0.1f && !j->fly) {   /* 0x44cddd: not in the flight */
@@ -410,9 +410,9 @@ static void jump_update(Player *p, int pressed, int allowed, float dt)
 
 void player_moved(Player *p, float y_before)
 {
-    double d = (double)y_before - p->pos[1];
-    if (d > 0) p->jump.fall = (float)(d + p->jump.fall);
-    p->jump.rise = (float)(((double)p->pos[1] - y_before) + p->jump.rise);
+    float d = y_before - p->pos[1];   /* floats (the x87 at 24 bits) */
+    if (d > 0) p->jump.fall = d + p->jump.fall;
+    p->jump.rise = (p->pos[1] - y_before) + p->jump.rise;
 }
 
 void player_init(Player *p, int early_save)
@@ -945,8 +945,10 @@ void player_steer(Player *p, const Ways *w, const PlayerIn *in, float dt)
     }
     /* 0x453585: the jumper's vector (0, rise, 0) plus the steering velocity, then along the Way */
     p->step[0] = (float)(0.0 + v[0]), p->step[1] = (float)((double)jdy + v[1]), p->step[2] = (float)(0.0 + v[2]);
-    if (p->on_way)
-        for (int i = 0; i < 3; i++) p->step[i] = (float)((double)p->step[i] + (double)dt * p->speed * p->walk_dir[i]);
+    if (p->on_way) {   /* 0x4535bb: in floats, +0x3ec x +0x2a0 rounded first (the x87 at 24 bits) */
+        float ds = dt * p->speed;
+        for (int i = 0; i < 3; i++) p->step[i] = ds * p->walk_dir[i] + p->step[i];
+    }
 }
 
 /* 0x47d080: standing. +0x270 counts the seconds; past 3 she fidgets, when nothing holds her: the global
