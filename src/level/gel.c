@@ -327,7 +327,8 @@ int32_t gel_floor_group(const Gel *g, const float p[3], int32_t *poly_out)
  * -1) down through the -y links until a cell has a floor: each of its polygons not yet tested in this query (the
  * stamp +4) that faces up (ny > 1e-5) with p in front of it (dist = n.p + d > 0) and is no farther below than the
  * last hit by 0.1 (ny t + 0.1 >= dist, t = p.y - the cell's ymin at first) is stamped and tested in xz; a hit
- * replaces the last one, whatever its distance, and t becomes its vertical distance dist / ny */
+ * replaces the last one, whatever its distance, and t becomes its vertical distance dist / ny. In floats, in the
+ * original's order (the x87 at 24 bits) */
 void gel_floor_world(const Gel *g, const float p[3], int32_t cell, uint32_t *stamp, uint32_t gen, GelFloor *out)
 {
     memset(out, 0, sizeof *out);
@@ -339,7 +340,7 @@ void gel_floor_world(const Gel *g, const float p[3], int32_t cell, uint32_t *sta
     while (ci >= 0 && (uint32_t)ci < g->ncell) {
         if (out->ncell < GEL_FLOOR_CELLS) out->cells[out->ncell++] = ci;
         const GelCell *c = &g->cell[ci];
-        double t = (double)p[1] - c->bbox[2];
+        float t = p[1] - c->bbox[2];
         for (uint32_t k = 0; k < c->np; k++) {
             uint32_t pi = c->poly[k];
             const GelPoly *q = &g->poly[pi];
@@ -349,8 +350,7 @@ void gel_floor_world(const Gel *g, const float p[3], int32_t cell, uint32_t *sta
                 stamp[pi] = gen;
                 continue;
             }
-            float dist = (float)((double)q->plane[2] * p[2] + (double)q->plane[1] * p[1] + (double)q->plane[0] * p[0] +
-                                 q->plane[3]);
+            float dist = ((q->plane[2] * p[2] + q->plane[1] * p[1]) + q->plane[0] * p[0]) + q->plane[3];
             if (!(dist > 0)) {
                 stamp[pi] = gen;
                 continue;
@@ -361,18 +361,17 @@ void gel_floor_world(const Gel *g, const float p[3], int32_t cell, uint32_t *sta
             uint32_t e = 0;
             for (; e < q->n; e++) {
                 const float *b = &g->vert[3 * q->idx[e]];
-                double ax = (double)a[0] - p[0], az = (double)a[2] - p[2], bx = (double)b[0] - p[0],
-                       bz = (double)b[2] - p[2];
+                float ax = a[0] - p[0], az = a[2] - p[2], bx = b[0] - p[0], bz = b[2] - p[2];
                 if (bx * az - ax * bz < 0) break;
                 a = b;
             }
             if (e != q->n) continue;
-            t = (double)dist / ny;
+            t = dist / ny;
             out->type = 2;
             out->poly = (int32_t)pi;
             out->cell = ci;
-            out->dist = (float)t;
-            out->height = (float)((double)p[1] - t);
+            out->dist = t;
+            out->height = p[1] - t;
             memcpy(out->plane, q->plane, sizeof out->plane);
         }
         if (out->poly != -1) break;

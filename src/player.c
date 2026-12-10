@@ -572,7 +572,6 @@ void player_bumper(Player *p, const float end[3], const float mid[3], const floa
     p->first_leg = 1;
     p->fly_t = 0;
     p->fly_len = len;
-    p->on_ground = 0;
     /* 0x47d97e: turn to the target, flat, normalized when longer than 0, in 0.2 s */
     float to[3] = { (float)((double)end[0] - p->pos[0]), 0, (float)((double)end[2] - p->pos[2]) };
     double l = sqrt((double)to[2] * to[2] + (double)to[0] * to[0]);
@@ -604,7 +603,6 @@ void player_fly(Player *p, const Ways *w, AnimCtl *c, float dt)
         memcpy(p->pos, p->fly_end, sizeof p->pos);
         p->state = 0;
         p->way_mode = 1;
-        p->on_ground = 1;
         /* S+0x1c = S+0x10: what she faces now is what she wants. In state 0 her facing follows S+0x1c (the port's
          * walk sets it directly), so a turn still running stops here; live, the facing holds from the landing on */
         p->turn_left = 0;

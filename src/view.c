@@ -311,6 +311,7 @@ typedef struct {
     int nlist_log;
     uint32_t soft_log[8];    /* --soft-log: object slots whose SOFT line --anim-log writes from the start (movecmp --soft) */
     int nsoft_log;
+    int ride_log;            /* --ride-log: the ride's MGX line (its MG line at full precision; mgcmp) */
     struct { int32_t t; float clock, x, y; } *whrep;   /* --wand-hud-replay: the original's clocks (wandhudcmp) */
     int nwhrep;
     FILE *seedrep;           /* --seed-replay: the original's SEED lines (tools/seedcmp.py), their speeds used here */
@@ -325,7 +326,6 @@ typedef struct {
     int32_t contact;     /* her contact's object (+0x318) after the last physics, -1 = the world or none */
     int64_t col_contact; /* +0x54: the VM collision she presses (0x4b7210's events), -1 = none */
     int32_t soft_last;   /* +0x3d4: the last object with a behaviour she pressed, -1 = none */
-    float press_pt[3];   /* +0x32c: where she last weighed on it (her feet), for --soft-log's POSX */
     struct {             /* her contact +0x314 as 0x4b6ef0 keeps it for the platform motion 0x4b6ac0 */
         int32_t slot;    /* +0x318: the object, -1 = the world or none (type 0, 0x4b6aa0) */
         uint32_t nd;     /* +0x31c: its press node's index (0x4ec208), here the node itself */
@@ -383,6 +383,7 @@ typedef struct {
         uint32_t var;
         CamInterp ip;
     } vip[64];
+    float vip_dt;        /* the last frame's dt, for their step after its VM tick (game_frame) */
     Ride ride;           /* the mini-games' ride, her +0xa78.. (message 335, src/ride.c, docs/MINIGAME.md) */
     Forks forks;         /* type 330 */
     float ride_scale[3]; /* her +0x58..+0x60, which the ride sets */
@@ -1386,7 +1387,7 @@ static void floor_query(World *w, const float p[3], float now, GelFloor *f)
     }
     for (uint32_t k = 0; k < w->ndyn; k++)   /* every phase: the ref +4 | 0xffff0000 */
         inst_floor(w, &w->obj[w->dyn[k]], p, (uint32_t)w->dyn[k] | 0xffff0000u, now, f);
-    f->height = (float)((double)p[1] - f->dist);
+    f->height = p[1] - f->dist;
 }
 
 /* 0x4a9b80 (inst, prim): the ring of the last 16 contacts the walls' objects gave, each stamped with 0x4c613c, which
@@ -1893,6 +1894,7 @@ static void mat34_inverse_x87(const Mat34 *a, Mat34 *o)
 static void plat_store(World *w, int32_t slot, int32_t press, const float pt[3], const float n[3], float now)
 {
     w->plat.slot = -1;
+    memcpy(w->plat.pt, pt, sizeof w->plat.pt);   /* +0x32c, on the world's floor too */
     if (slot < 0 || (uint32_t)slot >= w->ins.nslots) return;
     Obj *o = &w->obj[slot];
     if (o->model < 0 || press < 0 || (uint32_t)press >= w->ins.model[o->model].npress) return;
@@ -1908,7 +1910,6 @@ static void plat_store(World *w, int32_t slot, int32_t press, const float pt[3],
     const float q[3] = { pt[0] + n[0], n[1] + pt[1], n[2] + pt[2] };   /* 0x4b6f38 */
     for (int r = 0; r < 3; r++)
         w->plat.nloc[r] = (((a[r][2] * q[2] + a[r][1] * q[1]) + a[r][0] * q[0]) + a[r][3]) - w->plat.local[r];
-    memcpy(w->plat.pt, pt, sizeof w->plat.pt);
     w->plat.nd = nd;
     w->plat.slot = slot;
 }
@@ -2053,7 +2054,6 @@ static void player_move(World *w, float now)
         o->touched = 1;
         if (o->soft) {
             soft_press(o->soft, p->pos);
-            memcpy(w->press_pt, p->pos, sizeof w->press_pt);
             w->soft_last = w->contact;
         }
     }
@@ -4080,6 +4080,11 @@ static void ride_tick(World *w, int32_t t, float now, float dt)
                 w->astate ? w->astate[w->obj[w->player_slot].model][w->obj[w->player_slot].inst].slot[0] : -1,
                 r->lt, r->rt, r->ut, r->dn, w->hud.ring_a, w->hud.ring_x, w->hud.ring_y, w->hud.ring_t, dt,
                 w->ride_scale[0]);
+        if (w->ride_log)   /* --ride-log: the same at full precision, as mgcmp's MGX line of the original */
+            fprintf(w->animlog, "MGX %d %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g "
+                    "%.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", t, r->pt[0], r->pt[1], r->pt[2], r->speed, r->boost, r->side,
+                    r->height, r->hop, r->hop_t, w->mg_time, r->wait, p->land, p->pos[0], p->pos[1], p->pos[2],
+                    p->face[0], p->face[1], p->face[2], r->lt, r->rt, r->ut, r->dn, dt);
         for (int k = 0; k < w->forks.n; k++) {
             const Fork *f = &w->forks.f[k];
             fprintf(w->animlog, "FORK %d %d id=%u st=%d t=%.4f ch=%d,%d blink=%.4f sp=%.3f\n", t, k, f->slot, f->state,
@@ -4208,7 +4213,15 @@ static void class_tick(World *w, float now, int mode)
         int32_t picked = me ? w->player.picked : -1;
         if (me && w->ride.on) {
             if (o->face) face_tick(o->face, w->fdt, st->slot[0]);   /* 0x451e48 */
-            if (!(w->page20 && w->first_frame)) ride_tick(w, t, now, w->fdt);   /* under page 0x20: script_run */
+            /* the load's frame is one frame of 0.1 s in the original, the viewer's ticks 1..9: the ride's frame runs
+             * once, over all of it (MG_01's wait -0.1 and hold 0.4 at 10, and one turn of her facing; mgcmp's MGX
+             * lines). Under page 0x20 script_run does the same */
+            if (w->first_frame && !w->page20) {
+                if (t == 1) ride_tick(w, 0, now, 0.1f);   /* VM_FIRST_JUMP x 0.01 */
+            } else if (!(w->page20 && w->first_frame) && !w->frame_p)   /* nor in the frame that closes the page: the
+                                                                         * original's ride frames are 0 (0.1 s), then
+                                                                         * the first after the page (MG_03, MG_05) */
+                ride_tick(w, t, now, w->fdt);
         } else if (me) {
             if (o->face) face_tick(o->face, w->fdt, st->slot[0]);   /* 0x451e48: first in her update */
             if (w->animlog)   /* her feet and this frame's walk as her update finds them (tools/movecmp.py) */
@@ -4219,8 +4232,8 @@ static void class_tick(World *w, float now, int mode)
             if (w->animlog && w->nsoft_log)   /* --soft-log: her feet, step, floor, press point, slope in full */
                 fprintf(w->animlog, "POSX %d %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", t,
                         w->player.pos[0], w->player.pos[1], w->player.pos[2], w->player.step[0], w->player.step[1],
-                        w->player.step[2], w->player.floor_y, w->player.above, w->press_pt[0], w->press_pt[1],
-                        w->press_pt[2], w->player.slope[0], w->player.slope[1], w->player.slope[2],
+                        w->player.step[2], w->player.floor_y, w->player.above, w->plat.pt[0], w->plat.pt[1],
+                        w->plat.pt[2], w->player.slope[0], w->player.slope[1], w->player.slope[2],
                         w->player.walk_dir[0], w->player.walk_dir[1], w->player.walk_dir[2], w->fdt);
             if (w->animlog && w->nsoft_log)   /* --soft-log: her contact in its node's frame (+0x320) and the world */
                 fprintf(w->animlog, "ONX %d %d loc=%.9g,%.9g,%.9g pt=%.9g,%.9g,%.9g\n", t, w->plat.slot, w->plat.local[0],
@@ -5912,6 +5925,16 @@ static void game_frame(World *w, Script *sc)
     const float now = frame_now(w, sc);
     /* App::UpdateTime 0x402470: a new frame, whose count the clocks test (obj_clock); ticks 1..9 are the first */
     if (sc->vm->time >= VM_FIRST_JUMP) w->pose_gen++;
+    /* Game::Frame 0x4032c6 of the frame before: 0x44baf0 -> 0x472ca0 steps the VarInterpolators with that frame's dt
+     * (the clock's +0x28), after its VMFrame 0x403223 ticked. The tick is the viewer's last step before this frame,
+     * so the step comes here: an interpolator that tick started takes its first step in the same frame of the
+     * original, and the tick after reads the value (MG_01's speed 997, 995, 993 from 1000 at 3.11 s: mgcmp's MGX) */
+    for (int k = 0; k < 64; k++)
+        if (w->vip[k].on) {
+            float v[3];
+            if (!cam_interp_step(&w->vip[k].ip, w->vip_dt, v)) w->vip[k].on = 0;
+            eko_set_var(sc->vm, w->vip[k].var, (int32_t)v[0]);   /* _ftol */
+        }
     /* Game::Frame 0x403000 from here (the VM's tick above ends the last one, 0x402600): the dynamic list
      * (0x402780), the players' update with her volume query (0x4028b0), the cameras (0x4025d0), the frame's list
      * and its cull (0x4026a0), then the walk 0x402990 over that list */
@@ -5949,14 +5972,9 @@ static void game_frame(World *w, Script *sc)
         dialog_tick(w->dial, &h, &w->cam, w->fdt, now);
         dial_log_cam(w);
     }
-    for (int k = 0; k < 64; k++)   /* Game::Frame 0x4032c6: 0x44baf0 -> 0x472ca0 with the game's dt */
-        if (w->vip[k].on) {
-            float v[3];
-            if (!cam_interp_step(&w->vip[k].ip, w->fdt, v)) w->vip[k].on = 0;
-            eko_set_var(sc->vm, w->vip[k].var, (int32_t)v[0]);   /* _ftol */
-        }
     part_frame(w->part, w->fdt);   /* Game::Frame 0x4032ef: 0x487a70 -> 0x48d700 with the game's dt */
     if (w->animlog) part_log(w, sc->vm->time);
+    w->vip_dt = w->fdt;   /* the VarInterpolators' step, after this frame's VM tick: at the next game_frame's start */
     {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
         HudIn hi = hud_in(w);
         hud_tick(&w->hud, &hi, w->fdt);
@@ -6055,7 +6073,7 @@ static void script_run(World *w, Script *sc, int32_t t)
                  * before the VM's time is 10, in this frame and over its 0.1 s (MG_03's and MG_05's wait -0.1 and
                  * hold 0.4 at 10, and the one turn of her facing); not in the page's later frames nor in the one
                  * that closes it */
-                if (w->ride.on && w->player_slot >= 0) ride_tick(w, 0, 0.0f, VM_FIRST_JUMP * 0.01f);
+                if (w->ride.on && w->player_slot >= 0) ride_tick(w, 0, 0.0f, 0.1f);   /* [0x4bb240], not 10 x 0.01f */
                 cam_frame(w, sc, 1);
                 if (w->preroll) tick_list(w);
                 pick_fx_tick(w, sc->vm->time);
@@ -7309,6 +7327,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int nlist_log = 0;
     uint32_t soft_log[8] = { 0 };   /* --soft-log */
     int nsoft_log = 0;
+    int ride_log = 0;   /* --ride-log */
     int give_n = 0;          /* --give-seeds */
     const wchar_t *seedrep = NULL;   /* --seed-replay */
     const wchar_t *whrep = NULL;     /* --wand-hud-replay */
@@ -7385,6 +7404,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 else break;
             }
         }
+        else if (!wcscmp(a, L"--ride-log")) ride_log = 1;   /* a test: the ride's MGX lines (tools/mgcmp.py) */
         else if (!wcscmp(a, L"--seed-replay") && i + 1 < argc) seedrep = argv[++i];   /* a test */
         else if (!wcscmp(a, L"--wand-hud-replay") && i + 1 < argc) whrep = argv[++i];   /* a test */
         else if (!wcscmp(a, L"--vm-gaps") && i + 1 < argc) vmgaps = argv[++i];   /* the original's skipped ticks */
@@ -7726,6 +7746,7 @@ next_level:
     w.nlist_log = nlist_log;
     memcpy(w.soft_log, soft_log, sizeof soft_log);
     w.nsoft_log = nsoft_log;
+    w.ride_log = ride_log;
     w.give_seeds = give_n;
     memcpy(w.setpos, setpos, sizeof setpos);
     if (vmgaps && vm_gaps_load(&w, vmgaps) < 0) {

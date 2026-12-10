@@ -2274,3 +2274,65 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - All 15 levels run 60 s; over the 60 s her path is within 0.6 of the last build's, with the same log lines.
     - **Not done.** 1164's one-ulp step at 0.25 s (it feeds her path from her landing on it); the sweep's frame
       `+0x2a8` in the walls and the head check; `+0x50` < 0.9 in her physics (`0x4794e2`); the rides (ROADMAP §7).
+105. ~~Press 1164's one ulp: the gravity constant (Phase 5).~~ Done 2026-12-10 ([docs/SOFT_PRESS.md](SOFT_PRESS.md)
+    §4, §6; [docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §5, §7.1, §8.5):
+    - **Found.**
+      - The exe's gravity at `0x4bf820` is the float 0x3fa8f5c2 (1.31999993), one ulp under the float nearest 1.32
+        that `src/soft.c` had. The step's code was right operation by operation.
+      - The exe has 17 float constants one or two ulps from a short decimal. The port uses ten and had five as the
+        decimal: the gravity, and in `src/menu.c` the panel's corners (`0x4bd2a8` 379.599976, `0x4bd2ac` 212.300018,
+        `0x4bd2b0` 427.699982) and the pause page's `0x4beb98` 1.80000007.
+      - The bumper's start `0x47d8e0` and its landing do not write her ground flag `+0x26c`; the port cleared and
+        set it there.
+    - **Ported.**
+      - `src/soft.c`: the gravity as the exe has it; `src/menu.c`: the four constants.
+      - `src/level/gel.c`: the world's floor query `0x416ad0` in float, in the original's order.
+      - `src/player.c`: the bumper leaves the ground flag to the ground test.
+      - `src/view.c`: the POSX line's contact point is the ground test's, on the world's floor too.
+      - `tools/constcmp.py`: every number a source line names by an address of the exe's `.rdata` or `.data`,
+        against the bytes there (167 match, none off).
+    - **Checked.**
+      - On the three fresh Level_03 runs under `--frames`: all four presses equal the original's in every frame,
+        position and matrix (1164 was exact in 102 of 395, 1165 in 310).
+      - Her POSX lines equal the original's in all 832 frames of the 6 s run, every field (396 after the gravity
+        alone, 831 with the floor query, 832 with the ground flag).
+      - The compare suite without the flags and with `--stalls`: equal but toolcmp Level_08 (0.333 → 0.308;
+        `--stalls` 0.065 → 0.075). movecmp and mgcmp `--frames` on every saved level: equal.
+      - All 15 levels run 60 s. Their logs differ from the last build's by floor heights in the last digit (Garden,
+        Level_01, 03, 07, MG_02: her path within 0.001) and the ground flag in the bumper's first frame (Level_02,
+        04). Level_08's path leaves the last build's at 3.16 s and is 0.14 from it after 60 s.
+106. ~~The rides in float (Phase 5).~~ Done 2026-12-10 ([docs/MINIGAME.md](MINIGAME.md) §1.2, §5, §7):
+    - **Traced.** `tools/mgcmp.py` writes an MGX line each ride frame on both sides (the viewer with `--ride-log`): the
+      path point, speed, boost, side, height, hop, time, wait, hold, her feet, her facing, the key ramps and the dt at
+      nine digits. Under `--frames` it counts the frames whose fields all equal the original's. Fresh runs of the
+      original with `# F` lines: MG_01 12 s, MG_03, MG_05 and MG_06 14 s, MG_01 34 s with keys.
+    - **Found.**
+      - The order of the ride's sums (`0x47e2f0`, `0x47f430`, `0x440910`, `0x47f7b0`): the lengths, the turn's dot,
+        its angle × t before the angle is rounded, the quaternion's x with the sine unrounded, the matrix rows, her
+        feet as 0 + the point.
+      - The VarInterpolators' step `0x472ca0` (Game::Frame `0x4032c6`) runs after the frame's VM tick (`0x403223`),
+        with that frame's dt. The viewer stepped them before the tick.
+      - The original has one ride frame of 0.1 s before the VM's time is 10, and none in the frame that closes page
+        0x20. The viewer ran nine of 0.01 s.
+      - The start's speed `+0xa90` is 1800, not 900.
+    - **Ported.**
+      - `src/ride.c` in float, in the original's order.
+      - `src/view.c`: the VarInterpolators step at the start of the frame after the tick, with the dt of the frame
+        before (`vip_dt`); the ride's one first frame of 0.1 s; no ride frame in the page's closing frame;
+        `--ride-log` (the MGX lines).
+      - `tools/mgcmp.py`: the MGX lines and their count under `--frames`.
+    - **Checked.**
+      - Under `--frames` on the fresh runs every MGX field equals the original's in every frame: MG_01 1677 of 1677,
+        MG_03 291 of 291, MG_05 289 of 289, MG_06 289 of 289, MG_01 with keys 710 of 710 (side ±200, height 50,
+        boost 1.19). The last build's largest point gaps there: 0.10, 0.71, 22.8, 2.03.
+      - mgcmp `--frames` on the saved runs (dt of five digits): the point MG_01 1.32 → 0.095, MG_03 0.67 → 0.63,
+        MG_05 1.36 → 0.34, MG_06 1.5 → 0.81; the speed within 1 on all four (51, 4, 93, 11). movecmp `--frames`:
+        equal.
+      - The compare suite without the flags: camcmp MG_03's eye 6.261 → 6.256, MG_05's 9.579 → 9.58, mgcmp MG_03's
+        point 67.83 → 67.82, the rest equal. With `--stalls`: camcmp's eye MG_01 0.429 → 0.42, MG_03 6.304 → 6.332,
+        MG_05 13.114 → 14.213, MG_06 13.563 → 13.126; mgcmp's point MG_01 62.02 → 62.14, MG_03 68.45 → 68.28,
+        MG_06 110.8 → 111.0.
+      - All 15 levels run 60 s. The logs of the 11 levels without a ride are byte-equal to the last build's.
+      - `tools/constcmp.py`: 170 match, none off.
+    - **Not done.** The hop (message 337) is not in the runs. The HUD's ring is up to 5 pixels off (its projection).
+      The cameras, NPCs and wand in float (ROADMAP §7).

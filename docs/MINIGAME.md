@@ -30,7 +30,7 @@ Her other messages in the ride:
 - Her point `+0xa80` = trajectory point 3 + 200 × the unit vector from point 3 to point 4. Her feet go there, and
   `0x479b70` faces her along that vector. That function is the steering's facing setter: it keeps only x and z,
   normalised, and (1, 0, 0) if they are shorter than 0.01. So her facing `S+0x10` is always flat, also in the frame.
-- The speed is 900, the side's limit `+0xb24` −200, the ramps `+0xb50` and `+0xb60` 0.2, the boost `+0xa94` 1.
+- The speed is 1800 (0x44e10000), the side's limit `+0xb24` −200, the ramps `+0xb50` and `+0xb60` 0.2, the boost `+0xa94` 1.
 - Per level:
 
 | level | side speed `+0xb4c` | height speed `+0xb5c` | height `+0xb20` .. `+0xb1c` | wall test radius / up `+0xb34`, `+0xb38` | probe `+0xb28` | request | scale `+0x58` |
@@ -40,7 +40,7 @@ Her other messages in the ride:
 | MG_01, MG_06 | 500 | 500 | −240 .. 50 | 50 / 125 | 0 | 0x3e | 0.1 |
 
 - The height `+0xadc` starts at its minimum. The length `+0xb88` is the sum of the lengths of segments 0 .. n − 2. The
-  time `+0xb84` = length / 900 (the script's 349 replaces it).
+  time `+0xb84` = length / 1800 (the script's 349 replaces it).
 - The engine's loop: `0x45ef40(sample, volume × 0.01, pitch, −1)` (2D, group 0, looping) on the sample and volume
   that the queue's table gives for event 0x67 (MG_03, pitch 0.4), 0x50 (MG_05, pitch 1) or 0x56 (MG_01, MG_06, pitch
   0.8). The table is `[0x54515c]` vtable +0, and the volume is scaled by `0x4bb28c`. Its voice goes to `+0xb68`. Nothing
@@ -89,6 +89,21 @@ In order:
     1, in turn. Both are in [PARTICLE.md](PARTICLE.md) §11.
 11. On a fresh left or right press, with no hop and no hold, a side sound once the wait `+0xb74` is out: MG_05 sample
     rand() % 4 + 11 and 0.1 s (and the frame ends there), MG_01 and MG_06 rand() % 4 + 15 and 1.5 s (§1.5).
+
+**In floats (2026-12-10).** The x87 runs at 24 bits (PLAYER_MOVE.md §8.5), so `src/ride.c` computes in float, in the
+original's order:
+
+- Lengths are √((z² + y²) + x²) for a segment (`0x440910`) and her side vector, and √((x² + y²) + z²) for her facing.
+- The turn `0x47f430`: d = (a.x b.x + b.z a.z) + b.y a.y. Above 0.9999 it is the normalised blend (1 − t) a + t b.
+  Else the axis is b × a, not normalised ((0, 1, 0) under −0.9999), and the angle is fpatan(√|1 − d²|, d). The turn is
+  min((angle × t) × 1.5, angle), with angle × t taken before the angle is stored as a float. The quaternion is
+  (−sin(turn / 2) × axis, cos(turn / 2)), where the axis' x takes the sine before it is rounded. Its matrix is scaled
+  by 2 / |q|², so the axis' length does not matter. Each row sums as (m0 a.x + m2 a.z) + m1 a.y.
+- Her feet: x and z are 0 + the point's, y is (height + hop) + the point's (step 7).
+- The key ramps decay by dt + dt (step 6).
+
+The start's speed `+0xa90` is 1800 (`0x44e10000`, §1.1), which the script's first 336 replaces. On fresh runs under
+`--frames` every ride field then equals the original's in every frame (§7).
 
 **The engine's pitch** (step 4) is set when the manager `[0x50bb88]` and the loop `+0xb68` are both set. With
 q = s / speed (s as forced in step 4; q = 1 when the speed is not above 0), the pitch is a + (q − 1) × b, with
@@ -185,8 +200,11 @@ The scripts ramp the speed with message 1100 [var, from, to, kind, n], sent or s
 1100 (`0x44adcb`) calls `0x472ba0` on `[0x5349b4]+0x12c`. That is a pool of 64 entries of 0x48 bytes: on +0, the target
 +4, var +0x10 and a CCactusInterpolator +0x14 (CAMERA.md §3.1). An entry is taken ("Error : No more VarInterpolator !!!"
 when none is free) and var is set to from at once. Kind 0 runs at n a second; kinds 1..3 run over n / 100 s with the
-function kind − 1. Each frame `0x472ca0` (from `0x44baf0`, Game::Frame `0x4032c6`, with the game's dt) steps every
-entry and sets var to the value truncated. The entry is freed when the step answers 0. MG_01's script, for example,
+function kind − 1. Each frame `0x472ca0` (from `0x44baf0`, Game::Frame `0x4032c6`, with the clock's dt `+0x28`) steps
+every entry and sets var to the value truncated. The entry is freed when the step answers 0. The call comes after the
+frame's VM tick (VMFrame at `0x403223`) and before her next update. So an entry made in a tick takes its first step in
+the same frame, with that frame's dt, and the tick after reads the stepped value. The viewer stepped them before the
+tick, one frame behind (2026-12-10: under `--frames` the speed was up to 53 off on MG_05's ramp, 42 on MG_06's). MG_01's script, for example,
 takes the speed from 1000 to 0 over 3.5 s, and MG_05's from 2000 to 0 over 2 s.
 
 **MG_05's stop** (2026-12-10). The ramp starts when her volume query finds her in volume 609 (`VOL_ACTOR_F2 609 1`):
@@ -223,6 +241,26 @@ viewer's MG and FORK lines tick by tick (2026-12-08, ENG, difficulty 0):
 | MG_03, 40 s | 3974 | the falling, curving path within 7 through the first stop and the restart's first 2.5 s; later at most 68 on the curves at speed 2000 (0.034 s of the way); her facing flat in both |
 | MG_05, 40 s | 3970 | the stop at −5352 / −5368, the restart, the turns; the script runs about 10 ticks earlier in the viewer (the original's first frame jumps the VM from 0 to 10), so her point leads by up to 0.3 s of the way |
 
+**Frame by frame (2026-12-10).** Both sides also write an MGX line each ride frame (the viewer with `--ride-log`): the
+path point, speed, boost, side, height, hop, time, wait, hold, her feet, her facing, the four key ramps and the
+frame's dt, at nine digits. Under `--frames` the viewer runs the original's frames, and mgcmp counts the frames after
+the VM's time 10 whose 22 fields all equal the original's. Fresh runs of the original (their `# F` lines carry the dt at
+full precision):
+
+| run | frames equal | the last build's largest gaps (its MG lines, per tick) |
+|---|---|---|
+| MG_01, 12 s | 1677 of 1677 | the point 0.10, the speed 1 |
+| MG_03, 14 s | 291 of 291 | 0.71, 15 |
+| MG_05, 14 s | 289 of 289 | 22.8, 53 |
+| MG_06, 14 s | 289 of 289 | 2.03, 42 |
+| MG_01, 34 s, keys from 25 s (left, right, jump, up, down) | 710 of 710 | not run |
+
+The keyed run reaches side ±200, height 50 and boost 1.19. The hop (message 337) is not in these runs. What is left of
+mgcmp's gaps there is the HUD's ring, up to 5 pixels (its projection, not the ride). On the saved runs, whose dt has
+five digits, `--frames` gives: MG_01 the point within 0.095 (1.32 before), the speed within 1 (51), the time within
+0.0002 (305); MG_03 0.63 (0.67), 1 (4), 0.0005 (237); MG_05 0.34 (1.36), 1 (93), 0.0007 (270); MG_06 0.81 (1.5),
+1 (11), 0.0004 (305).
+
 `tools/mghitcmp.py LEVEL [--keys ...]` logs the crash's test (MGHIT: the hit type, the object, the flag found) and
 the ride's `0x45ef00` (MGSMP: sample, volume, pitch) in both (2026-12-08):
 
@@ -243,7 +281,7 @@ It also logs the engine's loop (MGLOOP: `0x45ef40` from the start) and its pitch
 | MG_05 | sample 82, 0.50, 1; 1..1.375 in both. The boost starts about 8 ticks earlier in the viewer, and the crash that resets it comes at 23.47 s instead of 22.67 s, from the ride's lead above |
 
 **The first frames (2026-12-09).** The original's first frame after the load is 0.1 s long and walks before the
-VM's tick at 0. Its ride frame runs with the start's hold (0.5 → 0.4) and time (length / 900), and the VM then jumps
+VM's tick at 0. Its ride frame runs with the start's hold (0.5 → 0.4) and time (length / 1800), and the VM then jumps
 from 0 to 10 (VM.md §5). The viewer now does the same, and its 311 moves her point (§1). The same original logs
 (`tools/mgcmp.py --view-only`), her point's gap, the last build against this one:
 
@@ -252,6 +290,12 @@ from 0 to 10 (VM.md §5). The viewer now does the same, and its 311 moves her po
 | MG_05, 40 s | median 192; 15.5 from 10 s (the stop at −5368 / −5352); 450..630 after the restart | median 9.4; 0.0 from 10 to 20.7 s (the stop at −5352.6 in both); 2 to 15 through 24 s, then 13..80 |
 | MG_01, 30 s; MG_06, 60 s | median 33.1; 27.0 | the same |
 | MG_03, 40 s | median 5.6 | the same |
+
+The original's ride frames at the start, from its MGX lines (§7, 2026-12-10): one frame of 0.1 s before the VM's
+time is 10, on every mini-game. It takes the hold from 0.5 to 0.4 and the wait to −0.1, and turns her facing once.
+Under page 0x20 (MG_03, MG_05) the page's frames and the frame that closes it have no ride frame, and the next is the
+first after the page. The viewer ran its ticks 1 to 9 as nine ride frames of 0.01 s (nine turns, and 0.09999999 for
+the 0.1 at `0x4bb240`). It now runs the one frame.
 
 MG_01's and MG_06's lead is the original's second frame, between the ticks at 0 and 10: 0.056 or 0.046 s on MG_01 and
 0.037 s on MG_06 under the debugger, against 0.007 s on MG_03 and MG_05. 336 [1, 700] comes at 10 in both, so the

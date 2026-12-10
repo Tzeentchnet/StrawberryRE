@@ -12,7 +12,7 @@
 #include "soft.h"
 
 #define STEP      0.02f            /* 0x4bbdb8: the tick's fixed step */
-#define GRAVITY   1.32f            /* 0x4bf820: taken off each point's y velocity a step */
+#define GRAVITY   1.31999993f      /* 0x4bf820 (0x3fa8f5c2, one ulp under 1.32f): off each point's y velocity a step */
 #define SUBSPEED  0.0055555557f    /* 0x4bf834: one substep per 180 units of the fastest point's step */
 #define PUSHMIN   42.0f            /* 0x4bf0d0: the centroid farther than this from home is pushed back */
 #define PUSH      0.42f            /* 0x4bf818 */

@@ -7,6 +7,9 @@
 # (+0x65c), her animation +0xd4, the HUD's ring [0x54519c] +0, +0x10, +0x14 and the forks (type 330, the list
 # 0x55866c: +0x16c, +0x18c, +0x190, +0x191). Then StrawberryRE.exe --view LEVEL --time S --anim-log FILE logs the same
 # MG and FORK lines once a tick. Written for ROADMAP Phase 5/7 (the mini-games' player and HUD).
+# Both sides also write an MGX line: the path point, speed, boost, side, height, hop +0xb78 / +0xb80, time, wait,
+# hold, her feet, her facing, the four key ramps +0xb44, +0xb48, +0xb54, +0xb58 and the frame's dt +0x3ec at full
+# precision (the viewer with --ride-log); under --frames they are compared frame by frame (compare_x).
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/mgcmp.py LEVEL [GAME_DIR] [--seconds N] [--out DIR] [--exe PATH] [--view-only] [--every T]
                          [--keys "T:KEY[:D] ..."] [--tag NAME]
@@ -68,6 +71,10 @@ def run_original(a, path):
                           i(0xb7c), f(0xb80), f(0xb84), f(0xb40), f(0x278), f(0x240), f(0x244), f(0x248), f(0x65c),
                           f(0x660), f(0x664), i(0xd4), f(0xb44), f(0xb48), f(0xb54), f(0xb58), h[0], h[4], h[5], h[3],
                           f(0x3ec), f(0x58)))
+            # the same at full precision (the x87 runs at 24 bits: the port's floats can equal these bit for bit)
+            out.write('MGX %d %s\n' % (t, ' '.join('%.9g' % f(o) for o in (
+                0xa80, 0xa84, 0xa88, 0xa90, 0xa94, 0xa98, 0xadc, 0xb78, 0xb80, 0xb84, 0xb40, 0x278, 0x240, 0x244,
+                0x248, 0x65c, 0x660, 0x664, 0xb44, 0xb48, 0xb54, 0xb58, 0x3ec))))
             n = dbg.u32(VAR_NFORKS) or 0
             for k in range(min(n, 8)):
                 o = dbg.u32(VAR_FORKS + 4 * k)
@@ -118,6 +125,47 @@ def load(path):
     return rows
 
 
+MGX = 'ptx pty ptz sp boost side h hop hopt time wait hold x y z fx fy fz lt rt ut dn'.split()
+
+
+def load_x(path):
+    """the MGX lines by (VM time, nth frame at that time)"""
+    rows, nth = {}, {}
+    for line in open(path):
+        w = line.split()
+        if len(w) < 3 or w[0] != 'MGX':
+            continue
+        t = int(w[1])
+        nth[t] = nth.get(t, 0) + 1
+        rows[(t, nth[t])] = [float(x) for x in w[2:]]
+    return rows
+
+
+def compare_x(level, orig, view, show=5):
+    """under --frames the viewer runs the original's frames: its MGX lines against the original's, frame by frame
+    from the first after the VM's time 10, every field at full precision"""
+    o, v = load_x(orig), load_x(view)
+    ks = [k for k in sorted(o) if k[0] > 10 and k in v]
+    if not ks:
+        return
+    exact, count, first, worst = 0, {}, {}, {}
+    for k in ks:
+        bad = [i for i in range(len(MGX)) if o[k][i] != v[k][i]]
+        if not bad:
+            exact += 1
+            continue
+        for i in bad:
+            count[i] = count.get(i, 0) + 1
+            first.setdefault(i, k[0])
+            worst[i] = max(worst.get(i, 0.0), abs(o[k][i] - v[k][i]))
+        if show > 0:
+            show -= 1
+            print('  %5d.%d %s (dt %.9g/%.9g)' % (k[0], k[1], ' '.join(
+                '%s %.9g/%.9g' % (MGX[i], o[k][i], v[k][i]) for i in bad), o[k][-1], v[k][-1]))
+    print('%s: the MGX lines equal in %d of %d frames%s' % (level, exact, len(ks), ''.join(
+        '; %s in %d (from %d, at most %.3g)' % (MGX[i], count[i], first[i], worst[i]) for i in sorted(count))))
+
+
 def main():
     root = os.path.dirname(here)
     ap = argparse.ArgumentParser()
@@ -145,7 +193,7 @@ def main():
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
     cmd = [exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
-           '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
+           '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view, '--ride-log']
     if a.keys:
         cmd += ['--press-vm', '--press', movecmp.view_press(a.keys)]
     rc = subprocess.call(cmd)
@@ -172,6 +220,8 @@ def main():
                       t, *o['pos'], *v['pos'], o['sp'][0], v['sp'][0], o['boost'][0], v['boost'][0], o['side'][0],
                       v['side'][0], o['time'][0], v['time'][0], o['anim'][0], v['anim'][0]))
     print('%s: the largest gaps: %s' % (a.level, ', '.join('%s %.4g' % (k, worst[k]) for k in keys)))
+    if a.frames:
+        compare_x(a.level, orig, view)
 
 
 if __name__ == '__main__':

@@ -568,15 +568,16 @@ static void panel_k(Ctx *c, int logo, int pics, int with_panel, int keep)
     uint32_t fc[4];
     quad4(fc, flash);
     if (with_panel) {
-        /* the corners at x 640 + 329 k' and 212.3 + 427.7 k' */
-        float xa = 640 + 329 * kq, xb = 212.3f + 427.7f * kq;
+        /* the corners at x 640 + 329 k' and 212.3 + 427.7 k' (0x4bd2ac, 0x4bd2b0 and 0x4bd2a8's 379.6: each one ulp
+         * off its decimal, as the exe has them; tools/constcmp.py) */
+        float xa = 640 + 329 * kq, xb = 212.300018f + 427.699982f * kq;
         const float xy[4][2] = { { xa, 301.9f }, { xb, 301.9f }, { xb, 480 }, { xa, 480 } };
         const float st[4][2] = { { 375, 184 }, { 375, 511 }, { 511, 511 }, { 511, 184 } };
         quad4(col, 0xaa808080u);
         if (m->state != 2 || keep) text_quad_free(l, cb, IMG_PANEL, xy, st, col, 0x107);
         if (flash) text_quad_free(l, lb, 2, xy, st, fc, 0x207);
         quad4(col, 0xfe808080u);   /* the bottom left, x - 379.6 k' */
-        int32_t cx = -ftol(379.6f * kq), by = -ftol(124 * kq);
+        int32_t cx = -ftol(379.599976f * kq), by = -ftol(124 * kq);
         text_quad_int(l, cb, IMG_PANEL, cx, 480 - 150, 380, 150, 220, 67, 292, 115, col, 0x107);
         if (flash) text_quad_int(l, lb, 2, cx, 480 - 150, 380, 150, 220, 67, 292, 115, fc, 0x207);
         quad4(col, 0x80808080u);   /* the top banner, mirrored, y - 124 k' */
@@ -1010,7 +1011,7 @@ static void page1_draw(Ctx *c, MenuPage *p)
     }
     panel(c, 0, 0, 0);
     float kp = 1 - k;
-    const float xy[4][2] = { { 640 + kp * 329, 301.9f }, { 212.3f + kp * 427.7f, 301.9f }, { 212.3f + kp * 427.7f, 480 },
+    const float xy[4][2] = { { 640 + kp * 329, 301.9f }, { 212.300018f + kp * 427.699982f, 301.9f }, { 212.300018f + kp * 427.699982f, 480 },
                              { 640 + kp * 329, 480 } };
     const float st[4][2] = { { 375, 184 }, { 375, 511 }, { 511, 511 }, { 511, 184 } };
     const TextBank *cb = c->cb, *lb = c->lb;
@@ -1018,7 +1019,7 @@ static void page1_draw(Ctx *c, MenuPage *p)
     text_quad_free(l, cb, IMG_PANEL, xy, st, q, 0x107);
     quad4(q, flash);
     if (flash) text_quad_free(l, lb, 2, xy, st, q, 0x207);
-    int bx = -ftol(kp * 379.6f);
+    int bx = -ftol(kp * 379.599976f);
     quad4(q, 0xfe808080u);
     text_quad_int(l, cb, IMG_PANEL, bx, 480 - 150, 380, 150, 220, 67, 292, 115, q, 0x107);
     quad4(q, flash);
@@ -1108,7 +1109,7 @@ static void pause_draw(Ctx *c, MenuPage *p)
         break;
     case 3:
         p->pt += dt;
-        if (1.8f - k_b2 < p->pt) p->st = 7, frame_fade_out(&m->frame, 0, 0.001f);
+        if (1.80000007f - k_b2 < p->pt) p->st = 7, frame_fade_out(&m->frame, 0, 0.001f);
         fade_draw(&p->pfade, c->l, dt);
         return;
     }

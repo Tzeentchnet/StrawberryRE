@@ -144,7 +144,8 @@ the presses in that frame (`frame_p`) and not in its tick 9 ([VM.md](VM.md) §5)
 
 **The step**, for each node:
 
-1. **The velocities.** v = position − last position, then v.y −= 1.32 (`0x4bf820`, the gravity). The last position =
+1. **The velocities.** v = position − last position, then v.y −= 1.3199999 (`0x4bf820`, the gravity: the float
+   0x3fa8f5c2, one ulp under the float nearest 1.32, §6). The last position =
    the position. c1 = the centroid now and c2 = the centroid after v. k = 3 · max(10 − |c2 − c1|, 0).
 2. **The substeps.** n = ⌊|v|max / 180⌋ + 1 (`0x4bf834`). Each substep moves every point by v / n, then:
    - **the collision** (B`+0xb4` set): the points against the world's polygons (`0x415740`, `0x415a80`, `0x415b80`,
@@ -224,15 +225,26 @@ fresh run that logs the four presses from the start, under `--frames`:
   1.6e-4 off from ticks 23 and 31);
 - 1165 is exact in 310 of the 395 frames;
 - 1164 is exact in 102 of them. One y of one point (node 0's point 2) is one ulp off at 0.25 s, while the press sinks
-  under its own weight with nobody on it and every other point is exact. Not found: the velocity, the centroids, the
-  substeps, the bounce, the anchor, the edge passes and the rest lengths all follow the disassembly operation by
-  operation, and B`+0xb4` (the world collision) is 0.
+  under its own weight with nobody on it and every other point is exact.
 
 On the other fresh run, 1162 matches in all 819 frames, and 1163 matched until 0.25 s after she landed on it: her
 feet, where the press weighs, came from her own `double` code. With her physics in float too (step 104,
 [PLAYER_MOVE.md](PLAYER_MOVE.md) §8.5), 1163 is exact in all 741 frames of that run, and in all 834 of a third fresh
-run, on which her feet equal the original's up to her landing on 1164. 1164's step at 0.25 s is still one ulp off, and
-1165 follows it through her landings.
+run, on which her feet equal the original's up to her landing on 1164.
+
+**The gravity constant** (2026-12-10, step 105). 1164's one ulp was the gravity. The exe's float at `0x4bf820` is
+0x3fa8f5c2 = 1.31999993, and the float nearest 1.32, which the port had, is 0x3fa8f5c3. The code followed the
+disassembly operation by operation; only the constant differed. The difference shows only where a point's velocity
+rounds the other way, and then only where its position does: one y in 25 steps. `tools/constcmp.py` now checks every
+constant the sources name by its address against the exe's bytes, and lists none off. The exe has 17 floats one or
+two ulps from a short decimal; the port uses ten of them, and had five as the decimal: the gravity, the menus' panel
+corners 212.3, 427.7 and 379.6 and the pause page's 1.8, all now the exe's.
+
+With it, on the three fresh runs under `--frames`, all four presses equal the original's in every frame, position
+and matrix (834 frames each on one run, 395 on another, 554 to 819 on the third), and her POSX lines equal the
+original's in all 832 frames of the 6 s
+run: through her three jumps, the landings on 1163, 1164 and 1165, the bumper and its landing
+([PLAYER_MOVE.md](PLAYER_MOVE.md) §8.5).
 
 **Without `--frames`** (the table below, from 2026-12-04), the viewer's 0.01 s frames step the presses at other
 moments than the original's, and her jumps start 5 or 6 units off.

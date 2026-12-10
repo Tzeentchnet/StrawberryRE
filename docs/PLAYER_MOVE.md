@@ -168,6 +168,8 @@ It returns the distance down from a point to the nearest floor below it, and the
    - A later hit within 0.1 replaces the earlier one.
    - A polygon with no vertices counts as a hit.
    - The walk stops at the first cell with a hit.
+   - In floats (step 105): t = p.y − the cell's ymin, dist = ((n.z p.z + n.y p.y) + n.x p.x) + d, the test
+     n.y t + 0.1 < dist, the edges' bx az − ax bz, and t = dist / n.y, each rounded as the x87 at 24 bits does.
 2. **The instances.** For each walked cell's `.col` refs (FORMAT_COL_VIS_LIT.md §1), the instance's vt`[0x2c]` =
    `0x438bd0` runs (§5.1).
 3. **The dynamic list** `0x4eb1d4`, built each frame by `0x402780` (from `0x403000`) from the sectors seen from the
@@ -250,6 +252,11 @@ marker's direction, second point minus first, flattened and normalized, is the d
 - `+0x29c` = 0: no Way while she flies;
 - also: the camera (`0x40bfe0`, `0x40eb10`, `+0xc50`), a blend time of 0.3 (`0x442390`), a sound (`0x456200`, 0x48 +
   `rand() % 6` when `[0x5349b4]+0x10`, else 8). Not ported.
+
+Neither the start nor the landing (§7.2) writes her ground flag `+0x26c`: only the ground test does (`0x4795a2`,
+`0x4795b2`), and `0x451472` and `0x479953`. So in the flight's first frame the flag is still the walk's, and the
+floor's normal (§10.2) keeps the plane under her for that frame. The port cleared the flag at the start and set it at
+the landing until step 105.
 
 ### 7.2 The flight `0x47d500`
 
@@ -429,8 +436,13 @@ written in `float` in the original's order of operations (step 104). Two details
 `tools/movecmp.py --soft` writes POSX lines (her feet, step, `+0x264`, `+0x268`, the contact point, the slope, the
 walk direction, `+0x3ec`) at full precision; the viewer's `--soft-log` writes the same and its contact record (ONX
 against the original's ON). On a fresh Level_03 run under `--frames` they are equal in every frame up to tick 150,
-where she lands on press 1164, which is itself one ulp off ([SOFT_PRESS.md](SOFT_PRESS.md) §6). Her path then stays
+where she lands on press 1164, which was itself one ulp off ([SOFT_PRESS.md](SOFT_PRESS.md) §6). Her path then stayed
 within 0.0005. The Garden's path under `--frames` went from 770 to all 1971 ticks.
+
+Since step 105 all 832 frames of that run are equal, every logged field. It took the press's gravity constant
+([SOFT_PRESS.md](SOFT_PRESS.md) §6), the world's floor query in float (§5: `+0x264` and `+0x268` were up to 0.00018
+off in 33 frames of the bumper's flight), the ground flag left alone by the bumper (§7.1: the slope `+0x740` in the
+flight's first frame), and the viewer's log taking the contact point `+0x32c` on the world's floor too.
 
 Not in float yet: the sweep's frame `+0x2a8` in the walls (§9.1) and the head check.
 

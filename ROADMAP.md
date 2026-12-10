@@ -331,14 +331,15 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–104 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–106 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
-   to a float. Since steps 103 and 104 the soft presses, her physics (the sweep, the ground test on the real ray, the
-   floor and ray queries, the jumper) and the Ways are in float. On a fresh Level_03 run her path is bit-exact up to
-   her landing on press 1164 (POSX lines), and three of the four presses are exact. Next, press 1164's one-ulp step at
-   0.25 s ([docs/SOFT_PRESS.md](docs/SOFT_PRESS.md) §6), then the rides (ride.c, mgcmp) and the cameras, NPCs and
-   wand, each measured under `--frames`. Her sweep's frame `+0x2a8` in the walls is still left out.
+   to a float. Since steps 103 to 106 the soft presses, her physics (the sweep, the ground test on the real ray, the
+   floor and ray queries, the jumper), the Ways and the rides are in float. On fresh runs under `--frames` her POSX
+   lines and all four presses of Level_03 equal the original's in every frame, and so do the rides' MGX lines on all
+   four mini-games (`tools/constcmp.py` checks the constants). Next the cameras (camcmp), then the NPCs and the
+   wand, each measured under `--frames`. Still left out: her sweep's frame `+0x2a8` in the walls, the ride's hop in
+   a run, the HUD ring's 5 pixels.
 2. Level_03's landing blends (blendcmp `--frames`: 1007 → 1009 and 1009 → 1004 0.01 to 0.03 s early). Level_07's
    sound event 33 (soundcmp), queued in the drain after the viewer's tick at 88, the original's at 87.
 3. Fresh runs of the original with the `# F` lines for the tools that log per tick, not per frame (camcmp, animcmp,
