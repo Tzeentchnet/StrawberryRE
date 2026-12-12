@@ -273,7 +273,7 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       (`src/render/rhi_pipelines.h`), 4 vertex + 4 pixel programs, 4 layouts and **one** sampler state.
       `tools/rstates.py report --check` maps every logged draw to its entry. Found on the way: the original draws
       every frame into an off-screen 1024×768 A8R8G8B8 target and StretchRects it to the backbuffer (`0x41a440`), and
-      it has stencil shadow volumes (`0x429b90`)*
+      it has stencil shadow volumes (`0x429b90`), drawn by `--view` since step 115*
 - (partly done; what is left is in the ROADMAP) **D3D11 backend** (`render_d3d11.c`, the default on Windows): feature level 11_0, with 10_0 as the lowest it
       accepts. Plain C through `COBJMACROS`; the headers come with Zig/mingw. Flip-model swap chain, any resolution or
       aspect ratio, borderless/exclusive full screen, vsync on/off, MSAA. *Mostly done 2026-12-03:
@@ -2598,3 +2598,39 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Not done.** The `.gel` walls in play: the Ways keep her off them (no contact in 12 s of any level with up
       held); Level_03's one frame at 1.97 s (her landing on press 1164) and Level_02's first frames on its slope
       (ROADMAP §7).
+115. ~~The stencil shadows (Phase 5).~~ Done 2026-12-12 ([docs/RENDER_STATES.md](RENDER_STATES.md) §2, §4.1;
+    [FORMAT_INS.md](FORMAT_INS.md) §2.2):
+    - **Traced.** `out/b115/py/shtr.py` (toolcmp's original run with breakpoints on `0x429620`, `0x428e90` and the two
+      strips' links) logs each caster's position, `+0x128`, `+0x13c`..`+0x144`, light 0's position and range and the
+      darkness k; `out/b115/py/ordtr.py` logs the order of `0x40adf0`'s passes in a frame.
+    - **Found.**
+      - The manager `[0x50ba3c]` (`0x428d70(4, 1)`, mode 1) keeps the frame's strips; `0x429620` builds them for the
+        listed objects of kind 1 and the players' bodies whose `+0x128` has bit 1 and whose model has hull nodes, per
+        light of the object's light record (at most `+0x13c`), with k = a + (b − a)(1 − d / r) (`+0x140`, `+0x144`).
+        `0x428e90` finds the outline of each hull node's lit polygons through the `.ins` extra lists (the polygon
+        beyond each edge), chains it, and makes a side strip extruded 100 × away from the light and a cap.
+      - The pass draws per k the strips with stencil +1 (cull CCW) and −1 (cull CW), then a full-screen black quad of
+        alpha k × 255 where 0x80 ≤ stencil: the side with a net count below zero darkens.
+      - The shadows come before the instances (`0x40adf0`'s first pass over the views, after the world), not after as
+        RENDER_STATES.md §2 said: the volumes test against the world's depth alone, so no character shadows itself.
+      - Light 0's range is the player's distance + 800 from her `+0xc`. The viewer took it from her `.ins` placement,
+        which she leaves when she moves; `obj_at` now gives an object's `+0xc` as the frame has it (light 0's range,
+        the mode-5 light test, the shadows).
+    - **Ported.** `src/level/ins.c` keeps the hull nodes (`InsModel.hull`), their polygons and the extra lists
+      (`InsNode.adj`); `src/view.c`: the casters' fields (the player, 1191, 1192, message 60), `shadow_build` /
+      `shadow_volume` once a drawn frame, `draw_shadows` after the world and before the models (the pipelines
+      `SHADOW_*` of `rhi_pipelines.h`, already in both backends).
+    - **Checked.**
+      - Level_02 at tick 1968 against the original's saved shot (`tools/shotcmp.py --view-only`): the shadow's outline
+        on the ground equal, its darkening 0.7529 of the colour under it against the original's 0.7541 (median over
+        4,147 pixels); k 0.2472, the original's trace 0.2471 at the same distance formula. Her body as the original's
+        (no shadow of her own; drawn after the volumes it showed her hat's shadow on her face and a fin at her hand).
+      - D3D11 and Vulkan equal but 1 pixel, as before (the shadow pass first unbound stage 1, the cartoon ramp, which
+        the skinned draws bind once: it no longer touches the textures). All 15 levels' 60 s logs byte-equal to the
+        last build's.
+    - **Not done.** Attached objects (the root's fields through `+0x138`), a player's second body (`0x452ee0(1)`,
+      +0xc00 in her modes 2 and 3) and the views' masks (`+0x24`). The Garden's shots differ from the original's in
+      their save state (a grown plant), so they were not compared.
+    - **Fixed on the way.** `--view LEVEL --time S --no-models` (and `--only`) crashed: without the models drawn the
+      viewer did not set up their clocks, which the level's code and the classes run on. The flags now only stop the
+      draw.

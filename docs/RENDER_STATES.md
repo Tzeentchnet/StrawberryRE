@@ -58,8 +58,8 @@ this order:
 | sky backdrop, no depth | `0x40a5c0` → `0x40aa18`, `0x40aaf8`, `0x40abe0`, `0x40acc0` (+ `0x40ada2`), triangle fans (§9) | `SKY`, `SKY_BLEND` |
 | static world, opaque | `0x4208b0` → `0x420b58` (`.sts` batches, [FORMAT_STS.md](FORMAT_STS.md)) | `WORLD`, `WORLD_AT` |
 | static world, blended | `0x420c20` → `0x420fcb` (sorted) | `WORLD_BLEND`, `WORLD_BLEND_ZWRITE` |
+| shadows | `0x429b90` (a vtable method of `class_429850`) → `0x42a227`, `0x42a29e`, `0x42a3ad` (§4.1) | `SHADOW_*` |
 | instances | `0x425c00`: skinned through `0x426650` → `0x426ae2`; others `0x425f81` (blend), `0x426178` (add) | `CARTOON*`, `SKIN*`, `EFFECT*` |
-| shadows | `0x429b90` (a vtable method of `class_429850`) → `0x42a227`, `0x42a29e`, `0x42a3ad` | `SHADOW_*` |
 | 2D | `0x423d00` → `0x423e15` (alpha only), `0x423f79` | `SPRITE*` |
 
 Then `0x41a440` presents (§3).
@@ -147,6 +147,13 @@ per topology it is drawn with.
 `--check` keeps this list honest. A new log (another scene, a cutscene) that needs an entry the list lacks makes it
 exit 1 and print the missing `RhiPipelineDesc`.
 
+*Corrected 2026-12-12 (step 115): the shadows come before the instances.* `0x40adf0` goes over the active views
+twice. The first pass draws the sky, the world through `0x4208b0(n, list, 1, 1)` (opaque, then `0x420c20`) and ends
+with the shadows (`0x40b2b1`, when `Renderer+0x29`); the second draws the instances `0x425c00`, the world again with
+`0x4208b0(n, list, 0, 1)` (`0x420c20` alone), the instances again and the particles `0x425bd0`. A trace of one
+Level_02 frame (`out/b115/py/ordtr.py`): SKY, WORLD(1, 1), WBLEND, SHADOW, INST, WORLD(0, 1), WBLEND, INST, PART,
+INST, 2D, PARALLAX, PRESENT. So the volumes test against the world's depth alone: no character shadows itself.
+
 ### 4.1 Stencil shadows
 
 `0x429b90` draws shadow volumes in two passes with additive blending and no depth write. Front faces are culled
@@ -154,9 +161,43 @@ exit 1 and print the missing `RhiPipelineDesc`.
 cleared to 0, and the reference is 1. Then one full-screen `XYZRHW` strip, with no depth test, draws with
 `SRCALPHA/INVSRCALPHA` where `0x80 <= stencil` (`LESSEQUAL`, ref `0x80`) and sets stencil to 0 as it goes (pass
 `ZERO`). `INCR`/`DECR` wrap (they are not the `SAT` variants), so a net count below zero reads as `0x80..0xFF` and passes
-`0x80 ≤ s`, and a count of zero or above does not. **Which side darkens, and the quad's colour, still need checking
-against the picture.** The volume passes draw with no texture (`RHI_PS_WHITE`) and `ONE/ONE` into `RGB`. That only
-adds something if the vertex colour is not black, which was not looked at.
+`0x80 ≤ s`, and a count of zero or above does not. The volume passes draw with no texture (`RHI_PS_WHITE`) and
+`ONE/ONE` into `RGB`; their vertex colour is 0, so they add nothing.
+
+*Answered 2026-12-12 (step 115, ported in `src/view.c`):* the manager `[0x50ba3c]` is made by `0x428d70(4, 1)` (mode
+1: `+0x10`; `0x429850` makes a 256×256 and two half-screen targets only in mode 2, the downsample chain of §6). Its list
+`+8` holds the frame's strips, emptied by `0x428e80` at the frame's start. Mode 1 draws, per darkness k (a node's
+`+8`, compared as bits, the list's head first): the strips of that k with the `INCR` pass, the same with `DECR`, then
+the quad (0, 0), (0, H), (W, 0), (W, H) (`Renderer+4/+8`), black with alpha `ftol(k × 255)` (`0x4bbf60`), no depth
+test. Who builds the strips: below. Checked against the original's picture on Level_02 at tick 1968 (`tools/shotcmp.py`
+`--view-only` with the saved shot): the shadow's outline on the ground equal, its darkening 0.7529 of the colour
+under it against the original's 0.7541 (median over 4,147 pixels; k = 0.2472, the original's trace 0.2471).
+
+#### Who casts a shadow (`0x429620`, `0x428e90`)
+
+The frame's update runs `0x429620(obj)` for the listed objects whose `+8` has 0x80 and kind 1 (`0x402fad`, after
+their slot 3 and after light 0 is placed, `0x402df0`) and for each player's bodies `0x452ee0(i)` (`0x4031da`), with
+vertex shaders. It builds nothing unless the model has hull nodes (`S+0x34`), `+0x148` differs from `+0x64` (it is set
+to it: once a pose) and `+0x128` has bit 1. Through the parents (`+0x138`) to the root it reads the root's `+0x13c`
+(how many lights at most), `+0x140`, `+0x144` (a, b), its light record `+0x130` (list 2, FORMAT_VSH.md §4.4: none
+without `+0x128 & 0x41`) and its position `+0xc`. Per light of the record, at distance d and of range r: f = 1 − d / r
+(0 past r); the last one allowed less the next one's f when the record has more; f at most 1; k = a + (b − a) f, at
+most 1, and nothing at 0.005 or below (`0x4bbff0`). `+0x13c`, `+0x140`, `+0x144` are 1, 0, 1 for the player
+(`0x450708`), message 1191 (`0x44abe5`) and message 60 on a model with hulls (`0x43b68f`); 0, 0, 1 for 1192; 0 from
+the base ctor (`0x4345ee`). Light 0's range is the player's distance to it + 800, so her k is 800 / (d + 800).
+
+`0x428e90(obj, light, k)`, per hull node (`S+0x38`, 1-based; the test of the node `+0x88` names against the object's
+`+0x150` passes with the ctor's −1): the light into the node's frame (`0x4a9e60` with the object's scale `+0x58`), l;
+polygon i (N`+0x40`, its plane at `+8`, u16 indices at `+0x18`) is lit when n · (−l) − n · p₀ > 0, p₀ its first point
+(the model's points `S+0x1c`, minus the pivot). An edge e (from index e to e + 1) of a lit polygon is on the outline when
+the polygon beyond it, the node's extra list N`+0x8c` (FORMAT_INS.md §2.2) at the polygon's first edge + e, is not
+lit; up to 64 edges in a stack buffer. The chain `0x42911a`: for each edge j, every later edge m ≥ j + 2 that starts
+where j ends is swapped with j + 1. With more than 2 edges, their starts through the node's matrix (the pose,
+`[0x50d174]+0x2c`), then two nodes from the frame's pool (`[0x4efea8]+0x450`, stride 0x18, colour 0): the sides, each
+point and the point + 100 (`0x4bb258`) × (point − light), closed on the first (2n + 2 vertices), and the cap, the
+points from both ends in turn (0, 1, n − 1, 2, n − 2, …; n vertices), both triangle strips, `+0x14` = the object's
+`+0x24` (the views it shows in; the manager's own mask `+0x14` = 0xf, `0x44ba70` only adds bits).
+
 
 ### 4.2 Textures that are not bound
 
@@ -243,7 +284,7 @@ renders the export from the original's camera. On Garden it lays over the screen
 
 1. Cutscenes, story videos with 3D overlays, and the later parts of each level were not probed. Running
    `rstates.py run` with `vmtrace.py --keys` input would reach more.
-2. The shadow pass: which count darkens, the quad colour, and the volume vertex colour (§4.1, §4.2).
+2. *Answered 2026-12-12 (§4.1):* the shadow pass and who casts one.
 3. What triggers the downsample chain (§6), and whether `Renderer+0x38` ever flips, which would make the two main
    targets ping-pong.
 4. Which materials or instance flags give the skinned `*_A` / `*_ALPHAONLY` / `*_2S` variants. *Partly answered

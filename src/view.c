@@ -191,7 +191,17 @@ typedef struct {
     uint32_t mask;           /* +0x150: the draw skips the .hsm packs whose field4 has none of these bits (0x44283f);
                               * 0xffffffff from the base ctor 0x434600, type 60 picks its outfit's variant */
     PartMote mote;           /* type 8: +0x16c, +0x170, +0x174 (src/particle.c) */
+    int32_t shadow_n;        /* +0x13c: the most lights it casts a shadow from (0x429620); 0 = none (ctor 0x4345ee) */
+    float shadow_a, shadow_b; /* +0x140, +0x144: the shadow's darkness a + (b - a) x the light's weight */
+    uint32_t shadow_gen;     /* +0x148: the frame (World.shv_frame) its shadow was last built in */
 } Obj;
+
+/* A shadow volume strip of 0x428e90 (a node of the shadow manager's list [0x50ba3c]+8): its darkness (+8), the first
+ * of its vertices in World.shv_v and their count (+0x34, +0x3c); a triangle strip */
+typedef struct {
+    float key;
+    uint32_t first, n;
+} ShadowStrip;
 
 /* A mocap file, loaded once by name (LoadMocap 0x406ff0 loads the level's set; 0x468ac0 those the scripts name) */
 #define MAX_ANI 12
@@ -250,6 +260,11 @@ typedef struct {
     const wchar_t *gamedir, *level;
     InsAnimState **astate;   /* per model, per instance */
     Mat34 *pose;         /* scratch: the largest model's nodes + 1 */
+    ShadowStrip *shv;    /* this frame's shadow volumes (src/view.c shadow_build), cleared each frame (0x428e80) */
+    uint32_t nshv, capshv;
+    StsVertex *shv_v;    /* their vertices: xyz, colour 0 (FVF 0x142) */
+    uint32_t nshv_v, capshv_v;
+    uint32_t shv_frame;  /* the frames shadow_build ran, from 1 */
     int have_vis;        /* .gel and .vis loaded and --no-vis not given */
     uint32_t *list;      /* the batches to draw this frame, in the original's order */
     uint32_t nlist;
@@ -532,6 +547,8 @@ static void world_free(RhiDevice *dev, World *w)
     for (uint32_t i = 0; i < w->nani; i++) ani_free(&w->ani[i].ani);
     free(w->astate);
     free(w->pose);
+    free(w->shv);
+    free(w->shv_v);
     mb2_free(&w->names);
     sts_free(&w->sts);
     mat_free(&w->mat);
@@ -1283,6 +1300,7 @@ static int mat34_inverse(const Mat34 *a, Mat34 *o);
 static int obj_scale(const World *w, const Obj *o, float s[3]);
 static void mat34_inverse_scaled(const Mat34 *a, const float sc[3], Mat34 *o);
 static void obj_base(const World *w, const Obj *o, Mat34 *base);
+static void obj_at(const World *w, const Obj *o, float p[3]);
 static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame);
 static void npc_volumes(World *w, Obj *o, float now);
 
@@ -2698,7 +2716,7 @@ static void class_start(World *w, Obj *o)
     }
     /* +0x128 (copied from the instance by 0x4342e0, so earlier bits stay): the player 0x61 (0x4506d0), types 100 and
      * 101 0x60 (their init 0x462230), type 111 0x60 (0x45e3d0) */
-    if (o->type == 1) o->look |= 0x61;
+    if (o->type == 1) o->look |= 0x61, o->shadow_n = 1, o->shadow_a = 0, o->shadow_b = 1;   /* 0x450708 */
     else if (o->type == 100 || o->type == 101 || o->type == 111) o->look |= 0x60;
     int off = o->type == 1 ? 0x38 : o->type == 100 ? 0x44 : o->type == 101 ? 0x40 : 0;
     if (!off || o->model < 0 || !w->astate) return;
@@ -5639,6 +5657,8 @@ static void script_drain(World *w, Script *sc)
         }
         if (o && (m->id == 1191 || m->id == 1192)) {   /* App messages on any object of the table */
             o->look |= m->id == 1191 ? 0x61 : 0x60;
+            o->shadow_n = m->id == 1191;   /* +0x13c: 1191 1 (0x44abe5), 1192 0 (0x44ac45); +0x140 0, +0x144 1 */
+            o->shadow_a = 0, o->shadow_b = 1;
             continue;
         }
         if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
@@ -5852,6 +5872,8 @@ static void script_drain(World *w, Script *sc)
             break;
         case 60:
             o->look |= (uint32_t)m->args[1] & 0x63;
+            if (o->model >= 0 && w->ins.model[o->model].nhull)   /* 0x43b68f: one light, 0 + 1 x its weight */
+                o->shadow_n = 1, o->shadow_a = 0, o->shadow_b = 1;
             break;
         case 21: case 23: case 24: case 25:   /* the base handler 0x43a7d0 (cases 16..19): the texture list */
             tex_msg(&o->tex, m->id, m->args, (uint32_t)m->nargs, vm_now(w, vm->time));
@@ -6708,7 +6730,8 @@ static void light_place(World *w, const float eye[3], float yaw, float pitch)
     for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++) {
         const Obj *o = &w->obj[i];
         if (o->type != 1 || o->model < 0) continue;
-        const float *p = w->ins.model[o->model].inst[o->inst].pos;
+        float p[3];
+        obj_at(w, o, p);   /* her +0xc, not the .ins placement she started from */
         float dx = p[0] - w->light[0], dy = p[1] - w->light[1], dz = p[2] - w->light[2];
         w->light_range = sqrtf(dx * dx + dy * dy + dz * dz) + 800;
         break;
@@ -6735,7 +6758,8 @@ static int obj_look(const World *w, const Obj *o, SkinBlock *cb, float alpha)
     }
     int lit = 0;
     if (mode == 5 && (o->look & 0x41) && w->nlight) {
-        const float *p = w->ins.model[o->model].inst[o->inst].pos;
+        float p[3];
+        obj_at(w, o, p);
         float dx = p[0] - w->light[0], dy = p[1] - w->light[1], dz = p[2] - w->light[2];
         lit = sqrtf(dx * dx + dy * dy + dz * dz) < o->radius + w->light_range;
     }
@@ -6923,6 +6947,14 @@ static void obj_base(const World *w, const Obj *o, Mat34 *base)
     }
 }
 
+/* the object's +0xc as the frame has it: the translation of its base (her feet for the player) */
+static void obj_at(const World *w, const Obj *o, float p[3])
+{
+    Mat34 b;
+    obj_base(w, o, &b);
+    p[0] = b.m[0][3], p[1] = b.m[1][3], p[2] = b.m[2][3];
+}
+
 /* the object's nodes posed at now from base into w->pose (its clock, then 0x43e1c0) */
 static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame)
 {
@@ -6979,6 +7011,183 @@ static int obj_clock(World *w, int32_t slot, float now)
     obj_detach(w, (uint32_t)slot);
     obj_attach_at(w, (uint32_t)slot, p);
     return 1;
+}
+
+/* ---- the shadows (class_429850, the manager [0x50ba3c]; RENDER_STATES.md §4.1) ----
+ * 0x429620(obj), from the frame's update for the listed objects of kind 1 (0x402fad) and for the player's bodies
+ * (0x4031da), with vertex shaders (Renderer+0x29): only an object whose model has hull nodes (S+0x34), posed since
+ * its last shadow (+0x148 against +0x64: the port builds once a drawn frame, as its draw poses the listed objects
+ * then) and whose +0x128 has bit 1. Its lights are those of its light record (+0x130,
+ * list 2: the query of 0x434950 for +0x128 & 0x41; light 0 when the object's sphere reaches its range), at most +0x13c
+ * of them. Each light at distance d and range r weighs f = 1 - d / r (0 past r); the last one allowed less the next
+ * one's weight when there are more; f at most 1, then the darkness a + (b - a) f (+0x140, +0x144), 1 at most, and no
+ * shadow at 0.005 or below (0x4bbff0). The port has no attachment (+0x138): the object is its own root */
+static void shadow_add(World *w, const StsVertex *v, uint32_t n, float key)
+{
+    if (w->nshv == w->capshv) {
+        uint32_t c = w->capshv ? 2 * w->capshv : 64;
+        ShadowStrip *p = realloc(w->shv, c * sizeof *p);
+        if (!p) return;
+        w->shv = p, w->capshv = c;
+    }
+    if (w->nshv_v + n > w->capshv_v) {
+        uint32_t c = w->capshv_v ? 2 * w->capshv_v : 4096;
+        while (c < w->nshv_v + n) c *= 2;
+        StsVertex *p = realloc(w->shv_v, c * sizeof *p);
+        if (!p) return;
+        w->shv_v = p, w->capshv_v = c;
+    }
+    memcpy(w->shv_v + w->nshv_v, v, n * sizeof *v);
+    w->shv[w->nshv++] = (ShadowStrip){ key, w->nshv_v, n };
+    w->nshv_v += n;
+}
+
+/* 0x428e90(obj, light, key): per hull node of the model (S+0x38, the nodes whose +0x88's node shares a bit with the
+ * object's +0x150: the base ctor's -1, all), the light into the node's frame (0x4a9e60 with the object's scale), each
+ * polygon lit when n.(-l) - n.p0 > 0 (p0 its first point; floats at the game's 24-bit x87, in its order). An edge of a
+ * lit polygon whose neighbour beyond it (the node's extra list N+0x8c) is not lit is on the outline: up to 64 edges
+ * (its stack buffer), chained by moving, for each edge j, every later edge that starts where j ends to j + 1. With more
+ * than 2 edges: their starts into the world (the node's matrix), then two strips, colour 0: the sides, each point and
+ * itself + 100 (0x4bb258) x (it - the light), closed on the first (2n + 2 points), and the cap, the points taken from
+ * both ends in turn (0, 1, n - 1, 2, n - 2, ...) */
+static void shadow_volume(World *w, const Obj *o, const float L[3], float key)
+{
+    const InsModel *md = &w->ins.model[o->model];
+    float sc[3];
+    obj_scale(w, o, sc);
+    for (uint32_t h = 0; h < md->nhull; h++) {
+        uint32_t nd = md->hull[h];
+        const InsNode *n = &md->node[nd - 1];
+        if (!n->npoly || !n->adj || !md->pt) continue;
+        Mat34 inv;
+        mat34_inverse_scaled(&w->pose[nd], sc, &inv);
+        const float (*a)[4] = inv.m;
+        float lx = -(((a[0][0] * L[0] + a[0][2] * L[2]) + a[0][1] * L[1]) + a[0][3]);
+        float ly = -(((a[1][0] * L[0] + a[1][2] * L[2]) + a[1][1] * L[1]) + a[1][3]);
+        float lz = -(((a[2][2] * L[2] + a[2][1] * L[1]) + a[2][0] * L[0]) + a[2][3]);
+        uint8_t lit[512];
+        uint32_t np = n->npoly < 512 ? n->npoly : 512;
+        for (uint32_t k = 0; k < np; k++) {
+            const InsPoly *y = &n->poly[k];
+            const float *pl = y->plane, *p = md->pt[y->idx[0]];
+            float d = -((pl[2] * p[2] + pl[1] * p[1]) + pl[0] * p[0]);
+            lit[k] = ((pl[2] * lz + pl[1] * ly) + pl[0] * lx) + d > 0;
+        }
+        uint32_t e[64][2], ne = 0, off = 0;
+        for (uint32_t k = 0; k < np; off += n->poly[k].n, k++) {
+            const InsPoly *y = &n->poly[k];
+            if (!lit[k]) continue;
+            for (uint32_t j = 0; j < y->n && off + j < n->nadj; j++) {
+                uint32_t q = n->adj[off + j];
+                if (q < np && lit[q]) continue;
+                if (ne == 64) break;
+                e[ne][0] = y->idx[j], e[ne][1] = y->idx[j + 1 < y->n ? j + 1 : 0], ne++;
+            }
+        }
+        for (uint32_t j = 0; j + 2 < ne; j++)   /* 0x42911a */
+            for (uint32_t m = j + 2; m < ne; m++)
+                if (e[m][0] == e[j][1]) {
+                    uint32_t t0 = e[j + 1][0], t1 = e[j + 1][1];
+                    e[j + 1][0] = e[m][0], e[j + 1][1] = e[m][1];
+                    e[m][0] = t0, e[m][1] = t1;
+                }
+        if (ne <= 2) continue;
+        const float (*m)[4] = w->pose[nd].m;
+        float wp[64][3];
+        for (uint32_t k = 0; k < ne; k++) {
+            const float *p = md->pt[e[k][0]];
+            wp[k][0] = ((p[0] * m[0][0] + m[0][1] * p[1]) + m[0][2] * p[2]) + m[0][3];
+            wp[k][1] = ((m[1][1] * p[1] + p[0] * m[1][0]) + m[1][2] * p[2]) + m[1][3];
+            wp[k][2] = ((m[2][1] * p[1] + p[0] * m[2][0]) + m[2][2] * p[2]) + m[2][3];
+        }
+        StsVertex v[2 * 64 + 2];
+        memset(v, 0, sizeof v);
+        for (uint32_t k = 0; k <= ne; k++) {
+            const float *p = wp[k < ne ? k : 0];
+            float dx = p[0] - L[0], dy = p[1] - L[1], dz = p[2] - L[2];
+            v[2 * k].x = p[0], v[2 * k].y = p[1], v[2 * k].z = p[2];
+            v[2 * k + 1].x = dx * 100.0f + p[0], v[2 * k + 1].y = dy * 100.0f + p[1], v[2 * k + 1].z = dz * 100.0f + p[2];
+        }
+        shadow_add(w, v, 2 * ne + 2, key);
+        memset(v, 0, sizeof v);
+        v[0].x = wp[0][0], v[0].y = wp[0][1], v[0].z = wp[0][2];
+        for (uint32_t k = 1, lo = 1, hi = ne - 1, back = 0; k < ne; k++, back = !back) {
+            const float *p = back ? wp[hi--] : wp[lo++];
+            v[k].x = p[0], v[k].y = p[1], v[k].z = p[2];
+        }
+        shadow_add(w, v, ne, key);
+    }
+}
+
+static void shadow_obj(World *w, int32_t slot, float now)
+{
+    Obj *o = &w->obj[slot];
+    if (o->model < 0 || o->sector == -1 || !w->ins.model[o->model].nhull || !(o->look & 1)) return;
+    if (!o->pgen || o->shadow_gen == w->shv_frame) return;   /* +0x148 against +0x64: the draw poses it this frame */
+    o->shadow_gen = w->shv_frame;
+    if (o->shadow_n < 1 || !(o->look & 0x41) || !w->nlight) return;
+    float p[3];
+    obj_at(w, o, p);
+    float dx = w->light[0] - p[0], dy = w->light[1] - p[1], dz = w->light[2] - p[2];
+    float d = sqrtf((dz * dz + dy * dy) + dx * dx);
+    if (!(d < o->radius + w->light_range)) return;   /* light 0 not in its record: no light */
+    float f = d <= w->light_range ? 1.0f - d / w->light_range : 0.0f;
+    if (f > 1) f = 1;   /* one light: no next one to take off */
+    float k = (o->shadow_b - o->shadow_a) * f + o->shadow_a;
+    if (k > 1) k = 1;
+    else if (!(k > 0.005f)) return;
+    int anim;
+    float frame;
+    obj_pose(w, o, now, &anim, &frame);
+    shadow_volume(w, o, w->light, k);
+}
+
+/* the frame's shadows: the listed objects drawn this frame (0x402f4c), then the player (0x4031bd) */
+static void shadow_build(World *w, float now)
+{
+    w->nshv = w->nshv_v = 0;   /* 0x428e80 at the frame's start */
+    w->shv_frame++;
+    if (!w->obj || !w->pose || !w->astate) return;
+    for (uint32_t i = 0; i < w->nlisted; i++)
+        if (w->listed[i] >= 0 && w->obj[w->listed[i]].drawn) shadow_obj(w, w->listed[i], now);
+    if (w->player_slot >= 0) shadow_obj(w, w->player_slot, now);
+}
+
+/* 0x429b90 (the manager's slot 0, at the end of 0x40adf0's first pass over the views, before the instances): with a stencil (Renderer+0x28), per darkness of the list (the
+ * head's +8, compared as bits) the volumes of that darkness, faces culled CCW with stencil +1 (wrapping), then culled
+ * CW with -1, adding their black; then a full-screen quad, no depth test, black with alpha darkness x 255, alpha
+ * blended where 0x80 <= stencil, which it sets back to 0 */
+static void draw_shadows(RhiDevice *dev, World *w, const Mat4 *vp, int rw, int rh)
+{
+    if (!w->nshv) return;
+    rhi_set_constants(dev, 1, vp, sizeof *vp);   /* no texture: the pipelines' WHITE reads none, and stage 1 keeps
+                                                 * the ramp the skinned draws bind once */
+    uint8_t *done = calloc(w->nshv, 1);
+    if (!done) return;
+    for (uint32_t g = 0; g < w->nshv; g++) {
+        if (done[g]) continue;
+        float key = w->shv[g].key;
+        uint32_t kb, b;
+        memcpy(&kb, &key, 4);
+        for (int pass = 0; pass < 2; pass++) {
+            rhi_set_pipeline(dev, pass ? RHI_PIPE_SHADOW_VOLUME_DECR : RHI_PIPE_SHADOW_VOLUME_INCR);
+            for (uint32_t i = g; i < w->nshv; i++) {
+                memcpy(&b, &w->shv[i].key, 4);
+                if (done[i] || b != kb || w->shv[i].n < 3) continue;
+                rhi_draw_immediate(dev, RHI_TRIANGLE_STRIP, w->shv_v + w->shv[i].first, w->shv[i].n, sizeof(StsVertex));
+            }
+        }
+        for (uint32_t i = g; i < w->nshv; i++) {
+            memcpy(&b, &w->shv[i].key, 4);
+            if (b == kb) done[i] = 1;
+        }
+        uint32_t c = (uint32_t)(int32_t)(key * 255.0f) << 24;   /* _ftol: towards 0 */
+        TextVtx q[4] = { { 0, 0, 0, 1, c, 0, 0 }, { 0, (float)rh, 0, 1, c, 0, 0 },
+                         { (float)rw, 0, 0, 1, c, 0, 0 }, { (float)rw, (float)rh, 0, 1, c, 0, 0 } };
+        rhi_set_pipeline(dev, RHI_PIPE_SHADOW_FILL);
+        rhi_draw_immediate(dev, RHI_TRIANGLE_STRIP, q, 4, sizeof q[0]);
+    }
+    free(done);
 }
 
 /* 0x4234e0 for one viewport: in view space scaled by the projection (x' = xs x, y' = ys y, z' = z) a sphere is out
@@ -8251,9 +8460,10 @@ next_level:
         return 1;
     }
     /* the models are optional: a level without them still shows its world. The .ins is also where the visibility
-     * script's instances stand */
+     * script's instances stand. --no-models / --only only stop drawing them: the level's code and the classes still
+     * run on the instances, their clocks and poses */
     int have_ins = 0;
-    if (show_models || w.have_vis) {
+    {
         _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.ins", gamedir, level, level);
         if (ins_load(path, &w.ins, err, sizeof err)) {
             say_err(L"%ls: %hs; no models\n", path, err);
@@ -8261,7 +8471,7 @@ next_level:
         } else
             have_ins = 1;
     }
-    if (show_models && have_ins) {
+    if (have_ins) {
         _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.hsm", gamedir, level, level);
         if (hsm_load(path, &w.hsm, err, sizeof err)) {
             say_err(L"%ls: %hs; no models\n", path, err);
@@ -8608,6 +8818,12 @@ next_level:
         npc_unlisted(&w);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
         FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
         light_place(&w, eye, yaw, pitch);
+        if (show_models) {   /* the shadows the frame's update built (0x429620), drawn by 0x40adf0's first pass over
+                              * the views after the world and before its second, the instances (0x425c00): their
+                              * volumes test against the world's depth alone */
+            shadow_build(&w, sc.vm ? sc.vm->time * 0.01f : 0);
+            draw_shadows(dev, &w, &vp, rw, rh);
+        }
         draw_wand_hud(dev, &w, eye, yaw, pitch);
         if (show_models)
             draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd);

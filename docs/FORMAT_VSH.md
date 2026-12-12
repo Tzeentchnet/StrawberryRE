@@ -181,7 +181,7 @@ bits set earlier stay. Who sets the bits:
 
 | Bits | Where |
 |---|---|
-| `0x61` | App message 1191 [obj] (`0x44abc7`, also `+0x13c` = 1); the player (type 1) at creation (`0x4506d0`); a friend the player takes with 332 (`0x45449f`); the object type 120 takes (`0x46b2b6`) |
+| `0x61` | App message 1191 [obj] (`0x44abc7`, also `+0x13c` = 1, `+0x140` = 0, `+0x144` = 1: one shadow, RENDER_STATES.md §4.1); the player (type 1) at creation (`0x4506d0`); a friend the player takes with 332 (`0x45449f`); the object type 120 takes (`0x46b2b6`) |
 | `0x60` | App message 1192 [obj] (`0x44ac12`); types 100/101 (`0x462230`) and 111 (`0x45e3d0`) on themselves; what types 100..102 carry (302 sub-id 44, `0x462802`); what type 320 lists (415/416, `0x45cfc0`) |
 | `0x20` | a card of type 110 (372, `0x45c82b`) |
 | any of 1, 2, `0x20`, `0x40` | instance message 60 [inst, bits] (`0x43b634`); no script sends it |

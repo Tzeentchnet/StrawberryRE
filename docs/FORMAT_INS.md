@@ -87,7 +87,10 @@ a multiple of 5 in all files. No node has events (`c = 0` everywhere). `N+0x88 =
 
 Count = hull nodes + 1 if the model has mesh, hull or press nodes. Each: `u32 node, u32 n, n × u32`. The loader's
 error for a bad entry names them: "Error while loading optimisation/shadow mesh of master mesh %d". Stored at the
-node's `+0x8c`.
+node's `+0x8c` (the node is 1-based). *2026-12-12:* a hull node's list has one entry per edge of its polygons in
+order (edge e of a polygon from its vertex e to e + 1): the polygon on the other side of that edge, which the shadow
+volumes read to find the outline (`0x428e90`, [RENDER_STATES.md](RENDER_STATES.md) §4.1). `src/level/ins.c` keeps
+the lists (`InsNode.adj`) and the hull nodes' polygons (as the press nodes', `InsNode.poly`).
 
 ### 2.3 POINTS — *Woody*
 

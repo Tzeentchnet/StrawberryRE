@@ -97,9 +97,12 @@ typedef struct {
     uint32_t nface;         /* volume nodes (kind 8): the faces' planes, nx ny nz d in the node's frame (the loader's */
     float (*face)[4];       /* 0x41d553: points minus the pivot); inside = every plane's distance <= 0 (0x437fd0) */
     uint8_t is_press;       /* listed in the model's press nodes (S+0x58): the floor the player stands on */
+    uint8_t is_hull;        /* listed in the model's hull nodes (S+0x38): the shadow meshes 0x428e90 reads */
     float radius;           /* N+0x5c: the largest |point - pivot| of the node's points */
-    uint32_t npoly;         /* press nodes: their polygons (N+0x34, N+0x40) */
+    uint32_t npoly;         /* press and hull nodes: their polygons (N+0x34, N+0x40) */
     struct InsPoly *poly;
+    uint32_t nadj;          /* N+0x8c, the .ins extra list of this node ("optimisation/shadow mesh", 0x41d031): a hull */
+    uint32_t *adj;          /* node's, per polygon edge in order (edge e from vertex e to e + 1), the polygon beyond it */
 } InsNode;
 
 typedef struct InsPoly {
@@ -133,6 +136,7 @@ typedef struct {
     uint32_t first_top;     /* S+0x68: the first top-level node, where the pose walk starts */
     uint32_t bbox;          /* S+0x20: the bounding-box node (kind 2), nnode + 1 = none */
     uint32_t nmesh, nhull;  /* S+0x2c, S+0x34: the cull 0x435590 passes a model with neither at once */
+    uint32_t *hull;         /* S+0x38: the hull nodes (kind 4), 1-based node numbers: the shadow meshes */
     uint32_t *mesh;         /* S+0x30: the mesh nodes, 1-based node numbers (0x435510 searches them) */
     uint32_t nvol;          /* S+0x44: the volume nodes (kind 8), 1-based node numbers in volnode (S+0x48) */
     uint32_t *volnode;
@@ -141,7 +145,8 @@ typedef struct {
     uint32_t ncol;          /* the instances' collision ids after their volume ids (S+0x5c; 0 = no press events) */
     uint32_t nmarker;       /* S+0x4c: the marker nodes (kind 0x20), 1-based node numbers in marker (S+0x50) */
     uint32_t *marker;
-    float (*pt)[3];         /* S+0x1c, kept when there are press or marker nodes: the points minus their node's pivot */
+    float (*pt)[3];         /* S+0x1c, kept when there are press, marker or hull nodes: the points minus their node's
+                             * pivot */
     uint32_t npt;
     float bbox_pt[8][3];    /* the bbox node's points, minus its pivot as the loader leaves them (S+0x1c) */
     InsNode *node;
