@@ -2634,3 +2634,34 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Fixed on the way.** `--view LEVEL --time S --no-models` (and `--only`) crashed: without the models drawn the
       viewer did not set up their clocks, which the level's code and the classes run on. The flags now only stop the
       draw.
+116. ~~The KeyFinder (Phase 5).~~ Done 2026-12-12 ([docs/HUD.md](HUD.md) §7; [VM.md](VM.md) §6):
+    - **Traced.** `out/b115/py/kftr.py` (toolcmp's original run, her feet moved at a given time as `wandcmp --set-pos`
+      does) logs at `0x459250` her `+0xc`, `+0x18` and the active lock's entries (done, floor group, the `.vis` byte,
+      position), at `0x4594e0` the state, d, the alpha, `+0x44` / `+0x48`, camera 0's eye and matrix and the key,
+      and each `0x457d20` / `0x457c10` the KeyFinder makes. `out/b115/py/kfchk.py` runs the port's formulas on
+      those inputs.
+    - **Found.**
+      - The key is a bonus collector (type 22) of the active type-310 lock: 405 [lock, placed, collector, a, b, f]
+        adds an entry (at most 5), 406 [lock] makes the lock active. `0x467ba0` keeps the nearest collector not done,
+        attached, whose floor group sees hers, within 4123 (17e6 squared).
+      - The state is 2 from the HUD's ctor (`0x459230`) and 0 while a key is found; state 1 (a fade) is set by
+        nothing. The alpha ramps up from 4000 to 3500 and down from 1500 to 1000; below 1000 the dot is not drawn.
+      - Level_08 has a lock active from its first tick, Level_03 one tick after its lock's 1200; the others' locks
+        wait for the story.
+    - **Ported.** `src/view.c`: type 310's list (its ctor and init in `class_start`), messages 405 and 406 (406 has
+      one argument: the dispatcher's two-argument test now lets it through), `keyfinder_key` / `keyfinder_tick` after
+      the HUD's tick (`--anim-log`: `KEYF`); `src/hud.c`: sprite 71 and `hud_keyfinder_draw` after the outfit icon.
+    - **Checked.**
+      - The port's formulas on the original's inputs (Level_03 with her moved 800, 1204, 2002 and 3701 from
+        collector 165; Level_08 from the start): 215 frames, the direction within 1.2e-7, every angle, alpha, colour
+        and position of the 4 quads equal. The first frame after each move: the same d and alpha in both runs.
+      - `tools/textcmp.py --level Level_08 --wait 15`: the KeyFinder's 4 quads are the original's quads 1..4 (order,
+        texture, blend, colour; positions within 1 px). The original's 4 more quads after the panel are the dashboard's
+        particles (not ported).
+      - D3D11 and Vulkan equal on Level_08 at 15 s; all 15 levels' 60 s logs equal to the last build's but the new
+        `KEYF` lines (Level_08 only).
+    - **Not done.** The locks' placement of their objects (`0x4372c0` markers), the bonus collectors' fill (type 22's
+      tick) and the done bytes, the locks' sequence (`0x4674a0`). Her floor group is taken at her position each time,
+      where the original keeps it from her last re-cell (one frame apart after a `--set-pos`).
+    - **Seen on the way.** Under the tracer the original's frames are 4–5 ticks apart, and her walk in Level_08's
+      intro ends 16.4 units from the viewer's (the frame-timing effect of ROADMAP §7).

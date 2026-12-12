@@ -455,6 +455,9 @@ Two more SENDNOWs are asked every tick on most levels (the references hold 38,62
 player's own messages (325, 330, 331, 339, 368) are in [FORMAT_ANI.md](FORMAT_ANI.md) §9, and her volume events in
 [FORMAT_INS.md](FORMAT_INS.md) §10.
 
+The bonus collectors have locks (type 310): 405 [lock, placed, collector, a, b, f] adds an entry and 406 [lock]
+makes the lock the active one (handler `0x4677f0`). The KeyFinder reads them ([HUD.md](HUD.md) §7).
+
 ## 7. Engine → VM entry points
 
 These are the calls through which the engine changes VM state. The tracer logs them (`EV` lines), and `ekorun` replays

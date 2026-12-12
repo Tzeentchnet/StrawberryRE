@@ -2,7 +2,8 @@
  * whose 0x458da0 Game::Frame (0x402d10) calls before the voice lines and the text box. Ported: the outfit icon
  * 0x457f70, the collection panel 0x458000 (its frames, the three sprites that turn about (60, 145) and the count
  * "x N" in the common font) and, on the story levels, the tool's change 0x4590f0 (started by message 368 through
- * 0x459070), the tools' gauge 0x458540 and the tool wheel 0x458290 / 0x458e90. The quads go into the frame's 2D list
+ * 0x459070), the tools' gauge 0x458540 and the tool wheel 0x458290 / 0x458e90, and at difficulty 0 the KeyFinder
+ * 0x459250 (its state from src/view.c's keyfinder_tick). The quads go into the frame's 2D list
  * (src/text.c) in the original's order, with its clipping and blends.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef HUD_H
@@ -31,6 +32,15 @@ typedef struct {
      * period 5 s (0x490890), +0xc its clock, +0x10 / +0x14 its centre (her feet on the screen) */
     float ring_a, ring_p, ring_t, ring_x, ring_y;
     float ring_d;      /* the clock the frame draws with */
+    /* the KeyFinder 0x459250 (difficulty 0, §7): +0x38 its state (0 on, 2 off; 0x459230 starts it at 2; 1, a fade by
+     * +0x40, is set by nothing), +0x3c the blink's clock, +0x44 / +0x48 the arrow's direction on the screen, +0x4c the
+     * lit arrow (0..2). keyfinder_tick (src/view.c) runs it; the frame draws with: */
+    int32_t kf_state, kf_blink;
+    float kf_t, kf_fade, kf_x, kf_y;
+    uint8_t kf_draw;   /* the call went past its state test (not 2 at its dispatch) */
+    uint8_t kf_close;  /* the key nearer than 1000: no dot */
+    float kf_a;        /* the alpha by the distance, 0..1 */
+    int32_t kf_angle;  /* 512 a turn */
 } Hud;
 
 /* what the HUD reads of the game */
@@ -50,6 +60,8 @@ typedef struct {
 } HudIn;
 
 void hud_init(Hud *h);
+/* the KeyFinder's draw 0x45958e..: three turned arrows (entry 70) and a dot (entry 71) */
+void hud_keyfinder_draw(const Hud *h, TextList *l, const TextBank *b);
 /* the 512-step cosine table 0x5cc814 (0x4895f0), also read by the menus' panel (src/menu.c) */
 const float *hud_cos_table(void);
 /* and its sine table 0x5cb804 */

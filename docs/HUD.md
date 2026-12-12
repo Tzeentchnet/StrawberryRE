@@ -3,7 +3,7 @@
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This page covers what Strawberry.exe draws over a level while
 it plays: the outfit icon, the collection panel, the tools' gauge and the tool wheel. They are drawn by the HUD object
 `[0x54519c]`, which `App+0x98` also holds. The port is in `src/hud.c` (`--view`) and matches the original quad for quad.
-It was checked with `tools/textcmp.py` (§8). Written for ROADMAP Phase 5 (2026-12-05). The 2D quads, the font and the
+It was checked with `tools/textcmp.py` (§9). Written for ROADMAP Phase 5 (2026-12-05). The 2D quads, the font and the
 text box are in docs/TEXT.md.
 
 ## 1. When it is drawn
@@ -27,7 +27,7 @@ index `i` (`App+0x3f0`, docs/VM.md §9.1):
 | step | when | what |
 |---|---|---|
 | `0x4908b0` | i = 1, 5, 10, 12 (MG_01, MG_03, MG_05, MG_06) | the mini-games' ring about her (MINIGAME.md §2) |
-| `0x472d80(0)` | always | the dashboard's particles, group 0 (§7) |
+| `0x472d80(0)` | always | the dashboard's particles, group 0 (§8) |
 | `0x457f70` | not MG_04 | the outfit icon (§3) |
 | `0x459250` | difficulty `App+0x3f4` = 0 | the KeyFinder (§7) |
 | (return) | i = 15, 16, 17 | the menu |
@@ -129,7 +129,7 @@ k = alpha (`+0x30`) when she has one tool, else 1. X = 464 − 202 · slide and 
 
 The fill `[0x5451a8]` follows her gauge g = `+0xbac` (0 if negative). With tool 4 and g below the fill, the fill drops
 to g at once. Otherwise it moves toward g by dt, or takes g when it is closer than dt. It stays within 0..1. Each move
-also adds dt to `[0x5451ac]`; past 0.08 that clock is reset and `0x490ce0` puts a sparkle at the fill's end (§7). Both
+also adds dt to `[0x5451ac]`; past 0.08 that clock is reset and `0x490ce0` puts a sparkle at the fill's end (§8). Both
 are statics, kept from level to level. The fill starts at 0 when the game starts and rises to 1 in the first second the
 HUD shows.
 
@@ -175,13 +175,87 @@ not −1 with `0x457c10`, flag `0x107`:
 
 So the held tool is the big one in the middle (i = 2), with the one before it on the left and the next one on the right.
 
-## 7. Not ported
+## 7. The KeyFinder `0x459250`
+
+At difficulty 0 (`App+0x3f4`) the HUD points at the nearest bonus collector of the active lock: three arrows and a dot
+around the screen's centre. Ported 2026-12-12.
+
+**The locks.** Type 310 (`0x466f50`, 0x218 bytes, vtable `0x4bdd9c`) is the lock of the bonus collectors (type 22, the
+"Collector bonus" list of VM.md §6). Its ctor lists it at `0x5593fc` (count `0x55943c`, at most 16, "Trop d'instance
+lock"); its dtor empties the list, its init (slot 1, `0x4670a0`) sets `+0x1e4` = 0, `+0x1e8` = 0, `+0x204` = 0 and
+`+0x208` = −1. Its handler (slot 15, `0x4677f0`) takes:
+
+- **405 [lock, placed, collector, a, b, f]** (ADD_LOCK): entry n = `+0x1e4` (at most 5, 0x18 bytes from `+0x16c`):
+  `+0x16c` placed, `+0x17c` collector (logged when it is not a bonus collector: kind 4, `0x40`), `+0x170` a and
+  `+0x174` b (0 for −1), `+0x178` = f (kept when −1), `+0x180` (done) = 0. The placed object goes to the lock
+  instance's (n + 1)-th marker from the end of its list (`0x4372c0(0, out, count − n − 1)`, "Pas de vecteur dans l'instance
+  lock pour placer les lock"), with the up axis (0, 1, 0), the forward from the lock to it and their cross product, is
+  re-celled (`0x413ab0`), and gets `+0xac` = 0 and `+0x150` = `0xffefffff`;
+- **406 [lock]** (`0x4670c0`): the active lock: every listed lock's `+0x1e8` = 0, this one's 1.
+
+The scripts send 406 and then their 405s from a lock object's handler when a level global says so: Level_03's lock
+159 one tick after its 1200 (global 1 = 100), Level_01's 1769 and others later in the story. In Level_08 a lock is
+active from the first tick.
+
+When a bonus collector is filled (type 22's tick `0x464d90` → `0x467100`, for each active lock) `0x467140` finds its
+entry, sets its done byte and the lock's `+0x208`, and starts the lock's sequence (`+0x204` = 1, the slot-6 tick
+`0x4674a0`: the camera, the placed object's animation, sounds 0x18, 0x19, 0x1a). The port lists the locks, their
+entries and the active one; the placement, the done bytes and the sequence are not ported (§8).
+
+**The key.** `0x467cc0` returns the first active lock (logging "#%d Lock %d" for each). `0x467ba0(her, 17e6)` walks
+its entries: not done, the collector attached (`+0x18` ≠ −1) and its floor group seeing hers (the `.vis` table that
+messages 91, 92 and 95 change: byte `[collector's group]+0x18 [her group]` = 1). Of these it keeps the nearest, its
+squared distance ((dz·dz + dy·dy) + dx·dx, floats) below both the best so far and 17,000,000 (`0x4b81b320`, 4123²).
+None: a state 0 becomes 2.
+
+**The state** `+0x38`: 2 from `0x459230` (with `+0x3c..+0x4c` = 0), 0 while a key is found. State 1 (`+0x40` −= dt,
+alpha `+0x40` × 3.3333) is set by nothing.
+
+**State 0**, with dt = `+0x54`:
+
+1. d = |her `+0xc` − the key's `+0xc`| in floats (logged, "KeyFinder KeyDist:%f").
+2. The key on camera 0's screen (`0x413790`, 0..1; it does not test the side), minus 0.5 each, normalized into
+   `+0x44`, `+0x48`. When the eye to the key against the camera's third row (`0x40c130`) is below 0, both are
+   negated. Then `+0x48` is negated.
+3. The alpha a by d: from 4000 (`0x4bc064`) 0 and state 2; above 3500 (`0x4bd4e8`) (4000 − d) × 0.002; down to 1500
+   (`0x4bb26c`) 1; above 1000 (`0x4bbe20`) (d − 1000) × 0.002; below 1000 0, and the dot is not drawn; at 1000 exactly
+   0 and state 2. Clamped to 0..1. A state 2 set here still draws this frame.
+4. The angle: `_CIacos(+0x44)` × 1/2π (`0x4bc150`) × 512, `fistp`; 512 − that when `+0x48` < 0 (logged, "KeyFinder
+   Pos X=%f Y=%f Angle=%d").
+5. The blink: `+0x3c` += dt; with a > 0.001 and `+0x3c` > 0.1, `+0x4c` = `+0x4c` + 1 (0 past 2) and `+0x3c` = 0.
+
+**The draw** (x, y = `+0x44`, `+0x48`; the colours `0xfe000000` | k × `0x010101` with k = `fistp`(64a) dim or
+`fistp`(170a) lit; the lit arrow is the third at blink 0, the second at 1, the first at 2):
+
+| | call | at | sprite | colour | flag |
+|---|---|---|---|---|---|
+| 1 | `0x457d20` | (320 + 220x, 240 − 220y) | 70, turned by the angle, 1 × 1 | dim or lit | `0x207` |
+| 2 | `0x457d20` | (320 + 180x, 240 − 180y) | 70 | dim or lit | `0x207` |
+| 3 | `0x457d20` | (320 + 140x, 240 − 140y) | 70 | dim or lit | `0x207` |
+| 4 | `0x457c10`, not when d < 1000 | (320 + 100x, 240 − 100y) | 71 (common image 126, (0, 0)–(128, 128)), 0.7 × 0.7 | `fistp`(254a) << 24 + `0x808080` | `0x107` |
+
+Entry 70 is the forks' arrow (common image 117, (62, 427)–(1, 511), mirrored).
+
+**The port.** `keyfinder_tick` (`src/view.c`) runs after `hud_tick` while the HUD shows at difficulty 0, and
+`hud_keyfinder_draw` (`src/hud.c`) draws after the outfit icon. Her floor group is taken at her position each time,
+where the original keeps hers from her last re-cell (one frame late after `--set-pos`). `--anim-log` writes
+`KEYF t state d x y angle alpha blink`.
+
+**Checks** (2026-12-12). A tracer of the original (Level_03 with her moved to 1204, 2002, 3701 and 800 from collector
+165, and Level_08 from the start) logged each frame's inputs (camera 0's eye and matrix, the key, d) and outputs (x, y,
+the draws). The port's formulas on those inputs give the direction within 1.2e-7 and every angle, alpha, colour and
+position of the 4 quads, in 215 frames; the first frame after each move has the same d and alpha in both runs (2002.684,
+3701.590 / 0.5968, 1204.269 / 0.4085). `tools/textcmp.py --level Level_08 --wait 15`: the 4 KeyFinder quads are the
+original's quads 1..4 in order, texture, blend and colour, within 1 px (her position after the intro is 16.4 units off
+under the tracer's slower frames).
+
+## 8. Not ported
 
 - The dashboard's particles (`0x472d80`, 20 slots of 0x34 bytes, "Nb PartsTabBord"), group 0 every frame and group 1
   from the gauge, and the sparkle at the fill's end (`0x490ce0`). They are the glow trails by the panel in the
-  original's pictures and are not FVF `0x144` quads.
-- The KeyFinder `0x459250` (difficulty 0): an arrow (entries 70, 71) to the key object `0x467cc0` finds, with its
-  distance in the debug log ("KeyFinder KeyDist:%f"). While there is no key object it is in state 2 and draws nothing.
+  original's pictures and are not FVF `0x144` quads (the 4 additive 64 × 64 quads after the panel in Level_08's
+  `textcmp`).
+- The locks' placement of their objects, the done bytes (type 22's fill is not ported) and the locks' sequence (§7).
 - The mini-games' HUD (`0x4908b0`, `0x458b30`), the bar their player draws (`0x47f9b0`) and the forks' overlay
   (`0x45de60`) are ported since 2026-12-08 (MINIGAME.md). Their ring's centre follows the mini-games' camera
   (CAMERA.md §3.3).
@@ -189,7 +263,7 @@ So the held tool is the big one in the middle (i = 2), with the one before it on
   changes only through the tool's change and the energy pickups (COLLECT.md §4). The count follows the seeds she takes
   (COLLECT.md §3) since 2026-12-05.
 
-## 8. The port and its checks
+## 9. The port and its checks
 
 `src/hud.c` keeps the HUD's state (the clocks, the fill, the change, the wheel) and its draws. Its tick runs in the
 100 Hz loop between the objects and the voice lines (`hud_tick`), with dt 0.01. The draw (`hud_draw`) runs every

@@ -290,6 +290,21 @@ typedef struct {
     int32_t lock[16];        /* type 150 in the order messages 1200 made them ("Trop de StrawberryBox Lock !!!") */
     float lock_r[16];        /* +0x240: 1000 from the ctor, message 365 */
     int nlock;
+    /* type 310, the bonus collectors' lock (docs/HUD.md §7): its ctor 0x466f50 lists it (0x5593fc, at most 16, "Trop
+     * d'instance lock"), its init 0x4670a0 empties it; message 405 (0x4677f0) adds an entry (at most 5, +0x16c, 0x18
+     * each), 406 (0x4670c0) makes it the active one (+0x1e8) and the others not. The KeyFinder reads them */
+    struct {
+        int32_t slot;
+        uint8_t active;      /* +0x1e8 */
+        int32_t n;           /* +0x1e4 */
+        struct {
+            int32_t placed, collector, a, b;   /* +0x16c (placed at the lock's marker: not ported), +0x17c, +0x170,
+                                                * +0x174: slots, -1 = none */
+            float f;         /* +0x178 */
+            uint8_t done;    /* +0x180: its collector filled (0x467140, from type 22's tick: not ported) */
+        } e[5];
+    } klock[16];
+    int nklock;
     /* tool 3 (docs/TOOLS.md §9): the dream convertible objects 0x534d48, and whether the sequence hides the rest */
     WandList wand;
     WandHud whud;           /* tool 3's HUD of the last tick (src/wandhud.c), drawn by the frame */
@@ -2695,6 +2710,15 @@ static void class_start(World *w, Obj *o)
         }
         if (k < 16) w->lock_r[k] = 1000.0f;
     }
+    if (o->type == 310) {   /* the bonus collectors' lock: listed by its ctor 0x466f50, emptied by its init 0x4670a0 */
+        int k = 0;
+        while (k < w->nklock && w->klock[k].slot != (int32_t)(o - w->obj)) k++;
+        if (k == w->nklock) {
+            if (w->nklock < 16) w->klock[w->nklock++].slot = (int32_t)(o - w->obj);
+            else fprintf(stderr, "Trop d'instance lock\n");
+        }
+        if (k < 16) w->klock[k].n = 0, w->klock[k].active = 0;
+    }
     if (o->type == 350 && (int32_t)(o - w->obj) == w->sbox)   /* its init 0x45f8e0 and reset 0x45f930 */
         w->box_vy = w->box_slide = 0, w->box_fall = w->box_ground = 0;
     if (o->type == 60) {   /* the ctor 0x46c570 lists it, the init 0x46c6c0 clears its leaves, the reset 0x46c700 its
@@ -4032,7 +4056,7 @@ static int wh_eye(void *c, float out[3]);
 static int mh_project(void *c, const float p[3], float out[2]);
 /* 0x49577b, the take's burst once its first particle is a fifth of its way: her +0xc, 100 up, on camera 0's screen
  * (0x40c270, 0x413790) and its distance from the eye [0x55a118] go to 0x494190 (a seed) or 0x4943a0 (an energy
- * pickup), the dashboard's particle that flies to the panel (docs/HUD.md §7: not ported). --anim-log: DASH t kind x y
+ * pickup), the dashboard's particle that flies to the panel (docs/HUD.md §8: not ported). --anim-log: DASH t kind x y
  * dist */
 static void ph_launch(void *c, int kind)
 {
@@ -5662,7 +5686,7 @@ static void script_drain(World *w, Script *sc)
             continue;
         }
         if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
-                   m->id != 418 && m->id != 419))
+                   m->id != 418 && m->id != 419 && m->id != 406))
             continue;
         switch (m->id) {
         case 30:
@@ -5769,6 +5793,25 @@ static void script_drain(World *w, Script *sc)
                 hud_tool_given(&w->hud, w->player.tool);   /* 0x4549d8 -> 0x459070 */
             if (m->id == 330 && o->type == 350 && (int32_t)slot == w->sbox && w->box_ground && m->nargs >= 2)
                 w->box_slide = (float)(int32_t)m->args[1];   /* type 350's handler 0x45fd60: +0x174, on the ground */
+            break;
+        case 405: case 406:   /* type 310's handler 0x4677f0: 405 [lock, placed, collector, a, b, f] an entry, 406
+                               * [lock] the active lock (0x4670c0) */
+            if (o->type != 310) break;
+            for (int k = 0; k < w->nklock; k++) {
+                if (w->klock[k].slot != (int32_t)slot) continue;
+                if (m->id == 406) {
+                    for (int j = 0; j < w->nklock; j++) w->klock[j].active = 0;
+                    w->klock[k].active = 1;
+                } else if (w->klock[k].n < 5 && m->nargs >= 3) {
+                    int n = w->klock[k].n++;
+                    w->klock[k].e[n].placed = (int32_t)(m->args[1] & 0xffffff);
+                    w->klock[k].e[n].collector = (int32_t)(m->args[2] & 0xffffff);
+                    w->klock[k].e[n].a = m->nargs >= 4 && m->args[3] != 0xffffffffu ? (int32_t)(m->args[3] & 0xffffff) : -1;
+                    w->klock[k].e[n].b = m->nargs >= 5 && m->args[4] != 0xffffffffu ? (int32_t)(m->args[4] & 0xffffff) : -1;
+                    if (m->nargs >= 6 && m->args[5] != 0xffffffffu) w->klock[k].e[n].f = (float)(int32_t)m->args[5];
+                    w->klock[k].e[n].done = 0;
+                }
+            }
             break;
         case 365:   /* [lock, n], type 150's handler 0x46d700: its radius +0x240 */
             if (o->type == 150 && m->nargs >= 2)
@@ -6339,6 +6382,118 @@ static void char_tick(World *w)
 }
 
 /* Game::Frame 0x403000 after the VM tick that ended the last frame (script_run), with w->fdt its dt */
+/* 0x467ba0(her, 17e6) on the active lock (0x467cc0): of its entries not done, the collector attached (+0x18 != -1)
+ * whose floor group sees hers (the .vis table, as 0x414710 and co. keep it) and nearest to her, its squared distance
+ * ((dz dz + dy dy) + dx dx, in floats) below 17e6; NULL = none */
+static const Obj *keyfinder_key(World *w, const float me[3])
+{
+    int k = 0;
+    while (k < w->nklock && !w->klock[k].active) k++;
+    if (k == w->nklock || w->klock[k].n < 1) return NULL;
+    int32_t pf = w->have_vis ? gel_floor_group(&w->gel, me, NULL) : 0;   /* her +0x18, re-celled at her +0xc */
+    const Obj *key = NULL;
+    float best = 17000000.0f;   /* 0x4b81b320 */
+    for (int i = 0; i < w->klock[k].n; i++) {
+        int32_t cs = w->klock[k].e[i].collector;
+        if (w->klock[k].e[i].done || cs < 0 || (uint32_t)cs >= w->ins.nslots) continue;
+        const Obj *c = &w->obj[cs];
+        if (c->floor == -1) continue;
+        if (w->have_vis && (pf < 0 || (uint32_t)c->floor >= w->vis.ngroup || (uint32_t)pf >= w->vis.ngroup ||
+                            w->vis.table[(uint32_t)c->floor * w->vis.ngroup + (uint32_t)pf] != 1))
+            continue;
+        float p[3];
+        obj_at(w, c, p);
+        float dx = p[0] - me[0], dy = p[1] - me[1], dz = p[2] - me[2];
+        float zz = dz * dz, yy = dy * dy, s = zz + yy, xx = dx * dx;
+        float d2 = s + xx;
+        if (d2 < best && 17000000.0f > d2) best = d2, key = c;
+    }
+    return key;
+}
+
+/* 0x459250, the KeyFinder (difficulty 0; docs/HUD.md §7), from the HUD's frame 0x458da0: state 0 while
+ * keyfinder_key finds a collector, else 2 (a state 0 becomes 2; 0x459230 starts it at 2). In state 0: d = her
+ * distance to it; its point on camera 0's screen (0x413790, 0..1, with no test of the side) minus (0.5, 0.5),
+ * normalized; both negated when it is behind the camera (the eye to it against the view's third row), then y
+ * negated. The alpha by d: 0 from 4000 (and state 2), (4000 - d) x 0.002 above 3500, 1 down to 1500, (d - 1000) x
+ * 0.002 above 1000, 0 below (no dot); at 1000, 0 and state 2. The angle: _CIacos(x) / 2 pi x 512 rounded (fistp),
+ * 512 - that for y < 0. The blink's clock +0x3c += dt; past 0.1 with an alpha above 0.001 the lit arrow moves on
+ * (0, 1, 2) and the clock restarts. --anim-log: KEYF t state d x y angle alpha blink */
+static void keyfinder_tick(World *w, int32_t t)
+{
+    Hud *h = &w->hud;
+    const Obj *pl = w->player_slot >= 0 ? &w->obj[w->player_slot] : NULL;
+    float me[3] = { 0, 0, 0 };
+    if (pl) obj_at(w, pl, me);
+    const Obj *key = pl ? keyfinder_key(w, me) : NULL;
+    if (!key) {
+        if (h->kf_state == 0) h->kf_state = 2;
+    } else
+        h->kf_state = 0;
+    h->kf_draw = 0;
+    if (h->kf_state == 2) return;
+    float a = 0, d = 0;
+    int close = 0;
+    if (h->kf_state == 1) {   /* the fade (nothing sets state 1) */
+        h->kf_fade -= w->fdt;
+        if (h->kf_fade <= 0) h->kf_state = 2;
+        else a = h->kf_fade * 3.3333333f;   /* 0x4bd3cc */
+    } else if (h->kf_state == 0) {
+        if (!cam_live(&w->camera)) return;
+        float tp[3];
+        obj_at(w, key, tp);
+        float dx = me[0] - tp[0], dy = me[1] - tp[1], dz = me[2] - tp[2];
+        float zz = dz * dz, yy = dy * dy, s = zz + yy, xx = dx * dx;
+        d = sqrtf(s + xx);
+        /* 0x413790(0, key +0xc): camera 0's holder, as mh_project, without its test of the side */
+        const CamHolder *ch = cam_cur(&w->camera);
+        float e[3] = { tp[0] - ch->eye[0], tp[1] - ch->eye[1], tp[2] - ch->eye[2] };
+        float r[3], u[3], fw[3];
+        camera_axes(atan2f(ch->f[0], ch->f[2]), asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]), r, u, fw);
+        float x = e[0] * r[0] + e[1] * r[1] + e[2] * r[2], y = e[0] * u[0] + e[1] * u[1] + e[2] * u[2];
+        float z = e[0] * fw[0] + e[1] * fw[1] + e[2] * fw[2];
+        float aspect = w->aspect_hw > 0 ? w->aspect_hw : 0.75f;
+        float tx = tanf(ch->fov * 3.14159265f / 360), ty = tx * aspect;
+        float sx = 0.5f, sy = 0.5f;
+        if (z != 0 && tx > 0) sx = (x / (z * tx) + 1) * 0.5f, sy = (1 - y / (z * ty)) * 0.5f;
+        float kx = sx - 0.5f, ky = sy - 0.5f;
+        float vv = ky * ky, uu = kx * kx, len = sqrtf(vv + uu);
+        if (len > 0) {
+            float rl = 1.0f / len;
+            kx *= rl, ky *= rl;
+        }
+        float fz = fw[2] * e[2], fy = fw[1] * e[1], fx = fw[0] * e[0];
+        float side = fz + fy;
+        side += fx;
+        if (side < 0) kx = -kx, ky = -ky;
+        ky = -ky;
+        h->kf_x = kx, h->kf_y = ky;
+        if (d < 4000.0f) {   /* 0x4bc064 */
+            if (d > 3500.0f) a = (4000.0f - d) * 0.002f;   /* 0x4bd4e8, 0x4bb290 */
+            else if (!(d < 1500.0f)) a = 1;   /* 0x4bb26c */
+            else if (d > 1000.0f) a = (d - 1000.0f) * 0.002f;   /* 0x4bbe20 */
+            else if (d < 1000.0f) close = 1;
+            else h->kf_state = 2;
+        } else
+            h->kf_state = 2;
+        if (a > 1) a = 1;
+        if (a < 0) a = 0;
+    }
+    if (a > 1) a = 1;
+    float ang = (float)(x87_acos(h->kf_x) * (double)0.15915494f) * 512.0f;   /* 0x4bc150, 0x4bd4ac */
+    int32_t angle = (int32_t)lrintf(ang);
+    if (h->kf_y < 0) angle = 512 - angle;
+    h->kf_t += w->fdt;
+    if (a > 0.001f && h->kf_t > 0.1f) {   /* 0x4bbe94, 0x4bb240 */
+        if (++h->kf_blink > 2) h->kf_blink = 0;
+        h->kf_t = 0;
+    }
+    h->kf_a = a, h->kf_angle = angle, h->kf_close = (uint8_t)close, h->kf_draw = 1;
+    if (w->animlog)
+        fprintf(w->animlog, "KEYF %d %d %.3f %.5f %.5f %d %.4f %d\n", t, h->kf_state, d, h->kf_x, h->kf_y, angle, a,
+                h->kf_blink);
+}
+
 static void game_frame(World *w, Script *sc)
 {
     char_tick(w);   /* 0x403228 of the frame before, after its tick: before the interpolators' step 0x4032c6 */
@@ -6405,6 +6560,7 @@ static void game_frame(World *w, Script *sc)
     {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
         HudIn hi = hud_in(w);
         hud_tick(&w->hud, &hi, w->fdt);
+        if (hud_shown(&w->hud) && w->difficulty == 0) keyfinder_tick(w, sc->vm->time);
     }
     {   /* 0x44cac0 from 0x402d10, the end of Game::Frame (0x4032f6): the voice lines, then the text box */
         VoiceHost vh = voice_host(w);

@@ -50,7 +50,8 @@ static const HudSprite k_sprite[] = {
     [67] = { 104, 65, 65, 126, 126 },  /* the spirals' other sparkles (0x48ca00) */
     [68] = { 0, 0, 1, 255, 255 },      /* 0x4ce1e8: the fork's picture, its image message 397's (0x45de60) */
     [69] = { 117, 1, 427, 62, 511 },   /* its arrows, left and right (mirrored) */
-    [70] = { 117, 62, 427, 1, 511 },
+    [70] = { 117, 62, 427, 1, 511 },   /* 0x4ce210: also the KeyFinder's arrow (0x459250) */
+    [71] = { 126, 0, 0, 128, 128 },    /* 0x4ce224: the KeyFinder's dot */
     [72] = { 127, 1, 1, 63, 63 },      /* 0x4ce238..: the progress bar's marker (0x47f9b0: 72, MG_03 73, MG_05 74) */
     [73] = { 127, 64, 1, 127, 63 },
     [74] = { 127, 1, 64, 63, 127 },
@@ -100,6 +101,7 @@ void hud_init(Hud *h)
     h->wheel_d = 10;
     h->alpha = h->scale = 1;
     h->ring_p = 5;        /* 0x490890 */
+    h->kf_state = 2;      /* 0x459230 */
 }
 
 int hud_msg(Hud *h, uint32_t id)
@@ -605,6 +607,31 @@ static void wheel(const Hud *h, TextList *l, const TextBank *b, const HudIn *in,
     wheel_icons(l, b, f, icon, X, Y, h->alpha, h->scale);
 }
 
+/* 0x45958e..0x45973c: the colours from the alpha a: dim = 0xfe000000 | round(64a) x 0x010101, lit the same of
+ * round(170a); the lit one is the third arrow at blink 0, the second at 1, the first at 2. The arrows at 220, 180 and
+ * 140 from (320, 240) along (x, -y), then the dot (alpha round(254a), grey 0x808080, 0.7) at 100 unless d < 1000 */
+static uint32_t grey3(float k)
+{
+    uint32_t c = (uint32_t)lrintf(k);
+    return ((((c | 0xfffffe00u) << 8) | c) << 8) | c;
+}
+
+void hud_keyfinder_draw(const Hud *h, TextList *l, const TextBank *b)
+{
+    if (!h->kf_draw) return;
+    float a = h->kf_a, x = h->kf_x, y = h->kf_y;
+    uint32_t dim = grey3(a * 64.0f), lit = grey3(a * 170.0f);
+    uint32_t c[3] = { dim, dim, dim };
+    c[h->kf_blink == 0 ? 2 : h->kf_blink == 1 ? 1 : 0] = lit;
+    static const float r[3] = { 220.0f, 180.0f, 140.0f };
+    for (int i = 0; i < 3; i++)
+        sprite_turned(l, b, x * r[i] + 320.0f, y * -r[i] + 240.0f, &k_sprite[70], h->kf_angle, 1, 1, c[i], 0x207);
+    if (h->kf_close) return;
+    uint32_t al = (uint32_t)lrintf(a * 254.0f);
+    sprite_centred(l, b, x * 100.0f + 320.0f, y * -100.0f + 240.0f, &k_sprite[71], 0.7f, 0.7f, (al << 24) + 0x808080u,
+                   0x107);
+}
+
 void hud_draw(const Hud *h, TextList *l, TextFont *f, const TextBank *b, const HudIn *in)
 {
     if (!hud_shown(h)) return;
@@ -615,7 +642,8 @@ void hud_draw(const Hud *h, TextList *l, TextFont *f, const TextBank *b, const H
         int k = in->outfit + 1;
         sprite_int(l, b, 15, 5, &k_sprite[k >= 0 && k <= 5 ? 21 + k : 27], 1, 1, 0xff808080u, 0x107);
     }
-    /* 0x459250 at difficulty 0, the KeyFinder: not ported */
+    /* 0x459250 at difficulty 0, the KeyFinder: its state in keyfinder_tick (src/view.c), the frame's draw here */
+    hud_keyfinder_draw(h, l, b);
     if (menu(lv)) return;
     if (lv != 8 && lv != 3) panel(h, l, f, b, in);
     if (!story(lv)) {

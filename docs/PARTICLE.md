@@ -469,7 +469,7 @@ u = (age − w) × 2.5 (`0x4bf064`):
 
 Once u ≥ 0.2 (`0x4bbde4`), particle 0 projects her `+0xc` + 100 up onto camera 0's screen (`0x40c270`, `0x413790`).
 With that point and its distance from the eye `[0x55a118]` it starts the dashboard's particle: `0x494190` for a seed,
-`0x4943a0` for an energy pickup. That particle flies to the panel; it is not ported (HUD.md §7). Then `+0x5c` = 0.
+`0x4943a0` for an energy pickup. That particle flies to the panel; it is not ported (HUD.md §8). Then `+0x5c` = 0.
 
 ### 13.4 The port
 
