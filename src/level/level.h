@@ -237,7 +237,9 @@ typedef struct {             /* 0x4423c0's 24 bytes: the nodes whose N+0x1c has 
 
 typedef struct {
     float dur;               /* +0x0c: the blend's length (s), -1 = none */
-    float start;             /* when the blend started (the clock's time); +0x10 = dur - (now - start) - dt */
+    float left;              /* +0x10: what is left of it; while above 0 the pose is 1 - left / dur of the new clip's */
+    float start;             /* when the blend started (the clock's time; the logs) */
+    float count_now;         /* the clock's time of the last count (0x441e90 runs once a frame) */
     int cur;                 /* +0x1c: 0 or 1, the slot set the next pose writes; the other is blended from */
     uint32_t nnode;
     float (*slot[2])[8];     /* +0x14, +0x18: per node {qx, qy, qz, qw, px, py, pz, -} */

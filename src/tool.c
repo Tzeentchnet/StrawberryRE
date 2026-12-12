@@ -44,8 +44,8 @@ int tool_step(Tools *t, int k, float *clear, int shown, float dt)
     int r = 0, fading = 0;
     if (!c->on) {
         if (*clear < 1.0f) {   /* 0x48a320: +0x78 < 1 */
-            *clear = (float)((double)dt * 5.0f + *clear);
-            if (*clear > 0.95f) {
+            *clear = dt * 5.0f + *clear;   /* 0x4bbdd4 */
+            if (*clear > 0.95f) {          /* 0x4bc3d4 */
                 *clear = 1.0f;
                 r |= TOOL_DETACH;
             } else
@@ -57,7 +57,7 @@ int tool_step(Tools *t, int k, float *clear, int shown, float dt)
             fading = 1;
         }
     } else {   /* 0x48a398 */
-        *clear = (float)((double)*clear - (double)dt * 3.0f);
+        *clear = *clear - dt * 3.0f;   /* 0x4bb288 */
         if (*clear < 0.0f) *clear = 0.0f;
         if (!shown) c->on = 0;   /* 0x48a42a: the use timer runs only while shown (not ported) */
         fading = 1;

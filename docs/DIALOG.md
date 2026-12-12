@@ -156,8 +156,10 @@ among 1002, 1004, 1024 and 1041 have keep = 0: a change of pace keeps her step. 
 among 1000–1005 (and 1009 on MG_05).
 
 **The port.** `AniBlend` (`src/level/level.h`) on `InsAnimState.blend`; `ani_pose_blend` (`src/level/ani.c`) is the
-mocap walk with `blend_node` = `0x441f70` without layers. The port counts from the start time rather than down by
-frame: +0x10 = `dur` − (now − `start`) − 0.01, with the viewer's 0.01 s ticks as its frames. The cards and the
+mocap walk with `blend_node` = `0x441f70` without layers. The port counts `+0x10` (`AniBlend.left`) down as the
+original does, at the first clock of each frame (`blend_count`) by the clock's dt, and poses at 1 − `+0x10` / `+0xc`.
+Until 2026-12-12 (step 108) it counted from the start time with the viewer's 0.01 s ticks as its frames, which put
+her pose (and the tool at her hand) up to 11 units off under `--vm-frames`. The cards and the
 player have a blender (`src/view.c`: the class start of type 1 gives it her level's table, `player_autos`). The count's
 first half is `blend_count` in `anim_clock` (`src/level/anim.c`). As the port clocks an instance more than once a frame,
 `0x435ce0`'s new start is kept and set at the next frame's first clock, unless something set `+0xcc` in between (as the

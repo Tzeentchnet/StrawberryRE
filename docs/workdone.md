@@ -2378,3 +2378,45 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         `tools/constcmp.py`: 187 match, none off.
     - **Not done.** The cinematic node's pose in float, `0x450cb0`'s branch on `+0x420`, and fresh `# F` runs of
       the other camera levels. The NPCs and the wand in float (ROADMAP §7).
+108. ~~The NPCs in float, the wand's fade and her blender (Phase 5).~~ Done 2026-12-12 ([docs/NPC.md](NPC.md) §7,
+    [docs/TOOLS.md](TOOLS.md) §2, §5, [docs/DIALOG.md](DIALOG.md) §3.1, [docs/VM.md](VM.md) §5):
+    - **Traced.**
+      - `tools/npccmp.py` writes an NPCX line at every step on both sides (the viewer with `--npc-log`): the position,
+        the follower, the turn controller `+0x280` and the frame's dt `+0x2ac` at nine digits. Under `--frames` it
+        pairs them by NPC, VM time and step.
+      - `tools/toolcmp.py` writes a TOOLX line per controller and frame (the viewer with `--tool-log`): the fade, the
+        cell, the position and all three axes. An ANIMX line has her clock, the frame's clock and her blender. Under
+        `--frames` it pairs the TOOLX lines frame by frame.
+      - Fresh runs with `# F` lines: npccmp Level_04, 07, 08, MG_02, MG_05 (12 s); toolcmp Garden (8 s), Level_03.
+    - **Found.**
+      - The NPC step's arithmetic is the x87's at 24 bits. The port had the heading's differences, the turn's
+        distance, the slow-down, the speed cap, the samples, the look point, the lift and the chatter in double.
+      - A snapped turn `0x480b80` does not write `+0x294`: the original keeps whatever was there.
+      - The tool controllers `0x48a2f0`, `0x48aa70` and `0x489880` read the game's dt `[0x55a110]`, which Game::Frame
+        sets to the frame's own only at `0x4032ef`, after her slot 4: they step by the frame before's. The NPCs' tick
+        reads the clock's `+0x28`, the frame's own.
+      - The blender's `+0x10` counts down by each frame's dt in the clock (`0x441e90`, with `+0x28`); the weight is
+        1 − `+0x10` / `+0xc`. The port counted from the start time with 0.01 s frames (`BLEND_DT`), so under
+        `--vm-frames` her blends ran at the wrong pace and the tool at her hand was up to 11 units off.
+      - Level_03: the original restarts her clip 1005 at 0.18 s; the viewer plays it once at 0.17 s.
+    - **Ported.**
+      - `src/npc.c` in float, in the original's order; `fpatan`, `fsin`, `fcos` in double until the next operation.
+      - `src/level/anim.c`, `src/level/ani.c`, `src/level/level.h`: `AniBlend.left` (`+0x10`), counted down at the
+        first clock of each frame by its dt; the start's test is `+0xc` == `+0x10`; the pose at 1 − left / dur.
+      - `src/view.c`: the tool controllers step by `vip_dt`; `--npc-log`, `--tool-log`.
+      - `src/tool.c`: the fade in float. `src/tool.h` written as UTF-8 (it had three cp1252 `§`).
+    - **Checked.**
+      - npccmp `--frames`: every field of every step equal on all five fresh runs: Level_07 4,781 of 4,781, Level_08
+        6,305 of 6,305, Level_04 2,924 of 2,924, MG_02 1,309 of 1,309, MG_05 3,374 of 3,374 (0 to 62 % before).
+      - toolcmp `--frames`, Garden 8 s: her clock and blender equal in every frame; the fade in every frame (up to
+        0.25 off before); the position within 2.5e-4 and the axes within 1.4e-6 (11 and 0.26 before). Level_03
+        within the same from 0.18 s, up to 0.85 before it (the clip's restart).
+      - camcmp `--frames` (Garden, Level_01, MG_01, MG_05), movecmp and mgcmp `--frames` on every saved level: equal.
+      - The compare suite without the flags: toolcmp Level_03 1.289 → 1.249, the rest equal. With `--stalls`:
+        toolcmp Level_02 2.137 → 1.84, Level_03 0.546 → 0.56, the fades' |d| 0.54–0.59 → 0.50–0.53.
+      - All 15 levels run 60 s. Against the last build: MG_03 and MG_04 byte-equal; the NPC paths within 0.009 and
+        their headings within 2e-4; the mini-games' wake in the last digit; Level_03's tool at her hand from its
+        first frame (the blend through the long first frame). `tools/constcmp.py`: 201 match, none off.
+    - **Not done.** Her pose in the original's float order (the samplers `0x4214c0` / `0x4217d0`, the slerp
+      `0x43f1d0` / `0x442410`, the blend `0x441f70`, the walk `0x43e730`, her base); the other readers of
+      `[0x55a110]` under `--vm-frames`; Level_03's restart of clip 1005 (ROADMAP §7).

@@ -23,7 +23,11 @@ Lines (time in 1/100 s of VM time):
       position +0xc, heading +0x290 (the turn controller +0x280's second angle, which the matrix uses), the follower's
       point +0x14 and sample +0x20, its speed +0x24 and wait +0x1c (-1 -1 0 0 without a path), +0x2e3 (hidden), 1 when
       it has a path (+0x2d4), and the matrix row +0x40 (forward: minus the heading's direction)
-  NPCINIT t slot x y z heading, NPCRESET 0 slot x y z heading (the viewer's): after the init, after the reset-all"""
+  NPCINIT t slot x y z heading, NPCRESET 0 slot x y z heading (the viewer's): after the init, after the reset-all
+  NPCX t slot x y z point sub speed wait a a_to a_vel b b_to b_vel looped path dt
+      every step at full precision (the viewer with --npc-log): the turn controller +0x280's two angles, targets and
+      velocities, the follower's +0x19 and the frame's dt +0x2ac. Under --frames the viewer runs the original's
+      frames: the lines are paired by (slot, VM time, nth step at that time) and counted where every field is equal"""
 import argparse
 import math
 import os
@@ -68,13 +72,20 @@ def run_original(a, path):
                 return
             n = ctx.Ecx
             s = dbg.u32(n + 4) & 0xffffff
+            fol = dbg.u32(n + 0x2e8)
+            on = 1 if dbg.u32(n + 0x2d4) and fol else 0
+            tc = struct.unpack('<7f', dbg.read(n + 0x280, 28))   # the turn controller: a, a_to, rate, a_vel, b, ..
+            out.write('NPCX %d %d %s %d %d %s %d %d %.9g\n' % (
+                t, s, ' '.join('%.9g' % f32(dbg, n + o) for o in (0xc, 0x10, 0x14)),
+                dbg.u32(fol + 0x14) if on else -1, dbg.u32(fol + 0x20) if on else -1,
+                ' '.join('%.9g' % x for x in (f32(dbg, fol + 0x24) if on else 0, f32(dbg, fol + 0x1c) if on else 0)
+                         + tc[:2] + tc[3:]),
+                dbg.read(fol + 0x19, 1)[0] if on else 0, on, f32(dbg, n + 0x2ac)))
             k = t // every
             if st['last'].get(s) == k and not a.speed:
                 return
             log = st['last'].get(s) != k
             st['last'][s] = k
-            fol = dbg.u32(n + 0x2e8)
-            on = 1 if dbg.u32(n + 0x2d4) and fol else 0
             if a.speed and on and f32(dbg, n + 0x1c8) != a.speed:   # before the follower reads it
                 dbg.write(n + 0x1c8, struct.pack('<f', a.speed))
             if log:
@@ -142,6 +153,60 @@ def adiff(a, b):
     return min(d, 2 * math.pi - d)
 
 
+NPCX = 'x y z point sub speed wait a a_to a_vel b b_to b_vel looped path'.split()
+
+
+def load_x(path):
+    """the NPCX lines by (slot, VM time, nth step of the slot at that time)"""
+    rows, nth = {}, {}
+    for line in open(path):
+        w = line.split()
+        if len(w) < 4 or w[0] != 'NPCX':
+            continue
+        k = (int(w[2]), int(w[1]))
+        nth[k] = nth.get(k, 0) + 1
+        rows[k + (nth[k],)] = [float(x) for x in w[3:]]
+    return rows
+
+
+def compare_x(level, orig, view, show=5):
+    """under --frames: the viewer's NPCX lines against the original's, step by step from the first after the VM's
+    time 10, every field at full precision"""
+    o, v = load_x(orig), load_x(view)
+    ks = [k for k in sorted(o) if k[1] > 10 and k in v]
+    if not ks:
+        print('%s: no NPCX lines to pair' % level)
+        return
+    print('  NPCX: %d steps of the original, %d of the viewer, %d paired' % (
+        sum(1 for k in o if k[1] > 10), sum(1 for k in v if k[1] > 10), len(ks)))
+    exact, count, first, worst, slots = 0, {}, {}, {}, {}
+    for k in ks:
+        # b_to (+0x294): a snapped turn (0x480b80) leaves it, so the original's holds what was there; read only while
+        # b turns
+        bt = NPCX.index('b_to')
+        bad = [i for i in range(len(NPCX)) if o[k][i] != v[k][i] and (i != bt or o[k][bt + 1] or v[k][bt + 1])]
+        sl = slots.setdefault(k[0], [0, 0, None])
+        sl[1] += 1
+        if not bad:
+            exact += 1
+            sl[0] += 1
+            continue
+        sl[2] = sl[2] or k[1]
+        for i in bad:
+            count[i] = count.get(i, 0) + 1
+            first.setdefault(i, k[1])
+            worst[i] = max(worst.get(i, 0.0), abs(o[k][i] - v[k][i]))
+        if show > 0:
+            show -= 1
+            print('  slot %d %5d.%d %s (dt %.9g/%.9g)' % (k[0], k[1], k[2], ' '.join(
+                '%s %.9g/%.9g' % (NPCX[i], o[k][i], v[k][i]) for i in bad), o[k][-1], v[k][-1]))
+    for s in sorted(slots):
+        print('  slot %4d: %d of %d steps equal%s' % (s, slots[s][0], slots[s][1],
+                                                     ' (the first off at %d)' % slots[s][2] if slots[s][2] else ''))
+    print('%s: the NPCX lines equal in %d of %d steps%s' % (level, exact, len(ks), ''.join(
+        '; %s in %d (from %d, at most %.3g)' % (NPCX[i], count[i], first[i], worst[i]) for i in sorted(count))))
+
+
 def main():
     root = os.path.dirname(here)
     ap = argparse.ArgumentParser()
@@ -166,7 +231,7 @@ def main():
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
     rc = subprocess.call([exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
-                          '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view] +
+                          '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view, '--npc-log'] +
                          (['--npc-speed', str(a.speed)] if a.speed else []), stdout=subprocess.DEVNULL)
     if rc:
         sys.exit('%s exited with %d' % (exe, rc))
@@ -222,6 +287,8 @@ def main():
               'ahead, heading within %.3f' % (s, len(walk), dmax, -max(lag or [0]) / 100, -min(lag or [0]) / 100, hmax))
     if worst:
         print('%d of %d NPCs within 1 unit of the viewer' % (sum(1 for w in worst if w <= 1), len(worst)))
+    if a.frames:
+        compare_x(a.level, orig, view)
 
 
 if __name__ == '__main__':

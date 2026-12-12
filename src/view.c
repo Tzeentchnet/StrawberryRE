@@ -313,6 +313,8 @@ typedef struct {
     int nsoft_log;
     int ride_log;            /* --ride-log: the ride's MGX line (its MG line at full precision; mgcmp) */
     int cam_logx;            /* --cam-log: the camera's CAMX line (its CAM line at full precision; camcmp) */
+    int npc_logx;            /* --npc-log: each NPC step's NPCX line (its state at full precision; npccmp) */
+    int tool_logx;           /* --tool-log: each tool's TOOLX line a frame (toolcmp) */
     struct { int32_t t; float clock, x, y; } *whrep;   /* --wand-hud-replay: the original's clocks (wandhudcmp) */
     int nwhrep;
     FILE *seedrep;           /* --seed-replay: the original's SEED lines (tools/seedcmp.py), their speeds used here */
@@ -2590,6 +2592,11 @@ static void npc_tick(World *w, Obj *o, float now, int32_t t)
         fprintf(w->animlog, "NPC %d %u %.3f %.3f %.3f %.4f %d %d %.3f %.3f 0 %d %.4f %.4f %.4f\n", t, slot, n->pos[0],
                 n->pos[1], n->pos[2], n->turn.b, n->on_path ? n->i : -1, n->on_path ? n->j : -1,
                 n->on_path ? n->speed : 0, n->on_path ? n->wait : 0, n->on_path, f[0], f[1], f[2]);
+        if (w->npc_logx)
+            fprintf(w->animlog, "NPCX %d %u %.9g %.9g %.9g %d %d %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %d %d %.9g\n",
+                    t, slot, n->pos[0], n->pos[1], n->pos[2], n->on_path ? n->i : -1, n->on_path ? n->j : -1,
+                    n->on_path ? n->speed : 0, n->on_path ? n->wait : 0, n->turn.a, n->turn.a_to, n->turn.a_vel,
+                    n->turn.b, n->turn.b_to, n->turn.b_vel, n->on_path ? n->looped : 0, n->on_path, w->fdt);
     }
     NpcHost h = { w, now };
     if (w->npc_speed > 0 && n->on_path) n->speed_max = w->npc_speed;
@@ -4648,6 +4655,13 @@ static void tool_tick_all(World *w, float dt, float now)
         if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head2 & 0x10000000))
             hand = (int)md->mesh[i];
     posed = player_cam_target(w, now, 0);
+    if (w->animlog && w->tool_logx && w->astate) {   /* her clock after the frame's pose, the clock, her blender */
+        const InsAnimState *st = &w->astate[me->model][me->inst];
+        const AniBlend *b = st->blend;
+        fprintf(w->animlog, "ANIMX %d %d %.9g %.9g %.9g %.9g %d %.9g %.9g %.9g %d\n", (int)frame_t(w, now),
+                st->slot[0], st->speed, st->start, st->pos, now, b ? b->last : -1, b ? b->frac : 0.0f,
+                b ? b->dur : 0.0f, b ? b->left : 0.0f, b ? (int)b->nlayer : -1);
+    }
     if (w->animlog && w->tools.ctl[0].obj >= 0) {   /* the original's INFO line: tool index, +0xd4, layers */
         const AniBlend *b = w->astate ? w->astate[me->model][me->inst].blend : NULL;
         fprintf(w->animlog, "INFO %d tool %d anim %d layers %u feet %.3f %.3f %.3f\n", (int)frame_t(w, now),
@@ -4657,6 +4671,13 @@ static void tool_tick_all(World *w, float dt, float now)
         int32_t slot = w->tools.ctl[k].obj;
         if (slot < 0 || (uint32_t)slot >= w->ins.nslots || w->obj[slot].model < 0) continue;
         Obj *o = &w->obj[slot];
+        if (w->animlog && w->tool_logx) {   /* as the frame before left it: the original's slot 4 at its start */
+            const float (*q)[4] = w->tools.ctl[k].at;
+            fprintf(w->animlog, "TOOLX %d %d %d %d %.9g %d %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g "
+                    "%.9g %.9g\n", (int)frame_t(w, now), k, slot, w->tools.ctl[k].on, o->clear, o->sector, q[0][3],
+                    q[1][3], q[2][3], q[0][0], q[1][0], q[2][0], q[0][1], q[1][1], q[2][1], q[0][2], q[1][2], q[2][2],
+                    dt);
+        }
         int shown = w->player.tool == tool_pick(k) && tool_anim_holds(anim);
         int r = tool_step(&w->tools, k, &o->clear, shown, dt);
         if (r & TOOL_DETACH) obj_detach(w, (uint32_t)slot);
@@ -4668,6 +4689,7 @@ static void tool_tick_all(World *w, float dt, float now)
                 posed = 1;
             }
             const float (*m)[4] = w->pose[hand].m;
+            memcpy(w->tools.ctl[k].at, m, sizeof w->tools.ctl[k].at);
             const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
             for (int rr = 0; rr < 3; rr++) {
                 for (int c = 0; c < 3; c++) o->rows[rr][c] = m[rr][c] * in->scale[c];
@@ -6038,7 +6060,9 @@ static void game_frame(World *w, Script *sc)
     box_tick(w, now);   /* slot 6 of type 350, her box */
     clear_tick_all(w, w->fdt);
     pick_fx_tick(w, sc->vm->time);
-    tool_tick_all(w, w->fdt, now);
+    /* her slot 4 runs in the players' update 0x4028b0, before Game::Frame's 0x487a70 sets the game's dt [0x55a110] to
+     * this frame's (0x4032ef): the controllers 0x48a2f0, 0x48aa70 and 0x489880 step by the last frame's */
+    tool_tick_all(w, w->vip_dt, now);
     fork_tick(&w->forks, w->ride.on ? &w->ride : NULL, w->fdt, fork_branch_pos, w);   /* Game::Frame 0x403000 */
     if (w->forks.cam_circle) {   /* 0x45dcc4: kind 6 about her slot 16 vector, behind her */
         CamHost ch = cam_host(w);
@@ -7416,6 +7440,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int nsoft_log = 0;
     int ride_log = 0;   /* --ride-log */
     int cam_logx = 0;   /* --cam-log */
+    int npc_logx = 0;   /* --npc-log */
+    int tool_logx = 0;   /* --tool-log */
     int give_n = 0;          /* --give-seeds */
     const wchar_t *seedrep = NULL;   /* --seed-replay */
     const wchar_t *whrep = NULL;     /* --wand-hud-replay */
@@ -7493,6 +7519,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             }
         }
         else if (!wcscmp(a, L"--cam-log")) cam_logx = 1;   /* a test: the camera's CAMX lines (tools/camcmp.py) */
+        else if (!wcscmp(a, L"--npc-log")) npc_logx = 1;   /* a test: the NPCs' NPCX lines (tools/npccmp.py) */
+        else if (!wcscmp(a, L"--tool-log")) tool_logx = 1;   /* a test: the tools' TOOLX lines (tools/toolcmp.py) */
         else if (!wcscmp(a, L"--ride-log")) ride_log = 1;   /* a test: the ride's MGX lines (tools/mgcmp.py) */
         else if (!wcscmp(a, L"--seed-replay") && i + 1 < argc) seedrep = argv[++i];   /* a test */
         else if (!wcscmp(a, L"--wand-hud-replay") && i + 1 < argc) whrep = argv[++i];   /* a test */
@@ -7839,6 +7867,8 @@ next_level:
     w.nsoft_log = nsoft_log;
     w.ride_log = ride_log;
     w.cam_logx = cam_logx;
+    w.npc_logx = npc_logx;
+    w.tool_logx = tool_logx;
     w.give_seeds = give_n;
     memcpy(w.setpos, setpos, sizeof setpos);
     if (vmgaps && vm_gaps_load(&w, vmgaps) < 0) {

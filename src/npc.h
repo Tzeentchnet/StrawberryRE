@@ -90,7 +90,7 @@ int32_t npc_request(const Npc *n);
 
 /* the angle helpers: 0x447450 (the heading from a to b in xz), 0x4474e0 (of a vector), 0x4473c0 (the sign of the
  * shorter turn from a to b), 0x447400 (the angle between, at most pi) */
-double npc_heading(const float a[3], const float b[3]);
-double npc_heading_of(const float v[3]);
+float npc_heading(const float a[3], const float b[3]);
+float npc_heading_of(const float v[3]);
 
 #endif

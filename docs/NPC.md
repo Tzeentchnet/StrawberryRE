@@ -320,6 +320,17 @@ once before its first list.
   4,300 below it). The 15th, Level_08's slot 1838, flies at height 0. The reset-all (§6.1) puts it on the floor, and
   since then the six NPCs that Level_01, Level_07 and Level_08 each step before a path are all exact (2026-12-06).
 - **The matrix**: on 227 samples the original's `+0x40` is −(cos b, 0, sin b) within 0.0001.
+- **Every step in float** (2026-12-12, step 108). npccmp writes an NPCX line at every step on both sides (the viewer
+  with `--npc-log`): the position, the follower's point, sample, speed, wait and `+0x19`, the turn controller's two
+  angles, targets and velocities, and the frame's dt `+0x2ac`, at nine digits. With `--frames` it pairs them by NPC,
+  VM time and step. The step's arithmetic is the x87's at 24 bits: `src/npc.c` computes in float in the original's
+  order (the heading's differences before `fpatan`, the turn's distance and sign, the slow-down, the 700/s cap, the
+  samples, the look point 100 ahead, the lift, the chatter's draw), with `fpatan`, `fsin` and `fcos` in double until
+  the next operation. On fresh runs every field of every step equals the original's: Level_07 4,781 of 4,781 steps
+  (six NPCs), Level_08 6,305 of 6,305 (five), Level_04 2,924 of 2,924 (the two bats), MG_02 1,309 of 1,309 (four),
+  MG_05 3,374 of 3,374 (two). With the doubles before, 0 to 62 % of the steps were equal, the headings up to 1.5e-4
+  off. A snapped turn (`0x480b80`) does not write `+0x294`, so the original keeps what was there; npccmp compares it
+  only while either side turns.
 - The player's paths (`tools/movecmp.py --view-only`: Garden, Level_01, 02, 04, 06, 08) and the blend comparisons
   (`tools/blendcmp.py --view-only`: Level_02–04, 07, MG_02) are the same as before; the two init `rand()`s per NPC
   change neither.

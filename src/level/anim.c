@@ -229,17 +229,16 @@ int anim_valid(const InsAnimState *s, const InsModel *m, int a)
     return s->ani && a >= 1000 && (uint32_t)(a - 1000) < s->ani->nclip;
 }
 
-/* The blender's weight at the clock's last time: the clock 0x4438a0 counts +0x10 down by the frame's dt before it
- * poses (0x441e90), so the frame that starts a blend already poses at dt / +0xc; the port's frames are the 0.01 s
- * ticks. The .ins walk 0x43e1c0 also goes through 0x441f70; the objects with a blender play mocap clips only */
-#define BLEND_DT 0.01f
+/* The blender's weight 0x441f70: 1 - +0x10 / +0xc while +0x10 is above 0. The clock 0x4438a0 counts +0x10 down by
+ * the frame's dt before it poses (0x441e90, blend_count), so the frame that starts a blend already poses at
+ * dt / +0xc. The .ins walk 0x43e1c0 also goes through 0x441f70; the objects with a blender play mocap clips only */
 
 void anim_pose(const InsAnimState *s, const InsModel *m, const Mb2 *names, int anim, float frame, const Mat34 *base,
                Mat34 *out)
 {
     if (anim >= 1000) {
         float w = 1;
-        if (s->blend && s->blend->dur > 0) w = (s->now - s->blend->start + BLEND_DT) / s->blend->dur;
+        if (s->blend && s->blend->left > 0) w = 1.0f - s->blend->left / s->blend->dur;   /* 0x4bb250 */
         ani_pose_blend(s->ani, s->bind, m, names, anim - 1000, frame, s->blend, w < 1 ? w : 1, base, out);
     } else
         ins_pose(m, names, anim, frame, base, out);
@@ -353,9 +352,8 @@ int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *ar
 /* 0x441e90's first half, from the clock after the phase: when the animation changed since the last count, the first
  * table entry that matches (from = the last or -1, to = the new one or -1) starts a blend (0x442390); with keep 0,
  * 0x435ce0 sets +0xcc = now - L / +0xc4 x +0x08, so the new clip goes on at the old one's phase (next frame). Then
- * +0x04 = the animation and +0x08 = the phase. Its second half, +0x10 down by dt, is the port's weight from the start
- * time (anim_pose) */
-static void blend_count(InsAnimState *s, const InsModel *m, AniBlend *b, float now, float phase)
+ * +0x04 = the animation and +0x08 = the phase. Its second half counts +0x10 down by dt (the weight, anim_pose) */
+static void blend_count(InsAnimState *s, const InsModel *m, AniBlend *b, float now, float dt, float phase)
 {
     int32_t cur = s->slot[0];
     if (b->last != cur && b->last >= 0 && b->autos)
@@ -371,6 +369,13 @@ static void blend_count(InsAnimState *s, const InsModel *m, AniBlend *b, float n
             }
             break;
         }
+    /* 0x441f1d: +0x10 down by the clock's dt (+0x28) while above 0, else no blend (+0xc = -1, +0x10 = 0). The port
+     * runs the clock more than once a frame: the first counts */
+    if (now != b->count_now) {
+        b->count_now = now;
+        if (b->left > 0) b->left = b->left - dt;
+        else b->dur = -1, b->left = 0;
+    }
     b->last = cur;
     b->frac = phase;
 }
@@ -416,7 +421,7 @@ void anim_clock(InsAnimState *s, const InsModel *m, float now, float dt, int *an
     s->loops = s->slot[0] == s->slot[1];   /* 0x443c84 */
     if (phase > 1) phase = 1;   /* the frame is nframes x phase, unclamped in the original; the samplers hold the ends */
     if (phase < 0) phase = 0;
-    if (b) blend_count(s, m, b, now, phase);
+    if (b) blend_count(s, m, b, now, dt, phase);
     *anim = s->slot[0];
     if (s->slot[0] >= 1000) *frame = L * phase;   /* mocap: the time in s (0x43de80) */
     else *frame = s->slot[0] >= 0 && (uint32_t)s->slot[0] < m->nanim ? (float)m->anim[s->slot[0]].nframes * phase : 0;

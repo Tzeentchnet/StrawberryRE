@@ -1,6 +1,7 @@
 /* npc.c - the NPCs of types 100 and 101 along their NpcPaths (npc.h, docs/NPC.md). The original's x87 runs at
- * 24-bit precision (Direct3D's; docs/PLAYER_MOVE.md): double here for what stays on its stack and float where it
- * stores is an approximation of that.
+ * 24-bit precision (control word 0x007f, Direct3D's; docs/PLAYER_MOVE.md §8.5), so every operation rounds to a float:
+ * the arithmetic here is in float, in the original's order. fsin, fcos and fpatan are not rounded by the precision
+ * control: their results stay double until the operation or store that follows.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include <math.h>
 #include <string.h>
@@ -9,43 +10,46 @@
 #include "npc.h"
 #include "way.h"
 
-#define PI_F 3.14159274101257324        /* 0x4bbddc */
-#define TWO_PI_F 6.28318548202514648    /* 0x4bbde0 */
-#define HALF_PI_F 1.57079637050628662   /* 0x4bc400 */
+#define PI_F 3.14159274f        /* 0x4bbddc */
+#define TWO_PI_F 6.28318548f    /* 0x4bbde0 */
+#define HALF_PI_F 1.57079637f   /* 0x4bc400 */
 
-/* the end of 0x447450 / 0x4474e0: r = 2pi - (atan2 + pi + pi/2), 0 when r - 1 == r, else wrapped into [0, 2pi] */
-static double heading_wrap(double r)
+/* the end of 0x447450 / 0x4474e0: r = 2pi - (fpatan + pi + pi/2), 0 when r - 1 == r, else wrapped into [0, 2pi]. The
+ * first sum rounds fpatan's full result */
+static float heading_wrap(double at)
 {
-    r = TWO_PI_F - ((r + PI_F) + HALF_PI_F);
-    if (r - 1.0 == r) return 0;
+    float r = (float)(at + PI_F);
+    r = TWO_PI_F - (r + HALF_PI_F);
+    if (r - 1.0f == r) return 0;   /* 0x4bb250 */
     while (r > TWO_PI_F) r -= TWO_PI_F;
     while (r < 0) r += TWO_PI_F;
     return r;
 }
 
-double npc_heading(const float a[3], const float b[3])
+float npc_heading(const float a[3], const float b[3])
 {
-    return heading_wrap(atan2((double)b[0] - a[0], (double)b[2] - a[2]));
+    float dx = b[0] - a[0], dz = b[2] - a[2];
+    return heading_wrap(atan2(dx, dz));
 }
 
-double npc_heading_of(const float v[3])
+float npc_heading_of(const float v[3])
 {
-    return heading_wrap(atan2((double)v[0], (double)v[2]));
+    return heading_wrap(atan2(v[0], v[2]));
 }
 
 /* 0x4473c0(a, b): +1 or -1, the way of the shorter turn from a to b */
 static float turn_sign(float a, float b)
 {
-    double d = (double)b - a;
-    if (fabs(d) < PI_F) return d > 0 ? 1.0f : -1.0f;
+    float d = b - a;
+    if (fabsf(d) < PI_F) return d > 0 ? 1.0f : -1.0f;
     return d < 0 ? 1.0f : -1.0f;
 }
 
 /* 0x447400(a, b): the angle between a and b, at most pi */
-static double turn_dist(float a, float b)
+static float turn_dist(float a, float b)
 {
-    double hi = a > b ? a : b, lo = a > b ? b : a;
-    float d = (float)(hi - lo);
+    float hi = a > b ? a : b, lo = a > b ? b : a;
+    float d = hi - lo;
     if (d > PI_F) return (TWO_PI_F - hi) + lo;
     return d;
 }
@@ -61,7 +65,7 @@ static void turn_to(NpcTurn *t, float angle, int snap)
     }
     t->a_to = angle;
     t->b_to = angle;
-    t->a_vel = t->b_vel = (float)((double)turn_sign(t->a, angle) * t->rate);
+    t->a_vel = t->b_vel = turn_sign(t->a, angle) * t->rate;
 }
 
 /* the wraps of 0x480c00: at most five turns each way, with the original's ends (2pi after a fifth turn up, 0 after a
@@ -73,7 +77,7 @@ static void wrap_angle(float *a)
         for (;;) {
             int was = k--;
             if (!was) break;
-            *a = (float)((double)*a + TWO_PI_F);
+            *a = *a + TWO_PI_F;
             if (!(*a < 0)) break;
         }
         if (k == 0) *a = (float)TWO_PI_F;
@@ -83,7 +87,7 @@ static void wrap_angle(float *a)
         for (;;) {
             int was = k--;
             if (!was) break;
-            *a = (float)((double)*a - TWO_PI_F);
+            *a = *a - TWO_PI_F;
             if (!(*a > TWO_PI_F)) break;
         }
         if (k == 0) *a = 0;
@@ -93,15 +97,14 @@ static void wrap_angle(float *a)
 static void turn_one(float *a, float a_to, float *vel, float dt)
 {
     if (*vel == 0) return;
-    float step = (float)((double)dt * *vel);
-    double rem = turn_dist(*a, a_to);
-    float as = fabsf(step);
-    if (!(as < rem)) {
+    float step = dt * *vel;
+    float rem = turn_dist(*a, a_to);
+    if (!(fabsf(step) < rem)) {
         *a = a_to;
         *vel = 0;
         return;
     }
-    *a = (float)((double)step + *a);
+    *a = step + *a;
     wrap_angle(a);
 }
 
@@ -114,18 +117,18 @@ static void turn_tick(NpcTurn *t, float dt)
 
 void npc_lift(Npc *n, NpcFloor floor, void *user)
 {
-    float k = 12.5f;   /* +0x1a8 (25) x 0.5 */
-    float p[3] = { n->pos[0], (float)((double)k + n->pos[1]), n->pos[2] };
+    float k = 25.0f * 0.5f;   /* +0x1a8 x 0x4bbd50 */
+    float p[3] = { n->pos[0], k + n->pos[1], n->pos[2] };
     for (int tries = 0; tries < 4096; tries++) {
         float dist = 0;
         int type = floor(user, p, &dist);
         if (type < 0) return;   /* the host has no floor data */
-        double v = (double)p[1] - dist;
+        float v = p[1] - dist;
         if (type == 2) {
-            n->pos[1] = (float)(v + n->height);
+            n->pos[1] = v + n->height;
             return;
         }
-        p[1] = (float)(v - 1.0);   /* below the instance's floor (or a step down without one): only the world's counts */
+        p[1] = v - 1.0f;   /* 0x4bb250 */   /* below the instance's floor (or a step down without one): only the world's counts */
     }
 }
 
@@ -157,7 +160,7 @@ void npc_reset(Npc *n, NpcFloor floor, void *user)
      * path are left as they are */
     memcpy(n->pos, n->home, sizeof n->pos);
     n->turn.rate = n->turn_rate;
-    turn_to(&n->turn, (float)npc_heading_of(n->face0), 1);
+    turn_to(&n->turn, npc_heading_of(n->face0), 1);
     npc_lift(n, floor, user);
 }
 
@@ -173,11 +176,11 @@ int npc_loop_start(Npc *n)
 int32_t npc_chatter(Npc *n, float dt)
 {
     /* 0x4630b0: the timer runs down; at or below 0 a burst of 1 to 3 sounds 0.5 s apart starts, then 2 to 4 s */
-    n->chat_timer = (float)((double)n->chat_timer - dt);
+    n->chat_timer = n->chat_timer - dt;
     if (n->chat_timer > 0.0f) return -1;
     if (n->chat_left <= 0) {
-        double r = (double)(int32_t)crt_rand() / 32767.0;   /* 0x41fff0 */
-        n->chat_timer = (float)((r + 1.0) + (r + 1.0));     /* fadd 1.0, fadd st0 */
+        float r = (float)(int32_t)crt_rand() / 32767.0f;    /* 0x41fff0, 0x4ca688 */
+        n->chat_timer = (r + 1.0f) + (r + 1.0f);            /* fadd 1.0, fadd st0 */
         n->chat_left = (int32_t)(crt_rand() % 3);           /* 0x41ffc0(3) */
     } else {
         n->chat_timer = 0.5f;
@@ -210,7 +213,7 @@ void npc_set_path(Npc *n, int32_t slot, const float (*pt)[3], int32_t npt, const
     n->rec = rec;
     memcpy(n->pos, pt[0], sizeof n->pos);
     n->i = 1;
-    turn_to(&n->turn, (float)npc_heading(pt[0], pt[1]), 1);
+    turn_to(&n->turn, npc_heading(pt[0], pt[1]), 1);
     n->wait = 0;
     n->looped = 0;
     /* 0x480570 */
@@ -240,7 +243,7 @@ static void span(const Npc *n, int32_t s, float out[10][3])
 static void follow(Npc *n, float dt)
 {
     if (n->wait > 0) {
-        n->wait = (float)((double)n->wait - dt);
+        n->wait = n->wait - dt;
         return;
     }
     float s = n->speed_max;
@@ -249,20 +252,20 @@ static void follow(Npc *n, float dt)
     const NpcPoint *r = n->rec ? &n->rec[n->i] : NULL;
     if (r && r->kind > 0 && r->kind <= 4) {   /* a stop ahead: slow down within 30 */
         float d3[3];
-        for (int k = 0; k < 3; k++) d3[k] = (float)((double)n->pt[n->i][k] - pos[k]);
-        double q = (double)d3[2] * d3[2];
-        if (!n->flying) q += (double)d3[1] * d3[1];
-        double d = sqrt(q + (double)d3[0] * d3[0]);
-        if (d < 30.0) {
-            s = (float)(d * s * 0.0333333351f);
-            if (s < 20.0f) s = 20.0f;
+        for (int k = 0; k < 3; k++) d3[k] = n->pt[n->i][k] - pos[k];
+        float q = d3[2] * d3[2];
+        if (!n->flying) q = q + d3[1] * d3[1];
+        float d = sqrtf(q + d3[0] * d3[0]);
+        if (d < 30.0f) {   /* 0x4bd470 */
+            s = d * s * 0.0333333351f;   /* 0x4bede8 */
+            if (s < 20.0f) s = 20.0f;    /* 0x4bbdf4 */
         }
     }
-    double most = (double)dt * 700.0 + n->speed;
-    if (s > most) s = (float)most;
+    float most = dt * 700.0f + n->speed;   /* 0x4bd6e4 */
+    if (s > most) s = most;
     n->speed = s;
-    float dist = (float)((double)s * dt);
-    float D[3] = { cosf(n->turn.a), 0, sinf(n->turn.a) };   /* 0x480aa0 */
+    float dist = s * dt;
+    float D[3] = { (float)cos(n->turn.a), 0, (float)sin(n->turn.a) };   /* 0x480aa0 */
     if (dist > 0) {
         int32_t have = -1;
         float sp[10][3];
@@ -272,15 +275,15 @@ static void follow(Npc *n, float dt)
                 span(n, n->i - 1 >= 0 ? n->i - 1 : n->npt - 1, sp);
             }
             const float *tg = sp[n->j];
-            for (int k = 0; k < 3; k++) D[k] = (float)((double)tg[k] - pos[k]);
+            for (int k = 0; k < 3; k++) D[k] = tg[k] - pos[k];
             if (n->flying) D[1] = 0;
-            float d = (float)sqrt(((double)D[2] * D[2] + (double)D[0] * D[0]) + (double)D[1] * D[1]);
+            float d = sqrtf((D[2] * D[2] + D[0] * D[0]) + D[1] * D[1]);
             if (d > 0) {
-                double inv = 1.0 / d;
-                for (int k = 0; k < 3; k++) D[k] = (float)(inv * D[k]);
+                float inv = 1.0f / d;
+                for (int k = 0; k < 3; k++) D[k] = inv * D[k];
             }
             if (!(d <= dist)) {   /* short of the sample */
-                for (int k = 0; k < 3; k++) pos[k] = (float)((double)D[k] * dist + pos[k]);
+                for (int k = 0; k < 3; k++) pos[k] = D[k] * dist + pos[k];
                 break;
             }
             memcpy(pos, tg, sizeof pos);
@@ -295,14 +298,14 @@ static void follow(Npc *n, float dt)
                 } else
                     n->looped = 0;
             }
-            dist = (float)((double)dist - d);
+            dist = dist - d;
             if (!(dist > 0)) break;
         }
     }
     memcpy(n->pos, pos, sizeof n->pos);
     float look[3];
-    for (int k = 0; k < 3; k++) look[k] = (float)((double)D[k] * 100.0 + pos[k]);
-    turn_to(&n->turn, (float)npc_heading(n->pos, look), 0);   /* 0x4810a0 -> 0x480bd0 */
+    for (int k = 0; k < 3; k++) look[k] = D[k] * 100.0f + pos[k];   /* 0x4bb258 */
+    turn_to(&n->turn, npc_heading(n->pos, look), 0);   /* 0x4810a0 -> 0x480bd0 */
     turn_tick(&n->turn, dt);
 }
 
@@ -312,8 +315,8 @@ int npc_step(Npc *n, float dt, NpcFloor floor, void *user)
     n->req = npc_request(n);          /* slot 51 */
     if (n->keep_face) {               /* 0x4624eb: facing away from face0, snapped */
         float to[3];
-        for (int k = 0; k < 3; k++) to[k] = (float)((double)n->pos[k] - (double)n->face0[k] * 100.0);
-        turn_to(&n->turn, (float)npc_heading(n->pos, to), 1);
+        for (int k = 0; k < 3; k++) to[k] = n->pos[k] - n->face0[k] * 100.0f;   /* 0x4bb258 */
+        turn_to(&n->turn, npc_heading(n->pos, to), 1);
     }
     if (n->hide_end && n->on_path && n->looped) return 1;   /* 0x462547 */
     if (n->flying) npc_lift(n, floor, user);                /* 0x46256a: slot 49 */
@@ -322,7 +325,7 @@ int npc_step(Npc *n, float dt, NpcFloor floor, void *user)
 
 void npc_axes(const Npc *n, float rot[3][3])
 {
-    float c = cosf(n->turn.b), s = sinf(n->turn.b);   /* 0x480af0 */
+    float c = (float)cos(n->turn.b), s = (float)sin(n->turn.b);   /* 0x480af0 */
     float f[3] = { -c, 0, -s };
     rot[0][0] = -f[2], rot[0][1] = 0, rot[0][2] = f[0];   /* 0x4103d0: f x up */
     memcpy(rot[1], f, sizeof rot[1]);

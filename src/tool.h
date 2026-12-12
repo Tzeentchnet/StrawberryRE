@@ -11,6 +11,8 @@
 typedef struct {
     int32_t obj;             /* the tool's slot (message 495), -1 = none */
     int on;                  /* shown: +0xc98+0x1c, +0xc7c+0xc, +0xcb8+0x24 */
+    float at[3][4];          /* the tool's axes +0x34, +0x40, +0x4c (columns 0..2) and +0xc (column 3) as its last
+                              * placement left them: her hand node's world matrix, unscaled (TOOLX lines) */
 } ToolCtl;
 
 /* ctl[0]: kind 0, +0xc98 (0x48a2f0), shown while tool 1 is picked; ctl[1]: kind 1, +0xc7c (0x48aa70), tool 3;
@@ -40,7 +42,7 @@ int tool_anim_holds(int32_t anim);
 
 /* ---- her side: 0x47dc90 from her update 0x451e10 (after the hold's countdown, before her state's frame) ---- */
 typedef struct {
-    int level;               /* App+0xe4 (VM.md ง9.1) */
+    int level;               /* App+0xe4 (VM.md ยง9.1) */
     int hud_busy;            /* 0x4590e0: the HUD's tool change +0x1c runs */
     uint8_t use, next, prev; /* Input::Pressed (0x484210) of actions 4, 9 and 10 on her table +0x3e4 */
     uint8_t vm8;             /* [0x5349b4]+8 (messages 1172/1173): the flight's gauge does not drain */
@@ -62,7 +64,7 @@ typedef struct {
     double (*use_len)(void *ctx);   /* 0x435bf0(29, 0): clip 29's length at its speed */
     void (*post)(void *ctx, int32_t req);   /* her controller +0x7dc, slot 4 */
     void (*sound)(void *ctx, int32_t id);   /* 0x456200(id, 0) on [0x54515c] */
-    /* tool 2, the box (+0xc10; docs/TOOLS.md ง8) */
+    /* tool 2, the box (+0xc10; docs/TOOLS.md ยง8) */
     int (*box_have)(void *ctx);             /* +0xc10 set (message 333) */
     int (*box_out)(void *ctx);              /* the box attached (+0x1c != -1) */
     /* room for the box: a lock (type 150) within its radius of her (0x46d5e0, which also lights it), or nothing
@@ -76,7 +78,7 @@ typedef struct {
     double (*box_len)(void *ctx);           /* 0x435bf0(32, 0): clip 32's length */
 } ToolHost;
 
-/* tool 4, the butterfly (+0xc00, message 334; docs/TOOLS.md ง10) */
+/* tool 4, the butterfly (+0xc00, message 334; docs/TOOLS.md ยง10) */
 typedef struct {
     void *ctx;
     int (*have)(void *ctx);                 /* +0xc00 set */

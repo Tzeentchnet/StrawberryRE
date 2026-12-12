@@ -37,7 +37,9 @@ each of her instances (`0x452ee0(i)`: her, and the butterfly in flight, §10.2),
 after the cameras and leaves her and her instances out of its slots 3 and 4 (the class words of kind 1, CAMERA.md
 §2). The player's slot 4 is `0x451a60`: after her camera target and her decal target it runs the four controllers
 (`0x48b450`, `0x48aa70`, `0x48a2f0`, `0x489880`), on the pose slot 3 has just made. The viewer sets her camera target
-before the cameras and runs the controllers at the tick's end, on the same pose.
+before the cameras and runs the controllers at the tick's end, on the same pose. The controllers step by the game's
+dt `[0x55a110]`, which Game::Frame sets to the frame's own only near its end (`0x487a70` at `0x4032ef`): they take
+the frame before's (`vip_dt` in the viewer; step 108).
 
 Each of kinds 0, 1 and 2 has a shown flag (`+0x1c`, `+0xc`, `+0x24`) and uses its object's fade `+0x78`:
 
@@ -107,6 +109,17 @@ original's blender has no layers (`+0x1ac` = 0) on any of these runs.
 
 Her matrix (§4) moved no path: `tools/movecmp.py --view-only` on Level_02, Level_07 and MG_02 and `tools/npccmp.py
 --view-only` on Level_07 and Level_08 give the same numbers as before.
+
+**Frame by frame** (2026-12-12, step 108). toolcmp also writes a TOOLX line per controller and frame on both sides
+(the viewer with `--tool-log`): the fade, the cell, the position and all three axes at nine digits, and an ANIMX line
+with her clock (`+0xc4`, `+0xcc`, `+0xd0`, `+0xd4`), the frame's clock and her blender (`+0x04`, `+0x08`, `+0xc`,
+`+0x10`, `+0x1ac`). With `--frames` it pairs them frame by frame. On a fresh 8 s Garden run her clock and her blender
+equal the original's in every frame. The fade equals it in every frame since the controllers take the frame before's
+dt (up to 0.25 off before); the tool's position is within 2.5e-4 and its axes within 1.4e-6 since the blender counts
+down by the frames' dt (up to 11 and 0.26 before). What is left is the rounding of her pose: the samplers, the slerp,
+the blend and the walk `0x43e730` are not yet in the original's float order. On Level_03 the same holds but for her
+first frames: the original restarts clip 1005 at 0.18 s (its `+0xcc` moves to that frame's clock), the viewer plays it
+once at 0.17 s, and her pose there is up to 0.85 off.
 
 ## 6. Type 320: the swarm
 

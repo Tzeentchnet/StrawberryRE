@@ -18,7 +18,11 @@
 Lines (time in 1/100 s of VM time):
   TOOL t k slot on clear cell x y z ax ay az
       k = 0 (+0xc98), 1 (+0xc7c), 2 (+0xcb8); the tool's slot, the controller's shown flag, its +0x78, its sector +0x1c
-      (-1 = detached), position +0xc and its axis +0x34 (unscaled)"""
+      (-1 = detached), position +0xc and its axis +0x34 (unscaled)
+  TOOLX t k slot on clear cell x y z ax ay az bx by bz cx cy cz dt
+      the same at full precision with all three axes +0x34, +0x40, +0x4c and the frame's dt (the viewer with
+      --tool-log). With --frames the viewer runs the original's frames: the lines are paired by (k, VM time, nth frame
+      at that time) and counted where every field is equal"""
 import argparse
 import math
 import os
@@ -70,6 +74,11 @@ def run_original(a, path):
             out.write('INFO %d tool %d anim %d layers %d feet %.3f %.3f %.3f\n' % (
                 t, dbg.u32(p + 0xba8), i32(dbg, p + 0xd4), i32(dbg, bl + 0x1ac) if bl else -1,
                 f32(dbg, p + 0x240), f32(dbg, p + 0x244), f32(dbg, p + 0x248)))
+            bf = dbg.read(bl + 4, 0x10) if bl else b''
+            out.write('ANIMX %d %d %.9g %.9g %.9g %.9g %d %.9g %.9g %.9g %d\n' % (   # her clock (+0xc4..+0xd4), the
+                t, i32(dbg, p + 0xd4), f32(dbg, p + 0xc4), f32(dbg, p + 0xcc), f32(dbg, p + 0xd0),   # clock, blender
+                f32(dbg, dbg.u32(vmtrace.CLOCK) + 0x20), struct.unpack('<i', bf[:4])[0] if bf else -1,
+                *(struct.unpack('<3f', bf[4:16]) if bf else (0, 0, 0)), i32(dbg, bl + 0x1ac) if bl else -1))
             for k, (c, ob, on) in enumerate(CTL):
                 o = dbg.u32(p + c + ob)
                 if not o:
@@ -78,6 +87,11 @@ def run_original(a, path):
                     t, k, dbg.u32(o + 4) & 0xffffff, dbg.u32(p + c + on), f32(dbg, o + 0x78), i32(dbg, o + 0x1c),
                     f32(dbg, o + 0xc), f32(dbg, o + 0x10), f32(dbg, o + 0x14),
                     f32(dbg, o + 0x34), f32(dbg, o + 0x38), f32(dbg, o + 0x3c)))
+                out.write('TOOLX %d %d %d %d %.9g %d %s %.9g\n' % (
+                    t, k, dbg.u32(o + 4) & 0xffffff, dbg.u32(p + c + on), f32(dbg, o + 0x78), i32(dbg, o + 0x1c),
+                    ' '.join('%.9g' % x for x in struct.unpack('<3f', dbg.read(o + 0xc, 12))
+                             + struct.unpack('<9f', dbg.read(o + 0x34, 36))),
+                    f32(dbg, dbg.u32(vmtrace.CLOCK) + 0x28)))
 
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
         dbg.pre_bps[BP_SLOT4] = on_slot4
@@ -160,7 +174,7 @@ def main():
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
     rc = subprocess.call([exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
-                          '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view],
+                          '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view, '--tool-log'],
                          stdout=subprocess.DEVNULL)
     if rc:
         sys.exit('%s exited with %d' % (exe, rc))
@@ -201,6 +215,62 @@ def main():
                   '%.2f deg (median %.2f)' % (len(ds), sd[len(sd) // 2], sd[-1], max(angs),
                                               sorted(angs)[len(angs) // 2]))
         hand(a, k, os_, vs, oinfo, vinfo)
+    if a.frames:
+        compare_x(a.level, orig, view)
+
+
+TOOLX = 'slot on clear cell x y z ax ay az bx by bz cx cy cz'.split()
+
+
+def load_x(path):
+    """the TOOLX lines by (controller, VM time, nth frame at that time)"""
+    rows, nth = {}, {}
+    for line in open(path):
+        w = line.split()
+        if len(w) < 4 or w[0] != 'TOOLX':
+            continue
+        k = (int(w[2]), int(w[1]))
+        nth[k] = nth.get(k, 0) + 1
+        rows[k + (nth[k],)] = [float(x) for x in w[3:]]
+    return rows
+
+
+def compare_x(level, orig, view, show=5):
+    """under --frames: the viewer's TOOLX lines against the original's, frame by frame from the first after the VM's
+    time 10. The position and axes only once the viewer has placed the tool (before, the original's hold its .ins
+    matrix)"""
+    o, v = load_x(orig), load_x(view)
+    ks = [k for k in sorted(o) if k[1] > 10 and k in v]
+    if not ks:
+        print('%s: no TOOLX lines to pair' % level)
+        return
+    print('  TOOLX: %d frames of the original, %d of the viewer, %d paired' % (
+        sum(1 for k in o if k[1] > 10), sum(1 for k in v if k[1] > 10), len(ks)))
+    pos = TOOLX.index('x')
+    exact, count, first, worst, per = 0, {}, {}, {}, {}
+    for k in ks:
+        placed = any(v[k][pos:pos + 12])
+        bad = [i for i in range(len(TOOLX)) if o[k][i] != v[k][i] and (placed or i < pos)]
+        pk = per.setdefault(k[0], [0, 0, None])
+        pk[1] += 1
+        if not bad:
+            exact += 1
+            pk[0] += 1
+            continue
+        pk[2] = pk[2] or k[1]
+        for i in bad:
+            count[i] = count.get(i, 0) + 1
+            first.setdefault(i, k[1])
+            worst[i] = max(worst.get(i, 0.0), abs(o[k][i] - v[k][i]))
+        if show > 0:
+            show -= 1
+            print('  tool %d %5d.%d %s (dt %.9g/%.9g)' % (k[0], k[1], k[2], ' '.join(
+                '%s %.9g/%.9g' % (TOOLX[i], o[k][i], v[k][i]) for i in bad), o[k][-1], v[k][-1]))
+    for c in sorted(per):
+        print('  controller %d: %d of %d frames equal%s' % (c, per[c][0], per[c][1],
+                                                          ' (the first off at %d)' % per[c][2] if per[c][2] else ''))
+    print('%s: the TOOLX lines equal in %d of %d frames%s' % (level, exact, len(ks), ''.join(
+        '; %s in %d (from %d, at most %.3g)' % (TOOLX[i], count[i], first[i], worst[i]) for i in sorted(count))))
 
 
 def hand(a, k, os_, vs, oinfo, vinfo):

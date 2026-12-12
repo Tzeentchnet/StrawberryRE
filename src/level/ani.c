@@ -380,6 +380,7 @@ AniBlend *ani_blend_new(uint32_t nnode)
     if (!b) return NULL;
     b->nnode = nnode;
     b->dur = -1;   /* 0x441e50 */
+    b->count_now = -1;
     b->last = -1;
     for (int k = 0; k < 2; k++) {   /* operator new leaves them as they come; the port starts them at the identity */
         if (!(b->slot[k] = calloc(nnode ? nnode : 1, sizeof *b->slot[k]))) {
@@ -418,8 +419,8 @@ void ani_blend_layers_clear(AniBlend *b)
 
 void ani_blend_start(AniBlend *b, float t, float now)
 {
-    if (!b || (b->dur >= 0 && b->start == now)) return;   /* +0xc == +0x10: started this frame, not yet counted */
-    b->dur = t;
+    if (!b || b->dur == b->left) return;   /* +0xc == +0x10: started and not yet counted down */
+    b->dur = b->left = t;
     b->start = now;
     b->cur = !b->cur;
 }

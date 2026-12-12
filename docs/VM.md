@@ -315,6 +315,16 @@ The tools' own logs carry the dts too:
 - **movecmp's POS lines** (her update's entry `0x451e10`) have the frame before's dt (`[0x55a110]`, which `0x487a70`
   sets later in Game::Frame). So frame k takes line k + 1's dt.
 
+**Two dts in a frame** (2026-12-12, step 108). Game::Frame stores the frame's dt in the game's dt `[0x55a110]` only
+at `0x4032ef` (`0x487a70`, 0 under a page), after the players' update `0x4028b0`, the cameras and the objects' walk
+`0x402990`. What runs before and reads `[0x55a110]` steps by the frame before's dt; what reads the clock's `+0x28`
+(the NPCs' tick `0x463a90`, the clocks' blender count `0x441e90`, her ride) and what `0x487a70` calls after the store
+(`0x461740`, `0x49c300`, `0x48f8e0`, `0x495e00`, `0x48d700`, `0x461a50`, `0x492130`) by the frame's own. About 130
+functions read `[0x55a110]`. With the viewer's 0.01 s ticks both are the same; under `--vm-frames` they are not. The
+viewer gives the frame before's (`vip_dt`) to the VarInterpolators, the particles and, since step 108, her tool
+controllers (`0x48a2f0`, `0x48aa70`, `0x489880`: toolcmp's fade then equals the original's in every frame). The
+others are left to check one by one, each with its tool (the faces, the plants, the box, the HUD, the dialogue).
+
 `StrawberryRE.exe --view --vm-frames FILE` runs those frames (`vm_frames_load`, "T dt [C]" lines from the frame before
 the first at 10 on):
 - Frame k runs under its label T(k) with its dt, after the tick that ended frame k − 1, at T(k − 1).
