@@ -2673,8 +2673,8 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       original's 21337.4, 584 / 484 / 384, 1618.1 in `textcmp`'s object dump).
     - **Ported.** `src/view.c`, message 405: `obj_marker_pts` on the lock, the rows and the mask, `obj_detach` /
       `obj_attach`; `--anim-log` `LOCKP`.
-    - **Checked.** `out/b115/py/lktr.py` (a breakpoint after `0x4677f0`'s `0x413ab0`): Level_03's two and Level_08's
-      three placements equal to the original's (position, axes, scale). `tools/textcmp.py --level Level_08 --wait 15`:
+    - **Checked.** `out/b115/py/lktr.py` (a breakpoint after `0x4677f0`'s `0x413ab0`): all 14 placements of the first
+      3 s equal to the original's (position, axes, scale): Level_03's two, three each on Level_05, 06, 07 and 08. `tools/textcmp.py --level Level_08 --wait 15`:
       the three objects' cull spheres equal to the original's. All 15 levels' 60 s logs equal to step 116's but the new
-      `LOCKP` lines (Level_03, Level_08).
+      `LOCKP` lines (Level_03, 05, 06, 07, 08).
     - **Not done.** The bonus collectors' fill and the locks' sequence (HUD.md §8).

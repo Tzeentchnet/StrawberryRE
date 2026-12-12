@@ -203,8 +203,8 @@ When a bonus collector is filled (type 22's tick `0x464d90` → `0x467100`, for 
 entry, sets its done byte and the lock's `+0x208`, and starts the lock's sequence (`+0x204` = 1, the slot-6 tick
 `0x4674a0`: the camera, the placed object's animation, sounds 0x18, 0x19, 0x1a). The port lists the locks, their
 entries and the active one, and places the entries' objects (since 2026-12-12, step 117: `--anim-log` `LOCKP t lock
-n placed pos axes scale`; a tracer after `0x4677f0`'s `0x413ab0` logs the same, and Level_03's two and Level_08's
-three placements are equal to the original's to the printed digits). The done bytes and the sequence are not ported
+n placed pos axes scale`; a tracer after `0x4677f0`'s `0x413ab0` logs the same, and the 14 placements of Level_03, 05, 06, 07
+and 08 are equal to the original's to the printed digits). The done bytes and the sequence are not ported
 (§8).
 
 **The key.** `0x467cc0` returns the first active lock (logging "#%d Lock %d" for each). `0x467ba0(her, 17e6)` walks
