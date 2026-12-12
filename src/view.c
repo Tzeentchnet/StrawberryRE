@@ -5641,6 +5641,10 @@ static void script_drain(World *w, Script *sc)
             if (m->id != 1701) snd_script(m->id, m->args, m->nargs, snd_inst_pos, w, NULL);
             continue;
         }
+        if (m->id == 1063 && m->nargs >= 1) {   /* [k] (0x44b29f): the cloud box's portrait, 0x471f20 */
+            voice_portrait(&w->voice, (int32_t)m->args[0]);
+            continue;
+        }
         if (m->id == 1061 && m->nargs >= 4) {   /* [line, text 2, text 3, var] (0x44b275): a voice line, 0x471c80 */
             VoiceHost vh = voice_host(w);
             voice_start(&w->voice, &vh, m->args[0], m->args[1], m->args[2], (int32_t)(m->args[3] & 0xffffff));
@@ -7695,7 +7699,16 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         HudIn hi = hud_in(w);
         hud_draw(&w->hud, &w->q2d, &w->font, &w->bank, &hi);
     }
-    if (w->voice.placed) text_cloud_box(&w->q2d, &w->bank, w->voice.box_y);
+    if (w->voice.placed) {
+        text_cloud_box(&w->q2d, &w->bank, w->voice.box_y);
+        int k = w->voice.portrait;   /* 0x49b430 at 0x49b53d: 0..5 -> the table 0x4cde50's -1, 0, 2, 3, 4, 1 (sprites 21,
+                                      * 22, 24, 25, 26, 23) at (35, y + 15 rounded), scale 1 */
+        if (k >= 0 && k < 6) {
+            static const int8_t spr[6] = { 21, 22, 24, 25, 26, 23 };
+            float py = w->voice.box_y + 15.0f;   /* 0x4bbdf0 */
+            hud_sprite_at(&w->q2d, &w->bank, 35, (int)lrintf(py), spr[k], 1, 1, 0xff808080u, 0x107);
+        }
+    }
     textbox_draw(&w->box, &w->font, &w->q2d);
     if (w->in_game && !w->paused) menu_draw_fades(&w->menu, &w->q2d, w->frame_dt);   /* App::Frame 0x402256 */
     if (w->have_menu || w->paused) {   /* App::StateMachine 0x408000: the backdrop 0x4080d8, the page's update 0x44dc80 */

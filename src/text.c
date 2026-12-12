@@ -466,6 +466,17 @@ static void draw_one(TextBox *t, TextFont *f, TextList *l, float *x, float *y, f
     text_font_draw(f, l, x, y, s);
 }
 
+/* 0x4723e0(k, x, y, 32): button icon k from common image 26 (PS2 buttons, 31 x 31 cells) by 0x421a20, the font
+ * colour (+0x70) with its colour bytes forced to 0x80 */
+static void button_icon(TextFont *f, TextList *l, int k, int x, int y)
+{
+    static const int16_t cell[9][2] = { { 0, 0 }, { 64, 32 }, { 64, 0 }, { 0, 32 }, { 0, 64 }, { 0, 96 }, { 64, 64 },
+                                        { 64, 96 }, { 32, 64 } };
+    uint32_t c = (f->colour & 0xff808080u) | 0x808080u;
+    const uint32_t cs[4] = { c, c, c, c };
+    text_quad_int(l, f->b, 26, x, y, 32, 32, cell[k][0], cell[k][1], 31, 31, cs, 0x107);
+}
+
 void textbox_draw(TextBox *t, TextFont *f, TextList *l)
 {
     if (!t->state) return;   /* 0x4724f0 returns at state 0; the frame that ends the fade draws at alpha 0 */
@@ -501,7 +512,8 @@ void textbox_draw(TextBox *t, TextFont *f, TextList *l)
         for (int i = 0; i < n; i++) {
             uint16_t pair[2] = { s[i], (uint16_t)(i < n - 1 ? s[i + 1] : 0) };
             int m = mark_index(t, pair);
-            if (m >= 0 && m <= 8) {   /* a button icon (0x4723e0, common image 26): not drawn here, its room kept */
+            if (m >= 0 && m <= 8) {   /* a button icon (0x4723e0) at the pen truncated (_ftol), then both pens move 32 */
+                button_icon(f, l, m, (int)x, (int)y);
                 x += BOX_ICON, sx += BOX_ICON;
                 i++;
             } else if (m == 10) {   /* @I: on, nothing; off, the room of the '@' */

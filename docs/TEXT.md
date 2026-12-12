@@ -107,8 +107,10 @@ Otherwise it runs the clock and sets the colour the frame starts with:
 Then it draws at SetSize(`+0x6c`). The highlights take the text colour's alpha byte. For each line it walks the codes
 with the pair at hand (code, next code):
 
-- a pair of the table at 0..8 is a button icon, `0x4723e0`. It is drawn from common image 26 (PS2 buttons, 31 × 31
-  cells) by `0x421a20`, 32 × 32, and both pens move 32;
+- a pair of the table at 0..8 is a button icon, `0x4723e0(k, x, y, 32)` at the pen truncated (`_ftol`). It is drawn
+  from common image 26 (PS2 buttons, 31 × 31 cells) by `0x421a20`, 32 × 32, the font colour `(+0x70 & 0xff808080) |
+  0x808080`, from the cell (u, v) = k 0 (0, 0), 1 (64, 32), 2 (64, 0), 3 (0, 32), 4 (0, 64), 5 (0, 96), 6 (64, 64),
+  7 (64, 96), 8 (32, 64), and both pens move 32;
 - `@I` turns its toggle on with nothing drawn; turning it off moves both pens by the advance of `@`;
 - `@1` / `@2` switch the colour to the red / green highlight and back to `+0x84`;
 - `@@` draws one `@`;
@@ -145,8 +147,10 @@ The voice controller calls it every tick from state 1 on, with (190, y, 0), and 
 | 320 | the same | `0xff808080` |
 | 490 | 127.5, 0.5, −127.5, 127.5 (mirrored) | `0xff808080`; past the screen's right edge, clipped |
 
-y runs from 490 (down) to 310 (up). Then, for `+0x28` in 0..5 (message 1063 `0x471f20`; no script sends it), a
-portrait from the table `0x4cde50` is drawn by `0x457b50` at y + 15. That is not ported.
+y runs from 490 (down) to 310 (up). Then, for `+0x28` in 0..5 (message 1063 `0x471f20` sets it, each line's start
+`0x471ca2` sets −1; no script sends 1063), a portrait from the table `0x4cde50` (HUD sprite 22 + −1, 0, 2, 3, 4, 1:
+sprites 21, 22, 24, 25, 26, 23, the outfit icons) is drawn by `0x457b50(35, y + 15 rounded, sprite, 1, 1, 0xff808080,
+0x107)`.
 
 ## 6. The port
 
@@ -157,8 +161,8 @@ then the clouds (the voice tick queues them), then the text. The
 textures are the bank's pixels in file order, so the original's uvs apply unchanged. The clock and the fade
 (`textbox_tick`) run in the 100 Hz tick right after `voice_tick`. The draw (`textbox_draw`) runs every rendered frame.
 
-Not ported: the button icons (no subtitle uses them, their room is kept), the portrait, `0x44bc40`'s box, message
-1062's reset.
+The button icons and the portrait are drawn as the original's (`button_icon`, `voice_portrait`), though no subtitle
+uses an icon and no script sends 1063. Not ported: `0x44bc40`'s box, message 1062's reset.
 
 ## 7. Checks
 

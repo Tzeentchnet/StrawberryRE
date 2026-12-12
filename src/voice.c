@@ -125,10 +125,16 @@ static void show(Voice *v, const VoiceHost *h)
     }
 }
 
+void voice_portrait(Voice *v, int32_t k)
+{
+    v->portrait = k;
+}
+
 void voice_start(Voice *v, const VoiceHost *h, uint32_t line, uint32_t text2, uint32_t text3, int32_t var)
 {
     v->text[0] = line, v->text[1] = text2, v->text[2] = text3;
-    v->var = var;   /* +0x28 = -1 as well: the 0x49b430 argument of the box's placing */
+    v->var = var;
+    v->portrait = -1;   /* 0x471ca2: +0x28, the 0x49b430 argument of the box's placing */
     say(h, "VSTART", (int32_t)line, (float)var);
     int i = find(v, line);
     int start = 0;
@@ -254,7 +260,7 @@ void voice_tick(Voice *v, const VoiceHost *h, float dt)
     default:
         break;
     }
-    /* 0x471b2b: (190, y, 0) through 0x49b430 (+0x28 = -1: no portrait), then the text at x + 32, y + 35, its colours'
+    /* 0x471b2b: (190, y, +0x28) through 0x49b430 (the clouds, then the portrait), then the text at x + 32, y + 35, its colours'
      * alpha byte 1 (0x472ad0(1.0), 0x472ab0) */
     v->box_y = y;
     v->placed = 1;

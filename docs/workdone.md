@@ -2704,3 +2704,13 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Seen on the way.** Two `--time 1.27` shots of Level_07 differ from run to run (23,183 pixels with the same
       exe, step 117's too), so a backend comparison there needs a steadier frame; Level_08 at 15 s: D3D11 and Vulkan
       equal.
+119. ~~The subtitles' button icons and the cloud box's portrait (Phase 5).~~ Done 2026-12-12 ([docs/TEXT.md](TEXT.md) §3, §5):
+    - **Found.** `0x4723e0(k, x, y, 32)` takes the pen truncated (`_ftol`, the call at `0x4728b6`) and draws common
+      image 26 (its record at `+0x1fb0`, 312 bytes each) by `0x421a20` from a jump table of cells. The portrait: message
+      1063 (`0x44b29f`) stores its argument at the voice's `+0x28`, which each line's start sets to −1 (`0x471ca2`);
+      `0x49b430` maps 0..5 through a jump table to the HUD sprite table at `0x4cde50` (entry 22), sprites 21, 22, 24,
+      25, 26, 23, drawn at (35, y + 15 rounded) after the clouds.
+    - **Ported.** `src/text.c` `button_icon` in `textbox_draw`; `src/voice.c` `Voice.portrait`, `voice_portrait`;
+      `src/view.c` message 1063 and the portrait after `text_cloud_box`.
+    - **Checked.** No subtitle uses an icon and no script sends 1063, so the 15 levels' 60 s logs are byte-equal to
+      step 118's. With the portrait forced to 2 for a test, Level_01 at 15 s shows sprite 24 at the clouds' left edge.

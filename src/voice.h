@@ -33,6 +33,8 @@ typedef struct {
     float len;       /* +0x14: the line's length in this language + 0.5 */
     uint32_t text[3];   /* +0x18 .. +0x20: the box's three text ids (the first is the line's id) */
     int32_t var;     /* +0x24: the VM variable that ends the line when it is not 0, -1 = none */
+    int32_t portrait;   /* +0x28: 0..5 the portrait 0x49b430 draws by the clouds (message 1063), else none; -1 from
+                         * each line's start (0x471ca2), 0 from the ctor (the box is down until a line starts) */
     float box_y;     /* the box's height on the 640 x 480 screen this frame (490 down .. 310 up), before 0x49b430 */
     int placed;      /* 0x49b430 drew the clouds this tick (every state but 0) */
     int shown;       /* the box is up (0x471de0 set its text; 0x4723d0 hides it) */
@@ -48,6 +50,8 @@ void voice_start(Voice *v, const VoiceHost *h, uint32_t line, uint32_t text2, ui
 /* 0x471bc0, message 1064 [line, var] (0x44b252): the line's length + 1.5 s; var (when not -1) = that x 100. 0 when
  * the line is not in the table */
 float voice_len(const Voice *v, const VoiceHost *h, uint32_t line, int32_t var);
+/* 0x471f20, message 1063 [k] (0x44b29f): the portrait +0x28 = k. No script sends it */
+void voice_portrait(Voice *v, int32_t k);
 void voice_end(Voice *v, const VoiceHost *h);    /* 0x471e60: the line ends, its box goes */
 void voice_tick(Voice *v, const VoiceHost *h, float dt);   /* 0x4718b0, from 0x44cac0 at the end of the frame */
 
