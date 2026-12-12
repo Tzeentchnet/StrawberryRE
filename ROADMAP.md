@@ -240,15 +240,15 @@ graphics API directly.
       ([docs/PARTICLE.md](docs/PARTICLE.md) §13), the frame's object list in `--time` runs and its order
       ([docs/FORMAT_INS.md](docs/FORMAT_INS.md), List), the order within a sector (the clock's relink, §9), the
       first frame under page 0x20 ([docs/VM.md](docs/VM.md) §5), the stencil shadow volumes (`0x429b90`,
-      [docs/RENDER_STATES.md](docs/RENDER_STATES.md) §4.1), the KeyFinder and the locks' lists
+      [docs/RENDER_STATES.md](docs/RENDER_STATES.md) §4.1), the KeyFinder and the locks' lists and placements
       ([docs/HUD.md](docs/HUD.md) §7) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115,
-      116). Left:
+      116, 117). Left:
       - the reset list; the objects the original makes at run time
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the camera's motions no script uses (kinds 1, 4, 7, 8 and 9; [docs/CAMERA.md](docs/CAMERA.md) §9)
-      - the HUD's particles; the subtitles' button icons and portrait; the locks' placement, sequence and the bonus
+      - the HUD's particles; the subtitles' button icons and portrait; the locks' sequence and the bonus
         collectors' fill (type 22; [docs/HUD.md](docs/HUD.md) §8)
       - cartoon outlines, the shader-less paths of the non-skinned meshes (`0x444870`, `0x445a40`), particles; the
         shadows of objects attached to another (their root's `+0x13c`, `+0x138`) and of a player's second body
@@ -336,7 +336,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–116 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–117 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

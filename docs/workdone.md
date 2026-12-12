@@ -2665,3 +2665,16 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       where the original keeps it from her last re-cell (one frame apart after a `--set-pos`).
     - **Seen on the way.** Under the tracer the original's frames are 4–5 ticks apart, and her walk in Level_08's
       intro ends 16.4 units from the viewer's (the frame-timing effect of ROADMAP §7).
+117. ~~The locks' placement (Phase 5).~~ Done 2026-12-12 ([docs/HUD.md](HUD.md) §7):
+    - **Found.** Message 405 also moves its placed object to the lock instance's marker `S+0x4c − n − 1`: its first
+      point, the axes (p0 − p1 normalized, (0, 1, 0) and their cross product) with its scale, re-celled, `+0xac` = 0 and
+      the mesh mask `0xffefffff`. Level_08 places three objects (1830..1832) from its first tick, one above the other
+      100 apart; the viewer had left them at their `.ins` places (21352.1, 622 / 467 / 294, 1615.0 against the
+      original's 21337.4, 584 / 484 / 384, 1618.1 in `textcmp`'s object dump).
+    - **Ported.** `src/view.c`, message 405: `obj_marker_pts` on the lock, the rows and the mask, `obj_detach` /
+      `obj_attach`; `--anim-log` `LOCKP`.
+    - **Checked.** `out/b115/py/lktr.py` (a breakpoint after `0x4677f0`'s `0x413ab0`): Level_03's two and Level_08's
+      three placements equal to the original's (position, axes, scale). `tools/textcmp.py --level Level_08 --wait 15`:
+      the three objects' cull spheres equal to the original's. All 15 levels' 60 s logs equal to step 116's but the new
+      `LOCKP` lines (Level_03, Level_08).
+    - **Not done.** The bonus collectors' fill and the locks' sequence (HUD.md §8).

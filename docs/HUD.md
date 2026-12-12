@@ -188,9 +188,11 @@ lock"); its dtor empties the list, its init (slot 1, `0x4670a0`) sets `+0x1e4` =
 - **405 [lock, placed, collector, a, b, f]** (ADD_LOCK): entry n = `+0x1e4` (at most 5, 0x18 bytes from `+0x16c`):
   `+0x16c` placed, `+0x17c` collector (logged when it is not a bonus collector: kind 4, `0x40`), `+0x170` a and
   `+0x174` b (0 for −1), `+0x178` = f (kept when −1), `+0x180` (done) = 0. The placed object goes to the lock
-  instance's (n + 1)-th marker from the end of its list (`0x4372c0(0, out, count − n − 1)`, "Pas de vecteur dans l'instance
-  lock pour placer les lock"), with the up axis (0, 1, 0), the forward from the lock to it and their cross product, is
-  re-celled (`0x413ab0`), and gets `+0xac` = 0 and `+0x150` = `0xffefffff`;
+  instance's (n + 1)-th marker from the end of its list (`0x4372c0(0, out, S+0x4c − n − 1)`, its two points p0, p1
+  through the posed node; none: "Pas de vecteur dans l'instance lock pour placer les lock"): `+0xc` = p0, `+0x40` =
+  (p0 − p1) normalized (r = 1 / √((x² + y²) + z²), r·x ...), `+0x4c` = (0, 1, 0), `+0x34` = `+0x4c` × `+0x40`
+  (componentwise as the cross product's three differences), its scale kept; it is re-celled (`0x413ab0`) and gets
+  `+0xac` = 0 and the mesh mask `+0x150` = `0xffefffff`;
 - **406 [lock]** (`0x4670c0`): the active lock: every listed lock's `+0x1e8` = 0, this one's 1.
 
 The scripts send 406 and then their 405s from a lock object's handler when a level global says so: Level_03's lock
@@ -200,7 +202,10 @@ active from the first tick.
 When a bonus collector is filled (type 22's tick `0x464d90` → `0x467100`, for each active lock) `0x467140` finds its
 entry, sets its done byte and the lock's `+0x208`, and starts the lock's sequence (`+0x204` = 1, the slot-6 tick
 `0x4674a0`: the camera, the placed object's animation, sounds 0x18, 0x19, 0x1a). The port lists the locks, their
-entries and the active one; the placement, the done bytes and the sequence are not ported (§8).
+entries and the active one, and places the entries' objects (since 2026-12-12, step 117: `--anim-log` `LOCKP t lock
+n placed pos axes scale`; a tracer after `0x4677f0`'s `0x413ab0` logs the same, and Level_03's two and Level_08's
+three placements are equal to the original's to the printed digits). The done bytes and the sequence are not ported
+(§8).
 
 **The key.** `0x467cc0` returns the first active lock (logging "#%d Lock %d" for each). `0x467ba0(her, 17e6)` walks
 its entries: not done, the collector attached (`+0x18` ≠ −1) and its floor group seeing hers (the `.vis` table that
@@ -255,7 +260,7 @@ under the tracer's slower frames).
   from the gauge, and the sparkle at the fill's end (`0x490ce0`). They are the glow trails by the panel in the
   original's pictures and are not FVF `0x144` quads (the 4 additive 64 × 64 quads after the panel in Level_08's
   `textcmp`).
-- The locks' placement of their objects, the done bytes (type 22's fill is not ported) and the locks' sequence (§7).
+- The locks' done bytes (type 22's fill is not ported) and their sequence (§7). `+0xac` is not kept by the port.
 - The mini-games' HUD (`0x4908b0`, `0x458b30`), the bar their player draws (`0x47f9b0`) and the forks' overlay
   (`0x45de60`) are ported since 2026-12-08 (MINIGAME.md). Their ring's centre follows the mini-games' camera
   (CAMERA.md §3.3).

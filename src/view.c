@@ -5803,7 +5803,44 @@ static void script_drain(World *w, Script *sc)
                     for (int j = 0; j < w->nklock; j++) w->klock[j].active = 0;
                     w->klock[k].active = 1;
                 } else if (w->klock[k].n < 5 && m->nargs >= 3) {
-                    int n = w->klock[k].n++;
+                    int n = w->klock[k].n;
+                    Obj *pl = msg_obj(w, m->args[1]);
+                    float p0[3], p1[3];
+                    const InsModel *lmd = o->model >= 0 ? &w->ins.model[o->model] : NULL;
+                    if (pl && pl->model >= 0 && lmd && (int)lmd->nmarker - n - 1 >= 0 &&
+                        obj_marker_pts(w, o, vm_now(w, vm->time), lmd->nmarker - (uint32_t)n - 1, p0, p1)) {
+                        /* 0x467826: the placed object at the lock's marker count - n - 1 (0x4372c0(0, out, idx)):
+                         * +0xc its first point, +0x40 (first - second) normalized, +0x4c (0, 1, 0), +0x34 their
+                         * cross product (+0x4c x +0x40), re-celled (0x413ab0); +0xac = 0 and the mesh mask +0x150 =
+                         * 0xffefffff */
+                        float f[3] = { p0[0] - p1[0], p0[1] - p1[1], p0[2] - p1[2] };
+                        float xx = f[0] * f[0], yy = f[1] * f[1], zz = f[2] * f[2], len = sqrtf((xx + yy) + zz);
+                        if (len > 0) {
+                            float rl = 1.0f / len;
+                            f[0] = rl * f[0], f[1] = rl * f[1], f[2] = rl * f[2];
+                        }
+                        const float up[3] = { 0, 1, 0 };
+                        const float a0[3] = { up[2] * f[1] - up[1] * f[2], up[0] * f[2] - f[0] * up[2],
+                                              f[0] * up[1] - up[0] * f[1] };
+                        const float *ax[3] = { a0, f, up };
+                        float sc[3];
+                        wand_scale_of(w, (int32_t)(m->args[1] & 0xffffff), sc);
+                        obj_detach(w, m->args[1] & 0xffffff);
+                        for (int r = 0; r < 3; r++) {
+                            for (int c = 0; c < 3; c++) pl->rows[r][c] = (float)((double)ax[c][r] * sc[c]);
+                            pl->rows[r][3] = p0[r];
+                        }
+                        pl->placed = 1;
+                        pl->mask = 0xffefffffu;
+                        obj_attach(w, m->args[1] & 0xffffff);
+                        if (w->animlog)   /* --anim-log: LOCKP t lock n placed pos axes(+0x34, +0x40, +0x4c) scale */
+                            fprintf(w->animlog,
+                                    "LOCKP %d %u %d %u %.4f %.4f %.4f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f "
+                                    "%.4f %.4f %.4f\n", vm->time, slot, n, m->args[1] & 0xffffff, p0[0], p0[1], p0[2],
+                                    a0[0], a0[1], a0[2], f[0], f[1], f[2], up[0], up[1], up[2], sc[0], sc[1], sc[2]);
+                    } else if (pl)
+                        fprintf(stderr, "Pas de vecteur dans l'instance lock pour placer les lock\n");
+                    w->klock[k].n++;
                     w->klock[k].e[n].placed = (int32_t)(m->args[1] & 0xffffff);
                     w->klock[k].e[n].collector = (int32_t)(m->args[2] & 0xffffff);
                     w->klock[k].e[n].a = m->nargs >= 4 && m->args[3] != 0xffffffffu ? (int32_t)(m->args[3] & 0xffffff) : -1;
