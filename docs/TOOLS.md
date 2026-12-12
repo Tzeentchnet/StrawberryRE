@@ -75,11 +75,19 @@ look). Level_02 lists five (1387..1391), Level_05 and Level_06 three each, all a
 ## 4. Her matrix
 
 Her `+0x34`, `+0x40`, `+0x4c` follow her facing f = S`+0x1c` (`+0x668`, flat and normalized, PLAYER_MOVE.md §2):
-`+0x34` = (fz, 0, −fx), `+0x40` = −f, `+0x4c` = (0, 1, 0), at scale 1 (read from the original on Garden at every
-frame of 3 s of her walk; which function writes it is not traced). The viewer drew her with her `.ins` rotation until
-now; it now builds her matrix this way once her start has given her a facing (`obj_base`), so she turns as she walks,
-and the tools at her hand with her. Her update `0x451e10` writes `+0x34..+0x54` from a quaternion at `0x452b6c`..`0x452cb6`
-(found 2026-12-07 while porting §10; where the quaternion comes from is not traced).
+`+0x34` = (fz, 0, −fx), `+0x40` = −f, `+0x4c` = (0, 1, 0), at scale 1. The writer is `0x453670` (from `0x453650`,
+which first sets `+0x60` = `+0x3cc`; found 2026-12-12, step 109): it takes the facing S`+0x10` (`0x44caf0` on S =
+`+0x64c`), normalizes it once more (1 / √((z² + y²) + x²) times each, in float), sets d = (−x, y, −z) and up = (0, 1, 0),
+and writes `+0x34` = d × up, `+0x40` = up × `+0x34`, `+0x4c` = up (the cross product `0x4103d0`). For up = (0, 1, 0)
+that is the formula above, exact but for the extra normalization, which moves her axes by about 1e-7 (toolcmp `--frames`
+on the Garden: 412 → 2,201 of 2,208 frames equal). The viewer drew her with her `.ins` rotation until 2026-12-07;
+it builds her matrix this way once her start has given her a facing (`obj_base`), so she turns as she walks, and the
+tools at her hand with her. Her update `0x451e10` then smooths `+0x34..+0x54` (`0x4524db`..`0x452ded`): the first
+time it copies them to her frame `+0x2a8`; while she stands on a press with a node (`+0x318`, its `+0x98`) it slerps
+the frame toward the press node's pose (`0x4b6d40`) at rate 1; else, while the frame's up `+0x2c4` is below 0.99
+(`0x4bd3c0`), toward `+0x34` at 1/3 (`0x3eaaaaab`). Past an angle of 1° (`0x4bd3b8`) the rate is also scaled by
+min(`+0x3ec` × 4.712, angle) / angle (`0x4bd3b0`: 270°/s), and below it the rate is 1. It writes the result to `+0x34` (`0x452b6c`..`0x452cb6`, quaternion to matrix); upright,
+it copies `+0x34` to the frame and leaves it. The port has only the upright case.
 
 ## 5. Checked
 

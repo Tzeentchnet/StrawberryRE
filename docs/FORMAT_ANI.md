@@ -137,7 +137,8 @@ r = (t − f / fps) · fps                      f < nframes − 2
 r = (t − f / fps) / last                     f = nframes − 2; r = 0 when last < 0.0016 (0x4bbf70)
 ```
 
-There is no clamping: the caller keeps `t ≤ duration`. A track without the flag returns −1 (no data).
+There is no clamping: the caller keeps `t ≤ duration`. A track without the flag returns −1 (no data). The port
+clamps f to 0 … nframes − 2 so as not to read past the keys, and leaves r as it comes (since 2026-12-12).
 
 ### 3.2 Rotation (`0x4214c0`)
 
@@ -153,7 +154,44 @@ Unlike Woody's `.ins` slerp (no sign flip, PERSO_MOVE.md §6.6 of WoodyRE), this
 ### 3.3 Position (`0x4217d0`)
 
 Keys at `offset + (rotation ? 8·nframes : 0) + 12·f`: `(1 − r)·p0 + r·p1`, **× 100** (`0x4bb258`), metres to the
-engine's centimetres.
+engine's centimetres. In float it is `(100 − 100r)·p0 + 100r·p1`: r × 100 first (§3.4).
+
+### 3.4 In float (step 109, 2026-12-12)
+
+The x87 runs at 24 bits (control word 0x007f), so every `fadd`, `fmul`, `fdiv` and `fsqrt` rounds to a float; `fpatan`
+and `fsin` keep their extended result until the next operation (the port takes them in double). The order of the
+operations then decides the last bits. `src/level/ani.c` follows the original's:
+
+- the key quaternion `0x4218f0`: w = √(1 − ((z² + y²) + x²));
+- both samplers' frame: `fld t; fmul fps` rounded, `floor` in double; `t − f / fps` rounded; then `· fps` or `/ last`;
+- the samplers' slerp (`0x4214c0`, and `0x43f1d0` for `.ins` mocap calls) sums its dot product w, z, x, y, both before
+  and after the turn to the short arc; the blender's `0x442410` sums x, z, y, w before and z, y, x, w after. Both sum
+  |a − b|² and |a + b|² w, z, y, x. The weights: (1 − r)·θ and θ·r rounded, their `fsin` divided by s and rounded;
+  then a·k0 + k1·b;
+- the position: r × 100 first, then (100 − r100)·p0 + r100·p1.
+
+The blender (`0x441f70`, [DIALOG.md](DIALOG.md) §3) blends the position as f·old + (1 − f)·new with f = `+0x10` /
+`+0xc`, not 1 − (1 − f).
+
+The walk (§4) and the world matrix:
+
+- the rotation (`0x43e9a7`): with (x, y, z) = −(qx, qy, qz), n = ((w² + z²) + y²) + x², s = 2 / n (1 for n = 0);
+  then sx = s·x, sy = s·y, sz = s·z, and each product takes one of them: xx = sx·x, yy = sy·y, zz = sz·z,
+  xy = sy·x, xz = sz·x, yz = sz·y, wx = w·sx, wy = w·sy, wz = w·sz;
+- the offset of a node without a position key: ((oz·P₂ + oy·P₁) + ox·P₀) + P₃ per column of the parent's rows;
+- a node with a rotation and neither a position key nor an ancestor gets the translation 0 (`0x43e990`), not its
+  parent's;
+- the world matrix goes on top after the walk (`0x443d8d`, the clock after `0x43de80`; `'~'` nodes are left out):
+  each element of row r of the model matrix times the base sums its products k = 2, 1, 0, but for row 1's columns 1
+  and 2 and row 3's column 0, which sum k = 0, 2, 1; row 3 then adds the base's translation.
+
+Checked with `tools/toolcmp.py --frames` (the tool at her hand, at nine digits): the Garden's 8 s run 31 → 2,201 of
+2,208 frames equal, with her axes from `0x453670` ([TOOLS.md](TOOLS.md) §4). The 7 left are the frames whose pose ran
+in the frame her looping clip 1004 wrapped: about 1e-6 of rotation, with her clock, the pose's time and her blender
+the original's. Level_03: the blender's slots (rotations and every position the walk reads) equal the original's in
+every frame of the blends of a fresh 6 s run, but for those after clip 1005's restart (ROADMAP §7) and one blend
+within 7.6e-6. The original leaves stack data in the position of a track with a rotation and no position key (the
+port 0); the walk never reads it.
 
 ## 4. Binding and pose
 
@@ -173,7 +211,8 @@ matches per level:
 | Mocapdre | 17 | MG_01/MG_06 `Dreamboat` (17/17) |
 | Mocaptan | 66 | MG_04 `?_DreamTank` (66/66) |
 
-**Pose** (`0x43e730`, walked from the model's first top node with the instance base as parent). Mocap tracks hold
+**Pose** (`0x43e730`, walked from the model's first top node with the identity as parent; the clock puts the
+instance's world matrix on top after, §3.4). Mocap tracks hold
 **model-space** transforms: the result does not depend on the parent's animated transform, except for the nodes that
 have no position key. For each node, through first child / next sibling (`node+0x80/+0x84`, parent `+0x88`):
 

@@ -332,18 +332,19 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–108 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–109 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
    in float. On fresh runs under `--frames` her POSX lines and Level_03's four presses equal the original's in every
    frame, as do the rides' MGX lines on all four mini-games, the cameras' CAMX lines on the Garden, MG_01 and MG_05,
    and the NPCs' NPCX lines on Level_04, 07, 08, MG_02 and MG_05 (`tools/constcmp.py` checks the constants). The
-   wand's fade and her blender's count are the original's too (toolcmp `--frames`); the tool at her hand is within
-   2.5e-4. Next her pose in the original's order: the samplers `0x4214c0` / `0x4217d0`, the slerps `0x43f1d0` /
-   `0x442410` (`fpatan` and `fsin` unrounded), the blend `0x441f70`, the walk `0x43e730` and her base, measured with
-   toolcmp's TOOLX lines. Still left out: the cinematic node's pose (axes 1.5e-7 off), her sweep's frame `+0x2a8` in
-   the walls, the ride's hop in a run, the HUD ring's 5 pixels.
+   wand's fade and her blender's count are the original's too, and since step 109 her pose: the samplers, slerps,
+   blender, walk and world matrix in the original's order, with her axes as `0x453670` builds them. toolcmp `--frames`:
+   the tool at her hand equals the original's in 2,201 of the Garden's 2,208 frames (the 7 others follow her clip's
+   wrap, about 1e-6), and in Level_03 wherever her clock is the original's. Still left out: the cinematic node's pose
+   (axes 1.5e-7 off), her sweep's frame `+0x2a8` in the walls and her smoothing of `+0x34` while tilted or on a press
+   node (`0x4524db`, [docs/TOOLS.md](docs/TOOLS.md) §4), the ride's hop in a run, the HUD ring's 5 pixels.
 2. Level_03's landing blends (blendcmp `--frames`: 1007 → 1009 and 1009 → 1004 0.01 to 0.03 s early) and its clip
    1005, which the original restarts at 0.18 s and the viewer plays once at 0.17 s (toolcmp's ANIMX lines). Level_07's
    sound event 33 (soundcmp), queued in the drain after the viewer's tick at 88, the original's at 87.

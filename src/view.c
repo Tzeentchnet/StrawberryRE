@@ -6593,9 +6593,16 @@ static void obj_base(const World *w, const Obj *o, Mat34 *base)
     else if (o->placed) memcpy(base->m, o->rows, sizeof base->m);
     else instance_rows(&w->ins.model[o->model].inst[o->inst], base->m);
     if (o->type == 1 && (int32_t)(o - w->obj) == w->player_slot) {   /* she stands on the floor (player_feet) */
-        if (w->player_started) {   /* and turns with her facing f (S+0x1c): +0x34 = (fz, 0, -fx), +0x40 = -f,
-                                    * +0x4c = (0, 1, 0), times her scale (read from the original, docs/TOOLS.md §4) */
-            const float *f = w->player.face;
+        if (w->player_started) {   /* and turns with her facing f (S+0x10), as 0x453670 builds her axes: f once
+                                    * more normalized (1 / sqrt((z z + y y) + x x) times each), d = (-fx, fy, -fz),
+                                    * +0x34 = d x up = (fz, 0, -fx), +0x40 = up x +0x34 = -f, +0x4c = up = (0, 1, 0)
+                                    * (exact for up = (0, 1, 0)), times her scale (docs/TOOLS.md §4) */
+            const float *f0 = w->player.face;
+            float len = sqrtf((f0[2] * f0[2] + f0[1] * f0[1]) + f0[0] * f0[0]), f[3] = { f0[0], f0[1], f0[2] };
+            if (len > 0) {
+                float inv = 1 / len;
+                for (int k = 0; k < 3; k++) f[k] = inv * f0[k];
+            }
             const float *s = w->ride.on ? w->ride_scale : w->ins.model[o->model].inst[o->inst].scale;
             const float ax[3][3] = { { f[2], 0, -f[0] }, { -f[0], 0, -f[2] }, { 0, 1, 0 } };
             for (int r = 0; r < 3; r++)

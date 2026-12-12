@@ -148,26 +148,48 @@ static void key_quat(const unsigned char *p, float q[4])   /* 0x4218f0: three si
     q[0] = (float)s21(a >> 11) * (1.0f / 524288.0f);
     q[1] = (float)s21(((a & 0x7ff) << 10) | (b >> 22)) * (1.0f / 524288.0f);
     q[2] = (float)s21(b) * (1.0f / 524288.0f);
-    float w = 1 - q[0] * q[0] - q[1] * q[1] - q[2] * q[2];
+    float w = 1 - ((q[2] * q[2] + q[1] * q[1]) + q[0] * q[0]);   /* the x87's order */
     q[3] = sqrtf(w > 0 ? w : 0);   /* the original takes no fabs; no key needs one (FORMAT_ANI.md §2.3) */
 }
 
-/* 0x442410 (the blender's) and the samplers' 0x43f1d0: past |dot| 0.999 a lerp with b's sign, else b turned to the
- * short arc (|a - b|^2 > |a + b|^2) and the slerp of sin((1 - r) th) / s, sin(r th) / s */
-void ani_slerp(const float a[4], const float b[4], float r, float out[4])
+/* the slerps in float, in the original's order (the x87 at 24 bits rounds each operation to a float; fpatan and fsin
+ * keep their extended result, taken here in double until the next operation). Past |dot| 0.999 a lerp with b's sign,
+ * else b turned to the short arc (|a - b|^2 > |a + b|^2, both summed w, z, y, x) and the slerp of sin((1 - r) th) / s,
+ * sin(r th) / s. The two differ only in the order of their dot products: the samplers' 0x4214c0 (and 0x43f1d0) sum
+ * w, z, x, y both times; the blender's 0x442410 x, z, y, w first and z, y, x, w after the turn */
+static float dot_wzxy(const float a[4], const float b[4])
 {
-    float s1 = 1, d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-    if (d > 0.999f || d < -0.999f) {
-        s1 = d > 0 ? 1.0f : -1.0f;
-        for (int k = 0; k < 4; k++) out[k] = (1 - r) * a[k] + s1 * r * b[k];
+    return ((b[3] * a[3] + b[2] * a[2]) + b[0] * a[0]) + b[1] * a[1];
+}
+
+static void slerp(const float a[4], const float b[4], float r, float out[4], int blender)
+{
+    float d = blender ? ((a[0] * b[0] + a[2] * b[2]) + a[1] * b[1]) + b[3] * a[3] : dot_wzxy(a, b);
+    if (d > 0.999f || d < -0.999f) {   /* 0x4bbda8, 0x4bbf6c */
+        float u = 1 - r;
+        for (int k = 0; k < 4; k++) out[k] = d > 0 ? u * a[k] + r * b[k] : u * a[k] - r * b[k];
         return;
     }
-    float dm = 0, dp = 0;
-    for (int k = 0; k < 4; k++) dm += (a[k] - b[k]) * (a[k] - b[k]), dp += (a[k] + b[k]) * (a[k] + b[k]);
-    if (dm > dp) s1 = -1, d = -d;
-    float s = sqrtf(fabsf(1 - d * d)), th = atan2f(s, d);
-    float k0 = s != 0 ? sinf((1 - r) * th) / s : 1 - r, k1 = s != 0 ? sinf(r * th) / s : r;
-    for (int k = 0; k < 4; k++) out[k] = k0 * a[k] + s1 * k1 * b[k];
+    float dm[4], dp[4], c[4];
+    for (int k = 0; k < 4; k++) dm[k] = a[k] - b[k], dp[k] = a[k] + b[k];
+    float sm = ((dm[3] * dm[3] + dm[2] * dm[2]) + dm[1] * dm[1]) + dm[0] * dm[0];
+    float sp = ((dp[3] * dp[3] + dp[2] * dp[2]) + dp[1] * dp[1]) + dp[0] * dp[0];
+    for (int k = 0; k < 4; k++) c[k] = sm > sp ? -b[k] : b[k];
+    d = blender ? ((c[2] * a[2] + c[1] * a[1]) + c[0] * a[0]) + c[3] * a[3] : dot_wzxy(a, c);
+    float s = sqrtf(fabsf(1 - d * d));
+    double th = atan2((double)s, (double)d);   /* fpatan */
+    float k0 = 1 - r, k1 = r;   /* s = 0: the port's guard */
+    if (s != 0) {
+        k0 = (float)(sin((double)(float)((double)(1 - r) * th)) / (double)s);
+        k1 = (float)(sin((double)(float)(th * (double)r)) / (double)s);
+    }
+    for (int k = 0; k < 4; k++) out[k] = a[k] * k0 + k1 * c[k];
+}
+
+/* 0x442410, the blender's */
+void ani_slerp(const float a[4], const float b[4], float r, float out[4])
+{
+    slerp(a, b, r, out, 1);
 }
 
 /* frame f and the fraction r at t (both samplers, FORMAT_ANI.md §3.1); the clamps are the port's: the caller keeps t
@@ -181,12 +203,11 @@ static uint32_t frame_at(const Ani *a, const AniClip *c, float t, float *r)
     float d = t - (float)f / a->fps;
     if (f == c->nframes - 2) *r = c->last >= 0.0016f ? d / c->last : 0;   /* 0x4bbf70 */
     else *r = d * a->fps;
-    if (*r < 0) *r = 0;
-    if (*r > 1) *r = 1;
     return f;
 }
 
-/* 0x4214c0 / 0x4217d0 for one track: rot and pos filled, flags returned (2 = rotation, 1 = position) */
+/* 0x4214c0 / 0x4217d0 for one track: rot and pos filled, flags returned (2 = rotation, 1 = position). The position
+ * takes r x 100 first: (100 - 100 r) k0 + 100 r k1 */
 static uint32_t sample(const Ani *a, int clip, int32_t track, float t, float q[4], float p[3])
 {
     const AniClip *c = &a->clip[clip];
@@ -197,15 +218,16 @@ static uint32_t sample(const Ani *a, int clip, int32_t track, float t, float q[4
         float q0[4], q1[4];
         key_quat(a->keys + off + 8 * (size_t)f, q0);
         key_quat(a->keys + off + 8 * (size_t)f + 8, q1);
-        ani_slerp(q0, q1, r, q);
+        slerp(q0, q1, r, q, 0);
     }
     if (e & 1) {   /* x 100 (0x4bb258): metres to centimetres */
         const unsigned char *k0 = a->keys + off + (e & 2 ? 8 * (size_t)c->nframes : 0) + 12 * (size_t)f;
+        float r1 = r * 100.0f, r0 = 100.0f - r1;
         for (int k = 0; k < 3; k++) {
             float u, v;
             memcpy(&u, k0 + 4 * k, 4);
             memcpy(&v, k0 + 12 + 4 * k, 4);
-            p[k] = ((1 - r) * u + r * v) * 100.0f;
+            p[k] = r1 * v + r0 * u;
         }
     }
     return e & 3;
@@ -265,11 +287,11 @@ static void blend_node(const AWalk *w, uint32_t k, uint32_t has, float q[4], flo
     AniBlend *b = w->blend;
     if (!(has & 2)) q[0] = q[1] = q[2] = 0, q[3] = 1, p[0] = p[1] = p[2] = 0;
     if (!(has & 5)) p[0] = p[1] = p[2] = 0;   /* the original leaves what the failed sampler wrote; never read */
-    if (w->w < 1) {
+    if (b->left > 0) {   /* f = +0x10 / +0xc: the rotation slerp(old, q, 1 - f), the position f old + (1 - f) p */
         const float *o = b->slot[!b->cur][k];
-        float r = 1 - w->w;
-        ani_slerp(o, q, w->w, q);
-        for (int c = 0; c < 3; c++) p[c] = r * o[4 + c] + w->w * p[c];
+        float f = b->left / b->dur, r = 1 - f;
+        ani_slerp(o, q, r, q);
+        for (int c = 0; c < 3; c++) p[c] = f * o[4 + c] + r * p[c];
     }
     float *d = b->slot[b->cur][k];
     memcpy(d, q, 4 * sizeof *q);
@@ -318,11 +340,12 @@ static void awalk(AWalk *w, int32_t i, const Mat34 *parent, int depth)
                     hoff = 1;
                 }
             }
-            if (has & 2) {
-                float x = -q[0], y = -q[1], z = -q[2], qw = q[3], nn = x * x + y * y + z * z + qw * qw;
-                float s = nn != 0 ? 2.0f / nn : 1.0f;
-                float xx = s * x * x, yy = s * y * y, zz = s * z * z, xy = s * x * y, xz = s * x * z, yz = s * y * z;
-                float wx = s * qw * x, wy = s * qw * y, wz = s * qw * z;
+            if (has & 2) {   /* 0x43e9a7, in its order: s x, s y, s z first, then each product with one of them */
+                float x = -q[0], y = -q[1], z = -q[2], qw = q[3], nn = ((qw * qw + z * z) + y * y) + x * x;
+                float s = nn != 0 ? 2.0f / nn : 1.0f;   /* 0x4bbdc0 */
+                float sx = s * x, sy = s * y, sz = s * z;
+                float xx = sx * x, yy = sy * y, zz = sz * z, xy = sy * x, xz = sz * x, yz = sz * y;
+                float wx = qw * sx, wy = qw * sy, wz = qw * sz;
                 /* the row-vector rows of aniparse.quat_matrix, stored as columns */
                 float R[3][3] = { { 1 - (yy + zz), xz - wy, -(xy + wz) },
                                   { xz + wy, 1 - (xx + yy), -(yz - wx) },
@@ -332,10 +355,12 @@ static void awalk(AWalk *w, int32_t i, const Mat34 *parent, int depth)
             }
             if (has & 1) {
                 o->m[0][3] = -p[0], o->m[1][3] = -p[2], o->m[2][3] = p[1];
-            } else if (hoff) {
+            } else if (hoff) {   /* 0x43e93d: z, y, x */
                 for (int r = 0; r < 3; r++)
-                    o->m[r][3] = parent->m[r][0] * off[0] + parent->m[r][1] * off[1] + parent->m[r][2] * off[2] +
+                    o->m[r][3] = ((off[2] * parent->m[r][2] + off[1] * parent->m[r][1]) + off[0] * parent->m[r][0]) +
                                  parent->m[r][3];
+            } else if (has & 2) {   /* 0x43e990: a rotation and no offset puts the node at 0 */
+                o->m[0][3] = o->m[1][3] = o->m[2][3] = 0;
             }
             if (depth < 256) awalk(w, n->first_child, o, depth + 1);
         }
@@ -362,12 +387,15 @@ void ani_pose_blend(const Ani *a, const int32_t *bind, const InsModel *m, const 
     }
     for (uint32_t i = 1; i <= m->nnode; i++) {   /* base . model */
         Mat34 r;
-        for (int y = 0; y < 3; y++) {
-            for (int x = 0; x < 4; x++)
-                r.m[y][x] = base->m[y][0] * out[i].m[0][x] + base->m[y][1] * out[i].m[1][x] +
-                            base->m[y][2] * out[i].m[2][x];
-            r.m[y][3] += base->m[y][3];
-        }
+        for (int y = 0; y < 3; y++)
+            for (int x = 0; x < 4; x++) {   /* engine row x of the model times the base: 0x443d8d sums its products
+                                             * k = 2, 1, 0, except row 1's columns 1 and 2 and row 3's column 0
+                                             * (k = 0, 2, 1) */
+                const float *bm = base->m[y];
+                float p0 = out[i].m[0][x] * bm[0], p1 = out[i].m[1][x] * bm[1], p2 = out[i].m[2][x] * bm[2];
+                r.m[y][x] = (x == 1 && y > 0) || (x == 3 && y == 0) ? (p0 + p2) + p1 : (p2 + p1) + p0;
+                if (x == 3) r.m[y][3] += bm[3];
+            }
         out[i] = r;
     }
     out[0] = *base;

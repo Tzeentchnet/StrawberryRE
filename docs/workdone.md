@@ -2420,3 +2420,37 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Not done.** Her pose in the original's float order (the samplers `0x4214c0` / `0x4217d0`, the slerp
       `0x43f1d0` / `0x442410`, the blend `0x441f70`, the walk `0x43e730`, her base); the other readers of
       `[0x55a110]` under `--vm-frames`; Level_03's restart of clip 1005 (ROADMAP §7).
+109. ~~Her pose in float (Phase 5).~~ Done 2026-12-12 ([docs/FORMAT_ANI.md](FORMAT_ANI.md) §3.4, §4,
+    [docs/TOOLS.md](TOOLS.md) §4):
+    - **Traced.** toolcmp `--frames` (TOOLX: the tool at her hand at nine digits) on the saved fresh Garden (8 s) and
+      Level_03 runs, and a new Garden run with ANIMX lines. Two run-time tracers kept under `out/b109/py`: `posetr.py`
+      (each mocap pose call `0x43dfa3` with its time) and `tbl.py` (toolcmp's run plus every blender write `0x44237c`
+      while a blend runs: both slots of each node).
+    - **Found.**
+      - The samplers, slerps, blender, walk and world matrix in the original's float order (FORMAT_ANI.md §3.4): the key
+        quaternion's w, the slerps' dot products (the samplers w, z, x, y; the blender's x, z, y, w and z, y, x, w),
+        the position's r × 100 first, the blender's position f·old + (1 − f)·new, the walk's s·x, s·y, s·z products and
+        its norm, the offset's z, y, x sum, and the world matrix `0x443d8d`, which the clock puts on after the walk
+        with its own per-element order.
+      - A node with a rotation and neither a position key nor an ancestor gets the translation 0 (`0x43e990`).
+      - Her axes `+0x34..+0x4c` are written by `0x453670`: the facing S`+0x10` normalized once more, then two cross
+        products with up = (0, 1, 0). The port used the facing as it was, about 1e-7 off in x and z.
+      - Her update smooths her axes toward a press node's pose or while she is tilted (`0x4524db`..`0x452ded`,
+        TOOLS.md §4); upright it copies them to her frame `+0x2a8`.
+      - The original poses her once a frame and leaves stack data in the slot position of a track with a rotation and
+        no position key; the walk never reads it.
+    - **Ported.** `src/level/ani.c`: the above (`slerp` with the dot order of each caller; `ani_slerp` is the
+      blender's), the sampler's r unclamped. `src/view.c` `obj_base`: her axes as `0x453670` builds them.
+    - **Checked.**
+      - toolcmp `--frames`, Garden 8 s: 31 → 2,201 of 2,208 TOOLX frames equal (her axes' y components 1,900 → 7 off
+        after the order, x and z after `0x453670`). The 7 left follow the frames her clip 1004 wraps: about 1e-6 of
+        rotation with her clock, the pose's time and blender equal; not found.
+      - Level_03 (saved run): from 0.47 s every frame equal but 0.77–0.84 s, which follows clip 1005's restart. A fresh
+        6 s run: the blender's slots equal in every blend but the one after the restart and one within 7.6e-6.
+      - camcmp `--frames` (Garden, Level_01, MG_01, MG_05), npccmp `--frames` (Level_04, 07, 08, MG_02, MG_05),
+        movecmp and mgcmp `--frames` on every saved level: as the last build.
+      - The compare suite without the flags and with `--stalls`: every summary equal.
+      - All 15 levels run 60 s. Against the last build: MG_02 to MG_05 byte-equal, the TOOL lines within 0.001, the
+        mini-games' WAKE within 0.016. `tools/constcmp.py`: 204 match, none off.
+    - **Not done.** The 7 wrap frames; her smoothing while tilted or on a press node (`0x4524db`); Level_03's
+      restart of clip 1005 (ROADMAP §7).
