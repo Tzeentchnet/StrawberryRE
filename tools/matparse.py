@@ -296,7 +296,7 @@ def main(argv):
         return 0
     files = argv or default_files()
     if not files:
-        print('no .mat files (install the game into game/ first, see README)')
+        print('no .mat files (install the game into game/ first, see docs/BUILDING.md)')
         return 1
     failed = 0
     for path in files:

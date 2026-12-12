@@ -1,0 +1,119 @@
+# USAGE: the installer, the launcher and the engine preview, option by option
+
+How to use `StrawberryRE.exe` as it is now: installing the original game from a disc, starting it, changing its
+settings, and running the recomp's engine preview (`--view`). The short version is in the [README](../README.md); what
+the original setup does and why the installer differs is in [INSTALL.md](INSTALL.md).
+
+## 1. The install window
+
+Double-click `StrawberryRE.exe`. When it finds no install, it opens the install window. The game's disc is picked up
+from a CD/DVD drive if it is in one; otherwise choose a disc image or a folder copy. Then pick the folder, the voice
+language and the options, and press **Install**, then **Play**. The window does the same as `--install` (§3), with a
+progress bar, and copies `StrawberryRE.exe` into the folder it installs into. `StrawberryRE.exe --setup` opens the
+window even when an install exists.
+
+## 2. The commands
+
+```
+StrawberryRE.exe --install <Shortcake.mds | image.iso | image.cue | E: | folder> [--dest DIR] [--lang eng|fra|nor|dan] [--all-voices] [--print]
+                 [--fullscreen | --borderless] [--scale 1-4] [--mode WxH] [--pad keyboard|analog|digital] [--skip-intro]
+                 [--quality 0-2]
+StrawberryRE.exe --setup
+StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]
+StrawberryRE.exe --config [DIR] [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]
+StrawberryRE.exe --verify [DIR]
+StrawberryRE.exe --list <image | drive | folder>
+StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync] [--fullscreen]
+                 [--renderer d3d11|vulkan] [--debug] [--skip-intro | --intro]
+                 [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]
+```
+
+`StrawberryRE.exe --help` lists them all.
+
+## 3. `--install`
+
+`--install` reads the disc image directly (no mounting, no temporary copy of the 559 MB `DATA1.CAB`) and writes
+`Strawberry.exe`, `d3dx9_29.dll`, the shaders and the game data into `DIR` (default `%LOCALAPPDATA%\StrawberryRE`).
+It installs nothing system-wide: no DirectX redistributable, no registry entries, no admin rights. The original
+`Strawberry.exe` is copied unmodified.
+
+- **Languages.** The game asks for its language at every start, so the text of all four languages is installed, but
+  only the voices of `--lang` (`--all-voices` for all four).
+- **Verification.** From the known disc it checks every file against its SHA-1s (other editions: §6).
+- **Settings.** It writes the game's `general.cfg` (see [SETUP.md](SETUP.md); `--mode WxH`, `--pad analog`,
+  `--quality`), so `Detect.exe` does not need to run.
+- **Windowed-mode shim.** On Windows 11 the original's full screen stays black after the logo videos, so `--install`
+  also puts our windowed-mode shim next to it (`d3d9.dll` + `StrawberryRE.ini`; `Strawberry.exe` itself is not
+  changed). The shim also frees the mouse and keeps the cursor visible in the window. `--borderless` and `--scale N`
+  set its window; `--fullscreen` leaves it out (and removes an earlier one of ours; any other `d3d9.dll` is left
+  alone). Its settings are in the `[Original]` section of `StrawberryRE.ini` (`Windowed`, `Borderless`, `Scale`,
+  `FreeMouse`, `Cursor`, `Log`, `SkipIntro`, `Shot`).
+- **Working directory.** Run `Strawberry.exe` with the install folder as its working directory: it finds its files
+  relative to it, and exits without a window otherwise. `--play` does this for you.
+
+`--verify` re-checks an install against its `install.json`.
+
+## 4. `--play`
+
+`--play` starts the original with the right working directory (default folder: next to `StrawberryRE.exe`, else
+`%LOCALAPPDATA%\StrawberryRE`). Double-clicking `StrawberryRE.exe` does the same once an install exists.
+
+The logo videos at start can be skipped: `SkipIntro=1` in `StrawberryRE.ini` (written by `--install --skip-intro`), or
+`--play --skip-intro` / `--intro` for one run. The game goes straight to its language screen, and the story videos
+later in the game still play. This needs the windowed-mode shim.
+
+The original pauses while its window is not in the foreground.
+
+## 5. `--config` and `--list`
+
+`--config` rewrites `general.cfg` (the original's settings: display mode, quality, the pad mode). `--list` prints every
+file of a disc or image with its size and SHA-1, marked against the known disc.
+
+## 6. What has been tested
+
+- **One disc**: the French/Nordic "Charlotte aux Fraises" disc (French, English, Norwegian, Danish; `Strawberry.exe`
+  SHA-1 `91893096da02be870caa3ed69d6550775e8de36e`). Every installed file is checked against its SHA-1s.
+- **Other editions** (English-only, German, Spanish, other revisions) have **never been tried on a real disc**. The
+  installer tells the known disc by the sizes of its `Setup.exe` and `DATA1.CAB`; any other disc is installed as
+  another edition: files equal to the known disc's are marked verified, the rest "unverified" (`"known_disc": false`
+  in `install.json`, and `--verify` then checks them against that install's own hashes). A missing `Detect_<LANG>.exe`
+  or `d3dx9_29.dll` is only a warning there. Whether those editions run, and whether the recomp reads their data, is
+  unknown. If you have one, please open an issue with the output of `StrawberryRE.exe --list <your disc>` (file names,
+  sizes and SHA-1s; no game data) and whether it installs and runs.
+- **Windows 11** only so far (Windows 10 is expected to work, but is untested). No Linux or macOS build yet.
+- **Disc sources**: `.mds/.mdf`, `.iso`, `.cue/.bin`, `.ccd/.img`, a mounted drive and a folder copy. `.nrg` (Nero)
+  images are not read: mount or convert them.
+- **The recomp's Vulkan renderer** has not been tried on AMD or Intel GPUs yet. Direct3D 11 is the default.
+
+## 7. The engine preview: `--view`
+
+**Experimental.** `--view LEVEL` (`LvlMenu`, `Garden`, `Level_01`…`08`, `MG_01`…`06`) runs the recomp's own engine on
+the installed data: the level with its scripts, the player, the NPCs, the tools, the mini-games, the sound, the voices
+and subtitles, the HUD and the menus. `--view LvlMenu` starts as the game does (logo videos, language page, save slots)
+and moves between levels as the game does. It is played with the keyboard, using the original's keys
+([INPUT.md](INPUT.md)); game controllers are not supported yet. It is a developer viewer, not the finished game: the
+cartoon outlines, the shadows, most particles, some objects and some camera motions are missing, and it has no settings
+page. [ROADMAP.md](../ROADMAP.md) Phase 5 lists what is left. Compare against the original before reporting a bug.
+
+- **Renderer.** It draws through Direct3D 11, or Vulkan when D3D11 cannot start (`--renderer d3d11|vulkan` picks one,
+  `--debug` turns on the API's validation). `--only sky|world|models` draws one part; `--no-models` leaves the models
+  out.
+- **Cameras.** The level is seen through its own camera (the scripts' follow, fixed and cut-scene cameras,
+  [CAMERA.md](CAMERA.md)) unless `--cam` is given; G switches to the free camera. With the free camera, right mouse
+  drag or the arrow keys look around; WASD move, Q/E go down/up, Shift is faster. C prints the camera as a `--cam`
+  value.
+- **Window.** F12 saves a PNG, F11 or Alt+Enter toggles borderless full screen. `--shot FILE.png` saves one frame and
+  exits (`python tools/backendcmp.py` takes the same shot through D3D11 and Vulkan and compares them).
+- **Videos.** Any key skips the logo videos (`--skip-intro`, or `SkipIntro=1` in `StrawberryRE.ini`, leaves them
+  out), and the bonus area's trailer plays too: the recomp decodes the Cinepak videos itself ([VIDEO.md](VIDEO.md)).
+
+## 8. Comparing with the original
+
+`Shot=1` in the `[Original]` section of `StrawberryRE.ini` makes F12 in `Strawberry.exe` save `shots\orig_NNNN.png`.
+Each picture gets a `.txt` with that frame's camera and the `--view` arguments that show the same view, plus the
+frame's sky draws (their textures as `.skyN.png`). `python tools/shotcmp.py --level Garden` does both runs and puts the
+two pictures side by side in `out\shots`; its shot also saves `.aftersky.png`, the original's target right after its
+sky pass.
+
+With `STRAWBERRYRE_PROBE="x,y;x,y"` set, the shim lists in `.probe.txt` every draw of that frame that changes one of
+those pixels (call site, FVF, texture, colour): the quickest way to find out which code drew something.

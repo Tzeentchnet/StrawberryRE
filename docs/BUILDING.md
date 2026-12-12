@@ -1,0 +1,80 @@
+# BUILDING: the build, the Python tools, the visual checks and the repository layout
+
+For contributors. How to build `StrawberryRE.exe` and the shim, what the analysis and comparison tools need, and where
+things live. Using the built exe is in [USAGE.md](USAGE.md).
+
+## 1. Building
+
+Windows 10/11, nothing to install first:
+
+```
+build.bat          StrawberryRE.exe
+build.bat dev      out\strawberryre.exe (console build)
+build.bat ekorun   out\ekorun.exe (test harness of the script VM, docs/VM.md)
+build.bat shim     build\original\d3d9.dll only (the windowed-mode shim for the original exe)
+build.bat shaders  build\shaders\shaders_dxbc.h and shaders_spirv.h only (src\shaders\*.hlsl through tools\hlslc.c:
+                   Windows' d3dcompiler_47.dll for D3D11/D3D9, DXC for Vulkan's SPIR-V)
+```
+
+The C compiler is [Zig](https://ziglang.org) 0.16.0. A `zig` on `PATH` or `pip install ziglang` is used if present,
+otherwise `build.bat` downloads the official build once into `tools\zig` and checks its SHA-256. The SPIR-V compiler is
+[DXC](https://github.com/microsoft/DirectXShaderCompiler): a Vulkan SDK's or one on `PATH` is used if present,
+otherwise the official v1.9.2609 release is downloaded once into `tools\dxc` and its SHA-256 checked the same way. The
+Vulkan declarations the build needs are in the repository (`src\render\vk_min.h`, from `tools\vkhdr.py`); running the
+Vulkan renderer needs only the GPU driver's `vulkan-1.dll`.
+
+## 2. The Python tools
+
+The Python tools in `tools\` need Python 3.10 or later.
+
+- **Disc and install tools** need nothing else.
+- **Analysis tools** for `Strawberry.exe` (`disasm.py`, `funcinfo.py`, `comcalls.py`, `coverage.py`, …; see
+  [ANALYSE.md](ANALYSE.md)) also need `pip install capstone pefile`.
+- **Script VM tools** (`ekodisasm.py`, `vmtrace.py`, `tracecmp.py`, `typemap.py`) are described in [VM.md](VM.md).
+- **Data-format parsers** (`insparse.py`, `gelparse.py`, `hsmparse.py`, `matparse.py`, `colvislit.py`,
+  `stsparse.py`, `mb2parse.py`, `aniparse.py`, `rckparse.py`, `vsconst.py`, …) are described in the format notes:
+  [FORMAT_INS.md](FORMAT_INS.md), [FORMAT_GEL.md](FORMAT_GEL.md), [FORMAT_HSM.md](FORMAT_HSM.md),
+  [FORMAT_MAT.md](FORMAT_MAT.md), [FORMAT_COL_VIS_LIT.md](FORMAT_COL_VIS_LIT.md), [FORMAT_STS.md](FORMAT_STS.md),
+  [FORMAT_MB2.md](FORMAT_MB2.md), [FORMAT_ANI.md](FORMAT_ANI.md), [FORMAT_RCK.md](FORMAT_RCK.md),
+  [FORMAT_VSH.md](FORMAT_VSH.md).
+- **Render states.** `rstates.py` runs the original with the shim's render-state logger on every level and checks the
+  renderer's closed pipeline list against it ([RENDER_STATES.md](RENDER_STATES.md)).
+- **Comparisons with the original** (`shotcmp.py`, `backendcmp.py`, `movecmp.py`, `camcmp.py`, …) are described with
+  the systems they check; the screenshot workflow is in [USAGE.md](USAGE.md) §8.
+
+Most tools read the installed game from `game\` (§4). Unpack the disc into `extract\` with
+`python tools/discscan.py <disc> --extract extract`, then install from it with `python tools/devinstall.py`
+(`--windowed` adds the shim); or `StrawberryRE.exe --install <disc> --dest game`.
+
+## 3. Visual checks in Blender
+
+Visual checks use [Blender](https://www.blender.org) (5.x).
+
+- `python tools/export_gltf.py Garden` (or `all`) writes a level as glTF 2.0 with its textures to `EXPORT/Garden/`,
+  where `EXPORT` is the `STRAWBERRYRE_EXPORT` environment variable, or `~/StrawberryRE-export` when it is not set
+  (`--out DIR` to change; never inside the repository, since it is game data; `tools/rckparse.py --export` uses the
+  same folder).
+- `blender -b --factory-startup --python tools/blender_check.py -- EXPORT/Garden/Garden.gltf --views top,persp`
+  renders preview PNGs next to it and saves a `.blend` to open in the Blender UI (`--views focus --focus model0_`
+  frames one model).
+- `python tools/export_gltf.py Garden --anim` writes each animated model with its skeleton and `Mocap*.ani` clips to
+  `.../Garden/anim/`, and `blender_check.py FILE --clips 0,2,15` renders the bind pose and those clips.
+
+## 4. Repository layout
+
+| Folder | What | In git |
+|---|---|---|
+| `src\` | the engine (C99) | yes |
+| `tools\` | analysis and extraction tools (Python) | yes |
+| `docs\` | format and system notes | yes |
+| `extract\` | files unpacked from your disc (`tools\discscan.py --extract`) | **no** |
+| `game\` | an installed copy of the original game, for tracing and for the analysis tools | **no** |
+| `out\` | dev builds and analysis output (`disasm_full.txt`, `coverage.html`, …: code and strings of the original) | **no** |
+| `ref\WoodyRE` | read-only reference checkout of WoodyRE (see [ref/README.md](../ref/README.md)) | **no** |
+
+Nothing from the disc is ever committed: the git-ignored folders above hold game data or code derived from it.
+
+## 5. Provenance
+
+The project is GPL-3.0-or-later. Code derived from WoodyRE (GPL-3.0-or-later) keeps a provenance header naming the
+WoodyRE file and commit it comes from.
