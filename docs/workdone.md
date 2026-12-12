@@ -2678,3 +2678,29 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       the three objects' cull spheres equal to the original's. All 15 levels' 60 s logs equal to step 116's but the new
       `LOCKP` lines (Level_03, 05, 06, 07, 08).
     - **Not done.** The bonus collectors' fill and the locks' sequence (HUD.md §8).
+118. ~~The dashboard's particles (Phase 5).~~ Done 2026-12-12 ([docs/HUD.md](HUD.md) §8):
+    - **Traced.** `out/b115/py/dshtr.py` logs the original's dashboard callbacks (`0x490be0`, `0x494230`, `0x494410`,
+      `0x4945a0`, `0x4946a0`) with each slot's fields, their sprite calls and the spawns (`0x490ce0`, `0x4941c0`,
+      `0x4943a0`); `out/b115/py/dshchk.py` runs the port's formulas on them.
+    - **Found.** The pool `[0x559e6c]` (20 slots, groups 0 and 1) holds the gauge's sparkles (group 1, run in the
+      gauge's draw) and the pickups' flights to the panel with their trails (group 0, run before the outfit icon). The
+      sparkles and the trails draw rand(), 9 and 20 in Level_07's first 20 s; the trails come every 0.04 s of a flight
+      as its frames see them.
+    - **Ported.** `src/hud.c`: the pool (`DashPart`, `dash_alloc`, `dash_run`, `dash_draw`), the sparkle in
+      `gauge_tick`, `hud_dash_seed` / `hud_dash_energy`, sprites 34 and 37; `src/view.c`: the particles' launch
+      (`ph_launch`) starts the flights (the distance now in floats as the original's), `--anim-log` `DASHS`.
+    - **Checked.**
+      - Level_07, 20 s: 225 of the original's sprite calls and spawns equal to the port's formulas on its slots
+        (sprite, angle, colour, blend; position and scale within 5e-5). The port's run: sparkles from tick 16 every
+        0.09 s at x 483..578 (the original's from 14 at 484..578, its frames 9–10 ticks apart); the first flight at
+        tick 118 from (220.86, 240.00), distance 943.40 (the original's 220.8612, 239.9999, 943.3988).
+      - `tools/textcmp.py --level Level_08 --wait 15`: 29 quads in both (25 in the viewer before); the four sparkles'
+        ages and angles differ with the frames and the stream.
+      - The 60 s logs change from the first sparkle or flight on in Level_03..08, MG_01, 03, 05, 06 (the rand() stream);
+        Garden, Level_01, 02, MG_02, 04 equal. The compare suite with and without `--stalls`: only rand-dependent
+        lines move (the fidget picks: Level_04 and Level_07 now aligned, Level_06 less; MG_06's rand() count closer
+        to the original's, 1526 of 1606 at tick 1600 against 1511).
+    - **Not done.** The pool's menu users, the flights of types 22 and 27 (classes not ported).
+    - **Seen on the way.** Two `--time 1.27` shots of Level_07 differ from run to run (23,183 pixels with the same
+      exe, step 117's too), so a backend comparison there needs a steadier frame; Level_08 at 15 s: D3D11 and Vulkan
+      equal.

@@ -4056,8 +4056,8 @@ static int wh_eye(void *c, float out[3]);
 static int mh_project(void *c, const float p[3], float out[2]);
 /* 0x49577b, the take's burst once its first particle is a fifth of its way: her +0xc, 100 up, on camera 0's screen
  * (0x40c270, 0x413790) and its distance from the eye [0x55a118] go to 0x494190 (a seed) or 0x4943a0 (an energy
- * pickup), the dashboard's particle that flies to the panel (docs/HUD.md §8: not ported). --anim-log: DASH t kind x y
- * dist */
+ * pickup), the dashboard's particle that flies to the panel (src/hud.c, docs/HUD.md §8). --anim-log: DASH t kind x
+ * y dist */
 static void ph_launch(void *c, int kind)
 {
     World *w = c;
@@ -4066,10 +4066,12 @@ static void ph_launch(void *c, int kind)
     float p[3] = { f[0], (float)((double)f[1] + 100.0f), f[2] }, s[2] = { 0, 0 }, eye[3] = { 0, 0, 0 };
     mh_project(w, p, s);
     wh_eye(w, eye);
-    double dx = (double)p[0] - eye[0], dy = (double)p[1] - eye[1], dz = (double)p[2] - eye[2];
-    if (w->animlog)
-        fprintf(w->animlog, "DASH %d %d %.2f %.2f %.2f\n", w->vm ? w->vm->time : 0, kind, s[0] * 640.0f,
-                s[1] * 480.0f, sqrt(dz * dz + dy * dy + dx * dx));
+    float dx = p[0] - eye[0], dy = p[1] - eye[1], dz = p[2] - eye[2];
+    float zz = dz * dz, yy = dy * dy, q = zz + yy, xx = dx * dx, dist = sqrtf(q + xx);
+    float x = s[0] * 640.0f, y = s[1] * 480.0f;   /* 0x4bbeac, 0x4bbea8 */
+    if (w->animlog) fprintf(w->animlog, "DASH %d %d %.2f %.2f %.2f\n", w->vm ? w->vm->time : 0, kind, x, y, dist);
+    if (kind == 1) hud_dash_seed(&w->hud, x, y, dist, 70.0f, 150.0f, 0.0f);   /* 0x494190 */
+    else hud_dash_energy(&w->hud, x, y, dist);   /* 0x4943a0 */
 }
 
 /* camera 0's axes 0x55a0dc / 0x55a0e8 / 0x55a0f4 (the unmirrored right, up, forward) from its holder, as the frame will
@@ -6596,7 +6598,17 @@ static void game_frame(World *w, Script *sc)
                            * game_frame's start */
     {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
         HudIn hi = hud_in(w);
+        uint8_t was[20];
+        for (int k = 0; k < 20; k++) was[k] = w->hud.dash[k].used;
         hud_tick(&w->hud, &hi, w->fdt);
+        for (int k = 0; k < 20 && w->animlog; k++) {   /* --anim-log: DASHS t kind slot x y angle (a new dashboard particle) */
+            const DashPart *p = &w->hud.dash[k];
+            if (!p->used || (was[k] && p->t > w->fdt)) continue;
+            if (p->kind == DASH_SPARK)
+                fprintf(w->animlog, "DASHS %d %d %d %d %d %d\n", sc->vm->time, p->kind, k, p->ix, p->iy, p->ang);
+            else
+                fprintf(w->animlog, "DASHS %d %d %d %.2f %.2f %d\n", sc->vm->time, p->kind, k, p->x, p->y, p->a);
+        }
         if (hud_shown(&w->hud) && w->difficulty == 0) keyfinder_tick(w, sc->vm->time);
     }
     {   /* 0x44cac0 from 0x402d10, the end of Game::Frame (0x4032f6): the voice lines, then the text box */

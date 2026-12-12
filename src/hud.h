@@ -11,11 +11,28 @@
 #include <stdint.h>
 #include "text.h"
 
+/* the dashboard's particles [0x559e6c] (docs/HUD.md §8): 20 slots of 0x34 bytes, 0x472d30 takes the first free one
+ * (+0 = 0, +4 = 0, +0x10 = its group), 0x472d80(group) runs a group's: +4 += the frame's dt, past +8 the slot is free,
+ * else its callback +0xc draws it */
+enum { DASH_NONE, DASH_SPARK, DASH_SEED, DASH_ENERGY, DASH_SEED_TRAIL, DASH_ENERGY_TRAIL };
+typedef struct {
+    uint8_t used;      /* +0 clear */
+    uint8_t drawn;     /* its callback ran in its group's last pass */
+    uint8_t flag;      /* +0x20 of a sparkle: the fill fell */
+    int kind;          /* +0xc: 0x490be0, 0x494230, 0x494410, 0x4945a0, 0x4946a0 */
+    int group;         /* +0x10 */
+    float t, life;     /* +4, +8 */
+    float x, y, dx, dy;   /* +0x14, +0x18 (a sparkle's are ints), +0x1c, +0x20 (a sparkle's +0x1c is its angle) */
+    int32_t ix, iy, ang;  /* a sparkle's +0x14, +0x18, +0x1c */
+    int32_t a, b;      /* +0x24, +0x28: a trail's angle and its turn */
+    float k, w;        /* +0x2c, +0x30 */
+} DashPart;
+
 typedef struct {
     float spin;        /* [0x5451a4]: the panel's clock; its sprites turn once in 2 s (0x458000) */
     float spin2;       /* [0x5451b0]: the gauge's (0x458540) */
     float fill;        /* [0x5451a8]: the gauge as drawn, 0..1, following the player's +0xbac at 1 a second */
-    float fill_t;      /* [0x5451ac]: the seconds it moved since its last sparkle (0x490ce0, not ported) */
+    float fill_t;      /* [0x5451ac]: the seconds it moved since its last sparkle (0x490ce0) */
     uint8_t turn;      /* [0x4ce300]: the way the wheel turns at a change, 1 at start */
     int32_t state;     /* +0x1c: the tool's change, 0 none, 1..4 (0x4590f0) */
     float state_t;     /* +0x20 */
@@ -41,6 +58,8 @@ typedef struct {
     uint8_t kf_close;  /* the key nearer than 1000: no dot */
     float kf_a;        /* the alpha by the distance, 0..1 */
     int32_t kf_angle;  /* 512 a turn */
+    DashPart dash[20];
+    int32_t ndash;     /* +0x410 */
 } Hud;
 
 /* what the HUD reads of the game */
@@ -60,6 +79,11 @@ typedef struct {
 } HudIn;
 
 void hud_init(Hud *h);
+/* 0x4941c0(x, y, dist, tx, ty, d0): a seed's flight from (x, y) to (tx, ty) in 0.3 s, its size (dist - d0) x 0.0005;
+ * 0x494190(x, y, dist) is (x, y, dist, 70, 150, 0). 0x4943a0(x, y, dist): an energy pickup's, to (520, 60). The
+ * points in 640 x 480 */
+void hud_dash_seed(Hud *h, float x, float y, float dist, float tx, float ty, float d0);
+void hud_dash_energy(Hud *h, float x, float y, float dist);
 /* the KeyFinder's draw 0x45958e..: three turned arrows (entry 70) and a dot (entry 71) */
 void hud_keyfinder_draw(const Hud *h, TextList *l, const TextBank *b);
 /* the 512-step cosine table 0x5cc814 (0x4895f0), also read by the menus' panel (src/menu.c) */

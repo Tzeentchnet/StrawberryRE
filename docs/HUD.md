@@ -3,7 +3,7 @@
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This page covers what Strawberry.exe draws over a level while
 it plays: the outfit icon, the collection panel, the tools' gauge and the tool wheel. They are drawn by the HUD object
 `[0x54519c]`, which `App+0x98` also holds. The port is in `src/hud.c` (`--view`) and matches the original quad for quad.
-It was checked with `tools/textcmp.py` (§9). Written for ROADMAP Phase 5 (2026-12-05). The 2D quads, the font and the
+It was checked with `tools/textcmp.py` (§10). Written for ROADMAP Phase 5 (2026-12-05). The 2D quads, the font and the
 text box are in docs/TEXT.md.
 
 ## 1. When it is drawn
@@ -205,7 +205,7 @@ entry, sets its done byte and the lock's `+0x208`, and starts the lock's sequenc
 entries and the active one, and places the entries' objects (since 2026-12-12, step 117: `--anim-log` `LOCKP t lock
 n placed pos axes scale`; a tracer after `0x4677f0`'s `0x413ab0` logs the same, and the 14 placements of Level_03, 05, 06, 07
 and 08 are equal to the original's to the printed digits). The done bytes and the sequence are not ported
-(§8).
+(§9).
 
 **The key.** `0x467cc0` returns the first active lock (logging "#%d Lock %d" for each). `0x467ba0(her, 17e6)` walks
 its entries: not done, the collector attached (`+0x18` ≠ −1) and its floor group seeing hers (the `.vis` table that
@@ -254,13 +254,45 @@ position of the 4 quads, in 215 frames; the first frame after each move has the 
 original's quads 1..4 in order, texture, blend and colour, within 1 px (her position after the intro is 16.4 units off
 under the tracer's slower frames).
 
-## 8. Not ported
+## 8. The dashboard's particles `[0x559e6c]`
 
-- The dashboard's particles (`0x472d80`, 20 slots of 0x34 bytes, "Nb PartsTabBord"), group 0 every frame and group 1
-  from the gauge, and the sparkle at the fill's end (`0x490ce0`). They are the glow trails by the panel in the
-  original's pictures and are not FVF `0x144` quads (the 4 additive 64 × 64 quads after the panel in Level_08's
-  `textcmp`).
+Ported 2026-12-12 (step 118). A pool of 20 slots of 0x34 bytes (count `+0x410`, "Nb PartsTabBord: %d/%d (Grp #%d:%d)").
+`0x472d30(group)` takes the first free slot (`+0` ≠ 0 is free; it clears `+0`, sets `+4` = 0 and `+0x10` = the group;
+none: 0). `0x472d80(group)` runs a group's slots in slot order: `+4` = dt + `+4` (the frame's dt, `[0x55a110]`); past
+`+8` the slot is freed, else its callback `+0xc` runs (it draws, and may take more slots, which this pass reaches when
+their index is higher). Group 0 runs in the HUD's frame before the outfit icon (§1), group 1 in the gauge's draw after
+the fill (§6.1, step 4). The menus run the pool too (`0x474354`, `0x477e57`: not ported).
+
+| spawner | slot | callback, life | draw |
+|---|---|---|---|
+| `0x490ce0(x, y, fell)`, the gauge (§6.1): when the moving fill's clock passes 0.08, x = `fistp`((fill · 105 + X) + 10), y = `fistp`(Y + 30); fell = 1 when the fill went down | group 1; `+0x14` x, `+0x18` y (ints), `+0x1c` = rand 0..511 (`0x41ffd0(0, 0x200)`), `+0x20` fell | `0x490be0`, 0.6 s | u = t / 0.6 (× 1.6666666): fell: scale 1 + 0.6u, grey `fistp`((v − v²) · 512) with v = 1 − u, at (50u + x, y − 40u²); else scale 2 − u, grey (u − u²) · 512, at (50v + x, y − 40v²); sprite 34 (common image 84) turned by `+0x1c`, `0xff000000` + grey × `0x10101`, added |
+| `0x4941c0(x, y, dist, tx, ty, d0)` (`0x494190(x, y, dist)` = (…, 70, 150, 0), a seed taken: PARTICLE.md §13) | group 0; `+0x14` x, `+0x18` y, `+0x1c` tx − x, `+0x20` ty − y, `+0x2c` (dist − d0) · 0.0005, `+0x30` 0.02 | `0x494230`, 0.3 s | u = t / 0.3; s = (k < 0 ? 1 − u : u) · k; sprite 36 centred at (u · dx + x, u · dy + y), s × s, `0xff808080`, `0x107`; then sprite 35 there at 2s, added (`0x457c10`) |
+| `0x4943a0(x, y, dist)`, an energy pickup | as above with (tx, ty) = (520, 60), `+0x2c` dist · 0.0005 | `0x494410`, 0.3 s | sprite 37 with its corner at `fistp`((dx − 32) u + x), `fistp`((dy − 32) u + y), scale u, `0x107`; sprite 32 at (dx − 128, dy − 128), 2u, added (`0x457b50`) |
+| a flight's callback, when its `+0x30` ≤ 0 (then `+0x30` = 0.04; after, `+0x30` −= dt) | group 0; `+0x14` / `+0x18` the flight's point now, `+0x1c` / `+0x20` its dx, dy, `+0x30` its u, `+0x2c` its k, `+0x24` = rand 0..511, `+0x28` = rand 128..511 | `0x4945a0` (seed) or `0x4946a0` (energy), 0.5 s | v = 2t, m = 1 − v, at (v · dx / 3 · (1 − w) + x, v · dy / 3 · (1 − w) + y) (`0x4bf098`), grey `fistp`(255m), turned by a + `fistp`(b · v) (seed) or a − (energy); scale k + (2 − k) w m when k > 0, else k − (k + 2)(1 − w) m (seed), 1.5 m w + 0.5 (energy); sprites 38 and 39, added (`0x457d20`) |
+
+Two more callers launch flights from classes the port does not run: type 22's `0x4643b0` (`0x4941c0` from the panel
+(70, 150) to the collector) and type 27's tick `0x46dbe0` (`0x494190(150, 350, 1000)` on a timer).
+
+The rand() draws make the pool part of the CRT's stream: in Level_07's first 20 s the original draws 9 for the gauge's
+sparkles and 20 for one seed's trails (`tools/randcount.py`).
+
+**The port.** `src/hud.c` keeps the pool in the `Hud` (`DashPart`); `dash_run` advances a group in the HUD's tick (the
+callbacks' spawning of trails included) and marks the slots that ran, `dash_draw` draws those in the frame. The gauge's
+sparkle is spawned by `gauge_tick`, the flights by the particles' launch (`ph_launch`, `src/view.c`). `--anim-log`:
+`DASHS t kind slot x y angle` for each new slot.
+
+**Checks** (2026-12-12). `out/b115/py/dshtr.py` logs the original's callbacks (each slot's fields), their sprite calls
+and the spawns; `out/b115/py/dshchk.py` runs the port's formulas on those fields. Level_07, 20 s: 225 sprite calls and
+spawns (107 sparkle draws, 11 seed flights, 86 trail draws, 10 sparkle spawns) equal: sprite, angle, colour, blend,
+and position and scale within 5e-5. The port's own run: the sparkles from tick 16 every 0.09 s at x 483..578 (the
+original's from tick 14, its frames 9 or 10 ticks apart at x 484..578); the first seed's flight at tick 118 from
+(220.86, 240.00), distance 943.40, the original's (220.8612, 239.9999), 943.3988. `textcmp --level Level_08 --wait
+15`: 29 quads in both now (the 4 sparkles in place, their ages and angles differ with the frames and the stream).
+
+## 9. Not ported
+
 - The locks' done bytes (type 22's fill is not ported) and their sequence (§7). `+0xac` is not kept by the port.
+- The dashboard pool's menu users (`0x49b710` and the menu pages' runs) and the flights of types 22 and 27 (§8).
 - The mini-games' HUD (`0x4908b0`, `0x458b30`), the bar their player draws (`0x47f9b0`) and the forks' overlay
   (`0x45de60`) are ported since 2026-12-08 (MINIGAME.md). Their ring's centre follows the mini-games' camera
   (CAMERA.md §3.3).
@@ -268,7 +300,7 @@ under the tracer's slower frames).
   changes only through the tool's change and the energy pickups (COLLECT.md §4). The count follows the seeds she takes
   (COLLECT.md §3) since 2026-12-05.
 
-## 9. The port and its checks
+## 10. The port and its checks
 
 `src/hud.c` keeps the HUD's state (the clocks, the fill, the change, the wheel) and its draws. Its tick runs in the
 100 Hz loop between the objects and the voice lines (`hud_tick`), with dt 0.01. The draw (`hud_draw`) runs every

@@ -1,6 +1,7 @@
 /* hud.c - the in-level HUD of Strawberry.exe (ROADMAP Phase 5, docs/HUD.md). See hud.h.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "hud.h"
+#include "crtrand.h"
 #include <math.h>
 #include <string.h>
 
@@ -22,8 +23,10 @@ static const HudSprite k_sprite[] = {
     [31] = { 80, 188, 0, 255, 71 },
     [32] = { 49, 0, 0, 127, 127 },     /* the gauge's glow (0x4cdf18), added */
     [33] = { 79, 15, 96, 117, 151 },   /* the gauge (0x4cdf2c): its frame, then its fill */
+    [34] = { 84, 0, 0, 63, 63 },       /* 0x4cdf40: the gauge's sparkle (0x490be0), added */
     [35] = { 9, 0, 0, 127, 127 },      /* the panel's frame (0x4cdf54), added */
     [36] = { 47, 63, 63, 0, 0 },       /* its basket (0x4cdf68), mirrored both ways */
+    [37] = { 48, 0, 0, 63, 63 },       /* 0x4cdf7c: an energy pickup's flight (0x494410) */
     [38] = { 11, 0, 0, 63, 63 },       /* the panel's sprite that turns (0x4cdf90), added */
     [39] = { 81, 0, 0, 63, 63 },       /* the gauge's (0x4cdfa4), added */
     [40] = { 0, 0, 0, 1, 1 },          /* 0x4cdfb8: tool 3's flash (0x48c960), image 0 */
@@ -173,13 +176,85 @@ static void change_tick(Hud *h, const HudIn *in, float dt)
     }
 }
 
+/* ---- the dashboard's particles [0x559e6c] ---- */
+
+static int rnd_range(int a, int b) { return (int)(crt_rand() % (uint32_t)(b - a)) + a; }   /* 0x41ffd0 */
+
+/* 0x472d30(group): the first free slot, NULL when all 20 are taken */
+static DashPart *dash_alloc(Hud *h, int group)
+{
+    for (int i = 0; i < 20; i++)
+        if (!h->dash[i].used) {
+            DashPart *p = &h->dash[i];
+            memset(p, 0, sizeof *p);
+            p->used = 1, p->group = group;
+            h->ndash++;
+            return p;
+        }
+    return NULL;
+}
+
+void hud_dash_seed(Hud *h, float x, float y, float dist, float tx, float ty, float d0)
+{
+    DashPart *p = dash_alloc(h, 0);
+    if (!p) return;
+    p->life = 0.3f, p->kind = DASH_SEED;   /* 0x3e99999a */
+    p->x = x, p->y = y, p->dx = tx - x, p->dy = ty - y, p->w = 0.02f;   /* 0x3ca3d70a */
+    p->k = (dist - d0) * 0.0005f;   /* 0x4bf094 */
+}
+
+void hud_dash_energy(Hud *h, float x, float y, float dist)
+{
+    DashPart *p = dash_alloc(h, 0);
+    if (!p) return;
+    p->life = 0.3f, p->kind = DASH_ENERGY;
+    p->x = x, p->y = y, p->dx = 520.0f - x, p->dy = 60.0f - y, p->w = 0.02f;   /* 0x4bf034, 0x4bd480 */
+    p->k = dist * 0.0005f;
+}
+
+/* a flight's share of its callback (0x494230, 0x494410) besides the draw: every 0.04 s a trail (0x4945a0 or 0x4946a0,
+ * 0.5 s) where it is, its angle rand 0..511 and its turn rand 128..511; then +0x30 -= dt (not when the pool is full) */
+static void dash_flight(Hud *h, DashPart *p, float dt)
+{
+    float u = p->t * 3.3333333f;   /* 0x4bd3cc */
+    if (p->w <= 0) {
+        p->w = 0.04f;   /* 0x3d23d70a */
+        DashPart *q = dash_alloc(h, 0);
+        if (!q) return;
+        q->life = 0.5f, q->kind = p->kind == DASH_SEED ? DASH_SEED_TRAIL : DASH_ENERGY_TRAIL;
+        q->x = u * p->dx + p->x, q->y = u * p->dy + p->y;
+        q->dx = p->dx, q->dy = p->dy, q->w = u, q->k = p->k;
+        q->a = rnd_range(0, 0x200);
+        q->b = rnd_range(0x80, 0x200);
+    }
+    p->w -= dt;
+}
+
+/* 0x472d80(group): +4 += dt, free past +8, else the callback's own share; the frame then draws the slots that ran */
+static void dash_run(Hud *h, int group, float dt)
+{
+    for (int i = 0; i < 20; i++) {
+        DashPart *p = &h->dash[i];
+        if (!p->used || p->group != group) continue;
+        p->t = dt + p->t;
+        if (p->t > p->life) {
+            p->used = p->drawn = 0;
+            h->ndash--;
+            continue;
+        }
+        if (p->kind == DASH_SEED || p->kind == DASH_ENERGY) dash_flight(h, p, dt);
+        p->drawn = 1;
+    }
+}
+
 /* 0x458540's first half: the fill follows her gauge at 1 a second (at once when it falls with tool 4) */
 static void gauge_tick(Hud *h, const HudIn *in, float dt)
 {
     float g = in->gauge ? *in->gauge : 1;
     if (g < 0) g = 0;
+    uint8_t fell = 0;   /* [ebp-4]: 1 when the fill went down */
     if (in->tool == 4 && g < h->fill)
-        h->fill = g, h->fill_t += dt;
+        h->fill = g, h->fill_t += dt, fell = 1;
     else if (h->fill == g)
         ;
     else if (fabsf(h->fill - g) < dt)
@@ -187,10 +262,20 @@ static void gauge_tick(Hud *h, const HudIn *in, float dt)
     else if (g > h->fill)
         h->fill += dt, h->fill_t += dt;
     else
-        h->fill -= dt, h->fill_t += dt;
+        h->fill -= dt, h->fill_t += dt, fell = 1;
     if (h->fill < 0) h->fill = 0;
     else if (h->fill > 1) h->fill = 1;
-    if (h->fill_t > 0.08f) h->fill_t = 0;   /* 0x4bb24c: a sparkle at the fill's end, 0x490ce0 (not ported) */
+    if (h->fill_t > 0.08f) {   /* 0x4bb24c: a sparkle at the fill's end, 0x490ce0(x, y, fell) */
+        h->fill_t = 0;
+        float X = 464 - h->slide * 202, Y = h->slide * 150 + 30;
+        int32_t y = (int32_t)lrintf(Y + 30.0f), x = (int32_t)lrintf(h->fill * 105.0f + X + 10.0f);   /* 0x4bd4c0 */
+        DashPart *p = dash_alloc(h, 0);
+        if (p) {
+            p->group = 1, p->life = 0.6f, p->kind = DASH_SPARK;   /* 0x3f19999a */
+            p->ix = x, p->iy = y, p->ang = rnd_range(0, 0x200), p->flag = fell;
+        }
+    }
+    dash_run(h, 1, dt);   /* 0x472d80(1), in the gauge's draw */
 }
 
 /* 0x458290's first half: a new slot turns the wheel, the way [0x4ce300] says */
@@ -216,6 +301,7 @@ void hud_tick(Hud *h, const HudIn *in, float dt)
         h->ring_t = (float)((double)h->ring_t + dt);
         if (h->ring_t > h->ring_p) h->ring_t = 0;
     }
+    dash_run(h, 0, dt);   /* 0x472d80(0), after the mini-games' ring and before the outfit icon */
     if (menu(in->level)) return;
     if (in->level != 8 && in->level != 3) {   /* 0x458000's clock after its draw */
         h->spin_d = h->spin;
@@ -523,6 +609,81 @@ static void panel(const Hud *h, TextList *l, TextFont *f, const TextBank *b, con
 }
 
 /* 0x458540's draw: the glow, the gauge's frame and fill, the three sprites on an ellipse about its middle */
+/* the callbacks' draws, for the slots of group that ran in its last pass, in slot order:
+ * - 0x490be0, the gauge's sparkle: u = t / 0.6; risen: scale 2 - u, grey (u - u^2) x 512, at (x + 50(1 - u),
+ *   y - 40(1 - u)^2); fallen: scale 1 + 0.6u, grey (v - v^2) x 512 with v = 1 - u, at (x + 50u, y - 40u^2); sprite 34
+ *   turned by its angle, alpha 0xff, added;
+ * - 0x494230, a seed's flight: u = t / 0.3 along (dx, dy); sprite 36 at scale s = (k < 0 ? 1 - u : u) x k, 0x107, then
+ *   sprite 35 at 2s, added (0x457c10);
+ * - 0x494410, an energy pickup's: sprite 37 at ((dx - 32)u + x, (dy - 32)u + y) and scale u, 0x107, then sprite 32 at
+ *   ((dx - 128)u + x, ...) and 2u, added (0x457b50, their corners rounded);
+ * - 0x4945a0 / 0x4946a0, their trails: v = 2t, m = 1 - v; at (x + dx v (1 - w) / 3, y + dy v (1 - w) / 3), grey 255m,
+ *   turned by a + round(b v) (sprite 38) or a - round(b v) (39), scale k + (2 - k) w m (k > 0) or k - (k + 2)(1 - w) m
+ *   (38), 1.5 m w + 0.5 (39), added (0x457d20) */
+static void dash_draw(const Hud *h, TextList *l, const TextBank *b, int group)
+{
+    for (int i = 0; i < 20; i++) {
+        const DashPart *p = &h->dash[i];
+        if (!p->used || !p->drawn || p->group != group) continue;
+        switch (p->kind) {
+        case DASH_SPARK: {
+            float u = p->t * 1.6666666f, v = 1.0f - u, s, x, y;   /* 0x4bd3c8 */
+            int32_t c;
+            if (p->flag) {
+                s = u * 0.6f + 1.0f;   /* 0x4bd2c0 */
+                float q = v - v * v;
+                c = (int32_t)lrintf(q * 512.0f);
+                x = u * 50.0f + (float)p->ix;   /* 0x4bbdac */
+                float uu = u * u;
+                y = (float)p->iy - uu * 40.0f;   /* 0x4bd2c4 */
+            } else {
+                s = 2.0f - u;   /* 0x4bbdc0 */
+                float q = u - u * u;
+                c = (int32_t)lrintf(q * 512.0f);
+                x = v * 50.0f + (float)p->ix;
+                float vv = v * v;
+                y = (float)p->iy - vv * 40.0f;
+            }
+            sprite_turned(l, b, x, y, &k_sprite[34], p->ang, s, s, (uint32_t)c * 0x10101u - 0x1000000u, 0x207);
+            break;
+        }
+        case DASH_SEED: {
+            float u = p->t * 3.3333333f, s = (p->k < 0 ? 1.0f - u : u) * p->k;
+            float x = u * p->dx + p->x, y = u * p->dy + p->y;
+            sprite_centred(l, b, x, y, &k_sprite[36], s, s, 0xff808080u, 0x107);
+            sprite_centred(l, b, x, y, &k_sprite[35], s + s, s + s, 0xff808080u, 0x207);
+            break;
+        }
+        case DASH_ENERGY: {
+            float u = p->t * 3.3333333f;
+            int y = (int)lrintf((p->dy - 32.0f) * u + p->y), x = (int)lrintf((p->dx - 32.0f) * u + p->x);   /* 0x4bd4fc */
+            sprite_int(l, b, x, y, &k_sprite[37], u, u, 0xff808080u, 0x107);
+            float u2 = u + u;
+            y = (int)lrintf((p->dy - 128.0f) * u + p->y), x = (int)lrintf((p->dx - 128.0f) * u + p->x);   /* 0x4bb234 */
+            sprite_int(l, b, x, y, &k_sprite[32], u2, u2, 0xff808080u, 0x207);
+            break;
+        }
+        case DASH_SEED_TRAIL: case DASH_ENERGY_TRAIL: {
+            float v = p->t + p->t, m = 1.0f - v, s;
+            if (p->kind == DASH_ENERGY_TRAIL)
+                s = m * p->w * 1.5f + 0.5f;   /* 0x4bbdec, 0x4bbd50 */
+            else if (p->k > 0)
+                s = (2.0f - p->k) * p->w * m + p->k;
+            else
+                s = p->k - (p->k + 2.0f) * (1.0f - p->w) * m;
+            int32_t c = (int32_t)lrintf(m * 255.0f);   /* 0x4bbf60 */
+            int32_t d = (int32_t)lrintf((float)p->b * v);
+            float wm = 1.0f - p->w;
+            float y = v * p->dy * 0.33333334f * wm + p->y, x = v * p->dx * 0.33333334f * wm + p->x;   /* 0x4bf098 */
+            int seed = p->kind == DASH_SEED_TRAIL;
+            sprite_turned(l, b, x, y, &k_sprite[seed ? 38 : 39], seed ? p->a + d : p->a - d, s, s,
+                          (uint32_t)c * 0x10101u - 0x1000000u, 0x207);
+            break;
+        }
+        }
+    }
+}
+
 static void gauge(const Hud *h, TextList *l, const TextBank *b, int n)
 {
     float k = n == 1 ? h->alpha : 1;
@@ -541,7 +702,7 @@ static void gauge(const Hud *h, TextList *l, const TextBank *b, int n)
     quad4(cc, alpha_scale(0xff909090u, k));
     text_quad_virtual(l, b, s->img, X, Y, h->fill * 105, 58, (float)s->x0 + 0.5f, (float)s->y0 + 0.5f,
                       du * h->fill + 0.5f, dv, cc, 0x107);
-    /* 0x472d80(1): the dashboard's particles, not ported */
+    dash_draw(h, l, b, 1);   /* 0x472d80(1): the gauge's sparkles */
     float a = h->spin2_d * 0.5f, ang = a * -512.0f, step = a * 512.0f;   /* 0x4bd48c, 0x4bd4ac */
     float xc = X + 55, yc = Y + 35;   /* 0x4bd4a4, 0x4bd4a8 */
     uint32_t sc = rgb_scale(0xfeeeeeeeu, k);
@@ -637,7 +798,7 @@ void hud_draw(const Hud *h, TextList *l, TextFont *f, const TextBank *b, const H
     if (!hud_shown(h)) return;
     int lv = in->level;
     if (mg_timed(lv)) ring(h, l, b);   /* 0x4908b0 */
-    /* 0x472d80(0), the dashboard's particles: not ported */
+    dash_draw(h, l, b, 0);   /* 0x472d80(0), the dashboard's particles: the pickups' flights and trails */
     if (lv != 8) {   /* 0x457f70: the outfit's icon */
         int k = in->outfit + 1;
         sprite_int(l, b, 15, 5, &k_sprite[k >= 0 && k <= 5 ? 21 + k : 27], 1, 1, 0xff808080u, 0x107);

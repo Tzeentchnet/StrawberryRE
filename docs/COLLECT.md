@@ -177,7 +177,7 @@ Checked (2026-12-05, ENG, difficulty 0):
 - **Level_07**: in the original's trace (`out/trace/live_Level_07.txt`) her run takes seeds 1003 and 1004 (SEND 300
   at 0.88 s and 1.22 s, each followed by her leave of its volume). The viewer takes the same two at 0.79 s and 1.13 s,
   0.09 s ahead, the viewer's usual lead on that level (VOICE.md, NPC.md). `tools/textcmp.py --level Level_07 --wait
-  12`: 21 / 21 HUD quads equal to the original's, the count's "x 2" included (HUD.md §9). `movecmp`, `animcmp`,
+  12`: 21 / 21 HUD quads equal to the original's, the count's "x 2" included (HUD.md §10). `movecmp`, `animcmp`,
   `voicecmp`, `npccmp` and `toolcmp` on Level_07 are unchanged.
 - **The mini-games**: the original's traces take 91 seeds on MG_01, 90 on MG_03, 125 on MG_05 and 39 on MG_06, all
   type 20. The viewer's player does not move on them (the mini-games' controls are Phase 7), so it takes none.
