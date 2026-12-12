@@ -19,8 +19,11 @@
  *   StrawberryRE.ini                          the shim's [Original] settings, only when the folder has none
  *   install.json                              written last: source, language, size + SHA-1 of every file
  * Every file is written as <name>.partial and renamed when complete; install.json is removed first and written only
- * when everything succeeded, so its presence means "complete install". Each file is checked against src/datafiles.h:
- * a known file with another hash stops the install; a file of an unknown disc is installed and counted "unverified".
+ * when everything succeeded, so its presence means "complete install". Each file is checked against src/datafiles.h.
+ * On the known disc (told by the sizes of its Setup.exe and DATA1.CAB, known_disc()) a known file with another hash
+ * stops the install as a damaged disc or a bad read. Any other disc is another edition: its files are installed, those
+ * equal to the known disc's counted "verified", the rest "unverified", and a missing Detect_<LANG>.exe or d3dx9_29.dll
+ * is only a warning (the original may then not start; the recomp reads only the data).
  * general.cfg is not listed in install.json (it is not a disc file and the game changes it). */
 #include "install.h"
 #include "datafiles.h"
@@ -54,6 +57,49 @@ static const datafile *known(const wchar_t *key)
     return NULL;
 }
 
+/* Is the source the known disc? Told by the sizes of Setup.exe and DATA1.CAB in its directory, which a bad read cannot
+ * change (it changes only the bytes, which the SHA-1s then catch). Another edition differs in both, or at least in the
+ * 559 MB DATA1.CAB. */
+static int known_disc(const disc_fs *fs)
+{
+    static const wchar_t *const files[] = {L"Setup.exe", L"DATA1.CAB"};
+    for (int i = 0; i < 2; i++) {
+        wchar_t key[64];
+        _snwprintf(key, 64, L"disc/%ls", files[i]);
+        const disc_entry *e = fs_find(fs, files[i]);
+        const datafile *k = known(key);
+        if (!e || !k || e->size != k->size) return 0;
+    }
+    return 1;
+}
+
+static void say_other_edition(void)
+{
+    say(L"This is not the known disc (%hs): another edition or revision.\n"
+        L"Its files are installed as \"unverified\". Please report it: an issue with the output of\n"
+        L"StrawberryRE.exe --list <this disc> (names, sizes and SHA-1s only) helps add it.\n", DATAFILES_DISC);
+}
+
+/* DirectX\Feb2006_d3dx9_29_x86.cab (FEB20064.CAB in ISO names), else any DirectX\*d3dx9_29_x86*.cab: a later
+ * DirectX redistributable on another edition still carries it */
+static const disc_entry *find_d3dx_cab(const disc_fs *fs)
+{
+    const disc_entry *e = fs_find(fs, L"DirectX/Feb2006_d3dx9_29_x86.cab");
+    if (!e) e = fs_find(fs, L"DirectX/FEB20064.CAB");
+    for (int i = 0; i < fs->n && !e; i++) {
+        const wchar_t *p = fs->e[i].path;
+        size_t l = wcslen(p);
+        if (!_wcsnicmp(p, L"DirectX/", 8) && l > 4 && !_wcsicmp(p + l - 4, L".cab")) {
+            wchar_t low[300];
+            wcsncpy(low, p, 299);
+            low[299] = 0;
+            _wcslwr(low);
+            if (wcsstr(low, L"d3dx9_29_x86")) e = &fs->e[i];
+        }
+    }
+    return e;
+}
+
 /* --- install state ------------------------------------------------------------------------------------------------ */
 typedef struct rec { wchar_t *path; uint64_t size; char sha1[41]; int verified; } rec;
 
@@ -62,6 +108,7 @@ typedef struct inst {
     wchar_t dest[MAX_PATH];
     rec *r;
     int n, cap;
+    int known_disc;            /* known_disc(): strict hashes; else another edition, installed unverified */
     int verified, unverified;
     uint64_t total, next_report, expected;
     wchar_t outpath[MAX_PATH]; /* scratch for cab_sink.want */
@@ -98,7 +145,8 @@ static int record(inst *s, const wchar_t *rel, const wchar_t *key, uint64_t size
 {
     if (s->o->cancel && *s->o->cancel) return disc_fail(L"cancelled");
     const datafile *k = key ? known(key) : NULL;
-    if (k && (k->size != size || strcmp(k->sha1, sha1)))
+    int match = k && k->size == size && !strcmp(k->sha1, sha1);
+    if (k && !match && s->known_disc)
         return disc_fail(L"%ls: SHA-1 %hs, expected %hs: damaged disc or bad read", rel, sha1, k->sha1);
     if (s->n == s->cap) {
         int cap = s->cap ? s->cap * 2 : 512;
@@ -111,11 +159,11 @@ static int record(inst *s, const wchar_t *rel, const wchar_t *key, uint64_t size
     r->path = _wcsdup(rel);
     r->size = size;
     memcpy(r->sha1, sha1, 41);
-    r->verified = k != NULL;
-    if (k) s->verified++;
+    r->verified = match;
+    if (match) s->verified++;
     else if (key) {
         s->unverified++;
-        say(L"  unverified (not on the known disc): %ls\n", rel);
+        if (s->known_disc) say(L"  unverified (not on the known disc): %ls\n", rel); /* another edition: summed */
     }
     s->total += size;
     if (s->o->progress) s->o->progress(s->o->progress_ctx, s->total, s->expected > s->total ? s->expected : s->total);
@@ -227,7 +275,10 @@ static int install_setup(inst *s, disc_fs *fs)
     free(seen);
     nsis_close(&n);
     if (!rc && !have_exe) rc = disc_fail(L"Setup.exe holds no Strawberry.exe");
-    if (!rc && !have_detect) rc = disc_fail(L"Setup.exe holds no %ls: language not on this disc", detect);
+    if (!rc && !have_detect) {
+        if (s->known_disc) rc = disc_fail(L"Setup.exe holds no %ls: language not on this disc", detect);
+        else say(L"Setup.exe holds no %ls: Detect.exe not installed (general.cfg is written instead)\n", detect);
+    }
     return rc;
 }
 
@@ -403,7 +454,7 @@ static int write_json(inst *s, const wchar_t *label)
     json_str(f, s->o->src);
     fprintf(f, ",\n \"volume\": ");
     json_str(f, label);
-    fprintf(f, ",\n \"known_disc\": %s,\n \"language\": ", s->unverified ? "false" : "true");
+    fprintf(f, ",\n \"known_disc\": %s,\n \"language\": ", s->known_disc && !s->unverified ? "true" : "false");
     json_str(f, lang);
     fprintf(f, ",\n \"voices\": ");
     json_str(f, s->o->all_voices ? L"all" : lang);
@@ -460,11 +511,16 @@ int install_run(const install_opts *o)
     if (!rc && !DeleteFileW(json) && GetLastError() != ERROR_FILE_NOT_FOUND)
         rc = disc_fail(L"%ls: cannot remove the old one (error %lu)", json, GetLastError());
 
+    s.known_disc = known_disc(&fs);
+    if (!s.known_disc) say_other_edition();
     if (!rc) rc = install_setup(&s, &fs);
     if (!rc) {
-        const disc_entry *e = fs_find(&fs, L"DirectX/Feb2006_d3dx9_29_x86.cab");
-        if (!e) e = fs_find(&fs, L"DirectX/FEB20064.CAB");
-        if (!e) rc = disc_fail(L"DirectX\\Feb2006_d3dx9_29_x86.cab is not on this disc: no d3dx9_29.dll to install");
+        const disc_entry *e = find_d3dx_cab(&fs);
+        if (!e && s.known_disc)
+            rc = disc_fail(L"DirectX\\Feb2006_d3dx9_29_x86.cab is not on this disc: no d3dx9_29.dll to install");
+        else if (!e)
+            say(L"No DirectX\\*d3dx9_29_x86*.cab on this disc: d3dx9_29.dll not installed, so the original\n"
+                L"Strawberry.exe may not start (put the x86 d3dx9_29.dll next to it)\n");
         else {
             say(L"%ls: d3dx9_29.dll\n", e->path);
             cab_sink k = {want_d3dx, done_d3dx, &s};
@@ -497,8 +553,9 @@ int install_run(const install_opts *o)
     if (rc && o->cancel && *o->cancel)
         say_err(L"Install cancelled: the folder holds an incomplete install (no install.json).\n");
     else if (rc) say_err(L"Install FAILED: %ls\n", disc_err);
-    else
-        say(L"Done: %d files, %llu MB; %d checked against the known disc, %d unverified.\n"
+    else {
+        if (!s.known_disc) say_other_edition();
+        say(L"Done: %d files, %llu MB; %d equal to the known disc's, %d unverified.\n"
             L"general.cfg: %ls. %ls\n"
             L"Play: StrawberryRE.exe --play \"%ls\"\n"
             L"(or start Strawberry.exe there, with that folder as the working directory).\n",
@@ -508,6 +565,7 @@ int install_run(const install_opts *o)
             : shim ? L"Windowed mode: d3d9.dll installed, StrawberryRE.ini kept."
                    : L"Windowed mode: d3d9.dll + StrawberryRE.ini installed.",
             s.dest);
+    }
     for (int i = 0; i < s.n; i++) free(s.r[i].path);
     free(s.r);
     return rc ? 1 : 0;
@@ -611,6 +669,8 @@ int install_list(const wchar_t *src)
     }
     say(L"%ls\nvolume %ls%ls, %d files\n", fs.is_image ? fs.img.desc : src, fs.label, fs.joliet ? L" (Joliet)" : L"",
         fs.n);
+    int kd = known_disc(&fs);
+    if (!kd) say_other_edition(); /* its differences are no problem: "differs", not "MISMATCH" */
     int bad = 0;
     static uint8_t buf[1 << 20];
     for (int i = 0; i < fs.n; i++) {
@@ -634,7 +694,9 @@ int install_list(const wchar_t *src)
         wchar_t key[1100];
         _snwprintf(key, 1100, L"disc/%ls", fs.e[i].path);
         const datafile *k = known(key);
-        const wchar_t *mark = !k ? L"" : (k->size == total && !strcmp(k->sha1, hex)) ? L"  ok" : L"  MISMATCH";
+        const wchar_t *mark = !k ? L""
+                             : (k->size == total && !strcmp(k->sha1, hex)) ? L"  ok"
+                             : kd ? L"  MISMATCH" : L"  differs";
         if (k && *mark == L' ' && mark[2] == L'M') bad++;
         if (total != fs.e[i].size) {
             mark = L"  SHORT READ";
@@ -670,7 +732,9 @@ int install_list(const wchar_t *src)
                 nsis_rel(&n.files[i], rel, 300);
                 _snwprintf(key, 320, L"setup/%ls", rel);
                 const datafile *k = known(key);
-                const wchar_t *mark = !k ? L"" : (k->size == len && !strcmp(k->sha1, hex)) ? L"  ok" : L"  MISMATCH";
+                const wchar_t *mark = !k ? L""
+                                     : (k->size == len && !strcmp(k->sha1, hex)) ? L"  ok"
+                                     : kd ? L"  MISMATCH" : L"  differs";
                 if (k && mark[2] == L'M') bad++;
                 say(L"%11u  %hs  %ls\\%ls%ls\n", len, hex, n.files[i].outdir, n.files[i].name, mark);
             }

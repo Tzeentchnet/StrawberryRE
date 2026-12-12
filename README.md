@@ -27,12 +27,13 @@ See [ROADMAP.md](ROADMAP.md) for the plan and what is left, and [docs/workdone.m
 
 - **One disc**: the French/Nordic "Charlotte aux Fraises" disc (French, English, Norwegian, Danish; `Strawberry.exe`
   SHA-1 `91893096da02be870caa3ed69d6550775e8de36e`). Every installed file is checked against its SHA-1s.
-- **Other editions** (English-only, German, Spanish, other revisions) have **never been tried**, and today they will
-  most likely **not install**. A file whose name is on the known disc but whose SHA-1 differs (another edition's
-  `Strawberry.exe`, for example) stops the install as a damaged disc. Only files with names the known disc does not
-  have are copied as "unverified" (`"known_disc": false` in `install.json`). Whether those editions would run, and
-  whether the recomp reads their data, is unknown. If you have one, please open an issue with the output of
-  `StrawberryRE.exe --list <your disc>` (file names, sizes and SHA-1s; no game data).
+- **Other editions** (English-only, German, Spanish, other revisions) have **never been tried on a real disc**. The
+  installer tells the known disc by the sizes of its `Setup.exe` and `DATA1.CAB`; any other disc is installed as
+  another edition: files equal to the known disc's are marked verified, the rest "unverified" (`"known_disc": false`
+  in `install.json`, and `--verify` then checks them against that install's own hashes). A missing `Detect_<LANG>.exe`
+  or `d3dx9_29.dll` is only a warning there. Whether those editions run, and whether the recomp reads their data, is
+  unknown. If you have one, please open an issue with the output of `StrawberryRE.exe --list <your disc>` (file names,
+  sizes and SHA-1s; no game data) and whether it installs and runs.
 - **Windows 11** only so far (Windows 10 is expected to work, but is untested). No Linux or macOS build yet.
 - **Disc sources**: `.mds/.mdf`, `.iso`, `.cue/.bin`, `.ccd/.img`, a mounted drive and a folder copy. `.nrg` (Nero)
   images are not read: mount or convert them.
@@ -75,7 +76,8 @@ StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--fov DEG] [-
 `--install` reads the disc image directly (no mounting, no temporary copy of the 559 MB `DATA1.CAB`) and writes
 `Strawberry.exe`, `d3dx9_29.dll`, the shaders and the game data into `DIR` (default
 `%LOCALAPPDATA%\StrawberryRE`). The game asks for its language at every start, so the text of all four languages is
-installed, but only the voices of `--lang` (`--all-voices` for all four). It checks every file against the known disc's SHA-1s. It also writes the game's `general.cfg`
+installed, but only the voices of `--lang` (`--all-voices` for all four). From the known disc it checks every file against its SHA-1s (other editions: see
+"What has been tested"). It also writes the game's `general.cfg`
 (see [docs/SETUP.md](docs/SETUP.md); `--mode WxH`, `--pad analog`), so `Detect.exe` does not need to run. Then run
 `Strawberry.exe` there, with that folder as the working directory (it finds its files relative to it). On Windows 11 its full screen stays black after the logo videos, so `--install` also
 puts our windowed-mode shim next to it (`d3d9.dll` + `StrawberryRE.ini`, see ROADMAP Phase 1; `Strawberry.exe` itself is

@@ -31,7 +31,8 @@ typedef struct install_opts {
     volatile long *cancel;
 } install_opts;
 
-int install_run(const install_opts *o);       /* 0 = done, every known file verified */
+int install_run(const install_opts *o);       /* 0 = done; on the known disc every known file verified, another
+                                                 edition installed unverified (install.c, known_disc) */
 int install_verify(const wchar_t *dir);       /* 0 = every file in install.json matches */
 int install_list(const wchar_t *src);         /* list the disc and the Setup.exe payload with SHA-1s */
 const char *install_default_lang(void);       /* from the Windows UI language; "eng" if not on this disc */
