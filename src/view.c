@@ -7817,6 +7817,7 @@ next_level:
             if (sound_wav && snd_output() && audio_record(sound_wav)) say_err(L"%ls: cannot write\n", sound_wav);
             if (sound_log && !w.animlog && !(slog = _wfopen(sound_log, L"w"))) say_err(L"%ls: cannot write\n", sound_log);
         }
+        snd_set_lang(vdir[lang & 3]);   /* after the language page, its voices and title music */
         snd_set_log(w.animlog ? w.animlog : slog);
         g_sndw = &w;
         snd_set_obj_slot(snd_obj_slot);

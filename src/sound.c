@@ -235,6 +235,12 @@ void snd_init(const wchar_t *strawdata, const char *lang3, int output)
     S.mus.t_len = S.voc.t_len = 1;
 }
 
+void snd_set_lang(const char *lang3)
+{
+    strncpy(S.lang, lang3, 3);
+    S.lang[3] = 0;
+}
+
 /* ---- the voices ---- */
 
 static void chan_free(Voice *v)

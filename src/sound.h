@@ -15,6 +15,8 @@
 /* the start: StrawData's folder, the language's voice folder name (Eng, Fra, Dan, Nor) for the stream's file table
  * 0x4c3478, and the output (0, or no device: everything below still runs, silent) */
 void snd_init(const wchar_t *strawdata, const char *lang3, int output);
+/* the language page's choice (0x408e5c): that language's voice table (0x4c3190, 0x4c35ec, 0x4c3304, 0x4c3478) */
+void snd_set_lang(const char *lang3);
 void snd_shutdown(void);
 void snd_set_log(FILE *f);              /* the SND lines of tools/soundcmp.py (NULL: none) */
 void snd_set_obj_slot(int32_t (*fn)(const void *obj));   /* the logs' object of an event: its slot (+4 & 0xffffff) */
