@@ -186,9 +186,14 @@ The walk (§4) and the world matrix:
   and 2 and row 3's column 0, which sum k = 0, 2, 1; row 3 then adds the base's translation.
 
 Checked with `tools/toolcmp.py --frames` (the tool at her hand, at nine digits): the Garden's 8 s run 31 → 2,201 of
-2,208 frames equal, with her axes from `0x453670` ([TOOLS.md](TOOLS.md) §4). The 7 left are the frames whose pose ran
-in the frame her looping clip 1004 wrapped: about 1e-6 of rotation, with her clock, the pose's time and her blender
-the original's. Level_03: the blender's slots (rotations and every position the walk reads) equal the original's in
+2,208 frames equal, with her axes from `0x453670` ([TOOLS.md](TOOLS.md) §4). The 7 left were the frames whose pose ran
+in the frame her looping clip 1004 wrapped, and step 113 found why: the original runs her clock once a frame, and a
+pass that wraps or moves to the next clip carries its time `+0xd0` on, which (now − `+0xcc`) × speed gives back only
+to within some ulps (86 on Level_03: 0.00853832532 against 0.00853824522). The port's clock gave the carried time,
+but it ran again in the same frame (the camera target, the tools, the draw) and posed her again with the recomputed
+one, into the blender's slot that the next frame's blend starts from. Since then `anim_clock` run again at the same
+time with its fields unchanged gives its run's result: the Garden 2,204 of 2,204 frames, Level_03's fresh 6 s run
+2,503 of 2,505. Level_03: the blender's slots (rotations and every position the walk reads) equal the original's in
 every frame of the blends of a fresh 6 s run, but for those after clip 1005's restart (ROADMAP §7) and one blend
 within 7.6e-6. The original leaves stack data in the position of a track with a rotation and no position key (the
 port 0); the walk never reads it.

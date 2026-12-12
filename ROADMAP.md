@@ -332,7 +332,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–112 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–113 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
@@ -341,16 +341,18 @@ Steps 1–112 are done; their log is in [docs/workdone.md](docs/workdone.md) §7
    and the NPCs' NPCX lines on Level_04, 07, 08, MG_02 and MG_05 (`tools/constcmp.py` checks the constants). The
    wand's fade and her blender's count are the original's too, and since step 109 her pose: the samplers, slerps,
    blender, walk and world matrix in the original's order, with her axes as `0x453670` builds them. toolcmp `--frames`:
-   the tool at her hand equals the original's in 2,201 of the Garden's 2,208 frames (the 7 others follow her clip's
-   wrap, about 1e-6), and in 343 of Level_03's 345 since step 111 smooths her axes on the soft presses as `0x4524db`
-   does. Still left out: the cinematic node's pose (axes 1.5e-7 off), her sweep's frame `+0x2a8` in the walls (the
-   frame is kept since step 111, the walls do not read it yet), the ride's hop in a run, the HUD ring's 5 pixels.
-2. Level_03's last frames off under toolcmp `--frames`: since step 112 (her facing turn in floats) her axes and the
-   smoothing's frame equal the original's in every frame of a fresh 6 s run, the tool at her hand in 2,433 of 2,505;
-   the 72 others, within 1.2e-6 of the axes, follow a clip change (the kind of the Garden's 7). Also a 1-ulp x of the
-   tool on the step-110 fresh run (her axes equal), and the load's blend 1025 → 1000, which blendcmp `--frames` does
-   not see in the viewer. Its landing blends and Level_07's sound event 33 are at the original's frame under
-   `--frames`; without it they still come 0.01 to 0.03 s off (item 5).
+   the tool at her hand equals the original's in every frame of the Garden's 8 s run and of Level_03's saved run since
+   step 113 runs her clock once a frame. Still left out: the cinematic node's pose (axes 1.5e-7 off), her sweep's
+   frame `+0x2a8` in the walls (item 2), the ride's hop in a run, the HUD ring's 5 pixels.
+2. Her sweep's walls in her frame. The original passes a copy of her frame `+0x2a8` to the sweep `0x4b7490`, turns
+   it about her feet (`0x4b76c1`), tests the walls in it (`0x414e10`) and takes the push back through its inverse
+   (`0x4b7767`..`0x4b79b0`); the port tests them in world space. Upright the frame is her facing's turn, so the two
+   differ by an ulp: on the step-110 fresh run of Level_03 and three new ones her position drifts from the first wall
+   push (object 1163, about 0.4 s), the tool at her hand equal in 419 of 675 frames there. On the fresh run of step
+   111 it equals the original's in 2,503 of 2,505 frames since step 113; the 2 left are one frame of a blend whose clip
+   changes while it runs (y within 7.6e-6). A fresh movecmp run had her floor 1 ulp off in one frame at 0.79 s. Also
+   the load's blend 1025 → 1000, which blendcmp `--frames` does not see in the viewer; Level_03's landing blends and
+   Level_07's sound event 33 are at the original's frame under `--frames`, without it 0.01 to 0.03 s off (item 5).
 3. The game's dt `[0x55a110]` under `--vm-frames`: Game::Frame sets it at its end, so what reads it before (about 130
    functions: the faces, the plants, the box, the HUD, the dialogue) steps by the frame before's dt
    ([docs/VM.md](docs/VM.md) §5). Only the VarInterpolators, the particles and the tool controllers take it so far;

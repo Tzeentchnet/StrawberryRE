@@ -2534,3 +2534,30 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         (22) and a FOL and a TOOL line after its flights in the last digit, Level_04's 2 TOOL lines.
         `tools/constcmp.py`: 211 match, none off.
     - **Not done.** The 72 frames above; the frame `+0x2a8` in the walls' sweep.
+113. ~~Her clock once a frame (Phase 5).~~ Done 2026-12-12 ([docs/FORMAT_ANI.md](FORMAT_ANI.md) §3.4):
+    - **Traced.** Three new run-time tracers (kept under `out/b113/py`), each a toolcmp run of the original with
+      breakpoints added, against the viewer with a temporary log: `pmtr.py` (her model-space pose after the walk,
+      `0x43dfa8`), `bltr2.py` (her blender's input and output per node, `0x4420ce` and `0x44237c`), `tpos.py` /
+      `gtr.py` (her POSX lines at `0x451e10` and the ground test's ray, `0x4b725f`).
+    - **Found.**
+      - Her pose differs only in blends, and there only through the blend's old slot; the old slot was written by
+        the frame before with a clip time 86 ulps off: 0.00853824522 where the original posed at 0.00853832532.
+      - The original runs an instance's clock once a frame. A pass that wraps or moves to the next clip carries its
+        time `+0xd0` on; the port's clock gave the same value, but the port runs it again in the frame (her camera
+        target, the tools, the draw), and the run after recomputes the time as (now − `+0xcc`) × speed, which gives
+        it back only to within some ulps, and poses her again into the blender's slot.
+    - **Ported.** `src/level/anim.c`: `anim_clock` run again at the same time with the clock's fields as its last
+      run left them gives that run's animation and time (`InsAnimState.memo`); `anim_held` too.
+    - **Checked.**
+      - toolcmp `--frames`, the tool at her hand: the Garden 2,198 → 2,204 of 2,204 frames equal (the step-109 wrap
+        frames), Level_03's saved run 343 → 345 of 345, the fresh run of step 111 2,433 → 2,503 of 2,505 (the 2 left:
+        one frame, y within 7.6e-6, in a blend whose clip changes while it runs), the step-110 fresh run 399 → 419 of
+        675.
+      - The compare suite with and without `--stalls`: every summary equal. camcmp, npccmp, movecmp and mgcmp
+        `--frames`: as the last build. All 15 levels run 60 s: 13 byte-equal to the last build's, Level_05's 2 TOOL
+        lines and MG_06's one WAKE line in the last digit. `tools/constcmp.py`: 211 match, none off.
+    - **Not done.** The step-110 fresh run and three new ones (tracers that slow the frames down) still drift by an
+      ulp from about 0.4 s: her position, after a wall push in the sweep (object 1163, Level_03), which the original
+      computes in her frame (a copy of `+0x2a8` passed to `0x4b7490`, turned about her feet, `0x4b76c1`; the push
+      back through its inverse, `0x4b7767`..`0x4b79b0`) and the port in world space. A fresh movecmp run (`--soft
+      1164`) equal in all 830 frames; another one frame with her floor 1 ulp off at 0.79 s (not looked at).

@@ -380,7 +380,46 @@ static void blend_count(InsAnimState *s, const InsModel *m, AniBlend *b, float n
     b->frac = phase;
 }
 
+/* the clock left as its last run at now left it: nothing to run again (memo) */
+static int clock_kept(const InsAnimState *s)
+{
+    return s->memo.ok && s->memo.speed == s->speed && s->memo.base_speed == s->base_speed &&
+           s->memo.start == s->start && s->memo.pos == s->pos && !memcmp(s->memo.slot, s->slot, sizeof s->slot);
+}
+
+static int clock_same(const InsAnimState *s, float now)
+{
+    return clock_kept(s) && s->memo.now == now;
+}
+
+static void clock_keep(InsAnimState *s, float now, int anim, float frame)
+{
+    s->memo.ok = 1;
+    s->memo.now = now;
+    s->memo.speed = s->speed, s->memo.base_speed = s->base_speed;
+    s->memo.start = s->start, s->memo.pos = s->pos;
+    memcpy(s->memo.slot, s->slot, sizeof s->slot);
+    s->memo.anim = anim, s->memo.frame = frame;
+}
+
+static void clock_run(InsAnimState *s, const InsModel *m, float now, float dt, int *anim, float *frame);
+
+/* The original runs an instance's clock once a frame (slot 3, 0x4438a0) and poses from what it left: a pass that
+ * wrapped or moved to the next clip carries its time (+0xd0) on, which (now - +0xcc) x speed gives back only to
+ * within some ulps. The port asks the clock more than once a frame (the poses for the camera target, the tools, the
+ * draw): run again at the same time with nothing changed since, it gives what its run gave */
 void anim_clock(InsAnimState *s, const InsModel *m, float now, float dt, int *anim, float *frame)
+{
+    if (clock_same(s, now)) {
+        *anim = s->memo.anim;
+        *frame = s->memo.frame;
+        return;
+    }
+    clock_run(s, m, now, dt, anim, frame);
+    clock_keep(s, now, *anim, *frame);
+}
+
+static void clock_run(InsAnimState *s, const InsModel *m, float now, float dt, int *anim, float *frame)
 {
     AniBlend *b = s->blend;
     if (b && b->sync && now != b->sync_now) {   /* the count's 0x435ce0 of the last frame */
@@ -429,6 +468,11 @@ void anim_clock(InsAnimState *s, const InsModel *m, float now, float dt, int *an
 
 void anim_held(const InsAnimState *s, const InsModel *m, int *anim, float *frame)
 {
+    if (clock_kept(s)) {   /* as its last run left it */
+        *anim = s->memo.anim;
+        *frame = s->memo.frame;
+        return;
+    }
     float L = anim_len(s, m, s->slot[0]), phase = L > 0 ? s->pos / L : 0;
     if (phase > 1) phase = 1;
     if (phase < 0) phase = 0;

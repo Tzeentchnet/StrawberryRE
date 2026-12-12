@@ -281,6 +281,12 @@ typedef struct {             /* the base instance's clock fields (0x4345b0: +0xc
     float ev_pos;            /* +0xf4: up to where (s); 1e9 = nothing of the next clip until it wraps */
     AniBlend *blend;         /* +0x90: the pose blender, NULL = none (0x4348d0: the player, type 110's cards) */
     float now;               /* the clock's time of the last anim_clock (the blend's weight at the pose) */
+    struct {                 /* the port's: what the last anim_clock left and gave (the original runs it once a frame) */
+        int ok;
+        float now, speed, base_speed, start, pos;
+        int32_t slot[4], anim;
+        float frame;
+    } memo;
 } InsAnimState;
 
 /* ---- the animation request controller (vtable 0x4bc2f4, ctor 0x435980; FORMAT_ANI.md §8) ----
