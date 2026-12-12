@@ -5,7 +5,8 @@ Uses the format parsers in tools/: the world from the .sts (docs/FORMAT_STS.md),
 (docs/FORMAT_HSM.md) placed at their .ins instances (docs/FORMAT_INS.md §3), textures from the .mat
 (docs/FORMAT_MAT.md, layer 0 frame 0 of each material) and node names from the .mb2.
 
-Never write the output into the repository: it is game data. Default output folder: e:/tests/strawberry/<LEVEL>/.
+Never write the output into the repository: it is game data. Default output folder: $STRAWBERRYRE_EXPORT/<LEVEL>/,
+or ~/StrawberryRE-export/<LEVEL>/ when that is not set.
 
 Conversions (open points; the Blender check is how they get confirmed):
   - axes: none changed. The game's camera is mirrored for D3D (right = forward x up, docs/RENDER_STATES.md §7): it
@@ -43,7 +44,8 @@ import matparse   # noqa: E402
 import mb2parse   # noqa: E402
 import stsparse   # noqa: E402
 
-DEFAULT_OUT = 'e:/tests/strawberry'
+# Outside the repository (game data): $STRAWBERRYRE_EXPORT, else a folder in the user's home.
+DEFAULT_OUT = os.environ.get('STRAWBERRYRE_EXPORT') or os.path.join(os.path.expanduser('~'), 'StrawberryRE-export')
 FLOAT, USHORT, UINT, UBYTE = 5126, 5123, 5125, 5121
 ARRAY_BUFFER, ELEMENT_ARRAY_BUFFER = 34962, 34963
 

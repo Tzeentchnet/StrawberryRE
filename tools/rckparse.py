@@ -28,7 +28,8 @@ Use as a module:  parse_rck(data) -> dict, build_rck(rck) -> bytes, validate(rck
 Use as a script:  python tools/rckparse.py [file ...]   (no arguments: every game/StrawData/*/*.rck and common.*)
                   --dump FILE                one line per item (strings decoded)
                   --export FILE [OUTDIR]     sounds as WAV, images and font pages as PNG, strings as UTF-8 text
-                                             (default OUTDIR e:/tests/strawberry/rck/<name>, never the repo)
+                                             (default OUTDIR $STRAWBERRYRE_EXPORT/rck/<name>, or
+                                             ~/StrawberryRE-export/rck/<name>; never the repo)
                   --chart FILE OUT.png       the font's glyphs in code order, labelled, for identifying letters
 """
 import glob
@@ -319,7 +320,8 @@ def main(argv):
         return 0
     if argv[:1] == ['--export']:
         name = os.path.basename(argv[1]).replace('.', '_')
-        export(argv[1], argv[2] if len(argv) > 2 else os.path.join('e:/tests/strawberry/rck', name))
+        base = os.environ.get('STRAWBERRYRE_EXPORT') or os.path.join(os.path.expanduser('~'), 'StrawberryRE-export')
+        export(argv[1], argv[2] if len(argv) > 2 else os.path.join(base, 'rck', name))
         return 0
     if argv[:1] == ['--chart']:
         chart(load(argv[1])['items']['font'][0], argv[2])

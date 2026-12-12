@@ -36,7 +36,8 @@ build never loads).
 
 ### 2.1 The disc image
 
-`F:\Recomp_GameSource\...\Charlotte aux Fraises\Shortcake.mdf` + `.mds` (Alcohol 120%, 2022 dump, no read errors).
+The reference dump: `Shortcake.mdf` + `.mds` of the "Charlotte aux Fraises" disc (Alcohol 120%, 2022 dump, no read
+errors).
 
 | Property | Value |
 |---|---|

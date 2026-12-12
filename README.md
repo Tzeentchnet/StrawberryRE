@@ -8,7 +8,35 @@ reverse engineering the original, following the method, tools and documentation 
 > Shortcake. Strawberry Shortcake and related names are trademarks of their owners. You need your own copy of the original
 > game to play.
 
-**Status: early work.** Nothing playable yet. See [ROADMAP.md](ROADMAP.md) for the plan and what is done.
+## Status
+
+Two parts, at different stages:
+
+- **The installer and launcher: usable.** `StrawberryRE.exe` installs the original game from your disc or disc image
+  into a folder, with nothing installed system-wide, and starts the original `Strawberry.exe` so that it runs on
+  Windows 11, in a window, with the logo videos skippable. This is how you play the game today.
+- **The reimplemented engine: an experimental preview, not a game yet.** `StrawberryRE.exe --view LvlMenu` runs the
+  game's own menus, levels, scripts, player, NPCs, tools and mini-games in the new engine (Direct3D 11 or Vulkan), but
+  with parts missing: the cartoon outlines, the shadows, most particles, some objects and camera motions. There are no
+  settings, no game controllers and no checked play-through from start to end. Expect it to look and behave wrong in
+  places. Bug reports are welcome; compare against the original before reporting.
+
+See [ROADMAP.md](ROADMAP.md) for the plan and what is left, and [docs/workdone.md](docs/workdone.md) for what is done.
+
+## What has been tested
+
+- **One disc**: the French/Nordic "Charlotte aux Fraises" disc (French, English, Norwegian, Danish; `Strawberry.exe`
+  SHA-1 `91893096da02be870caa3ed69d6550775e8de36e`). Every installed file is checked against its SHA-1s.
+- **Other editions** (English-only, German, Spanish, other revisions) have **never been tried**, and today they will
+  most likely **not install**. A file whose name is on the known disc but whose SHA-1 differs (another edition's
+  `Strawberry.exe`, for example) stops the install as a damaged disc. Only files with names the known disc does not
+  have are copied as "unverified" (`"known_disc": false` in `install.json`). Whether those editions would run, and
+  whether the recomp reads their data, is unknown. If you have one, please open an issue with the output of
+  `StrawberryRE.exe --list <your disc>` (file names, sizes and SHA-1s; no game data).
+- **Windows 11** only so far (Windows 10 is expected to work, but is untested). No Linux or macOS build yet.
+- **Disc sources**: `.mds/.mdf`, `.iso`, `.cue/.bin`, `.ccd/.img`, a mounted drive and a folder copy. `.nrg` (Nero)
+  images are not read: mount or convert them.
+- **The recomp's Vulkan renderer** has not been tried on AMD or Intel GPUs yet. Direct3D 11 is the default.
 
 ## No game files here
 
@@ -17,9 +45,6 @@ the disc. The installer (Phase 1) reads them from your own disc or disc image (`
 drive or a folder copy) and writes a local install. It installs nothing system-wide: no DirectX redistributable, no
 registry entries, no admin rights. The original `Strawberry.exe` is copied unmodified next to `StrawberryRE.exe`, so you
 can still run it.
-
-Supported disc so far: the French/Nordic "Charlotte aux Fraises" disc (French, English, Norwegian, Danish). Other editions
-should install in "unverified" mode. Hashes of other discs are welcome in an issue.
 
 ## Installing the original game from your disc
 
@@ -34,10 +59,18 @@ From a command prompt:
 ```
 StrawberryRE.exe --install <Shortcake.mds | image.iso | image.cue | E: | folder> [--dest DIR] [--lang eng|fra|nor|dan] [--all-voices] [--print]
                  [--fullscreen | --borderless] [--scale 1-4] [--mode WxH] [--pad keyboard|analog|digital] [--skip-intro]
+                 [--quality 0-2]
+StrawberryRE.exe --setup
 StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]
+StrawberryRE.exe --config [DIR] [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]
 StrawberryRE.exe --verify [DIR]
-StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world]
+StrawberryRE.exe --list <image | drive | folder>
+StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync] [--fullscreen]
+                 [--renderer d3d11|vulkan] [--debug] [--skip-intro | --intro]
+                 [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]
 ```
+
+`StrawberryRE.exe --help` lists them all.
 
 `--install` reads the disc image directly (no mounting, no temporary copy of the 559 MB `DATA1.CAB`) and writes
 `Strawberry.exe`, `d3dx9_29.dll`, the shaders and the game data into `DIR` (default
@@ -55,16 +88,27 @@ own. The logo videos at start can be skipped: `SkipIntro=1` in `StrawberryRE.ini
 or `--play --skip-intro` / `--intro` for one run. The game goes straight to its language screen, and the story videos
 later in the game still play. This needs the windowed-mode shim.
 
-`--view LEVEL` (`Garden`, `Level_01`…`08`, `LvlMenu`, `MG_01`…`06`) is the first piece of the recomp's own renderer
-(D3D11, or Vulkan when D3D11 cannot start; `--renderer d3d11|vulkan` picks one, `--debug` turns on the API's
-validation). It draws the level's sky box and static world from the installed data (`--only sky|world` for one of them).
-The level is seen through its own camera (the scripts' follow, fixed and cut-scene cameras, docs/CAMERA.md) unless
-`--cam` is given; G switches to the free camera. With the free camera, right mouse drag or the arrow keys look around;
+`--config` rewrites `general.cfg` (the original's settings). `--list` prints every file of a disc or image with its
+size and SHA-1, marked against the known disc.
+
+## The engine preview: `--view`
+
+**Experimental.** `--view LEVEL` (`LvlMenu`, `Garden`, `Level_01`…`08`, `MG_01`…`06`) runs the recomp's own engine
+on the installed data: the level with its scripts, the player, the NPCs, the tools, the mini-games, the sound, the
+voices and subtitles, the HUD and the menus. `--view LvlMenu` starts as the game does (logo videos, language page,
+save slots) and moves between levels as the game does. It is played with the keyboard, using the original's keys
+([docs/INPUT.md](docs/INPUT.md)); game controllers are not supported yet. It is a developer viewer, not the finished
+game: the cartoon outlines, the shadows, most particles, some objects and some camera motions are missing, and it has
+no settings page. [ROADMAP.md](ROADMAP.md) Phase 5 lists what is left.
+
+It draws through Direct3D 11, or Vulkan when D3D11 cannot start (`--renderer d3d11|vulkan` picks one, `--debug` turns
+on the API's validation). `--only sky|world|models` draws one part. The level is seen through its own camera (the
+scripts' follow, fixed and cut-scene cameras, docs/CAMERA.md) unless `--cam` is given; G switches to the free camera. With the free camera, right mouse drag or the arrow keys look around;
 WASD move, Q/E go down/up, Shift is faster. C prints the camera as a `--cam` value, F12 saves a PNG, F11 or Alt+Enter
 toggles borderless full screen. `--shot FILE.png` saves one frame and exits (`python tools/backendcmp.py` takes the
-same shot through D3D11 and Vulkan and compares them). `--view LvlMenu` starts as the game does,
-with the logo videos (any key skips them; `--skip-intro`, or `SkipIntro=1` in `StrawberryRE.ini`, leaves them out),
-and the bonus area's trailer plays too: the recomp decodes the Cinepak videos itself (docs/VIDEO.md).
+same shot through D3D11 and Vulkan and compares them). Any key skips the logo videos (`--skip-intro`, or
+`SkipIntro=1` in `StrawberryRE.ini`, leaves them out), and the bonus area's trailer plays too: the recomp decodes the
+Cinepak videos itself (docs/VIDEO.md).
 
 To compare with the original: `Shot=1` in the `[Original]` section of `StrawberryRE.ini` makes F12 in
 `Strawberry.exe` save `shots\orig_NNNN.png`. Each picture gets a `.txt` with that frame's camera and the `--view`
@@ -106,9 +150,10 @@ are described in [docs/VM.md](docs/VM.md). The data-format parsers (`insparse.py
 level and checks the renderer's closed pipeline list against it ([docs/RENDER_STATES.md](docs/RENDER_STATES.md)).
 
 Visual checks use [Blender](https://www.blender.org) (5.x). `python tools/export_gltf.py Garden` (or `all`) writes a
-level as glTF 2.0 with its textures to `e:/tests/strawberry/Garden/` (`--out DIR` to change; never inside the
-repository, since it is game data). Then
-`blender -b --factory-startup --python tools/blender_check.py -- e:/tests/strawberry/Garden/Garden.gltf --views top,persp`
+level as glTF 2.0 with its textures to `EXPORT/Garden/`, where `EXPORT` is the `STRAWBERRYRE_EXPORT` environment
+variable, or `~/StrawberryRE-export` when it is not set (`--out DIR` to change; never inside the repository, since it
+is game data; `tools/rckparse.py --export` uses the same folder). Then
+`blender -b --factory-startup --python tools/blender_check.py -- EXPORT/Garden/Garden.gltf --views top,persp`
 renders preview PNGs next to it and saves a `.blend` to open in the Blender UI (`--views focus --focus model0_` frames
 one model). `python tools/export_gltf.py Garden --anim` writes each animated model with its skeleton and
 `Mocap*.ani` clips to `.../Garden/anim/`, and `blender_check.py FILE --clips 0,2,15` renders the bind pose and those clips.

@@ -248,7 +248,7 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       `Mocapfin`/`Mocapint` are never loaded. Open: what the `CSTM` event types do
 - [x] Visual checks in **Blender** (no web viewer: decided 2026-12-03): done 2026-12-03. `tools/export_gltf.py`
       writes glTF 2.0 (the `.sts` world per `.gel` group, the `.hsm` models at their `.ins` instances, `.mat` textures
-      as PNG, `.mb2` names) to `e:/tests/strawberry/<LEVEL>/` by default, never into the repo. `tools/blender_check.py`
+      as PNG, `.mb2` names) to a folder outside the repo (`$STRAWBERRYRE_EXPORT/<LEVEL>/`) by default, never into the repo. `tools/blender_check.py`
       imports it headless, shows texture × vertex colour × 2 as emission, renders `top`/`persp`/`models`/`focus`
       PNGs and saves a `.blend`. All 16 levels import and look right. It confirmed centimetre units, the instance quaternions, and `.hsm` vertices in bind-pose model space (Z-up models). `--anim` adds
       skeletons, skinning and the `Mocap*.ani` clips (checked: girls, Bat, Bird, DreamTank, Dreamboat). Still to

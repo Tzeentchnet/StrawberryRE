@@ -139,7 +139,8 @@ languages above.
 python tools/rckparse.py                    every game/StrawData bank: parse, rebuild, check
 python tools/rckparse.py --dump FILE        one line per item, strings decoded
 python tools/rckparse.py --export FILE [DIR]   WAV, PNG (images upright), font pages, glyph chart, strings.txt
-                                            (default e:/tests/strawberry/rck/<name>, never the repo)
+                                            (default $STRAWBERRYRE_EXPORT/rck/<name>, or
+                                            ~/StrawberryRE-export/rck/<name>; never the repo)
 python tools/rckparse.py --chart FILE OUT.png  the font's glyphs in code order, labelled
 ```
 
