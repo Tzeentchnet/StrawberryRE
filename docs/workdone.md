@@ -2510,3 +2510,27 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         last build's, Level_03's TOOL lines differ (79). `tools/constcmp.py`: 210 match, none off.
     - **Not done.** Her facing turn `0x47ba50` / `0x47acf0` in floats (from 2.22 s her axes are 1e-7 off: the
       flight's turn, which the port runs in yaw angles); the frame `+0x2a8` in the walls' sweep.
+112. ~~Her facing turn in floats (Phase 5).~~ Done 2026-12-12 ([docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §7.3):
+    - **Traced.** toolcmp's new SMX lines on the fresh Level_03 run of step 111: her axes equal the original's up to
+      2.22 s, where the bumper flight starts her turn to its target, then 1e-7 off (her facing, rebuilt by
+      `0x453650` each frame).
+    - **Found.**
+      - `0x47ba50` builds the frame (up × v, up, v) of the target and of her facing and keeps their quaternions by the
+        smoothing's inline code; `0x47acf0` slerps them in floats, θ = `_CIacos`(d) stored as a float, and writes the
+        facing as the third row of the conjugate's matrix. The port turned the yaw angle in doubles.
+      - `_CIacos` keeps the game's precision bits (`0x4a57a5`), so its (1 + x)(1 − x) and square root round to
+        floats; only `fpatan` is wide.
+      - The bumper's direction to its target (`0x47d97e`) is normalized in floats.
+    - **Ported.** `src/player.c`: `turn_quat`, `player_turn` and `player_turn_tick` as the original (`Player.turn_to`,
+      `turn_from` the quaternions), `x87_acos` (also the smoothing's angle in `src/view.c`), the bumper's direction in
+      floats.
+    - **Checked.**
+      - toolcmp `--frames` on the fresh Level_03 run of step 111: her axes and frame (SMX) 692 → 835 of 835 frames
+        equal, the tool at her hand 2,147 → 2,433 of 2,505 (the 72 left within 3e-5 of position and 1.2e-6 of axes:
+        frames after a clip change, the kind of the Garden's 7). The saved Level_03 runs and the Garden as the last
+        build (343 of 345, 399 of 675, 2,198 of 2,204).
+      - The compare suite with and without `--stalls`: every summary equal. camcmp, npccmp, movecmp and mgcmp
+        `--frames`: as the last build. All 15 levels run 60 s: 13 byte-equal to the last build's, Level_02's CAM lines
+        (22) and a FOL and a TOOL line after its flights in the last digit, Level_04's 2 TOOL lines.
+        `tools/constcmp.py`: 211 match, none off.
+    - **Not done.** The 72 frames above; the frame `+0x2a8` in the walls' sweep.

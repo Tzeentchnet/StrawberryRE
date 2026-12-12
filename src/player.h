@@ -149,9 +149,9 @@ typedef struct {
     int32_t gait;       /* +0x7f4: the clip choice's pace, -1 none, 4 walking, 10 running */
     uint8_t keys_down;  /* 0x454150: any of actions 0..3, 6, 4 is down on her table (set by the caller each frame) */
     /* the facing turn of 0x47ba50 (S+0x140 the time left, S+0x144 its length), run by 0x47acf0: a slerp from the
-     * facing at the call to the direction asked, kept here as the yaw angles */
+     * facing at the call (S+0x158) to the direction asked (S+0x148), both quaternions (x, y, z, w) */
     float turn_left, turn_len;
-    double turn_from, turn_delta;
+    float turn_to[4], turn_from[4];
     /* the bumper flight, message 410 (0x47d8e0, state 3 0x47d500) */
     uint8_t flying;     /* +0xc14 */
     uint8_t first_leg;  /* +0xc54: start -> middle; then middle -> target */
@@ -219,6 +219,8 @@ int player_way_snap(const struct Ways *w, float pos[3], float dir[3]);
 /* 0x479b70: the facing from dir flattened and normalized, (1, 0, 0) when that is shorter than 0.01; (0, 0, 1)
  * for a NULL dir */
 void player_face(Player *p, const float dir[3]);
+/* _CIacos at the game's 24-bit x87: (1 + x)(1 - x) and its root in floats, fpatan wide */
+double x87_acos(float x);
 /* 0x47ba50 (S, dir, len): turn her facing to dir (flat, normalized by the caller) over len seconds; 0x479b70
  * (player_face) cancels it */
 void player_turn(Player *p, const float dir[3], float len);

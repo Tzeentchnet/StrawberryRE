@@ -332,7 +332,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–111 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–112 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
@@ -345,13 +345,12 @@ Steps 1–111 are done; their log is in [docs/workdone.md](docs/workdone.md) §7
    wrap, about 1e-6), and in 343 of Level_03's 345 since step 111 smooths her axes on the soft presses as `0x4524db`
    does. Still left out: the cinematic node's pose (axes 1.5e-7 off), her sweep's frame `+0x2a8` in the walls (the
    frame is kept since step 111, the walls do not read it yet), the ride's hop in a run, the HUD ring's 5 pixels.
-2. Her facing turn `0x47ba50` / `0x47acf0` (the bumper flight's, the Ways' half turn): the port turns a yaw angle in
-   doubles where the original slerps two quaternions in floats. On a fresh Level_03 run toolcmp `--frames` now checks
-   her axes and the smoothing's frame at `0x452ded` (SMX lines): equal in every frame up to 2.22 s, the flight's
-   start, then about 1e-7 off. Also on Level_03: a 1-ulp x of the tool on the step-110 fresh run (her axes equal),
-   1e-7 of the tool's axes in frames right after a clip change (the kind of the Garden's 7), and the load's blend
-   1025 → 1000, which blendcmp `--frames` does not see in the viewer. Its landing blends and Level_07's sound event
-   33 are at the original's frame under `--frames`; without it they still come 0.01 to 0.03 s off (item 5).
+2. Level_03's last frames off under toolcmp `--frames`: since step 112 (her facing turn in floats) her axes and the
+   smoothing's frame equal the original's in every frame of a fresh 6 s run, the tool at her hand in 2,433 of 2,505;
+   the 72 others, within 1.2e-6 of the axes, follow a clip change (the kind of the Garden's 7). Also a 1-ulp x of the
+   tool on the step-110 fresh run (her axes equal), and the load's blend 1025 → 1000, which blendcmp `--frames` does
+   not see in the viewer. Its landing blends and Level_07's sound event 33 are at the original's frame under
+   `--frames`; without it they still come 0.01 to 0.03 s off (item 5).
 3. The game's dt `[0x55a110]` under `--vm-frames`: Game::Frame sets it at its end, so what reads it before (about 130
    functions: the faces, the plants, the box, the HUD, the dialogue) steps by the frame before's dt
    ([docs/VM.md](docs/VM.md) §5). Only the VarInterpolators, the particles and the tool controllers take it so far;

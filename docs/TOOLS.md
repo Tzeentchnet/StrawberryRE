@@ -97,8 +97,8 @@ In detail (ported 2026-12-12, step 111: `src/view.c` `player_smooth`), all at th
   largest diagonal entry i (M4 > M0, then M8 > that one), j and k after it (`0x4cd908`: 1, 2, 0), s = √((Mii −
   (Mkk + Mjj)) + 1), q[i] = s · 0.5, s = 0.5 / s unless 0, w = (M[3k+j] − M[3j+k]) s, q[j] = (M[3i+j] + M[3j+i]) s,
   q[k] = (M[3i+k] + M[3k+i]) s.
-- **The rate.** d = ((pw qw + pz qz) + py qy) + px qx (p the frame's, q the target's); the angle is acos |d| (`_CIacos`,
-  at the x87's width) against the double `0x4bd3b8` (0.0174532922, 1°).
+- **The rate.** d = ((pw qw + pz qz) + py qy) + px qx (p the frame's, q the target's); the angle is acos |d| (`_CIacos`:
+  its (1 + x)(1 − x) and root in floats, `fpatan` wide, [PLAYER_MOVE.md](PLAYER_MOVE.md) §7.3) against the double `0x4bd3b8` (0.0174532922, 1°).
 - **The turn.** d > 0.999 (`0x4bbda8`): p (1 − r) + q r per component; d < −0.999 (`0x4bbf6c`): p (1 − r) − q r;
   else the slerp toward q or −q, −q when |p − q|² > |p + q|² (each summed w, z, y, x): c = ((q'w pw + q'z pz) + q'y
   py) + q'x px, sn = √|1 − c²|, θ = `fpatan`(sn, c), then sin((1 − r) θ) / sn and sin(r θ) / sn (the products rounded

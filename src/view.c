@@ -2119,7 +2119,7 @@ static void player_smooth(World *w, float now)
     smooth_quat(T, (T[8] + T[4]) + T[0], q);
     smooth_quat(F, (F[8] + F[0]) + F[4], pq);
     float d = ((pq[3] * q[3] + pq[2] * q[2]) + pq[1] * q[1]) + pq[0] * q[0];
-    double ang = acos((double)(d < 0 ? -d : d));   /* _CIacos, kept at the x87's width */
+    double ang = x87_acos(d < 0 ? -d : d);   /* _CIacos */
     if (ang > 0.017453292222222222) {   /* 0x4bd3b8 */
         double lim = (float)(w->fdt * 4.71238899f);   /* +0x3ec x 0x4bd3b0 */
         rate = (float)((lim > ang ? ang : lim) / ang) * rate;

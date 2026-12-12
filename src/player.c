@@ -537,27 +537,87 @@ void player_face(Player *p, const float dir[3])
     p->slide_air = 0;   /* 0x479cac */
 }
 
-/* The turn keeps the yaw quaternions of the facing at the call (S+0x158) and of dir (S+0x148, by the frame 0x4103d0
- * builds with up = (0, 1, 0)) and slerps them on the shorter arc, which for two yaws is the angle turned evenly */
+/* _CIacos (0x49f0f0) under the game's control word 0x007f: 0x4a57a5 keeps the precision bits, so (1 + x) (1 - x)
+ * and its square root round to floats and only fpatan is wide: atan2(sqrt((1 + x)(1 - x)), x) at the x87's width */
+double x87_acos(float x)
+{
+    float a = 1.0f + x, b = 1.0f - x;
+    return atan2((double)sqrtf(a * b), (double)x);
+}
+
+/* 0x47ba50's frame of a direction v, row after row (up x v, up, v) with up = (0, 1, 0) (the cross product 0x4103d0)
+ * and v's y taken as 0 in the third row, to a quaternion (x, y, z, w) by the inline code the smoothing also has
+ * (docs/TOOLS.md §4): the trace (M8 + M4) + M0 first, x then being -M5 s; else the largest diagonal entry.
+ * All at the game's 24-bit x87, in floats */
+static void turn_quat(const float v[3], float q[4])
+{
+    const float up[3] = { 0.0f, 1.0f, 0.0f };
+    const float M[9] = { up[1] * v[2] - up[2] * v[1], up[2] * v[0] - up[0] * v[2], up[0] * v[1] - up[1] * v[0],
+                         up[0], up[1], up[2], v[0], 0.0f, v[2] };
+    float tr = (M[8] + M[4]) + M[0];
+    if (tr > 0) {
+        float s = sqrtf(tr + 1.0f);
+        q[3] = s * 0.5f;
+        s = 0.5f / s;
+        q[0] = -M[5] * s;   /* (M7 - M5) s with M7 = 0 */
+        q[1] = (M[2] - M[6]) * s;
+        q[2] = (M[3] - M[1]) * s;
+        return;
+    }
+    static const int nxt[3] = { 1, 2, 0 };   /* 0x4cd908 */
+    int i = M[4] > M[0] ? 1 : 0;
+    if (M[8] > M[4 * i]) i = 2;
+    int j = nxt[i], k = nxt[j];
+    float s = sqrtf((M[4 * i] - (M[4 * k] + M[4 * j])) + 1.0f);
+    q[i] = s * 0.5f;
+    if (s != 0) s = 0.5f / s;
+    q[3] = (M[3 * k + j] - M[3 * j + k]) * s;
+    q[j] = (M[3 * i + j] + M[3 * j + i]) * s;
+    q[k] = (M[3 * i + k] + M[3 * k + i]) * s;
+}
+
+/* 0x47ba50(dir, len): the time left S+0x140 and the length S+0x144 = len, dir's y set to 0, the quaternions of dir
+ * (S+0x148) and of the facing at the call (S+0x158) */
 void player_turn(Player *p, const float dir[3], float len)
 {
-    double a0 = atan2(p->face[0], p->face[2]), a1 = atan2(dir[0], dir[2]), d = a1 - a0;
-    while (d > M_PI) d -= 2 * M_PI;
-    while (d < -M_PI) d += 2 * M_PI;
-    p->turn_from = a0, p->turn_delta = d;
+    const float d[3] = { dir[0], 0.0f, dir[2] };
+    turn_quat(d, p->turn_to);
+    turn_quat(p->face, p->turn_from);
     p->turn_left = p->turn_len = len;   /* S+0x140, S+0x144 */
 }
 
-/* 0x47acf0, from the steering 0x47b9a0 each frame: the time left goes down by dt (not below 0), and the facing is
- * the slerp at 1 - left / len */
+/* 0x47acf0, from the steering 0x47b9a0 each frame: the time left goes down by dt (not below 0); f = left / len; the
+ * slerp from the facing's quaternion (or its negation, the dot product d = ((w w + z z) + y y) + x x below 0) to
+ * dir's: with 1 - d > 0, theta = acos d (_CIacos) kept as a float, its sine unrounded until stored, and the weights
+ * sin((1 - f) theta) / sin theta and sin(f theta) / sin theta, else 1 - f and f. The facing is the third row of the
+ * conjugate's matrix (n = ((w w + z z) + y y) + x x, s = 2 / n), (xz + wy, 0, 1 - (xx + yy)) */
 static void player_turn_tick(Player *p, float dt)
 {
     if (!(p->turn_left > 0)) return;
-    p->turn_left = (float)((double)p->turn_left - dt);
+    p->turn_left = p->turn_left - dt;
     if (p->turn_left < 0) p->turn_left = 0;
-    double s = p->turn_len > 0 ? (double)(float)((double)p->turn_left / p->turn_len) : 0;
-    double a = p->turn_from + (1 - s) * p->turn_delta;
-    p->face[0] = (float)sin(a), p->face[1] = 0, p->face[2] = (float)cos(a);
+    float f = p->turn_left / p->turn_len;
+    const float *t = p->turn_to, *q0 = p->turn_from;
+    float d = ((t[3] * q0[3] + q0[2] * t[2]) + q0[1] * t[1]) + t[0] * q0[0], q[4];
+    for (int i = 0; i < 4; i++) q[i] = d < 0 ? -q0[i] : q0[i];
+    if (d < 0) d = -d;
+    float a, b;
+    if (1.0f - d > 0) {
+        double th = x87_acos(d);
+        float thf = (float)th, sn = (float)sin(th);
+        a = (float)(sin((double)((1.0f - f) * thf)) / sn);
+        b = (float)(sin((double)(thf * f)) / sn);
+    } else
+        a = 1.0f - f, b = f;
+    float r[4];
+    for (int i = 0; i < 4; i++) r[i] = a * t[i] + b * q[i];
+    float X = -r[0], Y = -r[1], Z = -r[2], w = r[3];
+    float n = ((w * w + Z * Z) + Y * Y) + X * X;
+    float s = n == 0 ? 1.0f : 2.0f / n;
+    float sX = s * X, sY = s * Y, sZ = s * Z;
+    p->face[0] = sZ * X + w * sY;
+    p->face[1] = 0;
+    p->face[2] = 1.0f - (X * sX + sY * Y);
     ramp_reset(&p->move);   /* 0x47af58 */
 }
 
@@ -572,12 +632,12 @@ void player_bumper(Player *p, const float end[3], const float mid[3], const floa
     p->first_leg = 1;
     p->fly_t = 0;
     p->fly_len = len;
-    /* 0x47d97e: turn to the target, flat, normalized when longer than 0, in 0.2 s */
-    float to[3] = { (float)((double)end[0] - p->pos[0]), 0, (float)((double)end[2] - p->pos[2]) };
-    double l = sqrt((double)to[2] * to[2] + (double)to[0] * to[0]);
+    /* 0x47d97e: turn to the target, flat, times 1 / its length when longer than 0, in 0.2 s (0x3e4ccccd), in floats */
+    float to[3] = { end[0] - p->pos[0], 0, end[2] - p->pos[2] };
+    float l = sqrtf(to[2] * to[2] + to[0] * to[0]);
     if (l > 0) {
-        double k = 1.0 / l;
-        to[0] = (float)(k * to[0]), to[2] = (float)(k * to[2]);
+        float k = 1.0f / l;
+        to[0] = k * to[0], to[2] = to[2] * k;
     }
     player_turn(p, to, 0.2f);
     p->way_mode = 0;    /* 0x47d9f6 */

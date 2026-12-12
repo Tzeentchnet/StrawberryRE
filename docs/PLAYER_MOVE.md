@@ -314,7 +314,23 @@ steering calls `0x47acf0`:
   sin(sθ) / sin θ for the start;
 - S`+0x10` = the result applied to the forward axis.
 
-For two yaws that is the angle turned evenly over the length, which is how the port keeps it (`player_turn`).
+Since step 112 the port does it as the original, in floats (`player_turn`, `player_turn_tick`; before, it turned
+the yaw angle in doubles, about 1e-7 off from the second frame):
+
+- The frame of v (dir with its y set to 0, or the facing): rows up × v, up, v (the cross product `0x4103d0` with
+  up = (0, 1, 0): (vz, 0, −vx)), v's y taken as 0 in the third row. To a quaternion by the inline code of the
+  smoothing ([TOOLS.md](TOOLS.md) §4): the trace (M8 + M4) + M0; above 0 s = √(trace + 1), w = s · 0.5, s = 0.5 / s,
+  x = −M5 s, y = (M2 − M6) s, z = (M3 − M1) s; else from the largest diagonal entry.
+- The tick: left −= dt (0 below 0), f = left / length; d = ((tw fw + fz tz) + fy ty) + tx fx (t the target, f the
+  start); below 0 the start is negated and d with it. With 1 − d > 0, θ = `_CIacos`(d) stored as a float, sin θ from
+  the unrounded θ, then the weights sin((1 − f) θ) / sin θ for the target and sin(f θ) / sin θ for the start (the
+  products in floats); else 1 − f and f. The result r: with (X, Y, Z) = −(rx, ry, rz), n = ((w² + Z²) + Y²) + X²,
+  s = 2 / n (1 for n = 0); the facing = (s Z · X + w · s Y, 0, 1 − (X · s X + s Y · Y)), the third row of the
+  conjugate's matrix, and the move ramp S`+0x58` is reset (`0x482fa0`).
+- `_CIacos` (`0x49f0f0`) keeps the game's precision bits (`0x4a57a5`: (cw & 0x300) | 0x7f), so (1 + x)(1 − x) and
+  its root round to floats; only `fpatan` is wide (`x87_acos`, also the smoothing's).
+- The bumper's direction (`0x47d97e`): the target less her `+0xc`, flat, times 1 / √(z² + x²), in floats.
+
 `0x479b70` (§3) ends a turn (`0x479c94`). Only the bumper starts one (its two callers are `0x47d8e0` and `0x47d500`).
 
 Live on Level_02, the facing stops at the landing although the last turn's 1 − u (about 0.3 s) is not over. The
