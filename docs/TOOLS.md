@@ -87,13 +87,43 @@ time it copies them to her frame `+0x2a8`; while she stands on a press with a no
 the frame toward the press node's pose (`0x4b6d40`) at rate 1; else, while the frame's up `+0x2c4` is below 0.99
 (`0x4bd3c0`), toward `+0x34` at 1/3 (`0x3eaaaaab`). Past an angle of 1° (`0x4bd3b8`) the rate is also scaled by
 min(`+0x3ec` × 4.712, angle) / angle (`0x4bd3b0`: 270°/s), and below it the rate is 1. It writes the result to `+0x34` (`0x452b6c`..`0x452cb6`, quaternion to matrix); upright,
-it copies `+0x34` to the frame and leaves it. The port has only the upright case.
+it copies `+0x34` to the frame and leaves it.
+
+In detail (ported 2026-12-12, step 111: `src/view.c` `player_smooth`), all at the x87's 24 bits:
+
+- **The quaternions.** The target T (9 floats, row after row) and the frame F each become a quaternion (x, y, z, w) by
+  the same inline code: the trace, summed (T8 + T4) + T0 for the target and (F8 + F0) + F4 for the frame; above 0,
+  s = √(trace + 1), w = s · 0.5, then s = 0.5 / s and x = (M7 − M5) s, y = (M2 − M6) s, z = (M3 − M1) s; else the
+  largest diagonal entry i (M4 > M0, then M8 > that one), j and k after it (`0x4cd908`: 1, 2, 0), s = √((Mii −
+  (Mkk + Mjj)) + 1), q[i] = s · 0.5, s = 0.5 / s unless 0, w = (M[3k+j] − M[3j+k]) s, q[j] = (M[3i+j] + M[3j+i]) s,
+  q[k] = (M[3i+k] + M[3k+i]) s.
+- **The rate.** d = ((pw qw + pz qz) + py qy) + px qx (p the frame's, q the target's); the angle is acos |d| (`_CIacos`,
+  at the x87's width) against the double `0x4bd3b8` (0.0174532922, 1°).
+- **The turn.** d > 0.999 (`0x4bbda8`): p (1 − r) + q r per component; d < −0.999 (`0x4bbf6c`): p (1 − r) − q r;
+  else the slerp toward q or −q, −q when |p − q|² > |p + q|² (each summed w, z, y, x): c = ((q'w pw + q'z pz) + q'y
+  py) + q'x px, sn = √|1 − c²|, θ = `fpatan`(sn, c), then sin((1 − r) θ) / sn and sin(r θ) / sn (the products rounded
+  to floats, the sines not).
+- **The matrix** of (−x, −y, −z, w): n = ((z² + y²) + x²) + w² (w² first), s = 2 / n (1 for n = 0), the products
+  s x · x and so on; row 0 = (1 − (zz + yy), xy + wz, xz − wy), row 1 = (xy − wz, 1 − (zz + xx), yz + wx), row 2 =
+  (xz + wy, yz − wx, 1 − (yy + xx)). It goes to `+0x34` and to the frame alike (the code builds it twice).
+- **The press node's frame** `0x4b6d40` on an object: P = the contact point `+0x320` carried through the node's pose
+  now (`0x438490`); row 2 = (`+0x320` + `+0x338`) carried, less P (the normal); row 1 = (`+0x320` + `+0x350`)
+  carried, less P; row 0 = row 1 × row 2 as (r2z r1y − r2y r1z, r2x r1z − r2z r1x, r2y r1x − r2x r1y). `+0x350` is set
+  by `0x4b6b30`(−her facing) at the start of her physics (`0x478fc1`, unless the contact's type is 3) and after the
+  ground test when it gave her a contact she had not (`0x479556`): on an object whose normal now has |y| > 0.01
+  (`0x4bb28c`), the direction's x and z with y = −((nz z + nx x) / ny), times 1 / its length (`+0x35c`), carried into
+  the node's frame by `0x4a9e60` with the object's scale `+0x58..+0x60` (`+0x350`: y, z, x summed in that order).
+
+Her `+0x34` keeps the smoothed axes until her next physics, after which `0x453650` builds them from her facing again;
+her clock poses her with them (the tool at her hand on Level_03's soft presses).
 
 ## 5. Checked
 
 `tools/toolcmp.py LEVEL` breaks on `0x451a60` and logs, before the controllers run, each controller's tool: its slot,
 the shown flag, `+0x78`, `+0x1c` (attached or not), position and `+0x34` axis, and the player's tool index, animation,
-blender layer count and feet. `--view LEVEL --anim-log` writes the same lines after each tick. It compares when each
+blender layer count and feet. `--view LEVEL --anim-log` writes the same lines after each tick. Since step 111 a fresh
+run also logs her axes `+0x34` and the smoothing's frame `+0x2a8` at `0x452ded` (SMX lines, §4), which `--frames`
+pairs with the viewer's (`--tool-log`). It compares when each
 tool was shown, detached and at 0, the state at the end, and where it was put: as the offset from her feet, the
 viewer's ticks shifted by the whole number that fits best.
 

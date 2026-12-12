@@ -118,6 +118,13 @@ typedef struct {
     uint8_t on_ground;  /* +0x26c: the ground test 0x4b7210 found her feet on a floor; 0 in the bumper flight */
     float floor_y;      /* +0x264: the floor's height under her (her feet when on the ground) */
     float above;        /* +0x268: her feet above that floor */
+    /* her axes +0x34, +0x40, +0x4c (unscaled, row after row) as her update's smoothing 0x4524db leaves them, and its
+     * frame +0x2a8 (docs/TOOLS.md §4): view.c player_smooth */
+    float ax[9];
+    float frame[9];     /* +0x2a8 */
+    uint8_t frame_set;  /* +0x2cc: the frame was set once */
+    uint8_t ax_own;     /* the smoothing turned ax away from the axes her facing builds (0x453650), until her next
+                         * physics builds them again */
     Jumper jump;        /* +0x5f8 */
     /* the slide (docs/PLAYER_MOVE.md §10): on a floor steeper than +0x204 the steering's ramp S+0x8c pushes her
      * down it at up to 800 */

@@ -334,7 +334,9 @@ typedef struct {
         uint32_t nd;     /* +0x31c: its press node's index (0x4ec208), here the node itself */
         float local[3];  /* +0x320: the contact point in the node's frame (the inverse of its posed matrix) */
         float pt[3];     /* +0x32c: the contact point (her feet on the hit) */
-        float nloc[3];   /* +0x330: the hit's normal in the node's frame, as inv (pt + n) - inv pt */
+        float nloc[3];   /* +0x338: the hit's normal in the node's frame, as inv (pt + n) - inv pt */
+        float floc[3];   /* +0x350: her facing, negated and laid on the contact's plane, in the node's frame
+                          * (0x4b6b30, plat_fwd): the second row of the frame 0x4b6d40 builds */
         float n[3];      /* +0x30: the hit's normal, (0, 1, 0) after 0x4b6aa0: the ground test's ray off the world */
     } plat;
     Dialog *dial;        /* [0x558638]: the type-110 holder of the dialogue cards (src/dialog.c), NULL = none */
@@ -1268,6 +1270,7 @@ static int mat34_inverse(const Mat34 *a, Mat34 *o);
 static int obj_scale(const World *w, const Obj *o, float s[3]);
 static void mat34_inverse_scaled(const Mat34 *a, const float sc[3], Mat34 *o);
 static void obj_base(const World *w, const Obj *o, Mat34 *base);
+static void player_axes(const float f0[3], float ax[9]);
 static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame);
 static void npc_volumes(World *w, Obj *o, float now);
 
@@ -2006,10 +2009,161 @@ static int plat_normal(World *w, float now, float n[3])
     return 1;
 }
 
+/* 0x4b6d40's whole frame on an object (her contact on a press node), row after row: the point carried through the
+ * node's pose now (0x438490) is P; row 2 = the normal (the point + nloc carried, less P), row 1 = the point + floc
+ * carried, less P, row 0 = row 1 x row 2. 0 off an object (the world's frame is never asked for here) */
+static int plat_frame(World *w, float now, float T[9])
+{
+    if (w->plat.slot < 0) return 0;
+    Obj *o = &w->obj[w->plat.slot];
+    if (o->model < 0) return 0;
+    int anim;
+    float frame;
+    obj_pose(w, o, now, &anim, &frame);
+    const float (*m)[4] = w->pose[w->plat.nd].m;
+    const float *l = w->plat.local;
+    float a[3], b[3], P[3], N[3], F[3];
+    for (int i = 0; i < 3; i++) a[i] = l[i] + w->plat.nloc[i], b[i] = l[i] + w->plat.floc[i];
+    for (int r = 0; r < 3; r++) {
+        P[r] = ((m[r][2] * l[2] + m[r][1] * l[1]) + m[r][0] * l[0]) + m[r][3];
+        N[r] = (((m[r][2] * a[2] + m[r][1] * a[1]) + m[r][0] * a[0]) + m[r][3]) - P[r];
+        F[r] = (((m[r][2] * b[2] + m[r][1] * b[1]) + m[r][0] * b[0]) + m[r][3]) - P[r];
+    }
+    T[0] = N[2] * F[1] - N[1] * F[2];
+    T[1] = N[0] * F[2] - N[2] * F[0];
+    T[2] = N[1] * F[0] - N[0] * F[1];
+    memcpy(T + 3, F, sizeof F);
+    memcpy(T + 6, N, sizeof N);
+    return 1;
+}
+
+/* 0x4b6b30(dir), dir being her facing negated (0x478fc1 at the start of her physics; 0x479556 after the ground test
+ * when it gave her a contact she did not have): on an object whose normal now (plat_normal) is not within 0.01 of
+ * flat (0x4bb28c), dir's x and z with the y that lays it on the normal's plane, -((nz z + nx x) / ny), normalized
+ * (times 1 / its length, +0x48), then carried into the press node's frame by 0x4a9e60 with the object's scale
+ * (+0x3c, floc). Off an object it sets +0x48 alone, which only the world's frame reads */
+static void plat_fwd(World *w, float now, const float dir[3])
+{
+    float n[3];
+    if (!plat_normal(w, now, n) || !(fabsf(n[1]) > 0.01f)) return;   /* 0x4bb28c */
+    float x = dir[0], z = dir[2];
+    float y = -((n[2] * z + n[0] * x) / n[1]);
+    float len = sqrtf((y * y + z * z) + x * x);
+    if (len > 0) {
+        float k = 1.0f / len;
+        x = k * x, y = k * y, z = k * z;
+    }
+    const Obj *o = &w->obj[w->plat.slot];   /* posed by plat_normal */
+    float sc[3];
+    obj_scale(w, o, sc);
+    Mat34 inv;
+    mat34_inverse_scaled(&w->pose[w->plat.nd], sc, &inv);
+    const float (*a)[4] = inv.m;
+    for (int r = 0; r < 3; r++) w->plat.floc[r] = (a[r][1] * y + a[r][2] * z) + a[r][0] * x;
+}
+
+/* 0x452624's matrix to quaternion (x, y, z, w), at the game's 24-bit x87: the trace first (in the order given), else
+ * the largest diagonal entry i with j, k after it (0x4cd908: 1, 2, 0) */
+static void smooth_quat(const float M[9], float tr, float q[4])
+{
+    if (tr > 0) {
+        float s = sqrtf(tr + 1.0f);
+        q[3] = s * 0.5f;
+        s = 0.5f / s;
+        q[0] = (M[7] - M[5]) * s;
+        q[1] = (M[2] - M[6]) * s;
+        q[2] = (M[3] - M[1]) * s;
+        return;
+    }
+    static const int nxt[3] = { 1, 2, 0 };
+    int i = M[4] > M[0] ? 1 : 0;
+    if (M[8] > M[4 * i]) i = 2;
+    int j = nxt[i], k = nxt[j];
+    float s = sqrtf((M[4 * i] - (M[4 * k] + M[4 * j])) + 1.0f);
+    q[i] = s * 0.5f;
+    if (s != 0) s = 0.5f / s;
+    q[3] = (M[3 * k + j] - M[3 * j + k]) * s;
+    q[j] = (M[3 * i + j] + M[3 * j + i]) * s;
+    q[k] = (M[3 * i + k] + M[3 * k + i]) * s;
+}
+
+/* Her update's smoothing of her axes (0x4524db..0x452ded, docs/TOOLS.md §4), after 0x453650 built them from her
+ * facing. The first time the frame +0x2a8 takes them. On the ground on an object with a behaviour (her contact
+ * +0x318, its +0x98) the frame turns toward the press node's frame (0x4b6d40) at rate 1; else, while the frame's up
+ * +0x2c4 is below 0.99, toward her axes at 1/3; else (upright) the frame takes her axes and they stay. The turn: the
+ * two as quaternions (q the target, p the frame), their angle acos |p.q|; past 1 degree (0x4bd3b8) the rate is scaled
+ * by min(dt x 4.712, angle) / angle (270 degrees a second), within it the rate is 1; then p.q > 0.999 lerps p toward
+ * q, < -0.999 toward -q, else the slerp toward q or -q, whichever is nearer. The result's matrix goes to her axes
+ * and the frame both */
+static void player_smooth(World *w, float now)
+{
+    Player *p = &w->player;
+    player_axes(p->face, p->ax);   /* 0x453650 */
+    p->ax_own = 0;
+    if (!p->frame_set) {
+        memcpy(p->frame, p->ax, sizeof p->frame);
+        p->frame_set = 1;
+    }
+    float T[9], rate = 1.0f;
+    int press = p->on_ground && w->plat.slot >= 0 && w->obj[w->plat.slot].soft && plat_frame(w, now, T);
+    if (!press) {
+        if (!(p->frame[7] < 0.99f)) {   /* 0x4bd3c0 */
+            memcpy(p->frame, p->ax, sizeof p->frame);
+            return;
+        }
+        memcpy(T, p->ax, sizeof T);
+        rate = 1.0f / 3.0f;   /* 0x3eaaaaab */
+    }
+    const float *F = p->frame;
+    float q[4], pq[4];
+    smooth_quat(T, (T[8] + T[4]) + T[0], q);
+    smooth_quat(F, (F[8] + F[0]) + F[4], pq);
+    float d = ((pq[3] * q[3] + pq[2] * q[2]) + pq[1] * q[1]) + pq[0] * q[0];
+    double ang = acos((double)(d < 0 ? -d : d));   /* _CIacos, kept at the x87's width */
+    if (ang > 0.017453292222222222) {   /* 0x4bd3b8 */
+        double lim = (float)(w->fdt * 4.71238899f);   /* +0x3ec x 0x4bd3b0 */
+        rate = (float)((lim > ang ? ang : lim) / ang) * rate;
+    } else
+        rate = 1.0f;
+    float r[4];
+    if (d > 0.999f || d < -0.999f) {   /* 0x4bbda8, 0x4bbf6c */
+        float k = 1.0f - rate;
+        for (int i = 0; i < 4; i++) r[i] = d > 0.999f ? pq[i] * k + q[i] * rate : pq[i] * k - q[i] * rate;
+    } else {
+        float sv[4], dv[4];
+        for (int i = 0; i < 4; i++) dv[i] = pq[i] - q[i], sv[i] = pq[i] + q[i];
+        float S = ((sv[3] * sv[3] + sv[2] * sv[2]) + sv[1] * sv[1]) + sv[0] * sv[0];
+        float D = ((dv[3] * dv[3] + dv[2] * dv[2]) + dv[1] * dv[1]) + dv[0] * dv[0];
+        float qq[4];
+        for (int i = 0; i < 4; i++) qq[i] = D > S ? -q[i] : q[i];
+        float c = ((qq[3] * pq[3] + qq[2] * pq[2]) + qq[1] * pq[1]) + qq[0] * pq[0];
+        float sn = sqrtf(fabsf(1.0f - c * c));
+        double th = atan2((double)sn, (double)c);   /* fpatan, at the x87's width */
+        float A = (float)(sin((double)(float)((double)(1.0f - rate) * th)) / sn);
+        float B = (float)(sin((double)(float)(th * rate)) / sn);
+        for (int i = 0; i < 4; i++) r[i] = A * pq[i] + B * qq[i];
+    }
+    /* 0x452b6c: the matrix of (-x, -y, -z, w) */
+    float X = -r[0], Y = -r[1], Z = -r[2], qw = r[3], ww = qw * qw;
+    float n = ((Z * Z + Y * Y) + X * X) + ww;
+    float s = n == 0 ? 1.0f : 2.0f / n;
+    float sX = s * X, sY = s * Y, sZ = s * Z;
+    float wx = qw * sX, wy = qw * sY, wz = qw * sZ, xx = sX * X, xy = sY * X, xz = sZ * X;
+    float yy = sY * Y, yz = sZ * Y, zz = sZ * Z;
+    const float M[9] = { 1.0f - (zz + yy), xy + wz, xz - wy, xy - wz, 1.0f - (zz + xx), yz + wx,
+                         xz + wy, yz - wx, 1.0f - (yy + xx) };
+    memcpy(p->ax, M, sizeof M);
+    memcpy(p->frame, M, sizeof M);
+    p->ax_own = 1;
+}
+
 static void player_move(World *w, float now)
 {
     Player *p = &w->player;
     float t[3], s[3], mv[3];
+    const float back[3] = { -p->face[0], -p->face[1], -p->face[2] };   /* 0x478f8c: her facing negated */
+    plat_fwd(w, now, back);   /* 0x478fc1 (her contact's type is never 3 here) */
+    int had = w->plat.slot >= 0;   /* 0x47948b: the contact's type before the ground test */
     /* 0x4791aa: the sweep's target, her feet + the platform motion + the step */
     plat_motion(w, now, mv);
     for (int i = 0; i < 3; i++) t[i] = (p->pos[i] + mv[i]) + p->step[i];
@@ -2093,6 +2247,7 @@ static void player_move(World *w, float now)
     if (ground) plat_store(w, contact, hit_type == 3 ? hit_node : -1, p->pos, p->ground, now);   /* 0x4b7353, 0x4b740e */
     else plat_reset(w);
     player_slope(p, plane);   /* 0x4798a0, still with the last frame's +0x26c */
+    if (!had && w->plat.slot >= 0) plat_fwd(w, now, back);   /* 0x479556: a contact she did not have */
     p->on_ground = (uint8_t)ground;
     p->above = (float)((double)p->pos[1] - p->floor_y);
     /* 0x4795b9: the weight comes off the last object she pressed (its behaviour's slot 3), then, on the ground, goes
@@ -4494,6 +4649,7 @@ static void class_tick(World *w, float now, int mode)
                 memcpy(p1, w->player.pos, sizeof p1);
                 memset(w->player.step, 0, sizeof w->player.step);
                 player_move(w, now);
+                w->player.ax_own = 0;   /* 0x47d76e..0x47d827: the flight's 0x453650 */
                 double dx = (double)w->player.pos[0] - p1[0], dy = (double)w->player.pos[1] - p1[1],
                        dz = (double)w->player.pos[2] - p1[2];
                 w->player.pace = (float)(sqrt(dz * dz + dy * dy + dx * dx) / w->fdt / w->player.speed_ref);
@@ -4511,6 +4667,7 @@ static void class_tick(World *w, float now, int mode)
                 pin.cur_anim = st->slot[0];
                 player_steer(&w->player, &w->ways, &pin, w->fdt);
                 player_move(w, now);
+                w->player.ax_own = 0;   /* 0x4523b5: 0x453650 builds her axes from her facing again */
                 /* 0x479645, the end of her physics: +0x298 = the distance moved / dt / +0x198 */
                 double dx = (double)w->player.pos[0] - p0[0], dy = (double)w->player.pos[1] - p0[1],
                        dz = (double)w->player.pos[2] - p0[2];
@@ -4518,6 +4675,13 @@ static void class_tick(World *w, float now, int mode)
             }
             player_moved(&w->player, y0);
             player_update(&w->player, o->ctl, st, md, w->fdt, t, now);
+            player_smooth(w, now);   /* 0x4524db */
+            if (w->animlog && w->tool_logx) {   /* SMX t ax[9] frame[9] dt: her axes and frame at 0x452ded */
+                fprintf(w->animlog, "SMX %d", t);
+                for (int k = 0; k < 9; k++) fprintf(w->animlog, " %.9g", w->player.ax[k]);
+                for (int k = 0; k < 9; k++) fprintf(w->animlog, " %.9g", w->player.frame[k]);
+                fprintf(w->animlog, " %.9g\n", w->fdt);
+            }
             ride_place(w);   /* 0x452e13 */
             if (w->wallrep && w->animlog) wall_replay(w, t, now);
             if (w->rayrep && w->animlog) ray_replay(w, t, now);
@@ -6615,6 +6779,20 @@ static void tick_list(World *w)
         }
 }
 
+/* her axes +0x34, +0x40, +0x4c as 0x453670 builds them from her facing f (S+0x10), unscaled, row after row: f once
+ * more normalized (1 / sqrt((z z + y y) + x x) times each), d = (-fx, fy, -fz), +0x34 = d x up = (fz, 0, -fx),
+ * +0x40 = up x +0x34 = -f, +0x4c = up = (0, 1, 0) (exact for up = (0, 1, 0); docs/TOOLS.md §4) */
+static void player_axes(const float f0[3], float ax[9])
+{
+    float len = sqrtf((f0[2] * f0[2] + f0[1] * f0[1]) + f0[0] * f0[0]), f[3] = { f0[0], f0[1], f0[2] };
+    if (len > 0) {
+        float inv = 1 / len;
+        for (int k = 0; k < 3; k++) f[k] = inv * f0[k];
+    }
+    const float a[9] = { f[2], 0, -f[0], -f[0], 0, -f[2], 0, 1, 0 };
+    memcpy(ax, a, sizeof a);
+}
+
 /* the object's world matrix (inst+0x34..+0x54, +0xc): the .ins placement, or what its soft press made of it */
 static void obj_base(const World *w, const Obj *o, Mat34 *base)
 {
@@ -6622,20 +6800,14 @@ static void obj_base(const World *w, const Obj *o, Mat34 *base)
     else if (o->placed) memcpy(base->m, o->rows, sizeof base->m);
     else instance_rows(&w->ins.model[o->model].inst[o->inst], base->m);
     if (o->type == 1 && (int32_t)(o - w->obj) == w->player_slot) {   /* she stands on the floor (player_feet) */
-        if (w->player_started) {   /* and turns with her facing f (S+0x10), as 0x453670 builds her axes: f once
-                                    * more normalized (1 / sqrt((z z + y y) + x x) times each), d = (-fx, fy, -fz),
-                                    * +0x34 = d x up = (fz, 0, -fx), +0x40 = up x +0x34 = -f, +0x4c = up = (0, 1, 0)
-                                    * (exact for up = (0, 1, 0)), times her scale (docs/TOOLS.md §4) */
-            const float *f0 = w->player.face;
-            float len = sqrtf((f0[2] * f0[2] + f0[1] * f0[1]) + f0[0] * f0[0]), f[3] = { f0[0], f0[1], f0[2] };
-            if (len > 0) {
-                float inv = 1 / len;
-                for (int k = 0; k < 3; k++) f[k] = inv * f0[k];
-            }
+        if (w->player_started) {   /* and turns with her facing (player_axes), or as her update's smoothing left
+                                    * her axes (player_smooth), times her scale */
+            float built[9];
+            const float *ax = w->player.ax;
+            if (!w->player.ax_own) player_axes(w->player.face, built), ax = built;
             const float *s = w->ride.on ? w->ride_scale : w->ins.model[o->model].inst[o->inst].scale;
-            const float ax[3][3] = { { f[2], 0, -f[0] }, { -f[0], 0, -f[2] }, { 0, 1, 0 } };
             for (int r = 0; r < 3; r++)
-                for (int c = 0; c < 3; c++) base->m[r][c] = ax[c][r] * s[c];
+                for (int c = 0; c < 3; c++) base->m[r][c] = ax[3 * c + r] * s[c];
         }
         for (int r = 0; r < 3; r++) base->m[r][3] = w->player.pos[r];
     }

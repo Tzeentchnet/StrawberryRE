@@ -30,6 +30,8 @@ instances' rotation) is in floats.
 | `+0x26c` | on the ground: the ground test `0x4b7210` found a floor (§8.3) |
 | `+0x314` | what she stands on: 0 the world, 2 an object (`+0x318`); its normal is the ray's direction next frame |
 | `+0x32c` | the contact point: her feet on the ground (`0x479578`) |
+| `+0x350`, `+0x35c` | her facing negated, laid on the contact's plane, in the press node's frame and in the world (`0x4b6b30`, [TOOLS.md](TOOLS.md) §4) |
+| `+0x2a8` | the smoothing's frame (3 × 3), `+0x2cc` set once it was taken ([TOOLS.md](TOOLS.md) §4) |
 | `+0x3d4` | the last object with a behaviour she pressed ([SOFT_PRESS.md](SOFT_PRESS.md) §5) |
 | `+0x29c` | she follows the Ways: 1 from the ctor (`0x45094f`), message 316 [player, 0/1] |
 | `+0x29d` | message 325 |

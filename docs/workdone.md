@@ -2478,3 +2478,35 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - camcmp, npccmp, movecmp and mgcmp `--frames`: as the last build. All 15 levels run 60 s, their logs
         byte-equal to the last build's. `tools/constcmp.py`: 204 match, none off.
     - **Not done.** The load's blend 1025 → 1000; Level_03's frames left off (from 0.20 s in the fresh run).
+111. ~~Her axes smoothed on the presses (Phase 5).~~ Done 2026-12-12 ([docs/TOOLS.md](TOOLS.md) §4,
+    [docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §1):
+    - **Traced.** On the step-110 fresh Level_03 run the first frame off (0.20 s) had her clock, her feet and the
+      blender's slots equal: the tool was 0.15 off with her axes 2.5e-3 off. She had stood on soft press 1162 at
+      0.12 s, where her update's smoothing (`0x4524db`..`0x452ded`) turns her axes toward the press node's frame, and
+      eases them back at 1/3 in the air. A new tracer (`out/b111/py/smtr.py`: toolcmp's own run plus her `+0x34` and
+      `+0x2a8` at `0x452ded`) on a fresh 6 s run; toolcmp now logs the same (SMX lines) and pairs them under
+      `--frames`.
+    - **Found.**
+      - The smoothing in detail (TOOLS.md §4): both matrices to quaternions by the same inline code with their own
+        trace orders, the angle by `_CIacos` against 1° (a double), the rate min(dt × 4.712, angle) / angle, the lerp
+        past ±0.999 and the slerp toward the nearer of q and −q otherwise (`fpatan`, the sines unrounded), and the
+        matrix of the conjugate with w² summed last, written to `+0x34` and the frame alike.
+      - The press node's frame `0x4b6d40` (rows: row 1 × row 2, the forward, the normal) needs a vector the port did
+        not keep: `+0x350`, her facing negated, laid on the contact's plane and carried into the node's frame by
+        `0x4b6b30` with the object's scale, at the start of her physics and on landing on an object.
+      - `+0x34` keeps the smoothed axes until her next physics (`0x453650`), so her clock poses her with them.
+    - **Ported.** `src/view.c`: `player_smooth` after `player_update` (her axes and frame in `Player.ax`, `frame`,
+      `frame_set`, `ax_own`; `obj_base` takes them while `ax_own`), `plat_frame` (`0x4b6d40`'s frame on an object),
+      `plat_fwd` (`0x4b6b30`, `plat.floc`) at both of its calls, `player_axes` (`0x453670`, shared with `obj_base`).
+    - **Checked.**
+      - toolcmp `--frames`, Level_03: the saved run 313 → 343 of 345 frames equal; the step-110 fresh run 396 → 399
+        of 675, the largest gap of the tool 4.23 → 0.014 (frame 0.20 s equal); the new fresh run's SMX lines equal in
+        every frame up to 2.22 s, among them the three frames tilted on press 1165 (2.19–2.21 s), 692 of 835 in all.
+        Garden 2,198 of 2,204, as the last build.
+      - The compare suite: every summary equal but toolcmp Level_03's: without flags closer (the offset at her hand
+        median 6.118 → 6.044, the `+0x34` axis 9.24 → 9.14°); with `--stalls` the axis's largest gap 8.06 → 8.09°
+        (the median 1.87 both).
+      - camcmp, npccmp, movecmp and mgcmp `--frames`: as the last build. All 15 levels run 60 s: 14 byte-equal to the
+        last build's, Level_03's TOOL lines differ (79). `tools/constcmp.py`: 210 match, none off.
+    - **Not done.** Her facing turn `0x47ba50` / `0x47acf0` in floats (from 2.22 s her axes are 1e-7 off: the
+      flight's turn, which the port runs in yaw angles); the frame `+0x2a8` in the walls' sweep.

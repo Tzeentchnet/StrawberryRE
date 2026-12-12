@@ -19,6 +19,9 @@ Lines (time in 1/100 s of VM time):
   TOOL t k slot on clear cell x y z ax ay az
       k = 0 (+0xc98), 1 (+0xc7c), 2 (+0xcb8); the tool's slot, the controller's shown flag, its +0x78, its sector +0x1c
       (-1 = detached), position +0xc and its axis +0x34 (unscaled)
+  SMX t ax[9] frame[9] dt
+      her axes +0x34..+0x54 and the frame +0x2a8 at the end of her update's smoothing (0x452ded), and her dt +0x3ec
+      (the viewer with --tool-log; paired as the TOOLX lines under --frames)
   TOOLX t k slot on clear cell x y z ax ay az bx by bz cx cy cz dt
       the same at full precision with all three axes +0x34, +0x40, +0x4c and the frame's dt (the viewer with
       --tool-log). With --frames the viewer runs the original's frames: the lines are paired by (k, VM time, nth frame
@@ -35,6 +38,7 @@ sys.path.insert(0, here)
 import vmtrace  # noqa: E402
 
 BP_SLOT4 = 0x451a60   # ecx = the player
+BP_SMOOTH = 0x452ded  # ebp = the player: the end of her update's smoothing 0x4524db (docs/TOOLS.md 4)
 CTL = ((0xc98, 8, 0x1c), (0xc7c, 4, 0xc), (0xcb8, 0, 0x24))   # controller, its object, its shown flag
 
 
@@ -70,6 +74,7 @@ def run_original(a, path):
                 dbg.kill()
                 return
             p = ctx.Ecx
+            st['me'] = p
             bl = dbg.u32(p + 0x90)   # her blender: its layer count +0x1ac (0x4423c0)
             out.write('INFO %d tool %d anim %d layers %d feet %.3f %.3f %.3f\n' % (
                 t, dbg.u32(p + 0xba8), i32(dbg, p + 0xd4), i32(dbg, bl + 0x1ac) if bl else -1,
@@ -93,8 +98,16 @@ def run_original(a, path):
                              + struct.unpack('<9f', dbg.read(o + 0x34, 36))),
                     f32(dbg, dbg.u32(vmtrace.CLOCK) + 0x28)))
 
+        def on_smooth(ctx):   # the end of her update's smoothing: her axes +0x34 and its frame +0x2a8
+            if not st['lvl'] or st['done'] or ctx.Ebp != st.get('me'):
+                return
+            out.write('SMX %d %s %.9g\n' % (dbg.u32(vmtrace.VAR_TIME), ' '.join(
+                '%.9g' % x for x in struct.unpack('<9f', dbg.read(ctx.Ebp + 0x34, 36))
+                + struct.unpack('<9f', dbg.read(ctx.Ebp + 0x2a8, 36))), f32(dbg, ctx.Ebp + 0x3ec)))
+
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
         dbg.pre_bps[BP_SLOT4] = on_slot4
+        dbg.pre_bps[BP_SMOOTH] = on_smooth
 
     argv = [a.gamedir, '--level', a.level, '--seconds', str(a.seconds + 90), '--quiet-ticks',
             '--out', os.path.join(a.out, 'trace_tool_%s.txt' % a.level)]
@@ -217,6 +230,7 @@ def main():
         hand(a, k, os_, vs, oinfo, vinfo)
     if a.frames:
         compare_x(a.level, orig, view)
+        compare_sm(a.level, orig, view)
 
 
 TOOLX = 'slot on clear cell x y z ax ay az bx by bz cx cy cz'.split()
@@ -271,6 +285,30 @@ def compare_x(level, orig, view, show=5):
                                                           ' (the first off at %d)' % per[c][2] if per[c][2] else ''))
     print('%s: the TOOLX lines equal in %d of %d frames%s' % (level, exact, len(ks), ''.join(
         '; %s in %d (from %d, at most %.3g)' % (TOOLX[i], count[i], first[i], worst[i]) for i in sorted(count))))
+
+
+def compare_sm(level, orig, view, show=3):
+    """under --frames: her axes +0x34 and the smoothing's frame +0x2a8 at the end of her update's smoothing (SMX
+    lines), paired by (VM time, nth frame at that time) from the first after time 10"""
+    def load(path):
+        rows, nth = {}, {}
+        for line in open(path):
+            w = line.split()
+            if len(w) >= 20 and w[0] == 'SMX':
+                t = int(w[1])
+                nth[t] = nth.get(t, 0) + 1
+                rows[(t, nth[t])] = [float(x) for x in w[2:20]]
+        return rows
+    o, v = load(orig), load(view)
+    ks = [k for k in sorted(o) if k[0] > 10 and k in v]
+    if not ks:
+        return
+    bad = [k for k in ks if o[k] != v[k]]
+    for k in bad[:show]:
+        print('  SMX %5d.%d: axes within %.3g, frame within %.3g' % (k[0], k[1], max(
+            abs(x - y) for x, y in zip(o[k][:9], v[k][:9])), max(abs(x - y) for x, y in zip(o[k][9:], v[k][9:]))))
+    print('%s: her axes and frame (SMX) equal in %d of %d frames%s' % (
+        level, len(ks) - len(bad), len(ks), ' (the first off at %d)' % bad[0][0] if bad else ''))
 
 
 def hand(a, k, os_, vs, oinfo, vinfo):
