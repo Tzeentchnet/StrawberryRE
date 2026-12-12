@@ -380,6 +380,8 @@ typedef struct {
     struct { int pending; float t; int level, mode, page; } req;
     int outfit;          /* the player's +0xba4: -1 (her own), or the friend page 0x20 chose (0x451ba0) */
     int char_wait;       /* App+0x17c: the frames until the character is put on (page 0x20's confirm: 5) */
+    int32_t drain_t;     /* --vm-frames: the time Game::VMFrame set before its drain (the next tick's), the label of
+                          * what the drain logs as the original does */
     float mg_time;       /* the player's +0xb84 (message 349): a mini-game's time; at most 0 its end plays it again */
     struct {             /* the VarInterpolators [0x5349b4]+0x12c (64 of 0x48 bytes): message 1100 */
         uint8_t on;
@@ -5452,8 +5454,16 @@ static void script_drain(World *w, Script *sc)
                 }
                 player_bumper(&w->player, end, w->ins.model[mid->model].inst[mid->inst].pos, dir,
                               (float)((double)(int32_t)m->args[3] * 0.01f));
-                if (o->model >= 0 && w->astate)   /* 0x47da78: a 0.3 s blend into the flight */
-                    ani_blend_start(w->astate[o->model][o->inst].blend, 0.3f, vm_now(w, vm->time));
+                if (o->model >= 0 && w->astate) {   /* 0x47da78: a 0.3 s blend into the flight */
+                    InsAnimState *st = &w->astate[o->model][o->inst];
+                    AniBlend *bl = st->blend;
+                    int go = bl && bl->dur != bl->left;
+                    ani_blend_start(bl, 0.3f, vm_now(w, vm->time));
+                    /* under --vm-frames the drain's clock is the frame before's, which her next clock's PBLEND line
+                     * (start == now) never sees: logged here, at the tick as the original's 0x442390 (blendcmp) */
+                    if (go && w->animlog && w->clock >= 0)
+                        fprintf(w->animlog, "PBLEND %d 0 %.4f %d %d own\n", w->drain_t, bl->dur, bl->last, st->slot[0]);
+                }
             }
             break;
         case 315:   /* [way, prio], WAY_2D's handler 0x46f000 */
@@ -6016,9 +6026,26 @@ static void cam_frame(World *w, Script *sc, int paused)
     }
 }
 
+/* Game::Frame 0x403228, after its VMFrame: App+0x17c counts the frames down (page 0x20's confirm sets 5, 0x40818d);
+ * at 0 the character the page showed is put on (0x451ba0 on the player, slot 0: her friend's model is not ported;
+ * the HUD's icon follows). Its end points her face (+0xc58, 0x47c640) and her controller's +0x54 at the one worn,
+ * then drops the controller's request (slot 6, 0x451ccb): what her update posts next starts again, with sync
+ * (Level_03 in the frame of 0.18 s: 20, clip 1005, restarts from 0, as the original's ANIMX) */
+static void char_tick(World *w)
+{
+    if (w->char_wait <= 0 || --w->char_wait) return;
+    if (w->player_slot >= 0 && w->obj[w->player_slot].ctl) {
+        AnimCtl *c = w->obj[w->player_slot].ctl;
+        c->nreq = 0, c->hold = 0, c->cur = -1;
+    }
+    w->outfit = menu_character(&w->menu);
+    say(L"character %d (0x451ba0)\n", w->outfit);
+}
+
 /* Game::Frame 0x403000 after the VM tick that ended the last frame (script_run), with w->fdt its dt */
 static void game_frame(World *w, Script *sc)
 {
+    char_tick(w);   /* 0x403228 of the frame before, after its tick: before the interpolators' step 0x4032c6 */
     const float now = frame_now(w, sc);
     /* App::UpdateTime 0x402470: a new frame, whose count the clocks test (obj_clock); ticks 1..9 are the first */
     if (sc->vm->time >= VM_FIRST_JUMP) w->pose_gen++;
@@ -6239,6 +6266,7 @@ static void script_run(World *w, Script *sc, int32_t t)
                 w->frame_x = 1;
                 game_frame(w, sc);
                 w->frame_x = w->frame_p = 0;
+                if (w->page20) w->char_wait = 5;   /* the page's confirm in the frame that closes it (0x40818d) */
                 if (still) w->player.speed = walk_speed, w->player.walk = walk;
                 w->nskip--;
             }
@@ -6255,7 +6283,8 @@ static void script_run(World *w, Script *sc, int32_t t)
                 /* Game::VMFrame drains after it set the next tick's time (0x402600): what the drain plays carries it
                  * (SOUND.md §5). The VM's own time stays the tick's here (set to the next, camcmp Level_01 0.053 ->
                  * 0.283) */
-                snd_set_time(next_t >= 0 ? next_t : vm_next_tick(w, sc->vm->time));
+                w->drain_t = next_t >= 0 ? next_t : vm_next_tick(w, sc->vm->time);
+                snd_set_time(w->drain_t);
                 script_drain(w, sc);
                 sc->vm->time = now_t;
                 snd_set_time(sc->vm->time);
@@ -8202,12 +8231,6 @@ next_level:
         /* App+0x190 bit 8 while paused: the game's clock (+0x10) stands, the VM does not tick, the frame's dt is 0 */
         if (w.paused && menu_stops_world(&w.menu)) pause_acc += t - t_prev;
         t_prev = t;
-        /* App::Frame 0x403228 in a game: App+0x17c counts the frames down; at 0 the character page 0x20 showed is put
-         * on (0x451ba0 on the player, slot 0: her friend's model is not ported; the HUD's icon follows) */
-        if (w.in_game && !w.paused && w.char_wait > 0 && --w.char_wait == 0) {
-            w.outfit = menu_character(&w.menu);
-            say(L"character %d (0x451ba0)\n", w.outfit);
-        }
         double gt = t - pause_acc;
         {   /* the sound's frame: App+0 (0x401d60), the volumes, the listener (0x42de70) and the manager 0x42b380 */
             static int game = -1;

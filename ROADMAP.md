@@ -332,7 +332,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–109 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–110 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
@@ -342,12 +342,13 @@ Steps 1–109 are done; their log is in [docs/workdone.md](docs/workdone.md) §7
    wand's fade and her blender's count are the original's too, and since step 109 her pose: the samplers, slerps,
    blender, walk and world matrix in the original's order, with her axes as `0x453670` builds them. toolcmp `--frames`:
    the tool at her hand equals the original's in 2,201 of the Garden's 2,208 frames (the 7 others follow her clip's
-   wrap, about 1e-6), and in Level_03 wherever her clock is the original's. Still left out: the cinematic node's pose
+   wrap, about 1e-6), and in 313 of Level_03's 345 since step 110 put on her character as `0x451ba0` does. Still left out: the cinematic node's pose
    (axes 1.5e-7 off), her sweep's frame `+0x2a8` in the walls and her smoothing of `+0x34` while tilted or on a press
    node (`0x4524db`, [docs/TOOLS.md](docs/TOOLS.md) §4), the ride's hop in a run, the HUD ring's 5 pixels.
-2. Level_03's landing blends (blendcmp `--frames`: 1007 → 1009 and 1009 → 1004 0.01 to 0.03 s early) and its clip
-   1005, which the original restarts at 0.18 s and the viewer plays once at 0.17 s (toolcmp's ANIMX lines). Level_07's
-   sound event 33 (soundcmp), queued in the drain after the viewer's tick at 88, the original's at 87.
+2. Level_03's frames still off under toolcmp `--frames` after step 110 (a fresh 6 s run: 396 of 675 equal, the
+   first off at 0.20 s), and the load's blend 1025 → 1000, which blendcmp `--frames` does not see in the viewer. Its
+   landing blends and Level_07's sound event 33 are at the original's frame under `--frames`; without it they still
+   come 0.01 to 0.03 s off (item 5).
 3. The game's dt `[0x55a110]` under `--vm-frames`: Game::Frame sets it at its end, so what reads it before (about 130
    functions: the faces, the plants, the box, the HUD, the dialogue) steps by the frame before's dt
    ([docs/VM.md](docs/VM.md) §5). Only the VarInterpolators, the particles and the tool controllers take it so far;

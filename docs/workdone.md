@@ -2454,3 +2454,27 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         mini-games' WAKE within 0.016. `tools/constcmp.py`: 204 match, none off.
     - **Not done.** The 7 wrap frames; her smoothing while tilted or on a press node (`0x4524db`); Level_03's
       restart of clip 1005 (ROADMAP §7).
+110. ~~Her character put on, and the bumper's blend in the log (Phase 5).~~ Done 2026-12-12
+    ([docs/MENU.md](MENU.md) §7.14):
+    - **Traced.** A tracer on the controller's slot 6 (`0x4359d0`) with each call's return chain, on Level_03: her
+      controller drops its request at 0.17 s from START_JUMPER (`0x4542cf`, ported) and at 0.18 s from `0x451ccb`, the
+      end of `0x451ba0`, which App+0x17c's count (`0x403228`, Game::Frame after its VM tick) runs five frames after the
+      one that closes page 0x20.
+    - **Ported.** `src/view.c`: `char_tick` at the start of `game_frame` (the count, then `0x451ba0`'s outfit and the
+      controller's slot 6), armed with 5 in the frame that closes page 0x20; the main loop's own count is gone. The
+      bumper's 0.3 s blend (`0x47da78`) is logged where it starts under `--vm-frames` (its start is the drain's clock,
+      which her next clock's PBLEND test never sees), labelled with the next tick's time as the original's
+      (`World.drain_t`).
+    - **Checked.**
+      - toolcmp `--frames`, Level_03: clip 1005 restarts at the original's clock (ANIMX 0.190148905 in the saved run,
+        0.291103214 in the fresh one); TOOLX 119 → 313 of 345 frames equal (saved run), 165 → 396 of 675 (fresh 6 s
+        run). Garden unchanged (2,201 of 2,208).
+      - blendcmp `--frames`, Level_03: 12 of 13 at the original's frame, the landing blends 1007 → 1009 and
+        1009 → 1004 among them (they come 0.01 to 0.03 s early only without `--frames`, the viewer's own frames); the
+        load's 1025 → 1000 is not logged.
+      - soundcmp `--frames` on a fresh Level_07 run: event 33 queued at 0.89 s on both sides.
+      - The compare suite: every summary equal without flags; with `--stalls` Level_03's animcmp (a request at 0.47
+        for the original's 0.48, was 0.46) and toolcmp (the track's median 0.560 → 0.474) are closer.
+      - camcmp, npccmp, movecmp and mgcmp `--frames`: as the last build. All 15 levels run 60 s, their logs
+        byte-equal to the last build's. `tools/constcmp.py`: 204 match, none off.
+    - **Not done.** The load's blend 1025 → 1000; Level_03's frames left off (from 0.20 s in the fresh run).

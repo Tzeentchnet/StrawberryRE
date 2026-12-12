@@ -686,8 +686,13 @@ text `0xff7f676f`, or `0xffff3030` locked); two padlocks 30 × 30 at (pen − w 
 or 1, 184) + (53, 53), `0xfe7f7f7f`; the level's name as page 0x21's at y = 110 − h.
 
 Its action 3 sets `App+0x17c` = 5. `0x44fc30` (vtable `+0x54`) maps `+0x64` 0..5 to −1, 0, 1, 3, 2, 4, and `0x451ba0`
-puts that in the player's `+0xba4` (the friend she plays) and swaps among the friends at `+0xb8c`. The recomp draws
-the HUD's icon by it (`src/view.c`, `w->outfit`); the model swap is not ported.
+puts that in the player's `+0xba4` (the friend she plays) and swaps among the friends at `+0xb8c`. Its end
+(`0x451cae`) points her controller's `+0x54` and her face (`+0xc58`, `0x47c640`, which rescans the face's tags) at the
+one worn, then drops the controller's request (slot 6, `0x4359d0`): what her next update posts starts again, a sync
+clip from 0. The count runs in Game::Frame after its VM tick, so on a level started under the page (Level_03) the fifth
+frame after the one that closes the page puts it on: her rise 20 (clip 1005), posted by the script's jump at 0.17 s,
+restarts at 0.18 s. The recomp draws the HUD's icon by it (`src/view.c`, `w->outfit`) and drops the request
+(`char_tick`, step 110); the model swap is not ported.
 
 ### 7.15 Page 0x1f, the end of the game
 
