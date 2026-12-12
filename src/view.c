@@ -1227,6 +1227,17 @@ static void player_place(World *w, const float pos[3], int drop, float now)
  *   drop. Both drops find the same floor */
 static void instance_rows(const InsInstance *in, float rows[3][4]);
 static void plat_reset(World *w);
+static void player_axes(const float f0[3], float ax[9]);
+
+/* her start 0x4513c0(1) before its turn (0x451457): her axes from the facing she has (0x453650) and the frame +0x2a8
+ * from them (0x451419), set (+0x2cc) */
+static void player_start_frame(Player *p)
+{
+    player_axes(p->face, p->ax);
+    p->ax_own = 0;
+    memcpy(p->frame, p->ax, sizeof p->frame);
+    p->frame_set = 1;
+}
 
 static void player_begin(World *w)
 {
@@ -1244,10 +1255,12 @@ static void player_begin(World *w)
     const float ax[3] = { -w->player.face[0], 0, -w->player.face[2] };
     memcpy(w->player.pos, ins, sizeof w->player.pos);   /* 0x450cb0 */
     player_way_snap(&w->ways, w->player.pos, dir);
+    player_start_frame(&w->player);
     player_face(&w->player, dir);
     cam_restart(&w->camera, ax);
     player_drop(w, 0);
     player_way_snap(&w->ways, w->player.pos, dir);   /* 0x450c40: the start from her feet */
+    player_start_frame(&w->player);
     player_face(&w->player, dir);
     w->player.reverse = 0;   /* 0x4514fe */
     /* 0x45146f: her controller's slot 6 (+0x7dc, 0x4359d0) drops what was posted before her start: the creation's
@@ -1270,7 +1283,6 @@ static int mat34_inverse(const Mat34 *a, Mat34 *o);
 static int obj_scale(const World *w, const Obj *o, float s[3]);
 static void mat34_inverse_scaled(const Mat34 *a, const float sc[3], Mat34 *o);
 static void obj_base(const World *w, const Obj *o, Mat34 *base);
-static void player_axes(const float f0[3], float ax[9]);
 static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame);
 static void npc_volumes(World *w, Obj *o, float now);
 
@@ -1469,16 +1481,51 @@ static int32_t contact_next(World *w)
     return -1;
 }
 
+/* the x87's C0 after a compare: below, or unordered */
+static int x87_lt(float a, float b)
+{
+    return !(a >= b);
+}
+
+/* a press node's point in world space (its posed matrix m), then through the wall query's frame F when there is one:
+ * 0x439950's uniform-scale copy (0x439bf8, 0x439c49) or its general one (0x43a2d2, 0x43a322), in their orders */
+static void wall_point(const float (*m)[4], int uniform, const float *F, const float p[3], float out[3])
+{
+    float wx, wy, wz;
+    if (uniform) {
+        wx = ((p[2] * m[0][2] + m[0][1] * p[1]) + p[0] * m[0][0]) + m[0][3];
+        wy = ((p[2] * m[1][2] + p[1] * m[1][1]) + m[1][0] * p[0]) + m[1][3];
+        wz = ((p[2] * m[2][2] + m[2][0] * p[0]) + p[1] * m[2][1]) + m[2][3];
+    } else {
+        wx = ((m[0][0] * p[0] + p[2] * m[0][2]) + m[0][1] * p[1]) + m[0][3];
+        wy = ((m[1][0] * p[0] + p[2] * m[1][2]) + p[1] * m[1][1]) + m[1][3];
+        wz = ((p[2] * m[2][2] + p[1] * m[2][1]) + m[2][0] * p[0]) + m[2][3];
+    }
+    if (!F) {
+        out[0] = wx, out[1] = wy, out[2] = wz;
+    } else if (uniform) {
+        out[0] = ((wx * F[0] + wz * F[6]) + wy * F[3]) + F[9];
+        out[1] = ((wy * F[4] + wx * F[1]) + wz * F[7]) + F[10];
+        out[2] = ((wy * F[5] + wx * F[2]) + wz * F[8]) + F[11];
+    } else {
+        out[0] = ((wx * F[0] + wz * F[6]) + wy * F[3]) + F[9];
+        out[1] = ((wx * F[1] + wz * F[7]) + wy * F[4]) + F[10];
+        out[2] = ((wx * F[2] + wz * F[8]) + wy * F[5]) + F[11];
+    }
+}
+
 /* 0x439950 (base slot 0x30), an instance's share of the wall query (docs/PLAYER_MOVE.md §9.3). Skipped as the floor's
  * 0x438bd0 is (detached, tested in this query, faded out, no press nodes, the phase mask). Per press node: unless out
- * of reach (farther in xz than its radius times the scale plus r, or its origin more than that plus up above c, or plus down
- * below), its polygons in world space (the posed matrix times the points) with the plane n' = M n, times 1 / scale
- * (uniform) or normalized (0x43a4b7), d = -n'.v0. A polygon c is not more than 0.001 in front of counts as behind;
+ * of reach (its origin, through the frame F when there is one, farther in xz than its radius times the scale plus r,
+ * or more than that plus up above c, or plus down below), its polygons in world space (the posed matrix times the
+ * points, then through F) with the plane n' = M n in world space, times 1 / scale (uniform) or normalized (0x43a4b7),
+ * d = -n'.v0 (v0 the first vertex in world space). A polygon c is not more than 0.001 in front of counts as behind;
  * the others go to 0x43d010 (gel_cyl_poly). Any contact makes the hit type 3 (*type); a node with the head bit 8 gives
- * no push. A node whose every polygon is behind c (c inside it) is a hit of type 3 with no push. Returns 1 with
- * mx / mn the instance's largest pushes when a polygon pushed */
+ * no push. A node whose every polygon is behind c (c inside it) is a hit of type 3 with no push. Returns 1 with mx /
+ * mn the instance's largest pushes when a polygon pushed. In floats, in the order of the uniform (0x439a5c) and
+ * general (0x43a139) copies (the x87 at 24 bits) */
 static int inst_wall(World *w, Obj *o, const float c[3], float r, float up, float down, uint32_t ref, float now,
-                     float mx[3], float mn[3], int *type)
+                     const float *F, float mx[3], float mn[3], int *type)
 {
     if (o->model < 0 || o->sector < 0 || o->fstamp == w->floor_gen || o->gone) return 0;
     const InsModel *md = &w->ins.model[o->model];
@@ -1491,55 +1538,82 @@ static int inst_wall(World *w, Obj *o, const float c[3], float r, float up, floa
     uint32_t mask = (1u << lrintf((ph < 1 ? ph : 1) * 15.0f)) << 16;   /* 0x443cd6 */
     if (!(mask & ref & 0xffff0000u)) return 0;
     o->fstamp = w->floor_gen;
-    const InsInstance *in = &md->inst[o->inst];
-    const float *sc = in->scale;
-    int uniform = sc[0] == sc[1] && sc[0] == sc[2];
-    float big = uniform ? sc[0] : fmaxf(fabsf(sc[0]), fmaxf(fabsf(sc[1]), fabsf(sc[2])));   /* 0x43a0ca */
-    float inv = uniform ? (float)(1.0 / sc[0]) : 1.0f;
+    float sc[3];
+    const int uniform = obj_scale(w, o, sc);
+    float big = sc[0];   /* 0x43a0ca: the largest of the three in size */
+    if (!uniform) {
+        float a0 = fabsf(sc[0]), a1 = fabsf(sc[1]), a2 = fabsf(sc[2]), m = a1 > a2 ? a1 : a2;
+        big = a0 > m ? a0 : m;
+    }
+    const float inv = 1.0f / sc[0];   /* 0x439a3c */
     int got = 0;
     for (uint32_t i = 0; i < md->npress; i++) {
         uint32_t nd = md->press[i];
         const InsNode *n = &md->node[nd - 1];
         const float (*m)[4] = w->pose[nd].m;
-        double dx = (double)m[0][3] - c[0], dz = (double)m[2][3] - c[2];
-        float R = (float)((double)n->radius * big);
-        double Rr = (double)R + r;
-        if (Rr * Rr < dz * dz + dx * dx) continue;
-        double dy = (double)m[1][3] - c[1];
+        float O[3] = { m[0][3], m[1][3], m[2][3] };
+        if (F) {   /* 0x439ad4: the origin through the frame */
+            const float x = O[0], y = O[1], z = O[2];
+            O[0] = ((z * F[6] + y * F[3]) + x * F[0]) + F[9];
+            O[1] = ((z * F[7] + y * F[4]) + x * F[1]) + F[10];
+            O[2] = ((z * F[8] + y * F[5]) + x * F[2]) + F[11];
+        }
+        float dx = O[0] - c[0], dz = O[2] - c[2];
+        float R = uniform ? n->radius * sc[0] : big * n->radius, Rr = R + r;
+        if (x87_lt(Rr * Rr, dz * dz + dx * dx)) continue;
+        float dy = O[1] - c[1];
         if (dy > 0) {
-            if (dy > (double)R + up) continue;
-        } else if ((double)R + down < -dy) continue;
+            if (dy > R + up) continue;
+        } else if (x87_lt(R + down, -dy)) continue;
         uint32_t behind = 0;
         int pushed = 0;   /* [esp+0x60], 1 per node (0x439a78) */
         for (uint32_t k = 0; k < n->npoly; k++) {
             const InsPoly *y = &n->poly[k];
             if (!y->n || y->n > 32) continue;
             float v[32][3];
-            for (uint32_t e = 0; e < y->n; e++) {
-                const float *p = md->pt[y->idx[e]];
-                for (int a = 0; a < 3; a++)
-                    v[e][a] = (float)((((double)p[2] * m[a][2] + (double)p[1] * m[a][1]) + (double)p[0] * m[a][0]) +
-                                      m[a][3]);
-            }
-            const float *pn = y->plane;
+            for (uint32_t e = 0; e < y->n; e++) wall_point(m, uniform, F, md->pt[y->idx[e]], v[e]);
+            const float *pn = y->plane, *p0 = md->pt[y->idx[0]];
             float pl[4];
-            for (int a = 0; a < 3; a++)
-                pl[a] = (float)((((double)pn[0] * m[a][0] + (double)pn[2] * m[a][2]) + (double)m[a][1] * pn[1]));
-            if (uniform)
-                for (int a = 0; a < 3; a++) pl[a] = (float)((double)pl[a] * inv);
-            else {
-                double len = sqrt(((double)pl[2] * pl[2] + (double)pl[1] * pl[1]) + (double)pl[0] * pl[0]);
-                if (len > 0)
-                    for (int a = 0; a < 3; a++) pl[a] = (float)(1.0 / len * pl[a]);
+            if (uniform) {   /* 0x439d7b */
+                pl[0] = ((pn[0] * m[0][0] + pn[2] * m[0][2]) + m[0][1] * pn[1]) * inv;
+                pl[1] = ((pn[2] * m[1][2] + pn[1] * m[1][1]) + pn[0] * m[1][0]) * inv;
+                pl[2] = ((pn[2] * m[2][2] + pn[1] * m[2][1]) + pn[0] * m[2][0]) * inv;
+            } else {   /* 0x43a452 */
+                pl[0] = (m[0][0] * pn[0] + pn[2] * m[0][2]) + m[0][1] * pn[1];
+                pl[1] = (pn[2] * m[1][2] + pn[1] * m[1][1]) + pn[0] * m[1][0];
+                pl[2] = (pn[2] * m[2][2] + pn[1] * m[2][1]) + pn[0] * m[2][0];
+                float len = sqrtf((pl[2] * pl[2] + pl[1] * pl[1]) + pl[0] * pl[0]);
+                if (len > 0) {
+                    float k1 = 1.0f / len;
+                    for (int a = 0; a < 3; a++) pl[a] = k1 * pl[a];
+                }
             }
-            pl[3] = (float)-((((double)v[0][0] * pl[0] + (double)v[0][2] * pl[2]) + (double)v[0][1] * pl[1]));
-            double dist = (((double)pl[0] * c[0] + (double)pl[2] * c[2]) + (double)pl[1] * c[1]) + pl[3];
+            /* d from the first vertex in world space: the turned one's own without a frame, else the point again */
+            float x0, y0, z0;
+            if (!F) x0 = v[0][0], y0 = v[0][1], z0 = v[0][2];
+            else if (uniform) {   /* 0x439e0d */
+                x0 = ((m[0][1] * p0[1] + p0[0] * m[0][0]) + p0[2] * m[0][2]) + m[0][3];
+                y0 = ((m[1][0] * p0[0] + p0[2] * m[1][2]) + p0[1] * m[1][1]) + m[1][3];
+                z0 = ((p0[2] * m[2][2] + p0[1] * m[2][1]) + p0[0] * m[2][0]) + m[2][3];
+            } else {   /* 0x43a50e */
+                x0 = ((m[0][1] * p0[1] + p0[2] * m[0][2]) + m[0][0] * p0[0]) + m[0][3];
+                y0 = ((p0[0] * m[1][0] + p0[2] * m[1][2]) + p0[1] * m[1][1]) + m[1][3];
+                z0 = ((p0[2] * m[2][2] + p0[1] * m[2][1]) + p0[0] * m[2][0]) + m[2][3];
+            }
+            float dist;
+            if (uniform) {
+                pl[3] = -((x0 * pl[0] + z0 * pl[2]) + y0 * pl[1]);
+                dist = ((pl[0] * c[0] + pl[2] * c[2]) + pl[1] * c[1]) + pl[3];
+            } else {
+                pl[3] = -((z0 * pl[2] + y0 * pl[1]) + x0 * pl[0]);
+                dist = ((pl[1] * c[1] + pl[0] * c[0]) + pl[2] * c[2]) + pl[3];
+            }
             if (!(dist > 0.001f)) {   /* 0x4bbe94 */
                 behind++;
                 continue;
             }
             float a1[3], a2[3];
-            if (!gel_cyl_poly((const float (*)[3])v, y->n, pl, c, r, up, down, a1, a2)) continue;
+            if (!gel_cyl_poly((const float (*)[3])v, y->n, pl, c, r, up, down, 1, a1, a2)) continue;
             if (!pushed) {   /* 0x439f0d: the node's first touching polygon is a contact */
                 pushed = 1;
                 contact_push(w, (int32_t)(ref & 0xffff), (int32_t)i);
@@ -1555,7 +1629,7 @@ static int inst_wall(World *w, Obj *o, const float c[3], float r, float up, floa
             } else
                 for (int a = 0; a < 3; a++) {
                     if (a1[a] > mx[a]) mx[a] = a1[a];
-                    if (a2[a] < mn[a]) mn[a] = a2[a];
+                    if (x87_lt(a2[a], mn[a])) mn[a] = a2[a];
                 }
         }
         if (n->npoly && behind == n->npoly) {   /* 0x43a05e: c inside the node */
@@ -1571,10 +1645,11 @@ static int inst_wall(World *w, Obj *o, const float c[3], float r, float up, floa
  * from c's cell), each of their .gel polygons once (the stamp +4) through 0x4179c0, then the objects their .col refs
  * name through their slot 0x30 (inst_wall); the dynamic list 0x4eb1d4 is not modelled (as for the floor). The push
  * is the largest positive plus the most negative of every contact, per axis. Returns the hit type 0x4ec1f0: 0 none,
- * 2 a .gel polygon, 3 an object (the last to touch wins). The frame (her +0x2a8, a turn about her feet's vertical,
- * through which the original takes the polygons and the push back) is left out: a turn about the body's axis changes
- * nothing but the rounding */
-static int wall_test(World *w, const float c[3], float r, float up, float down, float now, float push[3])
+ * 2 a .gel polygon, 3 an object (the last to touch wins). The frame F (12 floats, the sweep's, or NULL): each .gel
+ * polygon's vertices go through it (0x414f2f, in place in the vertex array and put back after; the plane stays) and
+ * the objects take it on (inst_wall); the push comes back in the frame's space */
+static int wall_test(World *w, const float c[3], float r, float up, float down, float now, const float *F,
+                     float push[3])
 {
     push[0] = push[1] = push[2] = 0;
     if (!w->cell_stamp) return 0;
@@ -1591,12 +1666,16 @@ static int wall_test(World *w, const float c[3], float r, float up, float down, 
             w->floor_stamp[pi] = gen;
             if (!q->n || q->n > 32) continue;
             float v[32][3], a1[3], a2[3];
-            for (uint32_t e = 0; e < q->n; e++) memcpy(v[e], &w->gel.vert[3 * q->idx[e]], sizeof v[e]);
-            if (!gel_cyl_poly((const float (*)[3])v, q->n, q->plane, c, r, up, down, a1, a2)) continue;
+            for (uint32_t e = 0; e < q->n; e++) {
+                const float *p = &w->gel.vert[3 * q->idx[e]];
+                if (F) gel_frame_point(F, p, v[e]);
+                else memcpy(v[e], p, sizeof v[e]);
+            }
+            if (!gel_cyl_poly((const float (*)[3])v, q->n, q->plane, c, r, up, down, 0, a1, a2)) continue;
             type = 2;
             for (int a = 0; a < 3; a++) {
                 if (a1[a] > mx[a]) mx[a] = a1[a];
-                if (a2[a] < mn[a]) mn[a] = a2[a];
+                if (x87_lt(a2[a], mn[a])) mn[a] = a2[a];
             }
         }
     }
@@ -1605,24 +1684,26 @@ static int wall_test(World *w, const float c[3], float r, float up, float down, 
         for (uint32_t j = 0; j < cl->nref; j++) {
             uint32_t slot = cl->ref[j] & 0xffff;
             float a1[3], a2[3];
-            if (slot >= w->ins.nslots || !inst_wall(w, &w->obj[slot], c, r, up, down, cl->ref[j], now, a1, a2, &type))
+            if (slot >= w->ins.nslots ||
+                !inst_wall(w, &w->obj[slot], c, r, up, down, cl->ref[j], now, F, a1, a2, &type))
                 continue;
             for (int a = 0; a < 3; a++) {
                 if (a1[a] > mx[a]) mx[a] = a1[a];
-                if (a2[a] < mn[a]) mn[a] = a2[a];
+                if (x87_lt(a2[a], mn[a])) mn[a] = a2[a];
             }
         }
     }
     for (uint32_t k = 0; k < w->ndyn && w->obj; k++) {   /* the dynamic list, every phase */
         float a1[3], a2[3];
-        if (!inst_wall(w, &w->obj[w->dyn[k]], c, r, up, down, (uint32_t)w->dyn[k] | 0xffff0000u, now, a1, a2, &type))
+        if (!inst_wall(w, &w->obj[w->dyn[k]], c, r, up, down, (uint32_t)w->dyn[k] | 0xffff0000u, now, F, a1, a2,
+                       &type))
             continue;
         for (int a = 0; a < 3; a++) {
             if (a1[a] > mx[a]) mx[a] = a1[a];
-            if (a2[a] < mn[a]) mn[a] = a2[a];
+            if (x87_lt(a2[a], mn[a])) mn[a] = a2[a];
         }
     }
-    for (int a = 0; a < 3; a++) push[a] = (float)((double)mx[a] + mn[a]);
+    for (int a = 0; a < 3; a++) push[a] = mx[a] + mn[a];   /* 0x415327 */
     return type;
 }
 
@@ -1820,6 +1901,22 @@ static void player_drop(World *w, float now)
     player_jump_reset(p);
 }
 
+/* 0x4b7767..0x4b79aa: the walls' push (in the frame's space) back to world space through the inverse of the frame's
+ * 3 x 3 by cofactors over the determinant (0 for a zero determinant), in its order */
+static void sweep_unturn(const float F[12], const float p[3], float out[3])
+{
+    const float a = F[8] * F[4], b = F[5] * F[7], c = F[8] * F[3], d = F[5] * F[6];
+    float det = ((((F[0] * a - F[0] * b) - F[1] * c) + (F[2] * F[7]) * F[3]) + F[1] * d) - (F[2] * F[4]) * F[6];
+    if (det != 0) det = 1.0f / det;
+    const float I0 = (a - b) * det, I1 = (F[2] * F[7] - F[8] * F[1]) * det, I2 = (F[1] * F[5] - F[2] * F[4]) * det;
+    const float I3 = (d - c) * det, I4 = (F[0] * F[8] - F[2] * F[6]) * det, I5 = (F[3] * F[2] - F[0] * F[5]) * det;
+    const float I6 = (F[3] * F[7] - F[4] * F[6]) * det, I7 = (F[6] * F[1] - F[0] * F[7]) * det;
+    const float I8 = (F[4] * F[0] - F[3] * F[1]) * det;
+    out[0] = (I6 * p[2] + I3 * p[1]) + I0 * p[0];
+    out[1] = (I7 * p[2] + I4 * p[1]) + I1 * p[0];
+    out[2] = (I8 * p[2] + I5 * p[1]) + I2 * p[0];
+}
+
 /* The sweep 0x4b7490 (feet, start, target, radius, height, 32, 20, +0x184, frame) with its centre S half her height
  * above her feet. Its mode: rising (3) or falling (2) when the target is more than 0.1 above or below the start, else
  * level (1) when the start stood within 1 of the floor, or 0. It moves S to the target in substeps of at most 20, and
@@ -1827,11 +1924,15 @@ static void player_drop(World *w, float now)
  * level, they follow it down by less than 32. Before that, the walls (0x414e10, wall_test): the body of radius 50
  * from her feet + the step-up (2, or 34 = 32 + 2 when she starts within 1 of the floor) to her head is pushed out by
  * 0.9 of the push in xz, again while the push is longer than 5 (25 = 0x4bead8 squared), at most 5 times a substep.
- * Not ported: the head check (two rays 0x416410 up to 11 above her head) */
+ * The walls see the level in her frame: a copy of +0x2a8 (0x479202) turned about the vertical through her feet
+ * (0x4b76c1), and the push comes back through its inverse (sweep_unturn); y moves by the push's y times the length of
+ * the frame's (F1, F7), 0 upright. Not ported: the head check (two rays 0x416410 up to 11 above her head) */
 static void player_sweep(World *w, float now, const float start[3], const float target[3], float out[3])
 {
     /* in floats, in 0x4b7490's order (the x87 at 24 bits) */
     const float hh = PLAYER_HALF;   /* the height 170 x 0.5 */
+    const float *fr = w->player.frame;   /* 0x479202: her frame +0x2a8's rows 1, 2, 0 as the turned x, y, z */
+    float F[12] = { fr[3], fr[6], fr[0], fr[4], fr[7], fr[1], fr[5], fr[8], fr[2], 0, 0, 0 };
     w->cstamp++;   /* 0x4b74c1: the contacts of this sweep */
     float S[3] = { start[0], hh + start[1], start[2] };
     float ty = hh + target[1];
@@ -1857,13 +1958,21 @@ static void player_sweep(World *w, float now, const float start[3], const float 
         for (int i = 0; i < 3; i++) S[i] = D[i] + S[i];
         float band = (S[1] - hh) + stepup, head = (S[1] - hh) + 2 * hh;
         for (int pass = 1;; pass++) {   /* 0x4b76bc */
-            float push[3];
+            float fp[3], push[3];
+            {   /* 0x4b76c1: the frame turns about the vertical through her feet */
+                const float fy = S[1] - hh;
+                F[9] = ((S[0] - S[0] * F[0]) - fy * F[3]) - S[2] * F[6];
+                F[10] = ((fy - S[0] * F[1]) - fy * F[4]) - S[2] * F[7];
+                F[11] = ((S[2] - S[0] * F[2]) - fy * F[5]) - S[2] * F[8];
+            }
             float up = head - S[1], down = S[1] - band;
-            if (!wall_test(w, S, PLAYER_RADIUS, up, down, now, push)) break;
-            if (w->animlog)   /* as tools/movecmp.py logs the original's: S before the push */
+            if (!wall_test(w, S, PLAYER_RADIUS, up, down, now, F, fp)) break;
+            sweep_unturn(F, fp, push);
+            if (w->animlog)   /* as tools/movecmp.py logs the original's: S before the push, the push in world space */
                 fprintf(w->animlog, "WALL %d S=%.3f,%.3f,%.3f up=%g down=%g push=%.4f,%.4f,%.4f inst=%d\n",
                         (int)frame_t(w, now), S[0], S[1], S[2], up, down, push[0], push[1], push[2], w->wall_inst);
-            S[0] = push[0] * 0.9f + S[0];   /* 0x4b79b0, 0x4bbd40; y only through a tilted frame */
+            S[0] = push[0] * 0.9f + S[0];   /* 0x4b79b0, 0x4bbd40 */
+            S[1] = (sqrtf(F[7] * F[7] + F[1] * F[1]) * push[1]) * 0.9f + S[1];   /* y through a tilted frame */
             S[2] = push[2] * 0.9f + S[2];
             if (pass >= 5 || !(push[2] * push[2] + push[0] * push[0] > 25.0f)) break;
         }
@@ -2353,7 +2462,7 @@ static void wall_replay(World *w, int32_t t, float now)
             }
         float push[3];
         w->wall_inst = -1;
-        int pt = wall_test(w, S, r, up, down, now, push);
+        int pt = wall_test(w, S, r, up, down, now, NULL, push);
         for (int k = 0; k < nsoft; k++)
             if (sslot[k] < w->ins.nslots && w->obj[sslot[k]].soft)
                 memcpy(w->obj[sslot[k]].soft->rows, keep[k], sizeof keep[k]);
@@ -2621,6 +2730,7 @@ static void class_start(World *w, Obj *o)
             instance_rows(in, im.m);
             float dir[3] = { -im.m[0][1], -im.m[1][1], -im.m[2][1] };
             player_way_snap(&w->ways, w->player.pos, dir);
+            player_start_frame(&w->player);
             player_face(&w->player, dir);
         }
         memcpy(w->cam_target, w->player.pos, sizeof w->cam_target);   /* 0x450854, 0x4514f8: her +0x2d0, which the
@@ -2959,7 +3069,7 @@ static void plant_tick_all(World *w, float dt, float now)
             for (int k = 0; k < 2; k++)
                 if (l[k]) l[k]->gone = 1;
             float push[3];
-            int hit = wall_test(w, p->probe, 150.0f, 300.0f, 0, now, push);
+            int hit = wall_test(w, p->probe, 150.0f, 300.0f, 0, now, NULL, push);
             o->gone = 0;
             for (int k = 0; k < 2; k++)
                 if (l[k]) l[k]->gone = 0;
@@ -3033,7 +3143,7 @@ static int tool_probe(World *w, float now, float pos[3], float at[3], float dir[
     if (f.type == 3) return 0;   /* 0x4839c3: on an object */
     if (!(fabs((double)y50 - h) <= 200.0f)) return 0;
     float push[3];
-    if (wall_test(w, at, 150.0f, 300.0f, 0, now, push)) return 0;   /* 0x414e10(at, 150, 300, 0, 0, 0) */
+    if (wall_test(w, at, 150.0f, 300.0f, 0, now, NULL, push)) return 0;   /* 0x414e10(at, 150, 300, 0, 0, 0) */
     memcpy(pos, at, 3 * sizeof *at);   /* 0x483a21: room; pos becomes the point 20 up */
     at[1] = (float)((double)at[1] - 20.0f);
     return 1;
@@ -4185,7 +4295,7 @@ static int mh_wall(void *c, const float p[3], float r, float up)
 {
     World *w = c;
     float push[3];
-    return w->ride_wall = wall_test(w, p, r, up, 0, w->cam_now, push);
+    return w->ride_wall = wall_test(w, p, r, up, 0, w->cam_now, NULL, push);
 }
 /* 0x465b70(difficulty x 3 + 5, her feet +0x240, her axes +0x34) from the crash (0x47ef44): the last n seeds taken
  * (n at most the count), the last first, are thrown by 0x465bd0 (seed_mg_throw) from where they are: attached there

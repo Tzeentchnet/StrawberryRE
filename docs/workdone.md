@@ -2561,3 +2561,40 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       computes in her frame (a copy of `+0x2a8` passed to `0x4b7490`, turned about her feet, `0x4b76c1`; the push
       back through its inverse, `0x4b7767`..`0x4b79b0`) and the port in world space. A fresh movecmp run (`--soft
       1164`) equal in all 830 frames; another one frame with her floor 1 ulp off at 0.79 s (not looked at).
+114. ~~The walls in her frame, in float (Phase 5).~~ Done 2026-12-12 ([docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §9):
+    - **Traced.** `out/b114/py/wtr.py` (a toolcmp run of the original with breakpoints added; optional keys and
+      seedcmp's set-pos) logs every call of `0x4179c0` and `0x43d010` with its inputs and outputs as raw floats
+      (W4, W3 lines; with the frame, the `.gel` vertices before they turned), the sweep after each query (`0x4b7757`:
+      S, the frame, the push) and the push back (`0x4b79b0`). `out/b114/cyl.c` includes `src/level/gel.c` and replays
+      them.
+      The original runs one instance at a time: two tracers in parallel leave the second with an empty run.
+    - **Found.**
+      - The polygon tests were in doubles. The two copies were compiled apart: in the clip, an edge with one crossing
+        divides and one with more multiplies by a shared reciprocal (each of the 14 cases has its form), and the
+        frustum's radius at an edge's end sums (K + down) + Q.y in `0x4179c0`, (K + Q.y) + down in `0x43d010`.
+      - The frame: her physics copies `+0x2a8` with its rows 1, 2, 0 as the turned x, y, z (`0x479202`); the sweep
+        turns it about her feet each pass (`0x4b76c1`); `0x414e10` turns the `.gel` vertices in place (`0x414f2f`)
+        and keeps the plane; `0x439950` turns an object's node origin and points after the node's matrix, its planes
+        from the world-space points (with a frame, the first point through the matrix again for d); the push comes
+        back through the inverse by cofactors (`0x4b7767`) and S.y moves by its y times √(F1² + F7²).
+      - `0x439950`'s uniform and general copies sum the points' and planes' products in their own orders (the uniform
+        copy's z: ((p.z m22 + m20 p.x) + p.y m21) + m23); its scale is `+0x58`..`+0x60` (`obj_scale`, as the floor's).
+      - Her start `0x4513c0(1)` builds her axes from the facing she has before its turn and copies them to the frame.
+    - **Ported.** `src/level/gel.c`: `gel_cyl_poly` in floats per copy (`obj`), `gel_frame_point`; `src/view.c`:
+      `wall_test` and `inst_wall` in floats with the frame (`wall_point`), the sweep's frame and `sweep_unturn`,
+      `player_start_frame` at her three starts. The other wall queries (the tools' probe, the dream plant, the rides)
+      pass no frame.
+    - **Checked.**
+      - The harness: 27,603 `.gel` polygon tests (4 contacts, Level_02 with the set-pos) and 1,543 object polygon
+        tests (65 contacts, Level_03) equal to the bit, 82,809 turned vertices equal; the sweep's 39 passes of
+        Level_03's 6 s run and Level_02's 2 equal (S, frame, both pushes).
+      - toolcmp `--frames`: the step-110 fresh run of Level_03 419 → 675 of 675 frames; the new 6 s run 805 → 1,159 of
+        1,161 (SMX 303 → 386 of 387); the Garden, the saved Level_03 run and the step-111 run unchanged (2,204, 345,
+        2,503). POSX: Level_03's new run 210 → 386 of 387 frames, Level_02's 446 → 604 of 614.
+      - The compare suite with and without `--stalls`: the key numbers equal; the runs that touch walls (part, seed
+        and swarm on Level_02 with the set-pos, the ride on Level_07) move within 0.01 (the seed's start gap 0.008 →
+        0.004). camcmp, npccmp, movecmp and mgcmp `--frames`: as the last build. All 15 levels' 60 s logs byte-equal.
+        `tools/constcmp.py`: 211 match, none off.
+    - **Not done.** The `.gel` walls in play: the Ways keep her off them (no contact in 12 s of any level with up
+      held); Level_03's one frame at 1.97 s (her landing on press 1164) and Level_02's first frames on its slope
+      (ROADMAP §7).

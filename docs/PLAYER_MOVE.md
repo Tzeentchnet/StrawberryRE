@@ -473,7 +473,7 @@ Since step 105 all 832 frames of that run are equal, every logged field. It took
 off in 33 frames of the bumper's flight), the ground flag left alone by the bumper (§7.1: the slope `+0x740` in the
 flight's first frame), and the viewer's log taking the contact point `+0x32c` on the world's floor too.
 
-Not in float yet: the sweep's frame `+0x2a8` in the walls (§9.1) and the head check.
+The walls (§9) are in float and in her frame since step 114; the head check is not ported.
 
 ## 9. The walls (`0x414e10`)
 
@@ -492,11 +492,18 @@ After each substep's move (§8.3), with her feet f = S.y − 85 at that point:
 - again while the push is longer than 5 in xz (25 = `0x4bead8`), at most 5 times (`0x4b7a00`);
 - then the floor clamps of §8.3.
 
-The frame `+0x2a8` is her facing as a turn about the vertical through her feet (live on Level_03: the 3 × 3 of
-yaw (−0.9745, 0, −0.2242) and that translation). The query takes the polygons through it (in place in the `.gel`'s
-vertex array, put back after) and the sweep takes the push back through its inverse (cofactors over the determinant,
-`0x4b775f`). The body is round about that axis, so the port leaves the frame out; the push is the same but for the
-rounding.
+**The frame.** Her physics passes the sweep a copy of her frame `+0x2a8` ([TOOLS.md](TOOLS.md) §4) with its rows 1,
+2, 0 as the turned x, y, z (`0x479202`: F0..F8, the turned x = F0 x + F3 y + F6 z); upright it is her facing's yaw
+(live on Level_03: (−0.9745, 0, −0.2242)). Before each query the sweep sets its translation so that it turns about
+the vertical through her feet f = (S.x, S.y − 85, S.z) (`0x4b76c1`: T0 = ((S.x − S.x F0) − f.y F3) − S.z F6, and
+likewise). The query takes each `.gel` polygon's vertices through it, in place in the vertex array and put back after
+(`0x414f2f`), but keeps the polygon's plane; an object turns its node's origin and points through it after the node's
+matrix, and builds the planes from the points in world space (§9.3). The tests read only n·S + d and n.y, which a turn
+about S's vertical keeps. The push comes back through the inverse of F's 3 × 3 by cofactors over the determinant (0
+for a zero one, `0x4b7767`), and S.y moves by its y times √(F1² + F7²), 0 upright. Her start (`0x4513c0`) builds her
+axes from the facing she has before its turn and copies them to the frame, so it is set before her first update.
+Ported in step 114 (`player_sweep`, `sweep_unturn`, `wall_point`, `gel_frame_point`); before, the port tested the
+walls in world space, which differs by ulps: on Level_03 her position drifted from the first push on mushroom 1163.
 
 ### 9.2 The query: cells, polygons, the body
 
@@ -512,17 +519,23 @@ rounding.
 4. **The push** (`0x415327`): per axis the largest positive plus the most negative of every contact's, into
    `0x4ec1d4`.
 
-**`0x4179c0`** (and `0x43d010`, the same code over a vertex array, §9.3):
+**`0x4179c0`** (and `0x43d010`, the same code over a vertex array, §9.3), in float in each copy's order since step
+114 (`gel_cyl_poly`; the copies were compiled apart, `0x4179c0` keeps its vectors in globals `0x4ec270`..`0x4ec2c8`):
 
 - c behind the polygon (n·S + d < 0): nothing. The band's two ends, n·S + d − down n.y and + up n.y, both at or
   beyond −r or both at or beyond r: nothing.
 - **Two lists.** Relative to S, the polygon is clipped into U, the part in [0, up], and B, the part in [−down, 0]
   (switch `0x418fac` on code(prev) + 4 code(cur) − 1, code(y) = (y < up) + (y < 0) + (y < −down)). Each edge keeps
   its start in the list of its band, and its crossings of y = up (U), y = 0 (both) and y = −down (B) in the order it
-  meets them. Woody kept one list of the whole band and a second of the y = 0 chord.
+  meets them. Woody kept one list of the whole band and a second of the y = 0 chord. A crossing is (C − P) t + P;
+  with p, c the two ends' y, an edge with one crossing divides (t = (p − up) / (p − c), (up − p) / (c − p), p / (p −
+  c), −(p / (c − p)) or (p + down) / (p − c), by the case), one with more takes the reciprocal of p − c (from above)
+  or c − p (from below) once and multiplies: (p − up) k, k p, (p + down) k, or (up − p) k, −(k p), (−down − p) k. The
+  edge from below −down into B takes the reciprocal too, though it crosses once.
 - **The body.** Above the centre a cylinder of radius r; below it a frustum whose radius falls from r at the centre to
   13.75 (`0x4bbea0`) at −down: r(y) = (K + down + y) r / (K + down), K = 13.75 down / (r − 13.75). Woody's cone came
-  to a point.
+  to a point. At an edge's end Q the sum is (K + down) + Q.y in `0x4179c0`, (K + Q.y) + down in `0x43d010`; at P both
+  sum (K + down) + P.y.
 - **The edges.** U's edges as a ring; then B's from its closing edge on, one short of the ring (`0x418e4a` switches
   lists after U's last edge with its counter at 0, and the loop's test then ends one edge early); when U is empty, B
   as a whole ring. Per edge P → Q: r0 and dr as Woody (the frustum when either end is below −0.01), a = |Q − P|²xz −
@@ -544,8 +557,11 @@ passes, as for the floor):
 1. **The cull.** Its origin (the node matrix's translation) farther than its radius N`+0x5c` × scale + r from S in
    xz, more than that radius + up above S, or more than the radius + down below: skipped. The scale is the instance's
    own when uniform (`+0x58` = `+0x5c` = `+0x60`), else the largest of the three in size (`0x43a0ca`).
-2. **The polygons** in world space: the node's points through the node's matrix (frame-turned, §9.1); the plane n' =
-   M n, times 1 / scale when uniform, else divided by its length (`0x43a4b7`); d = −n'·v0.
+2. **The polygons** in world space: the node's points through the node's matrix, then through the frame (§9.1); the
+   plane n' = M n, times 1 / scale when uniform, else divided by its length (`0x43a4b7`); d = −n'·v0 with v0 the
+   first vertex in world space (with a frame the point goes through the matrix again, `0x439e0d`). The two copies,
+   uniform (`0x439a5c`) and general (`0x43a139`), sum their products in different orders (the uniform copy's z:
+   ((p.z m22 + m20 p.x) + p.y m21) + m23).
 3. A polygon S is not more than 0.001 in front of (`0x4bbe94`) counts as behind. The others go to `0x43d010`. A
    contact makes the type 3, with `0x4ec204` = the object's slot and `0x4ec208` = the node (and `0x4a9b80` registers
    it once a node), and unless the node's head N`+4` has bit 8, its max and min join the object's.
@@ -571,6 +587,15 @@ original).
 - Garden, Level_01, 02, 04, 05, 06, 07, 08, MG_03 and MG_05: no contact in the original's first 10 s (2,500–2,900
   queries each), and none in the viewer. While the scripts steer her she keeps off the walls, so the `.gel` half
   (type 2) has not met a live contact yet; it is the same code as the objects' half after the gathering.
+
+Step 114 (the float port and the frame) was checked against the original's own calls: a toolcmp run of the original
+with breakpoints on `0x4179c0`, `0x43d010` and their returns logged every call's inputs and outputs as raw floats,
+and a harness ran `gel_cyl_poly` and `gel_frame_point` on them. Level_03 (runs of 2 and 6 s) and Level_02 (8 s,
+with seedcmp's `--set-pos` 5:149240,2950,62197, which puts her against a `.gel` wall at 5.78 s): 27,603 `.gel`
+polygon tests (4 contacts) and 1,543 object polygon tests (65 contacts), every output equal to the bit, and 82,809
+vertices turned by the frame equal. The sweep's passes (S, the frame, the push before and after `0x4b7767`) equal in
+all 39 of Level_03's 6 s run and both of Level_02's, and her POSX lines in 386 of 387 and 604 of 614 frames (none of
+the others at a wall, ROADMAP §7).
 
 ## 10. The slide (`0x4798a0`, `0x47b140`)
 
@@ -674,7 +699,7 @@ The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, M
 
 - The sweep's head check (two rays `0x416410` up to 11 above her head); in her physics, `+0x50` < 0.9 after the ground
   test (`0x4794e2`), which takes her off the ground;
-  the walls' dynamic list but for the dream plant, and the frame `+0x2a8` (§9). Two places where the walls differ
+  the walls' dynamic list but for the dream plant (§9). Two places where the walls differ
   showed up with her input (§12.6): an object's walls (Level_07's instance 12) at the foot of a fall, and her landing
   at the foot of the wall she ran against.
 - The behaviours of message 122 other than the soft press (kinds 1 and other, [SOFT_PRESS.md](SOFT_PRESS.md) §1), and

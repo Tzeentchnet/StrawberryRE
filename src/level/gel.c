@@ -575,130 +575,199 @@ uint32_t gel_walk_cyl(const Gel *g, const float c[3], float r, float up, float d
 
 #define CYL_MAXV 32
 
-/* A crossing of the edge pv -> cv with the level y = Y: (cv - pv) t + pv, t = (pv.y - Y) / (pv.y - cv.y) */
-static void cyl_cross(const float pv[3], const float cv[3], float Y, float out[3])
+/* the x87's C0 after a compare: below, or unordered */
+static int cyl_lt(float a, float b)
 {
-    double t = ((double)pv[1] - Y) / ((double)pv[1] - cv[1]);
-    for (int i = 0; i < 3; i++) out[i] = (float)((double)(float)(((double)cv[i] - pv[i]) * t) + pv[i]);
+    return !(a >= b);
 }
 
-/* One edge P -> Q of a clipped list (0x418a2a): where the body meets it in xz, and the push from there */
-static int cyl_edge(const float P[3], const float Q[3], float r, float down, float K, int *hit, float mx[3],
-                    float mn[3])
+/* 0x414f2f: a .gel vertex through the wall query's frame (0x414e10's last argument: x' = F0 x + F3 y + F6 z + F9 ...),
+ * in its order */
+void gel_frame_point(const float F[12], const float p[3], float out[3])
 {
-    double r0 = r, dr = 0;
-    if (Q[1] < -0.01f || P[1] < -0.01f) {   /* 0x4bbe9c: the frustum below the centre */
-        float base = (float)((double)K + down);
-        r0 = (((double)K + down) + P[1]) * r / base;
-        dr = (((double)K + down) + Q[1]) * r / base - r0;
+    const float x = p[0], y = p[1], z = p[2];
+    out[0] = ((x * F[0] + y * F[3]) + z * F[6]) + F[9];
+    out[1] = ((z * F[7] + y * F[4]) + F[1] * x) + F[10];
+    out[2] = ((z * F[8] + y * F[5]) + x * F[2]) + F[11];
+}
+
+/* a crossing of the edge P -> C at t: (C - P) t + P */
+static void cyl_at(const float P[3], const float C[3], float t, float out[3])
+{
+    for (int i = 0; i < 3; i++) out[i] = (C[i] - P[i]) * t + P[i];
+}
+
+/* One edge P -> Q of a clipped list (0x418a2a, 0x43d8cc): where the body meets it in xz, and the push from there. The
+ * frustum's radius at Q sums (K + down) + Q.y in 0x4179c0, (K + Q.y) + down in 0x43d010 (obj) */
+static void cyl_edge(const float P[3], const float Q[3], float r, float down, float K, int obj, int *hit, float mx[3],
+                     float mn[3])
+{
+    float r0 = r, dr = 0;
+    if (cyl_lt(Q[1], -0.01f) || cyl_lt(P[1], -0.01f)) {   /* 0x4bbe9c: the frustum below the centre */
+        float base = K + down;
+        r0 = ((K + down) + P[1]) * r / base;
+        dr = (obj ? ((K + Q[1]) + down) * r / base : ((K + down) + Q[1]) * r / base) - r0;
     }
-    float dx = (float)((double)Q[0] - P[0]), dz = (float)((double)Q[2] - P[2]);
-    double av = ((double)dz * dz + (double)dx * dx) - dr * dr;
-    float a = (float)av;
-    if (!(av > 0.01f)) return 0;   /* 0x4bb28c */
-    float b = (float)((((double)P[2] * dz + (double)P[0] * dx) - dr * r0) * 2);
-    float cq = (float)(((double)P[2] * P[2] + (double)P[0] * P[0]) - r0 * r0);
-    double D = (double)b * b - (double)cq * a * 4.0;
-    if (D < 0) return 0;
-    double s = sqrt(D), a2 = (double)a + a;
-    float t1 = (float)((-(double)b - s) / a2), t2 = (float)((s - b) / a2);
+    float dx = Q[0] - P[0], dz = Q[2] - P[2];
+    float a = (dz * dz + dx * dx) - dr * dr;
+    if (!(a > 0.01f)) return;   /* 0x4bb28c */
+    float b = ((P[2] * dz + P[0] * dx) - dr * r0) * 2;
+    float cq = (P[2] * P[2] + P[0] * P[0]) - r0 * r0;
+    float D = b * b - (cq * a) * 4.0f;
+    if (cyl_lt(D, 0)) return;
+    float s = sqrtf(D), a2 = a + a;
+    float t1 = (-b - s) / a2, t2 = (s - b) / a2;
     if (t1 > t2) {
         float x = t1;
         t1 = t2, t2 = x;
     }
-    if (t1 > 1.0f || t2 < 0) return 0;
+    if (t1 > 1.0f || cyl_lt(t2, 0)) return;
     if (!*hit) {
         *hit = 1;
         memset(mx, 0, 3 * sizeof(float));
         memset(mn, 0, 3 * sizeof(float));
     }
-    float tm = (float)(((double)t2 + t1) * 0.5);
-    if (tm < 0) tm = 0;
+    float tm = (t2 + t1) * 0.5f;
+    if (cyl_lt(tm, 0)) tm = 0;
     else if (tm > 1.0f) tm = 1.0f;
-    float cx = (float)((double)dx * tm + P[0]);
-    double cz = (double)dz * tm + P[2];
-    float cy = (float)(((double)Q[1] - P[1]) * tm + P[1]);
-    double pen;
-    if (cy < 0) {   /* below the centre: the frustum's radius there, less the contact's distance */
-        double x2 = (double)tm * dx + P[0], z2 = (double)tm * dz + P[2], base = (double)K + down;
-        float rad = (float)((base + cy) * r / base);
-        double q2 = z2 * z2 + x2 * x2;
-        double d = q2 >= 0 ? sqrt(q2) : 0;
+    float cx = dx * tm + P[0], cz = dz * tm + P[2];
+    float cy = (Q[1] - P[1]) * tm + P[1];
+    float pen;
+    if (cyl_lt(cy, 0)) {   /* below the centre: the frustum's radius there, less the contact's distance */
+        float x2 = tm * dx + P[0], z2 = tm * dz + P[2], base = K + down;
+        float rad = (base + cy) * r / base;
+        float q2 = z2 * z2 + x2 * x2;
+        float d = cyl_lt(q2, 0) ? 0 : sqrtf(q2);
         pen = rad > 0.01f ? rad - d : 0;
     } else {
-        double q2 = (((double)tm * a + b) * tm + (double)r * r) + cq;
-        pen = r - (q2 >= 0 ? sqrt(q2) : 0);
+        float q2 = ((tm * a + b) * tm + r * r) + cq;
+        pen = r - (cyl_lt(q2, 0) ? 0 : sqrtf(q2));
     }
     /* the push: away from the contact point in xz (0x418d39), not along the polygon's normal as in Woody */
-    double len = sqrt(cz * cz + (double)cx * cx);
-    float lf = (float)len;
-    if (lf > 0) {
-        float inv = (float)(1.0 / lf);
-        cx = (float)((double)inv * cx);
+    float len = sqrtf(cz * cz + cx * cx);
+    if (len > 0) {
+        float inv = 1.0f / len;
+        cx = inv * cx;
         cz = cz * inv;
     }
-    double v = -((double)cx * pen);
-    if (v < 0) {
-        if (v < mn[0]) mn[0] = (float)v;
-    } else if (v > mx[0]) mx[0] = (float)v;
+    float v = -(cx * pen);
+    if (cyl_lt(v, 0)) {
+        if (cyl_lt(v, mn[0])) mn[0] = v;
+    } else if (v > mx[0]) mx[0] = v;
     v = -(cz * pen);
-    if (v < 0) {
-        if (v < mn[2]) mn[2] = (float)v;
-    } else if (v > mx[2]) mx[2] = (float)v;
-    return 1;
+    if (cyl_lt(v, 0)) {
+        if (cyl_lt(v, mn[2])) mn[2] = v;
+    } else if (v > mx[2]) mx[2] = v;
 }
 
-/* 0x4179c0 (a .gel polygon) and 0x43d010 (an instance's press polygon in world space): the body against one polygon.
- * The body: centre c, a cylinder of radius r up to c.y + up, and below the centre a frustum down to c.y - down whose
- * radius falls from r to 13.75 at the bottom (0x4bbea0). Returns 1 on contact, with mx / mn the largest push each way
- * per axis; 1 with no push when c's outline is inside the clipped polygon in xz */
+/* 0x4179c0 (a .gel polygon) and 0x43d010 (obj: an instance's press polygon in world space): the body against one
+ * polygon, in floats in their order (the x87 at 24 bits). The body: centre c, a cylinder of radius r up to c.y + up,
+ * and below the centre a frustum down to c.y - down whose radius falls from r to 13.75 at the bottom (0x4bbea0).
+ * Returns 1 on contact, with mx / mn the largest push each way per axis; 1 with no push when c's outline is inside the
+ * clipped polygon in xz */
 int gel_cyl_poly(const float (*v)[3], uint32_t n, const float pl[4], const float c[3], float r, float up, float down,
-                 float mx[3], float mn[3])
+                 int obj, float mx[3], float mn[3])
 {
     if (n < 1 || n > CYL_MAXV) return 0;
-    float dist = (float)((((double)pl[2] * c[2] + (double)pl[1] * c[1]) + (double)c[0] * pl[0]) + pl[3]);
-    if (dist < 0) return 0;   /* c behind the polygon */
-    double lo = (double)dist - (double)down * pl[1];
-    float hi = (float)((double)up * pl[1] + dist);
-    if (!(lo > -r) && !(hi > -r)) return 0;
-    if (!(lo < r) && !(hi < r)) return 0;
+    float dist = ((pl[2] * c[2] + pl[1] * c[1]) + c[0] * pl[0]) + pl[3];
+    if (cyl_lt(dist, 0)) return 0;   /* c behind the polygon */
+    float lo = dist - down * pl[1], hi = up * pl[1] + dist, mr = -r;
+    if (!(lo > mr) && !(hi > mr)) return 0;
+    if (!cyl_lt(lo, r) && !cyl_lt(hi, r)) return 0;
     /* clip into two lists: U, the part in [0, up] (the cylinder), and B, the part in [-down, 0] (the frustum). An edge
      * keeps its start in the list of its band, and its crossings of y = up (U), 0 (both) and -down (B) in the order
-     * it meets them (the switch 0x418fac on code(prev) + 4 code(cur) - 1; code = (y < up) + (y < 0) + (y < -down)) */
-    float U[3 * CYL_MAXV + 3][3], B[3 * CYL_MAXV + 3][3];
+     * it meets them: the switch 0x418fac / 0x43de44 on code(prev) + 4 code(cur) - 1, code = (y < up) + (y < 0) + (y <
+     * -down). A single crossing divides; two or more share the reciprocal of the edge's rise */
+    float U[3 * CYL_MAXV + 3][3], B[3 * CYL_MAXV + 3][3], P[3], C[3], q[3];
     uint32_t nu = 0, nb = 0;
-    float pv[3], cv[3];
-    for (int i = 0; i < 3; i++) pv[i] = (float)((double)v[n - 1][i] - c[i]);
     const float mdown = -down;
-    int pc = (pv[1] < up) + (pv[1] < 0) + (pv[1] < mdown);
+    for (int i = 0; i < 3; i++) P[i] = v[n - 1][i] - c[i];
+    int pc = cyl_lt(P[1], up) + cyl_lt(P[1], 0) + cyl_lt(P[1], mdown);
+#define CYL_U(x) memcpy(U[nu++], (x), sizeof q)
+#define CYL_B(x) memcpy(B[nb++], (x), sizeof q)
+#define CYL_AT(t) cyl_at(P, C, (t), q)
     for (uint32_t k = 0; k < n; k++) {
-        for (int i = 0; i < 3; i++) cv[i] = (float)((double)v[k][i] - c[i]);
-        int cc = (cv[1] < up) + (cv[1] < 0) + (cv[1] < mdown);
-        if (pc == 1) memcpy(U[nu++], pv, sizeof pv);
-        else if (pc == 2) memcpy(B[nb++], pv, sizeof pv);
-        if (pc != cc) {
-            const float lvl[3] = { up, 0, mdown };   /* the level between code j and j + 1 */
-            int lo_ = pc < cc ? pc : cc, hi_ = pc < cc ? cc : pc;
-            for (int s = 0; s < hi_ - lo_; s++) {
-                int j = pc < cc ? lo_ + s : hi_ - 1 - s;
-                float q[3];
-                cyl_cross(pv, cv, lvl[j], q);
-                if (j == 0 || j == 1) memcpy(U[nu++], q, sizeof q);
-                if (j == 1 || j == 2) memcpy(B[nb++], q, sizeof q);
-            }
+        for (int i = 0; i < 3; i++) C[i] = v[k][i] - c[i];
+        int cc = cyl_lt(C[1], up) + cyl_lt(C[1], 0) + cyl_lt(C[1], mdown);
+        const float py = P[1], cy = C[1];
+        float inv;
+        switch (pc + 4 * cc - 1) {
+        case 0:   /* U -> above */
+            CYL_U(P), CYL_AT((up - py) / (cy - py)), CYL_U(q);
+            break;
+        case 1:   /* B -> above */
+            CYL_B(P), inv = 1.0f / (cy - py);
+            CYL_AT(-(inv * py)), CYL_B(q), CYL_U(q);
+            CYL_AT((up - py) * inv), CYL_U(q);
+            break;
+        case 2:   /* below -> above */
+            inv = 1.0f / (cy - py);
+            CYL_AT((mdown - py) * inv), CYL_B(q);
+            CYL_AT(-(inv * py)), CYL_B(q), CYL_U(q);
+            CYL_AT((up - py) * inv), CYL_U(q);
+            break;
+        case 3:   /* above -> U */
+            CYL_AT((py - up) / (py - cy)), CYL_U(q);
+            break;
+        case 4:   /* U -> U */
+            CYL_U(P);
+            break;
+        case 5:   /* B -> U */
+            CYL_B(P), CYL_AT(-(py / (cy - py))), CYL_B(q), CYL_U(q);
+            break;
+        case 6:   /* below -> U */
+            inv = 1.0f / (cy - py);
+            CYL_AT((mdown - py) * inv), CYL_B(q);
+            CYL_AT(-(inv * py)), CYL_B(q), CYL_U(q);
+            break;
+        case 7:   /* above -> B */
+            inv = 1.0f / (py - cy);
+            CYL_AT((py - up) * inv), CYL_U(q);
+            CYL_AT(inv * py), CYL_U(q), CYL_B(q);
+            break;
+        case 8:   /* U -> B */
+            CYL_U(P), CYL_AT(py / (py - cy)), CYL_U(q), CYL_B(q);
+            break;
+        case 9:   /* B -> B */
+            CYL_B(P);
+            break;
+        case 10:   /* below -> B */
+            inv = 1.0f / (cy - py);
+            CYL_AT((mdown - py) * inv), CYL_B(q);
+            break;
+        case 11:   /* above -> below */
+            inv = 1.0f / (py - cy);
+            CYL_AT((py - up) * inv), CYL_U(q);
+            CYL_AT(inv * py), CYL_U(q), CYL_B(q);
+            CYL_AT((py + down) * inv), CYL_B(q);
+            break;
+        case 12:   /* U -> below */
+            CYL_U(P), inv = 1.0f / (py - cy);
+            CYL_AT(inv * py), CYL_U(q), CYL_B(q);
+            CYL_AT((py + down) * inv), CYL_B(q);
+            break;
+        case 13:   /* B -> below */
+            CYL_B(P), CYL_AT((py + down) / (py - cy)), CYL_B(q);
+            break;
+        default:   /* above -> above, below -> below */
+            break;
         }
-        memcpy(pv, cv, sizeof pv);
+        memcpy(P, C, sizeof P);
         pc = cc;
     }
+#undef CYL_U
+#undef CYL_B
+#undef CYL_AT
     if (!nu && !nb) return 0;
-    float K = (float)((double)down * 13.75f / ((double)r - 13.75f));   /* [esp+0x4c]: the frustum's apex below */
+    float K = down * 13.75f / (r - 13.75f);   /* the frustum's apex below */
     int hit = 0;
     if (nu) {
-        for (uint32_t e = 0; e < nu; e++) cyl_edge(U[e ? e - 1 : nu - 1], U[e], r, down, K, &hit, mx, mn);
+        for (uint32_t e = 0; e < nu; e++) cyl_edge(U[e ? e - 1 : nu - 1], U[e], r, down, K, obj, &hit, mx, mn);
         /* then B as 0x418e4a switches to it: from its closing edge on, one edge short of the whole ring */
-        for (uint32_t e = 1; e < nb; e++) cyl_edge(e == 1 ? B[nb - 1] : B[e - 2], B[e - 1], r, down, K, &hit, mx, mn);
+        for (uint32_t e = 1; e < nb; e++)
+            cyl_edge(e == 1 ? B[nb - 1] : B[e - 2], B[e - 1], r, down, K, obj, &hit, mx, mn);
     } else
-        for (uint32_t e = 0; e < nb; e++) cyl_edge(B[e ? e - 1 : nb - 1], B[e], r, down, K, &hit, mx, mn);
+        for (uint32_t e = 0; e < nb; e++) cyl_edge(B[e ? e - 1 : nb - 1], B[e], r, down, K, obj, &hit, mx, mn);
     if (hit) return 1;
     /* 0x418e93: no edge touched, but c inside U's outline in xz (or B's when U's says no) */
     for (int list = 0; list < 2; list++) {
@@ -708,9 +777,9 @@ int gel_cyl_poly(const float (*v)[3], uint32_t n, const float pl[4], const float
         uint32_t le = 0, ge = 0;
         for (uint32_t e = 0; e < nl; e++) {
             const float *A = L[e ? e - 1 : nl - 1], *Q = L[e];
-            double cr = (double)Q[2] * A[0] - (double)A[2] * Q[0];
-            le += cr <= 0;
-            ge += cr >= 0;
+            float cr = Q[2] * A[0] - A[2] * Q[0];
+            le += !(cr > 0);
+            ge += !cyl_lt(cr, 0);
         }
         if (le == nl || ge == nl) {
             memset(mx, 0, 3 * sizeof(float));

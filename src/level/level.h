@@ -458,11 +458,13 @@ void gel_ray_world(const Gel *g, const float a[3], const float b[3], int32_t cel
 
 /* the walls of the player's sweep (docs/PLAYER_MOVE.md §9). 0x417700: the cells the band [c.y - down, c.y + up] of
  * radius r touches, from cell (-1 = c's), flooding through the links; stamp has ncell entries, gen is this query's;
- * out has room for ncell. 0x4179c0 / 0x43d010: the body against one polygon (v in world space, pl its plane) */
+ * out has room for ncell. 0x4179c0 / 0x43d010 (obj): the body against one polygon (v in world space or the query's
+ * frame, pl its plane in world space), in floats. gel_frame_point: a .gel vertex through that frame (0x414f2f) */
 uint32_t gel_walk_cyl(const Gel *g, const float c[3], float r, float up, float down, int32_t cell, uint32_t *stamp,
                       uint32_t gen, int32_t *out);
 int gel_cyl_poly(const float (*v)[3], uint32_t n, const float pl[4], const float c[3], float r, float up, float down,
-                 float mx[3], float mn[3]);
+                 int obj, float mx[3], float mn[3]);
+void gel_frame_point(const float F[12], const float p[3], float out[3]);
 
 /* ---- .vis: per sector, what can be seen from each floor group (FORMAT_COL_VIS_LIT.md §2; loader 0x414420) ---- */
 typedef struct {
