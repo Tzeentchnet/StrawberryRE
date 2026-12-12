@@ -10,6 +10,7 @@
   "status": "in-progress",
   "targets": ["Windows"],
   "approach": "Engine reimplemented in C from the reverse-engineered Strawberry.exe (Eko Software's Cactus engine): script VM, asset formats, Direct3D 11 and Vulkan renderer, sound, video and game logic, each traced against the original, following the method and tools of WoodyRE; an installer reads the disc image directly and installs nothing system-wide",
+  "launchers": [{ "path": "StrawberryRE.exe", "in": "release" }],
   "maintainers": [{ "name": "Tzeentchnet", "link": "https://github.com/Tzeentchnet" }],
   "help": [
     "Other editions of the disc (English-only, German, Spanish): the output of StrawberryRE.exe --list, and whether they install and run",
