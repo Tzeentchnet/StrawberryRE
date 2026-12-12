@@ -9,7 +9,13 @@
   "project": "StrawberryRE",
   "status": "in-progress",
   "targets": ["Windows"],
-  "approach": "Engine reimplemented in C from the reverse-engineered Strawberry.exe (Eko Software's Cactus engine), following the method and tools of WoodyRE; an installer reads the disc image directly and installs nothing system-wide",
+  "approach": "Engine reimplemented in C from the reverse-engineered Strawberry.exe (Eko Software's Cactus engine): script VM, asset formats, Direct3D 11 and Vulkan renderer, sound, video and game logic, each traced against the original, following the method and tools of WoodyRE; an installer reads the disc image directly and installs nothing system-wide",
+  "maintainers": [{ "name": "Tzeentchnet", "link": "https://github.com/Tzeentchnet" }],
+  "help": [
+    "Other editions of the disc (English-only, German, Spanish): the output of StrawberryRE.exe --list, and whether they install and run",
+    "Testing the Vulkan renderer on AMD and Intel GPUs",
+    "Testing on Windows 10"
+  ],
   "tags": ["engine-rewrite", "platformer", "3d"],
-  "notes": "Early stage: see ROADMAP.md. The original Strawberry.exe is installed unmodified next to the reimplementation and serves as the reference for traces."
+  "notes": "The installer and launcher are usable: they install the original from your own disc or image with no admin rights, registry or DirectX redistributable, and run it on Windows 11 in a window (its full screen stays black there), with the logo videos skippable. The original Strawberry.exe stays unmodified next to the reimplementation and is the reference for traces. The new engine is an experimental preview (--view): the menus, levels, scripts, player, NPCs, tools and mini-games run through Direct3D 11 or Vulkan with sound, voices, subtitles and videos; the cartoon outlines, shadows, most particles, controllers and settings are missing, and no play-through from start to end has been checked. Next: the rest of the renderer, the whole game, controllers, widescreen, a Linux / Steam Deck build. See ROADMAP.md."
 }
