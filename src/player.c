@@ -431,6 +431,13 @@ void player_init(Player *p, int early_save)
     p->face[2] = p->face_to[2] = 1;
     p->gait = -1;
     p->wand_near = p->wand_conv = p->wand_spark = -1;   /* null pointers in the original */
+    p->lost_mark = -1;  /* 0x450893 */
+}
+
+void player_set_state(Player *p, int32_t s)
+{
+    p->state_last = p->state;
+    p->state = s;
 }
 
 void player_owned_init(Player *p, int level_index, int difficulty)
@@ -466,6 +473,9 @@ void player_start(Player *p)
     p->push_t = 0;      /* 0x479c77 (0x479b70, the steering's reset) */
     memset(&p->push, 0, sizeof p->push);
     p->push.full = PUSH_FULL, p->push.t_up = PUSH_UP, p->push.t_down = PUSH_DOWN;
+    p->loss_kind = 0;   /* 0x451433 */
+    p->loss_guard = 1.0f;   /* 0x45149b */
+    player_set_state(p, 0);   /* 0x45165e */
 }
 
 int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs)
@@ -918,6 +928,7 @@ void player_hurt_lock(Player *p, float t, int force)
 
 void player_timers(Player *p, float dt)
 {
+    if (p->loss_guard > 0) p->loss_guard = (float)((double)p->loss_guard - dt);   /* 0x451820 */
     if (p->catch_lock > 0) p->catch_lock = (float)((double)p->catch_lock - dt);   /* 0x45204e ([0x545160] clear) */
     if (p->hurt_lock > 0) p->hurt_lock = (float)((double)p->hurt_lock - dt);      /* 0x451845 */
 }

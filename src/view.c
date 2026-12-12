@@ -318,6 +318,16 @@ typedef struct {
     int wand_hide;           /* App+0x190 bit 0x40 (0x4028b0 after her update): 0x455ab0 */
     float wand_now;          /* the time her blend starts take during the use */
     uint32_t player_id;  /* her instance id (inst+4), the actor of her volume events */
+    /* her loss and her start again (docs/PLAYER_MOVE.md §14): the player controller [0x5349b4]'s countdown for
+     * player 0 (0x44baf0), SaveAuto's record in her object, the reset list */
+    int32_t lose_state;      /* +0x7c: 0 the start's clock, 1 waiting for her state 2, 2 the loss's clock */
+    float lose_clock;        /* +0x14 */
+    uint8_t save_on;         /* her +0x420: message 1030 saved where she starts again */
+    float save_pos[3];       /* +0x408: the instance's place, snapped to the Way */
+    float save_dir[3];       /* +0x414: its marker's direction (else her facing), flat, normalized, the Way's */
+    CamFollow save_cam;      /* +0x424: the 2DCAMERA's fields from +4 */
+    int32_t reset[1024];     /* 0x54415c: the objects whose slot 2 her next start runs ([0x545164] of them) */
+    int nreset;
     Ways ways;           /* the WAY_2D objects (type 5) in the order messages 1200 made them (src/way.c) */
     uint32_t *floor_stamp;   /* per .gel polygon, the floor query that tested it last (poly+4) */
     uint32_t floor_gen;      /* 0x4ec268 */
@@ -1259,6 +1269,9 @@ static void player_place(World *w, const float pos[3], int drop, float now)
  *   drop. Both drops find the same floor */
 static void instance_rows(const InsInstance *in, float rows[3][4]);
 static void plat_reset(World *w);
+static void reset_add(World *w, uint32_t slot);
+static void player_save(World *w, const Obj *so, float now);
+static void player_loss(World *w, int32_t kind);
 static void player_axes(const float f0[3], float ax[9]);
 
 /* her start 0x4513c0(1) before its turn (0x451457): her axes from the facing she has (0x453650) and the frame +0x2a8
@@ -1304,6 +1317,41 @@ static void player_begin(World *w)
     player_way_snap(&w->ways, w->player.pos, dir);
     player_drop(w, 0);
     w->player_started = 1;
+    w->lose_state = 0, w->lose_clock = 1.0f;   /* 0x44b760 from 0x44b6a0 */
+}
+
+/* 0x450cb0(0) from 0x44b760 when she starts again after a loss: her feet +0x240 = +0x408 (SaveAuto's, else the .ins
+ * place), her start 0x4513c0 (the snap 0x451690 along +0x414, which it rewrites; the axes, the facing, her
+ * controller's slot 6, the jumper's reset 0x44cb40, the contact's 0x4b6aa0, the start's fields, state 0); then, with
+ * +0x420 set, SaveAuto's copy of the 2DCAMERA back into it, else 0x40e930 from her +0x40 as before the start; the
+ * drop 0x479910 */
+static void player_restart(World *w)
+{
+    Obj *o = &w->obj[w->player_slot];
+    Player *p = &w->player;
+    float dir[3];
+    const float ax[3] = { -p->face[0], 0, -p->face[2] };
+    if (w->save_on) {
+        memcpy(p->pos, w->save_pos, sizeof p->pos);
+        memcpy(dir, w->save_dir, sizeof dir);
+    } else {
+        Mat34 im;
+        instance_rows(&w->ins.model[o->model].inst[o->inst], im.m);
+        dir[0] = -im.m[0][1], dir[1] = -im.m[1][1], dir[2] = -im.m[2][1];
+        memcpy(p->pos, w->ins.model[o->model].inst[o->inst].pos, sizeof p->pos);
+    }
+    player_way_snap(&w->ways, p->pos, dir);
+    if (w->save_on) memcpy(w->save_dir, dir, sizeof dir);
+    player_start_frame(p);
+    player_face(p, dir);
+    p->reverse = 0;
+    if (o->ctl) o->ctl->nreq = 0, o->ctl->hold = 0, o->ctl->cur = -1;
+    player_jump_reset(p);
+    plat_reset(w);
+    player_start(p);
+    if (w->save_on) *cam_follow(&w->camera) = w->save_cam;
+    else cam_restart(&w->camera, ax);
+    player_drop(w, 0);
 }
 
 static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame);
@@ -4656,6 +4704,10 @@ static void class_tick(World *w, float now, int mode)
                         pl->moving, pl->no_input, pl->half_turn, pl->turn_wait, pl->mag, pl->pace, pl->gait, st->slot[0]);
             }
             const InputTable *it = &w->in;   /* her +0x3e4: App's table 0 (0x451800) */
+            if (w->player.lost_mark == 0) {   /* 0x451fbf: two updates after the respawn, the mask's bit 1 goes */
+                if (w->vm) eko_msgmask_clear(w->vm, w->player_id, 1);
+                w->player.lost_mark = -1;
+            } else if (w->player.lost_mark > 0) w->player.lost_mark--;
             if (w->player.land > 0) w->player.land -= w->fdt;   /* 0x452019, before the tools and her state's frame */
             player_timers(&w->player, w->fdt);   /* 0x45204e, 0x45208f: +0x27c, +0x2f8 */
             player_params(&w->player);          /* 0x4520ef */
@@ -5381,6 +5433,7 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
     if (o->type == 20) {
         if ((taken = collect_take(&w->coll, (int32_t)slot, o->seed.left, now))) {
             snd_event(0x20 + w->coll.seq, NULL, NULL);   /* 0x4654cc: 2D */
+            reset_add(w, slot);   /* 0x4654dc */
             obj_detach(w, slot);
             if (o->seen && w->animlog) fprintf(w->animlog, "PSEEN %d %u 0\n", sc->vm->time, slot);
             o->seen = 0;   /* slot 33 0x466410 */
@@ -5639,6 +5692,16 @@ static void script_drain(World *w, Script *sc)
         }
         if (m->id >= 1700 && m->id <= 1756) {   /* the sound's (0x42a750); 1701 is a SENDNOW (script_now) */
             if (m->id != 1701) snd_script(m->id, m->args, m->nargs, snd_inst_pos, w, NULL);
+            continue;
+        }
+        if (m->id == 1030) {   /* [inst] (0x44b0c0), SaveAuto: where she starts again, then the reset list cleared */
+            Obj *so = m->nargs >= 1 ? msg_obj(w, m->args[0]) : NULL;
+            if (so && w->player_slot >= 0) player_save(w, so, vm_now(w, sc->vm->time));
+            w->nreset = 0;   /* 0x456730 */
+            continue;
+        }
+        if (m->id == 1020) {   /* [x] (0x44b13d): with one player, her loss of kind 1 unless she is in state 2 */
+            if (w->player_slot >= 0 && w->player.state != 2) player_loss(w, 1);
             continue;
         }
         if (m->id == 1063 && m->nargs >= 1) {   /* [k] (0x44b29f): the cloud box's portrait, 0x471f20 */
@@ -6019,7 +6082,10 @@ static void script_drain(World *w, Script *sc)
             /* type 70 starts hidden: its init 0x46c370 sets +0x180 and its tick 0x46c040 detaches it until
              * 0x46c550(0), called by another class (0x45f1d0, 0x45f320), shows it */
             if (o->type != 70) obj_attach(w, slot);
-            if (o->type == 320) swarm_make(&w->swarm);   /* the ctor 0x45ce10 sets [0x558654] */
+            if (o->type == 320) {
+                swarm_make(&w->swarm);   /* the ctor 0x45ce10 sets [0x558654] */
+                reset_add(w, slot);   /* its slot 1, 0x45cf40 */
+            }
             if (o->type == 330) fork_add(&w->forks, slot);   /* its init 0x45dad0 lists it (0x55866c) */
             if (o->type == 8) {   /* the ctor 0x46e420: +0x174 = [0x559acc]++; slots 1 and 2 clear +0x16c, +0x170 */
                 o->mote.idx = w->nmote++;
@@ -6537,6 +6603,161 @@ static void keyfinder_tick(World *w, int32_t t)
                 h->kf_blink);
 }
 
+/* 0x456790: an object on the reset list (room for 1024: "Liste des instances de jeu a reseter trop petite.") */
+static void reset_add(World *w, uint32_t slot)
+{
+    if (w->nreset < 1024) w->reset[w->nreset++] = (int32_t)slot;
+}
+
+/* slot 2 of an object on the reset list: type 20's 0x465350 (the base reset 0x456840: +0x78 = 0, the message mask's
+ * bit 8 cleared; +0x178, +0x18c, +0x190 = 0, back to +0x198, its place at the init 0x4653d0, re-celled, and off the
+ * list of the seeds taken, whose count drops) and type 320's 0x45cf70 (swarm_stop). Type 22's slot 34 also lists its
+ * object (not ported) */
+static void obj_reset(World *w, EkoVM *vm, uint32_t slot)
+{
+    if (slot >= w->ins.nslots) return;
+    Obj *o = &w->obj[slot];
+    if (o->type == 20 && o->model >= 0) {
+        eko_msgmask_clear(vm, slot, 8);
+        o->clear = o->clear_to = 0;
+        o->seed.fly = 0, o->seed.left = 0, o->seed.step = 0;
+        memcpy(o->seed.pos, w->ins.model[o->model].inst[o->inst].pos, sizeof o->seed.pos);
+        seed_place(w, o);
+        obj_detach(w, slot);
+        obj_attach(w, slot);
+        for (int32_t i = 0; i < w->coll.count && i < COLLECT_MAX; i++)
+            if (w->coll.list[i] == (int32_t)slot) {
+                w->coll.list[i] = w->coll.list[w->coll.count - 1 < COLLECT_MAX ? w->coll.count - 1 : COLLECT_MAX - 1];
+                w->coll.count--;
+                break;
+            }
+    } else if (o->type == 320 && w->swarm.alive) {
+        SwarmHost h = swarm_host(w);
+        swarm_stop(&w->swarm, &h);
+    }
+    if (w->animlog) fprintf(w->animlog, "RESET %d %u %d count=%d\n", vm->time, slot, o->type, w->coll.count);
+}
+
+/* SaveAuto, 0x451120(inst) from message 1030 (none while she is in state 2): +0x408 = the instance's +0xc; +0x414 =
+ * its marker 0's second point minus its first, flat (0x4372c0(1, buf, 0)), or with no marker her facing (0x44caf0);
+ * +0x420 = 1; +0x414 normalized (1 / its length, in floats); the snap 0x451690(+0x408, +0x414) moves both onto the
+ * Way; then the 2DCAMERA's fields from +4 into +0x424. --anim-log: SAVE t slot pos dir */
+static void player_save(World *w, const Obj *so, float now)
+{
+    Player *p = &w->player;
+    if (p->state == 2) return;
+    float d[3], p0[3], p1[3];
+    obj_at(w, so, w->save_pos);
+    if (obj_marker_pts(w, so, now, 0, p0, p1)) {
+        d[0] = p1[0] - p0[0], d[1] = 0, d[2] = p1[2] - p0[2];
+    } else memcpy(d, p->face, sizeof d);
+    w->save_on = 1;
+    float l = sqrtf((d[0] * d[0] + d[1] * d[1]) + d[2] * d[2]);
+    if (l > 0) {
+        float k = 1.0f / l;
+        for (int i = 0; i < 3; i++) d[i] = k * d[i];
+    }
+    player_way_snap(&w->ways, w->save_pos, d);
+    memcpy(w->save_dir, d, sizeof d);
+    w->save_cam = *cam_follow(&w->camera);
+    if (w->animlog)
+        fprintf(w->animlog, "SAVE %d %u %.3f %.3f %.3f %.5f %.5f %.5f\n", w->vm ? w->vm->time : 0,
+                (uint32_t)(so - w->obj), w->save_pos[0], w->save_pos[1], w->save_pos[2], d[0], d[1], d[2]);
+}
+
+/* her loss, 0x453890(kind) (her vtable +0xc8): nothing while one runs (+0x2e8) or the front end is up (0x407e50:
+ * App+0x190 bit 0x20, not ported). +0x300 = 3; kind 1 (message 1020): 0.5, the jumper's drop 0x44d030(0) (nothing
+ * while she falls) and the contact's reset 0x4b6aa0. (Kinds 2 to 4, from her update with +0x290 spent, a hurt of
+ * kind 4 and type 102's 0x463ae0, are not reached in the port.) Then +0x290 = +0x2f0 = 0, +0x2e8 = kind, her
+ * controller's slot 6, sounds 0x17 and 0x6e, and state 2. --anim-log: LOSS t kind */
+static void player_loss(World *w, int32_t kind)
+{
+    Player *p = &w->player;
+    if (p->loss_kind) return;
+    p->loss_t = 3.0f;
+    if (kind == 1) {
+        p->loss_t = 0.5f;
+        player_jump_drop(p, 0);
+        plat_reset(w);
+    }
+    p->loss_kind = kind;
+    Obj *o = &w->obj[w->player_slot];
+    if (o->ctl) o->ctl->nreq = 0, o->ctl->hold = 0, o->ctl->cur = -1;
+    snd_event(0x17, NULL, NULL);
+    snd_event(0x6e, NULL, NULL);
+    player_set_state(p, 2);
+    if (w->animlog) fprintf(w->animlog, "LOSS %d %d\n", w->vm ? w->vm->time : 0, kind);
+}
+
+/* the respawn, from the controller's state 2 when its clock is out: 0x453bb0 (she leaves every volume 0x449730, the
+ * message mask's bit 1 set 0x4495a0, +0x2f4 = 2), the reset list's walk 0x456740 (slot 2 of each, then its delays
+ * dropped 0x449e40; the list emptied), 0x459fe0 (the active entries of the pool at 0x5451b8: its manager is not
+ * ported), the NPCs' reset 0x44a7e0, and her start 0x44b760(0): the controller's state 0 with 1 s, her restart
+ * 0x450cb0(0), the HUD's 0x457b30 (the KeyFinder's state 2, 0x459230), the particle pool's clear 0x487a50, the camera
+ * feed's stick switch 0x44b7b2, the voice controller's reset 0x471880, the stream's stop with +0x11 (0x44b846) and
+ * the swarm's slot 2 ([0x558654]). --anim-log: RESPAWN t */
+static void player_respawn(World *w, Script *sc)
+{
+    EkoVM *vm = sc->vm;
+    if (w->animlog) fprintf(w->animlog, "RESPAWN %d n=%d\n", vm->time, w->nreset);
+    eko_actor_leave_all(vm, w->player_id);
+    eko_msgmask_set(vm, w->player_id, 1);
+    w->player.lost_mark = 2;
+    for (int i = 0; i < w->nreset; i++) {
+        obj_reset(w, vm, (uint32_t)w->reset[i]);
+        eko_cancel_delays(vm, (uint32_t)w->reset[i]);
+    }
+    w->nreset = 0;
+    npc_reset_all(w);
+    w->lose_state = 0, w->lose_clock = 1.0f;
+    player_restart(w);
+    w->hud.kf_state = 2;
+    if (w->part) part_clear(w->part);
+    w->cam_stick = 1;
+    w->voice.state = 0, w->voice.starting = w->voice.playing = 0, w->voice.shown = 0;
+    if (w->voice.box) textbox_init(w->voice.box);
+    if (w->vm11) {
+        w->vm11 = 0;
+        snd_voice_stop(0);
+        snd_music_duck(1.0f, 0.5f);
+    }
+    if (w->swarm.alive) {
+        SwarmHost h = swarm_host(w);
+        swarm_stop(&w->swarm, &h);
+    }
+}
+
+/* 0x44baf0 for player 0, each frame with its dt: state 0 counts the clock down to 0 or below, then state 1; state 1
+ * waits for her state 2 (her +0xb8, 0x453ba0), then state 2 with the clock = her +0x300, the fade (type 210's
+ * 0x45bd50(2.0), not ported) at once when that is not above 0.5; state 2 counts down, the fade when it passes 0.5,
+ * and at 0 or below the respawn. --anim-log: LOSE t state clock on each change, FADE t */
+static void lose_tick(World *w, Script *sc, float dt)
+{
+    Player *p = &w->player;
+    int32_t was = w->lose_state;
+    switch (w->lose_state) {
+    case 0:
+        w->lose_clock = w->lose_clock - dt;
+        if (!(w->lose_clock > 0)) w->lose_state = 1;
+        break;
+    case 1:
+        if (p->state != 2) break;
+        w->lose_state = 2;
+        w->lose_clock = p->loss_t;
+        if (!(w->lose_clock > 0.5f) && w->animlog) fprintf(w->animlog, "FADE %d 2.0\n", sc->vm->time);
+        break;
+    case 2: {
+        int above = w->lose_clock > 0.5f;
+        w->lose_clock = w->lose_clock - dt;
+        if (!(w->lose_clock > 0.5f) && above && w->animlog) fprintf(w->animlog, "FADE %d 2.0\n", sc->vm->time);
+        if (!(w->lose_clock > 0)) player_respawn(w, sc);
+        break;
+    }
+    }
+    if (w->lose_state != was && w->animlog)
+        fprintf(w->animlog, "LOSE %d %d %.5f\n", sc->vm->time, w->lose_state, w->lose_clock);
+}
+
 static void game_frame(World *w, Script *sc)
 {
     char_tick(w);   /* 0x403228 of the frame before, after its tick: before the interpolators' step 0x4032c6 */
@@ -6547,6 +6768,7 @@ static void game_frame(World *w, Script *sc)
      * (the clock's +0x28), after its VMFrame 0x403223 ticked. The tick is the viewer's last step before this frame,
      * so the step comes here: an interpolator that tick started takes its first step in the same frame of the
      * original, and the tick after reads the value (MG_01's speed 997, 995, 993 from 1000 at 3.11 s: mgcmp's MGX) */
+    if (w->player_slot >= 0) lose_tick(w, sc, w->vip_dt);   /* 0x44baf0's loop over the players, before 0x472ca0 */
     for (int k = 0; k < 64; k++)
         if (w->vip[k].on) {
             float v[3];

@@ -95,6 +95,14 @@ typedef struct {
     float wade;         /* +0xd30: the seconds left: half speed, no jump, no fidget, the clips 7, 8, 19 */
     /* the hurt (her slot 36, 0x453c70, docs/PLAYER_MOVE.md §13) */
     float hurt_lock;    /* +0x2f8: no hurt (but kind 4) while > 0: the push's length + 0.1 from each hurt */
+    /* her loss (0x453890, her vtable +0xc8; docs/PLAYER_MOVE.md §14) */
+    int32_t state_last; /* +0x260: the state before the last 0x453c50 */
+    int32_t loss_kind;  /* +0x2e8: the loss's kind (1: a pit's message 1020) until her start clears it; a second
+                         * loss waits for that */
+    float loss_t;       /* +0x300: the seconds from the loss to her start again (kind 1: 0.5; 3 for the others) */
+    float loss_guard;   /* +0x2ec: 1 from her start, counted down to 0 or below (kinds 2 and 3 wait for it) */
+    int32_t lost_mark;  /* +0x2f4: 2 from the respawn (0x453bb0), counted down by her updates; at 0 the message mask's
+                         * bit 1 (set with it) is cleared and it is -1 */
     Ramp push;          /* S+0xc0 (+0x70c): the push back, 1000 in 0.1 s then down in 0.5 s (P+0x4c..+0x54) */
     float push_t;       /* S+0x110 (+0x75c): the push's time left (clip 28's length); the input waits */
     int32_t fidget;     /* +0x7f8: 0..4, the idle request 41 + fidget; 0 from the ctor (0x45086a) */
@@ -263,5 +271,7 @@ void player_catch(Player *p, const CatchHost *h, int pressed, float dt);
 void player_push(Player *p, const float dir[3], float len);
 /* 0x454200(t, force): the hurt's lock +0x2f8 = t when larger (or forced) */
 void player_hurt_lock(Player *p, float t, int force);
+/* 0x453c50(s): her state +0x25c = s, the last kept in +0x260 */
+void player_set_state(Player *p, int32_t s);
 
 #endif

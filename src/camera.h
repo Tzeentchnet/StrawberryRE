@@ -198,6 +198,9 @@ void cam_shake(Camera *c, float len, float amp);
 /* 0x450cb0 after the init script, once her start has run: the follow's start 0x40e930 again, on the motion of the
  * holder the selector gives (0x40bfe0), with her +0x40 axis as her start left it */
 void cam_restart(Camera *c, const float axis[3]);
+/* the 2DCAMERA of the holder cam_restart starts (0x40bfe0(0) -> 0x40ddd0, M+0x1330): SaveAuto (0x451120) copies its
+ * fields from +4 into her +0x424, and her restart with a save (0x450cb0, +0x420 set) copies them back */
+CamFollow *cam_follow(Camera *c);
 /* 0x40dbf0 -> 0x40e750 on that holder: the step the shake's timer (the particle pool's list T, 0x4895d0) leaves in
  * each frame it lives; the holder's next frame adds it to the clock */
 void cam_shake_step(Camera *c, float dt);

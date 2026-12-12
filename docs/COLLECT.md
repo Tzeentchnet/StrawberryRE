@@ -62,8 +62,8 @@ except for a seed she has just dropped (§3.1), which starts at 5. Then:
    longer tested, so the leave would not come otherwise. The original's trace shows `pvolleave` right after the 300.
 
 **The reset**, slot 2 `0x465350`: the base reset, `+0x178` = `+0x18c` = `+0x190` = 0, back at its start position and
-re-celled (`0x413ab0`), and taken off the list (the count goes down by one). Who walks the reset list, and when, is
-not traced yet.
+re-celled (`0x413ab0`), and taken off the list (the count goes down by one). The reset list is walked by her start
+again after a loss ([PLAYER_MOVE.md](PLAYER_MOVE.md) §14); SaveAuto (message 1030) empties it.
 
 **The tick**, slot 6 `0x465400`: the sphere tick; while `+0x174` is set, the sparkle `0x495090(pos, 1 − +0x78)`, and
 `0x495270(pos, this)` on the frame it became set. While `+0x178` is set the seed is flying (§3.1): `0x465830`, or
@@ -186,7 +186,7 @@ Checked (2026-12-05, ENG, difficulty 0):
   13.24 s.
 
 The sounds play since 2026-12-06 ([SOUND.md](SOUND.md) §3), the sparkles, glows and the take's burst since
-2026-12-09 ([PARTICLE.md](PARTICLE.md) §13). Not ported: the reset list; the dashboard's particle the burst starts.
+2026-12-09 ([PARTICLE.md](PARTICLE.md) §13). The reset list: PLAYER_MOVE.md §14 (step 120).
 
 **The seeds she drops** (2026-12-07): `tools/seedcmp.py [LEVEL] --set-pos T:X,Y,Z --seeds N` gives both the same N
 seeds at T (the viewer's `--give-seeds N`: the first N attached type-20 slots; the original gets those objects

@@ -476,6 +476,11 @@ void cam_restart(Camera *c, const float axis[3])
     follow_init(&c->h[c->sel == 2 ? CAM_CINE : c->sel == 0 ? CAM_FREE : CAM_SCRIPT].m, axis);
 }
 
+CamFollow *cam_follow(Camera *c)
+{
+    return &c->h[c->sel == 2 ? CAM_CINE : c->sel == 0 ? CAM_FREE : CAM_SCRIPT].m.fol;
+}
+
 /* 0x40eb10 (p, v, kind, n): message 560 [cam, p, v, kind, n]; v = -1 is the default. Each value glides from where
  * its interpolator is: kind 0 at n per second, 1..3 over n / 100 s (linear, exp, log) */
 static void follow_param(CamFollow *d, int32_t p, int32_t v, int32_t kind, int32_t n)

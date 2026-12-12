@@ -2714,3 +2714,20 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       `src/view.c` message 1063 and the portrait after `text_cloud_box`.
     - **Checked.** No subtitle uses an icon and no script sends 1063, so the 15 levels' 60 s logs are byte-equal to
       step 118's. With the portrait forced to 2 for a test, Level_01 at 15 s shows sprite 24 at the clouds' left edge.
+120. ~~Her loss, SaveAuto and the reset list (Phase 5).~~ Done 2026-12-12 ([docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §14):
+    - **Traced.** An `out/` tracer of the controller `0x44baf0` (state, clock, her `+0x25c`, `+0x2e8`, `+0x300`,
+      `+0x2ec`, `+0x2f4`, `+0x408`, `+0x414`, the fader), with breakpoints on the loss, the fade, SaveAuto, her start
+      and the reset list's functions, her feet moved into Level_03's pit (volume 692).
+    - **Found.** Message 1020 (the pits' volumes, 170 sends) is her loss of kind 1 (`0x453890`), and 1030 is SaveAuto
+      (`0x451120`, then the list cleared). The controller counts 1 s from her start, then waits for her state 2,
+      counts her `+0x300` (0.5 for kind 1), fades at 0.5 and respawns at 0. The respawn: she leaves the volumes,
+      message-mask bit 1 for two updates, the reset list's slot 2s, the NPCs' reset, and her start `0x44b760` from
+      `+0x408`/`+0x414` with the 2DCAMERA's saved fields. The list's appenders are types 20, 22, 320 and message 306.
+    - **Ported.** `src/view.c` (`player_save`, `player_loss`, `lose_tick`, `player_respawn`, `player_restart`, the
+      reset list with type 20's and 320's slot 2), `src/player.c` (`player_set_state`, the start's `+0x2e8`, `+0x2ec`,
+      state 0), `src/camera.c` (`cam_follow`); `--anim-log` SAVE, LOSS, LOSE, FADE, RESPAWN, RESET.
+    - **Checked.** The pit test gives the same sequence as the original, and the saved y and direction are equal
+      (x, z: her place at the save's tick). The Level_07 test resets both seeds taken. The 15 levels' 60 s logs are
+      equal to step 119's but for the new lines (a LOSE on each level, SAVE on Level_02, 03, 08).
+    - **Not done.** The fade (type 210), losses of kinds 2–4, the pool `0x459fe0` resets, the level-specific camera
+      fields of `0x44b760` (as at the level's start), the music request of her start (`0x456ce0(1)`).

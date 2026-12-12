@@ -844,3 +844,81 @@ Her update also counts down the hurt's lock `+0x2f8` (`0x451820`, called at `0x4
 `player_timers`). Checked with `tools/swarmcmp.py` (TOOLS.md §6.3): the push's clock and the lock agree to the tick,
 the directions of the five pushes on Level_02 agree (to 4 decimals where she stands at the same place), her feet at
 rest after each within 1.4–6.4.
+
+## 14. Her loss and her start again (`0x453890`, `0x44baf0`, `0x44b760`)
+
+**SaveAuto**, message 1030 [inst] (`0x44b0c0`, one player): `0x451120(inst)`, then the reset list is emptied
+(`0x456730`). Every 1030 of the scripts names an instance (130 sends; Level_03's first, at the start, names slot 0,
+her own object). Unless she is in state 2 (her `+0xb8`, `0x453ba0`: `+0x25c` = 2), `0x451120` sets:
+
+- `+0x408` = the instance's `+0xc`;
+- `+0x414` = its marker 0's second point minus its first, y = 0 (`0x4372c0(1, buf, 0)`), or with no marker her
+  facing (`0x44caf0`); then 1 / its length times it, in floats;
+- `+0x420` = 1;
+- the snap `0x451690(+0x408, +0x414)`, which moves both onto the Way (two forward queries);
+- `+0x424`.. = the 2DCAMERA's fields from `+4` (camera 0's selected holder, `0x40bfe0(0)` → `0x40ddd0`, `M+0x1330`).
+
+**The loss**, her vtable `+0xc8` = `0x453890(kind)`. Message 1020 [x] (`0x44b13d`, 170 sends from the pits'
+volumes) calls it with kind 1 when `+0x25c` is not 2. Her update calls it with kind 2 when `+0x290` is 0 or below and
+she is on the ground (`0x4524d5`); a hurt of kind 4 with kind 4 (`0x4540dd`, after `+0x290` = 0); type 102's
+`0x463ae0` too. `+0x290` is `+0x214` from her start (`0x453be0`) and 0 only from a loss or that hurt, so in the port
+only kind 1 is reached. Nothing happens while the front end is up (`0x407e50`) or while a loss runs (`+0x2e8`). Then:
+
+- `+0x300` (the seconds to her start) = 3; kind 1: 0.5, the jumper's drop `0x44d030(0)` (nothing while she falls) and
+  the contact's reset `0x4b6aa0`; kinds 2 and 3 return unless `+0x2ec` is 0 or below, and set 1 (kind 2 also a push
+  `+0x65c`.. away from the hitter); kind 4: 3, and the camera's 560 [cam, 3, 1, 1, 0];
+- `+0x290` = `+0x2f0` = 0, `+0x2e8` = kind, her controller's slot 6 (none playing), sounds 0x17 and 0x6e
+  (`0x456200`), and state 2 (`0x453c50`, the last kept in `+0x260`).
+
+In state 2 she still falls; her clip requests stop (`0x47d3a0` posts 47 for kind 4 only).
+
+**The controller** `[0x5349b4]`, `0x44baf0` from Game::Frame (`0x4032c6`) with the frame's dt, before the
+VarInterpolators' step, per player: `+0x7c` the state, `+0x14` the clock.
+
+| state | each frame |
+|---|---|
+| 0 | clock −= dt; at 0 or below, state 1 |
+| 1 | when her `+0xb8` says state 2: state 2, clock = her `+0x300`; not above 0.5: the fade at once |
+| 2 | clock −= dt; passing 0.5, the fade; at 0 or below, the respawn |
+
+The fade is `[0x558618]`'s `0x45bd50(2.0)`, type 210 (`0x45bbe0`, three attached objects over 2 s; not ported).
+**The respawn**: `0x453bb0` (she leaves every volume `0x449730`, the message mask's bit 1 is set, `+0x2f4` = 2);
+the reset list's walk `0x456740` (each object's slot 2, then `0x449e40` on it; the count back to 0); `0x459fe0` (the
+active entries of a 200-entry pool at `0x5451b8` whose manager, vtable `0x4bea3c`, is not ported); the NPCs' reset
+`0x44a7e0`; and her start `0x44b760(i)`, as at the level's start: clock 1, state 0, `0x450cb0(0)`, the HUD's
+`0x457b30` (the KeyFinder's state 2), the particle pool's clear `0x487a50`, the camera feed's reset `0x44b8b0`, the
+stick switch `+0x78` = 1, the voice controller's reset `0x471880`, the stream stopped with `+0x11`, and the swarm's
+slot 2 (`[0x558654]`).
+
+`0x450cb0(0)`: `+0x240` = `+0x408`, her start (slot 2, `0x4513c0`: the snap along `+0x414`, `+0x2e8` = 0, `+0x2ec`
+= 1, `+0x290` = `+0x214`, state 0, the rest of §4), then with `+0x420` set the 2DCAMERA's fields back from `+0x424`
+(else `0x40e930` from her `+0x40`), and the drop `0x479910`. Her update counts `+0x2f4` down (`0x451fbf`); at 0 the
+mask's bit 1 is cleared, so the scripts see it for two of her updates. `+0x2ec` is counted down with `+0x2f8`
+(`0x451820`).
+
+**The reset list** (`0x54415c`, 1024 entries, count `[0x545164]`). `0x456790` appends, `0x4567c0` removes (moves
+the last into the hole). The appenders: type 20's take (COLLECT.md §3), type 320's slot 1 (its init, so the swarm
+is on it until the first SaveAuto), type 22's slot 34, and message 306 of the base handler `0x456a40` (no script
+sends it; 80 runs slot 2 at once). Type 22's slot 6 removes its object. The slot 2s: type 20's `0x465350`
+(COLLECT.md §3), type 320's `0x45cf70` (the swarm's stop).
+
+**The port** (`src/view.c`: `player_save`, `player_loss`, `lose_tick`, `player_respawn`, `player_restart`,
+`reset_add`, `obj_reset`; `src/player.c`: `player_set_state`, the start's fields, `+0x2ec` in `player_timers`;
+`src/camera.c`: `cam_follow`). `--anim-log`: SAVE, LOSS, LOSE (the controller's changes), FADE, RESPAWN, RESET.
+
+**Checks** (`out/` tracer of `0x44baf0`, `0x453890`, `0x45bd50`, `0x451120`, `0x456730`..`0x456790`, with her feet
+moved into Level_03's pit volume 692 at 4 s):
+
+- **The sequence.** The original and the port go the same way. The loss comes in the tick of the volume's 1020,
+  the fade at once, and the controller is in state 2 the next frame with clock 0.5. The respawn comes in the frame
+  where the clock reaches 0 or below, and the controller is back in state 0 with 1 s. `+0x2f4` goes 2, 1, 0, −1 over
+  her updates.
+- **The save.** `+0x408` y = 240.485 and `+0x414` = (0.9745, 0, −0.2242) in both. x and z differ by 15.08 along
+  `+0x414`, because the save point is where she stands at the save's tick (tick 14 in the tracer's frames, 10 in
+  the port's).
+- **Not compared: the jump after the respawn.** Volume 600's message 338 makes her jump. The traced original's jump
+  is lower than the port's, but the traced original's jump at the level's start differs from the port's in the same
+  way. The tracer's frames are 0.046 s, so that is the frame rate, not the respawn.
+- **The reset list.** On Level_07 (no SaveAuto in 60 s) she takes seeds 1003 and 1004, and the pit's loss resets
+  both (the count goes back to 0) and starts her at her `.ins` place.
+- **The 60 s logs** of all 15 levels are equal to step 119's but for the new lines.
