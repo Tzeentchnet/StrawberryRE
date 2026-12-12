@@ -44,7 +44,9 @@ No game data is in this repository or its releases.
 
 You need the game's disc, or an image or copy of it, and Windows 10 or 11 (only Windows 11 has been tested so far).
 
-1. Get `StrawberryRE.exe` (build it yourself for now: [docs/BUILDING.md](docs/BUILDING.md)).
+1. Download `StrawberryRE.exe` from the [Releases](../../releases) page, or build it yourself
+   ([docs/BUILDING.md](docs/BUILDING.md)). Put it in a folder of its own. The exe is not signed, so Windows SmartScreen
+   may say "Windows protected your PC" at the first start: *More info*, then *Run anyway*.
 2. Double-click it. The install window finds the disc in a CD/DVD drive, or lets you choose a disc image (`.mds/.mdf`,
    `.iso`, `.cue/.bin`, `.ccd/.img`) or a folder copy.
 3. Pick the folder, the voice language and the options, and press **Install**, then **Play**.
