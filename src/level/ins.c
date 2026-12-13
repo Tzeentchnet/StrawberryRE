@@ -187,7 +187,7 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
         n->head0 = u32(r);                    /* head */
         n->head1 = u32(r);
         n->head2 = u32(r);
-        skip(r, 4);
+        n->head3 = u32(r);
         np[k] = 0;
         if (n->flags & 0x20) u32(r);          /* marker: a value, read where npolys is */
         else if (n->flags & 0x50) skip(r, 12);   /* light or helper */
@@ -239,6 +239,14 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
             mask |= m->node[j - 1].head2;
         m->node[k].mask = mask;
     }
+    for (uint32_t k = 0; k < m->nnode; k++) {   /* N+0x20: N+0x10 of the node and of its ancestors, ORed, 1 for none
+                                                 * (traced on Level_02's boxes: 1, 0x100000 and its children's) */
+        uint32_t g = 0, guard = 0;
+        for (int32_t j = (int32_t)k + 1; j >= 1 && (uint32_t)j <= m->nnode && guard++ <= m->nnode;
+             j = m->node[j - 1].parent)
+            g |= m->node[j - 1].head3;
+        m->node[k].group = g ? g : 1;
+    }
 
     /* "optimisation/shadow mesh" lists (0x41d031): u32 node, u32 n, n x u32, kept at the node's N+0x8c */
     uint32_t nextra = nhull + (nhull || nmesh || npress ? 1 : 0);
@@ -277,6 +285,21 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     for (uint32_t i = 0; i < nmarker; i++)
         if (m->marker[i] < 1 || m->marker[i] > m->nnode) return "bad marker node";
     for (uint32_t k = 0, o = 0; k < m->nnode; o += m->node[k].npoints, k++) m->node[k].first_pt = o;
+    /* N+0x60: the mean of the node's points less its pivot, summed in floats in order (0x41d3a6) and divided by
+     * their count (0x41d3ef); 0 for a node without points */
+    if (need(r, 12 * (uint64_t)npt))
+        for (uint32_t k = 0; k < m->nnode; k++) {
+            InsNode *n = &m->node[k];
+            float sum[3] = { 0, 0, 0 };
+            for (uint32_t q = n->first_pt; q < n->first_pt + n->npoints && q < npt; q++)
+                for (int c = 0; c < 3; c++) {
+                    float f;
+                    memcpy(&f, r->p + r->o + 12 * (size_t)q + 4 * c, 4);
+                    sum[c] = sum[c] + (f - n->pivot[c]);
+                }
+            if (n->npoints)
+                for (int c = 0; c < 3; c++) n->center[c] = sum[c] / (float)n->npoints;
+        }
     float *pt = NULL;
     if (nvol || npress || nmarker || nhull) {
         if (!need(r, 12 * (uint64_t)npt) || !(pt = malloc(12 * ((size_t)npt + 1)))) return "out of memory";

@@ -48,6 +48,7 @@
 #include "town.h"
 #include "wind.h"
 #include "flutter.h"
+#include "crate.h"
 #include "ekovm.h"
 #include "face.h"
 #include "png.h"
@@ -198,6 +199,7 @@ typedef struct {
     uint8_t hv_on;           /* type 301: +0x178, 1 from its ctor and slot 2; 0, 1 or 2 from messages 485..488 */
     uint8_t hv_listed;       /* it ticked in the last list: slot 18 0x4681a0 stops its sound as it leaves */
     int32_t hv_mode;         /* +0x424: 1 from its ctor, message 485 [obj, on] */
+    Crate *crate;            /* type 11, an exploding box: +0x170.. (src/crate.c); NULL = none */
     int hv_snd;              /* +0x410: its sound's voice (sound event 0xb), -1 = none */
     float hv_vol;            /* +0x414: that sound's volume, 0..1 */
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
@@ -615,6 +617,8 @@ static void world_free(RhiDevice *dev, World *w)
             if (w->obj[i].farea) free(w->obj[i].farea->b);
             free(w->obj[i].farea);
             free(w->obj[i].hive);
+            if (w->obj[i].crate) crate_free(w->obj[i].crate);
+            free(w->obj[i].crate);
         }
     free(w->obj);
     free(w->head);
@@ -2981,6 +2985,9 @@ static void class_start(World *w, Obj *o)
     o->farea = NULL;
     free(o->hive);
     o->hive = NULL;
+    if (o->crate) crate_free(o->crate);
+    free(o->crate);
+    o->crate = NULL;
     if (o->type == 71 && (o->tgame = malloc(sizeof *o->tgame))) town_game_init(o->tgame);   /* slot 1 0x45f1b0 */
     if (o->type == 50 && o->model >= 0) {   /* NpcPath: its init 0x46d8e0 makes a zeroed record per point */
         const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
@@ -5360,6 +5367,186 @@ static void hive_unlisted(World *w)
     }
 }
 
+/* ---- type 11, the exploding boxes (src/crate.c, docs/TOOLS.md §10.9) ---- */
+/* slot 2 0x46f490: +0x164 bit 0x800 by the kind (not ported: her aim reads it), the base reset 0x456840, the
+ * message mask's bit 4 cleared, +8 &= ~0x60, +0x178 = +0x174, +0x150 = 1 (the whole box's packs), +0x170 = 0,
+ * +0x180 = -1, slot 29 (0, 1) (the fade snapped to 0), re-celled where it is (0x413ab0(0)), the arrays cleared */
+static void crate_reset_obj(World *w, Obj *o)
+{
+    uint32_t slot = (uint32_t)(o - w->obj);
+    crate_reset(o->crate);
+    if (w->vm) eko_msgmask_clear(w->vm, slot, 4);
+    o->moves = o->gone = 0;
+    o->mask = 1;
+    o->clear = o->clear_to = 0;
+    if (o->sector >= 0) {
+        obj_detach(w, slot);
+        obj_attach(w, slot);
+    }
+}
+
+/* SetTypeInstance: the ctor 0x46f080, slot 1 0x46f240 (the base init 0x456800, the arrays, 6 rand()), slot 2.
+ * --anim-log: CRATE t slot make seed */
+static void crate_make(World *w, Obj *o)
+{
+    if (o->model < 0 || !(o->crate = calloc(1, sizeof *o->crate))) return;
+    if (!crate_init(o->crate, w->ins.model[o->model].nmesh)) {   /* 0: no room */
+        free(o->crate);
+        o->crate = NULL;
+        return;
+    }
+    crate_reset_obj(w, o);
+    if (w->animlog)
+        fprintf(w->animlog, "CRATE %d %u make seed=%u\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj),
+                crt_rand_seed());
+}
+
+/* the posed mesh nodes as the original's frame matrices (rows the images of x, y, z, then the translation), their
+ * N+0x60 and whether each is a piece (N+0x20 & +0x150) */
+static void crate_mats(const World *w, const Obj *o, float (*M)[12], float (*cen)[3], uint8_t *on)
+{
+    const InsModel *md = &w->ins.model[o->model];
+    for (uint32_t i = 0; i < md->nmesh; i++) {
+        uint32_t k = md->mesh[i];
+        const InsNode *n = &md->node[k - 1];
+        for (int a = 0; a < 3; a++) {
+            for (int b = 0; b < 3; b++) M[i][3 * a + b] = w->pose[k].m[b][a];
+            M[i][9 + a] = w->pose[k].m[a][3];
+            cen[i][a] = n->center[a];
+        }
+        on[i] = (n->group & o->mask) != 0;
+    }
+}
+
+/* 345 0x46f890: +0x150 = 0x100000 (the pieces' packs), the burst 0x492de0 at +0xc less 50 in y, then sound 0x6a or
+ * 0x6b (one rand()). 340 0x46f8f0(0): sound 0x6c (0x46f860, kind 0), +0x150 = 0x100000, +0x64 = 0xfff and slot 3 (1)
+ * (posed now), the ground under +0xc + (0, 1, 0) (0x4816b0) + 75, the pieces thrown (crate_blow), then +8 |= 0x60
+ * (on the dynamic list; skipped by the floor and the walls), state 1 for 2 s, slot 28 (0.01), slot 29 (1, 0) and the
+ * message mask's bit 4. --anim-log: CRATE t slot m345 / m340 seed ground */
+static void crate_msg(World *w, Obj *o, uint32_t id, float now)
+{
+    Crate *c = o->crate;
+    if (!c) return;
+    uint32_t slot = (uint32_t)(o - w->obj);
+    float p[3];
+    obj_at(w, o, p);
+    if (id == 345) {
+        o->mask = 0x100000;
+        float at[3] = { p[0], p[1] - 50.0f, p[2] };   /* 0x4bbdac */
+        if (w->part) part_crate_hit(w->part, at);
+        int32_t ev = (int32_t)(crt_rand() % 2u) + 0x6a;   /* 0x41ffc0(2) */
+        snd_event(ev, NULL, NULL);
+        if (w->animlog)
+            fprintf(w->animlog, "CRATE %d %u m345 seed=%u\n", w->vm ? w->vm->time : 0, slot, crt_rand_seed());
+        return;
+    }
+    snd_event(0x6c, NULL, NULL);
+    o->mask = 0x100000;
+    o->pgen = 0;
+    if (!obj_clock(w, (int32_t)slot, now)) return;
+    const InsModel *md = &w->ins.model[o->model];
+    float (*M)[12] = malloc(md->nmesh * sizeof *M);
+    float (*cen)[3] = malloc(md->nmesh * sizeof *cen);
+    uint8_t *on = malloc(md->nmesh);
+    if (M && cen && on) {
+        crate_mats(w, o, M, cen, on);
+        float q[3] = { p[0], p[1] + 1.0f, p[2] };
+        GelFloor f;
+        floor_query(w, q, now, &f);
+        float ground = f.type == 0 || f.type == 1 ? q[1] : q[1] - f.dist;
+        crate_blow(c, (const float (*)[12])M, (const float (*)[3])cen, on, ground);
+        c->igen = w->pose_gen;   /* posed in this frame: its pieces move from the next */
+        o->moves = o->gone = 1;
+        o->clear_rate = 0.01f;   /* 0x3c23d70a */
+        o->clear_to = 1.0f;
+        if (w->vm) eko_msgmask_set(w->vm, slot, 4);
+    }
+    free(M);
+    free(cen);
+    free(on);
+    if (w->animlog)
+        fprintf(w->animlog, "CRATE %d %u m340 seed=%u ground=%.9g\n", w->vm ? w->vm->time : 0, slot, crt_rand_seed(),
+                c->floor);
+}
+
+/* its tick, slot 6 0x46f610 (the frame's listed objects), with the game's dt: state 1 counts +0x17c down (at 0 state
+ * 2; from 1 the fade's rate 1/s), state 2 waits for the fade past 0.99 (0x4bd3c0), then state 3 for +0x18c s (or
+ * detached without +0x188), state 3 counts +0x190 down and then slot 2, slot 29 (1, 1), slot 28 (1), slot 29 (0, 0):
+ * back, faded in over 1 s. The base fade 0x456920 that ends it is clear_tick_all's. Message 346's variable is not
+ * ported (no script sends it). --anim-log: CRATE t slot state */
+static void crate_tick_obj(World *w, Obj *o)
+{
+    Crate *c = o->crate;
+    if (!c) return;
+    uint32_t slot = (uint32_t)(o - w->obj);
+    int32_t was = c->state;
+    float dt = w->fdt;
+    switch (c->state) {
+    case 1:
+        c->t17c = c->t17c - dt;
+        if (c->t17c <= 0.0f) c->state = 2;
+        if (c->t17c <= 1.0f) o->clear_rate = 1.0f;
+        break;
+    case 2:
+        if (!(o->clear > 0.99f)) break;
+        if (c->respawn) {
+            c->state = 3;
+            c->t190 = c->back;
+        } else
+            obj_detach(w, slot);   /* 0x413b10 */
+        break;
+    case 3:
+        c->t190 = c->t190 - dt;
+        if (c->t190 > 0.0f) break;
+        crate_reset_obj(w, o);
+        o->clear = o->clear_to = 1.0f;
+        o->clear_rate = 1.0f;
+        o->clear_to = 0.0f;
+        break;
+    }
+    if (w->animlog && c->state != was)
+        fprintf(w->animlog, "CRATE %d %u state=%d\n", w->vm ? w->vm->time : 0, slot, c->state);
+}
+
+/* slot 3 0x4701e0 in state 1: posed without the clock (0x43de80, +0x64 = the frame), then once a frame (not paused)
+ * the pieces moved by the game's dt (crate_step) and each piece's matrix turned and moved (crate_place). The port
+ * poses into a scratch w->pose from the box's (still) animation, so each pose places the pieces again; they move in
+ * the first pose of a frame whose clock has run (Obj.pgen). --anim-log: CRATEF t slot dt, each piece's offset */
+static void crate_pose(World *w, const Obj *o)
+{
+    Crate *c = o->crate;
+    const InsModel *md = &w->ins.model[o->model];
+    if (!md->nmesh || md->nmesh != c->n) return;
+    float (*M)[12] = malloc(md->nmesh * sizeof *M);
+    float (*cen)[3] = malloc(md->nmesh * sizeof *cen);
+    uint8_t *on = malloc(md->nmesh);
+    if (M && cen && on) {
+        crate_mats(w, o, M, cen, on);
+        if (o->pgen == w->pose_gen && c->igen != w->pose_gen) {
+            c->igen = w->pose_gen;
+            crate_step(c, w->fdt, (const float (*)[12])M, (const float (*)[3])cen, on);
+            if (w->animlog) {
+                fprintf(w->animlog, "CRATEF %d %u dt=%.9g", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj), w->fdt);
+                for (uint32_t i = 0; i < c->n; i++)
+                    if (on[i]) fprintf(w->animlog, " %.9g,%.9g,%.9g", c->off[i][0], c->off[i][1], c->off[i][2]);
+                fputc('\n', w->animlog);
+            }
+        }
+        crate_place(c, M, (const float (*)[3])cen, on);
+        for (uint32_t i = 0; i < md->nmesh; i++) {
+            uint32_t k = md->mesh[i];
+            if (!on[i]) continue;
+            for (int a = 0; a < 3; a++) {
+                for (int b = 0; b < 3; b++) w->pose[k].m[b][a] = M[i][3 * a + b];
+                w->pose[k].m[a][3] = M[i][9 + a];
+            }
+        }
+    }
+    free(M);
+    free(cen);
+    free(on);
+}
+
 /* ---- type 170, the blowers (src/wind.c, docs/WIND.md) ---- */
 static Wind *wind_of(World *w, uint32_t slot)
 {
@@ -6059,6 +6246,8 @@ static void class_tick(World *w, float now, int mode)
             area_tick_obj(w, o, now);
         if (o->type == 301 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             hive_tick_obj(w, o);
+        if (o->type == 11 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            crate_tick_obj(w, o);
         if ((o->type == 360 || o->type == 130) && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
             !(w->first_frame && w->page20)) {
             if (o->type == 360) bolt_tick_obj(w, o);
@@ -7335,7 +7524,7 @@ static void script_drain(World *w, Script *sc)
         if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
                    m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457 &&
                    m->id != 480 && m->id != 481 && m->id != 465 && m->id != 466 && m->id != 487 &&
-                   m->id != 488))
+                   m->id != 488 && m->id != 340 && m->id != 345))
             continue;
         switch (m->id) {
         case 30:
@@ -7672,6 +7861,9 @@ static void script_drain(World *w, Script *sc)
         case 321:   /* [obj, n], 0x456a40 -> slot 28 0x4065d0: the fade's rate +0x15c = n * 0.01 per second */
             if (m->nargs >= 2) o->clear_rate = (float)m->args[1] * 0.01f;
             break;
+        case 340: case 345:   /* [obj], type 11's handler 0x46fff0: 340 the break 0x46f8f0(0), 345 the hit 0x46f890 */
+            if (o->type == 11) crate_msg(w, o, m->id, vm_now(w, vm->time));
+            break;
         case 485: case 486: case 487: case 488:   /* type 301's handler 0x4682c0 */
             if (o->type == 301) hive_msg(w, o, m, vm->time);
             break;
@@ -7757,6 +7949,7 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 240) spin_make(w, o, slot);
             if (o->type == 302) area_make(w, o);
             if (o->type == 301) hive_make(w, o, vm_now(w, vm->time));
+            if (o->type == 11) crate_make(w, o);
             if (o->type == 360) bolt_make(w, o);
             if (o->type == 130) bag_make(w, o);
             if (is_cloud(o->type)) cloud_make(w, slot, o->type, vm_now(w, vm->time));
@@ -9101,6 +9294,7 @@ static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, in
     const InsModel *md = &w->ins.model[o->model];
     anim_clock(&w->astate[o->model][o->inst], md, now, w->fdt, anim, frame);
     anim_pose(&w->astate[o->model][o->inst], md, &w->names, *anim, *frame, base, w->pose);
+    if (o->type == 11 && o->crate && o->crate->state == 1) crate_pose(w, o);   /* its slot 3 0x4701e0 */
 }
 
 /* the object's nodes posed at now into w->pose from its world matrix */
@@ -9389,6 +9583,7 @@ static int obj_cull(World *w, Obj *o, const Mat4 *vp, float xs, float ys, const 
         if (b) cr = b->radius;
     }
     o->fade = 0;
+    if (o->type == 11 && o->crate && o->crate->state == 1) return 1;   /* 0x4701c0: flying, +0x7c = 0 and drawn */
     if (cr > 0) {
         if (!in_frustum(vp, xs, ys, md->inst[o->inst].pos, cr)) return 0;
         if ((md->nmesh || md->nhull) && !slot3_stub(o->type))   /* 0x4664dd: in view, slot 3 (1) */

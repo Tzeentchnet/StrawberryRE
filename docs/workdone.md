@@ -3048,3 +3048,38 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         - 13 levels byte-equal;
         - the Garden and Level_01 gain the HIVE lines, and their rand() stream moves.
       - ab.py: only soundcmp Level_01 differs (|d| 229.4 → 191.9).
+134. ~~The rand() users of Level_02, Level_04 and Level_05, type 11's `0x46f240` (the ROADMAP's census: 474, 42 and
+    132 draws).~~ Done 2026-12-13 ([docs/TOOLS.md](TOOLS.md) §10.9).
+    - **Found.** Type 11 is an exploding box: 79 on Level_02, 7 on Level_04, 22 on Level_05. When she stands on one
+      the script sends 345 (a burst of 8 billboards and a sound), then 340 1 s later: the box breaks into its pieces,
+      which fly out, spin, bounce on the ground below and fade over 2 s, and it comes back 3 s later. The scripts keep
+      the boxes at difficulty 4 alone (1180 [obj, 16]); at the others they are detached and inert. The port made the
+      objects but dropped the class, so the load's 6 draws a box were missing, and at difficulty 4 she stood on boxes
+      that never broke.
+    - **Ported.**
+      - In `src/crate.c`: the init `0x46f240`'s arrays and parameters, slot 2's part on the arrays, the break
+        `0x46f8f0`'s velocities and spins, and slot 3 `0x4701e0`'s two loops (the pieces' turn, offset, fall and
+        bounce; their matrices), in the original's float order.
+      - In `src/view.c`: the class (slots 1, 2, 3, 6 and 7 `0x4701c0`, messages 340 and 345, which carry no argument
+        and pass the dispatcher). The pieces are placed into the pose wherever the box is posed in state 1, and move
+        in the first pose of a frame whose clock has run.
+      - In `src/particle.c`: the burst `0x492de0`, its timer `0x492e20` and its billboards `0x492c80`.
+      - In `src/level/ins.c`: N+0x10, N+0x20 (InsNode.group) and N+0x60 (InsNode.center), which the break reads.
+      - `--anim-log` gains CRATE (the make, 345, 340 with the ground, each state) and CRATEF (each step of the pieces)
+        lines.
+    - **Checked.**
+      - `out/b134/btr.py` traces the original's inits, resets, messages, ticks and poses as raw words, with the draws;
+        `--diff 4` sets the difficulty at the load. `out/b134/run.sh` replays them through `src/crate.c`: Level_02 at
+        difficulty 4, set on box 0x285 at 3 s, 12 s: the 79 inits, the break and its 148 poses bit-exact. The
+        trace's N+0x60 equal the loader's.
+      - The port's run of the same (`--difficulty 4 --set-pos 3:55803,2330,12546`): 345 at 3.26 s, 340 at 4.26 s with
+        the ground 925.176758 (the original's), states 2 and 3 at 6.26 and 6.27 s, back at 9.28 s; the original's
+        at 3.36, 4.37, 6.37, 6.38 and 9.38 s (she lands 0.1 s sooner). 201 steps of the pieces in the 2 s.
+      - The inits step the load's stream by 6 draws a box: 474, 42 and 132.
+      - The 60 s logs against step 133:
+        - 12 levels byte-equal;
+        - Level_02, 04 and 05 gain the CRATE lines, and their rand() stream moves.
+      - ab.py: no key number differs from step 133's.
+    - **Left.** `+0x164` bit 0x800 (her aim), messages 342..344 and 346 (no script sends them), and `0x46f7b0`, the
+      hit and the break from the projectile pool, which never runs. A shot of the break: `--shot-at` without `--press`
+      shows the start camera, not her.

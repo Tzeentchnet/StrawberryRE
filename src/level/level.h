@@ -85,6 +85,10 @@ typedef struct {
     uint32_t head1;         /* N+8: a marker's mask, which 0x4372c0 matches */
     uint32_t head2;         /* N+0xc: one bit, which 0x435510 matches on the mesh nodes (the player's hand 0x10000000) */
     uint32_t mask;          /* N+0x1c: head2 of the node and of all its ancestors, ORed (the blender's layers test a bit) */
+    uint32_t head3;         /* N+0x10: one bit or 0 (type 11's pieces: 0x100000) */
+    uint32_t group;         /* N+0x20: head3 of the node and of its ancestors, ORed, 1 for none; type 11 tests it
+                             * against its +0x150 (src/crate.c) */
+    float center[3];        /* N+0x60: the mean of its points less its pivot (0x41d40d) */
     uint32_t first_pt;      /* N+0x48: its first point, the sum of the npoints before it */
     uint32_t npoints;       /* N+0x44; the node's points follow those of the nodes before it */
     float pivot[3];

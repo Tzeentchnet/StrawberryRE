@@ -15,10 +15,11 @@
  * 0x495350 / 0x495b20 (a pickup's sparkle), 0x495430 / 0x495a70 (its fade), 0x495620 (the take's burst), 0x494e20 (a
  * bonus collector's sparkle), 0x495030 (its take's), 0x492250 (the sprite module's glow, src/sprite.c), 0x491400 /
  * 0x4912a0 (a pinwheel's spark near / far, type 240), 0x48b640 (a sparkle of tool 4's butterflies), 0x492360 (the
- * sprite module's glow that follows an object, type 130) */
+ * sprite module's glow that follows an object, type 130), 0x492c80 (a shard of type 11's hit, src/crate.c) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
-       PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW };
+       PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
+       PART_CRATE };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -68,9 +69,10 @@ typedef struct {
 /* the update +0x4c 0x48e760; the end +0x54 0x48f770; the update 0x4895d0 (the camera's shake); the update 0x490df0
  * (the loss's fade) */
 /* the update 0x460f00: a gas jet's puff (src/gasjet.c); the update 0x494eb0: a bonus collector's take; the update
- * 0x491060: a pinwheel's sparks (type 240); the update 0x492560: a flash of type 130's landing (0x492420) */
+ * 0x491060: a pinwheel's sparks (type 240); the update 0x492560: a flash of type 130's landing (0x492420); the update
+ * 0x492e20: type 11's hit (0x492de0), its countdown +0x1c in kclock */
 enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN,
-       PART_T_SPRFLASH };
+       PART_T_SPRFLASH, PART_T_CRATE };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -219,6 +221,12 @@ void part_flutter_spark(ParticlePool *pp, const float at[3]);
  * each). Their update 0x492560: its way's y less dt x 200, a step along it, alpha 255 to t = 0.5 then 255 x 2(1 - t),
  * and the flash (PartHost.spr_flash) */
 void part_spr_burst(ParticlePool *pp, const float pos[3], PartTimer *made[20]);
+/* 0x492de0(pos), type 11's hit (message 345, src/crate.c): a timer of list T (life 0.15) whose update 0x492e20 counts
+ * +0x1c down by dt and, when out (at once), adds 0.2 and throws 8 billboards (life 0.8, image 18, list 4, side 130,
+ * grey 0x80, alpha 0xff, one rand() % 512 each: the turn) along (cos 0.785 i, 0, sin 0.785 i) from 50 up the timer's
+ * point. Their update 0x492c80: at start + t 200 along the way (+ sin(3.14 t) x the timer's t x 60 up), side +=
+ * dt x 100, alpha fistp((1 - t) x 255) */
+void part_crate_hit(ParticlePool *pp, const float pos[3]);
 
 /* 0x48e6c0(start, &target+0xc, ..): tool 3's spark from the wand's tip to an object, a timer of list T whose update
  * 0x48e760 spirals about the way and drops sparkles; its life (the distance x 0.00125) is returned, 0 with no room */

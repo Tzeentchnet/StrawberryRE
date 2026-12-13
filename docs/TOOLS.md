@@ -940,6 +940,72 @@ set, 10 a call). Under the original's frames (`--vm-frames`) the Garden's hive t
 ported) gives other targets. The original's shot shows the bees about the stump's top. Mode 0 (`0x496fb0`,
 `0x497520`, `0x497500`) is ported but no script gives it.
 
+### 10.9 Type 11, the exploding boxes
+
+Not a tool either, but one of the roadmap's rand() users (`0x46f240`): type 11 (vtable `0x4be99c`, ctor `0x46f080`,
+0x1d4 bytes, "exploding object") is a box that breaks into its pieces under her. The pieces fly out, spin, bounce on the
+ground below and fade, and the box comes back 3 s later. Ported in `src/crate.c` and `src/view.c` (`crate_*`; step
+134). Level_02 makes 79, Level_04 7 and Level_05 22, each script with 1200 [obj, 11] and 1180 [obj, 16]: 1180 keeps an
+object only when its mask has the difficulty's bit (App+0x3f4), so the boxes stay attached at difficulty 4 alone and
+are detached and inert otherwise. Under COL_B3_BIT0, her press on the box's collision, the script sends 345 [obj],
+then 340 [obj] 1 s later. Most boxes sit on plain blocks (models 11..14); box 0x285 on Level_02 (55803.7, 2249.0,
+12546.2) has nothing under it but the ground 1,300 below.
+
+- **The class.** Slot 1 `0x46f240`: the base init `0x456800`, `+0x164` = (& 0xfffff805) | 5, `+0x174` = 2, `+0x184`
+  (the kind) 0, `+0x188` (comes back) 1, `+0x18c` 3, `+0x190` 0; four arrays of one entry per mesh node (S+0x2c):
+  `+0x194` offsets, `+0x198` velocities, `+0x19c` turns (quaternions, w 1), `+0x1a0` spins (w 1); six rand01
+  (`0x41fff0`): `+0x1a8` r × 400 + 150 (the spread in x and z), `+0x1ac` r × 700 + 300 (up), `+0x1b0` r × 200 + 1400
+  (gravity), `+0x1b4` r + 1.5 (spin), `+0x1b8` r × `0x3e4ccccc` + 0.6 (bounce), `+0x1c4` (r + r) + 6 (read by
+  nothing ported); `+0x1bc` 1, `+0x1c0` 75, `+0x1c8` −1. Slot 2 `0x46f490`, run right after slot 1: `+0x164` bit
+  0x800 set or cleared by the kind, the base reset `0x456840`, the message mask's bit 4 cleared, `+8` &= ~0x60,
+  `+0x178` = `+0x174`, `+0x150` = 1 (only the whole box's packs draw), `+0x170` = 0, `+0x180` = −1, slot 29 (0, 1)
+  (the fade snapped to 0), re-celled where it is (`0x413ab0(0)`), the arrays cleared, `+0xa0` = 0.
+- **The handler** `0x46fff0`: 80 slot 2; 340 the break `0x46f8f0(0)`; 342 [obj, n] `+0x174` = `+0x178` = n; 343 the
+  kind (errors "Unknow type for exploding object", "You can't redefine a generic box"); 344 the eight parameters
+  (−1 keeps one); 345 the hit `0x46f890`; 346 [obj, var] `+0x1c8` = var & 0xffffff, SetVar(var, 0). The scripts
+  send 340 and 345 alone.
+- **The hit** `0x46f890`: `+0x150` = 0x100000 (the pieces' packs), the burst `0x492de0` at `+0xc` less 50 in y,
+  then sound event 0x6a + rand() % 2 (`0x456200`, 2D). The burst is a timer of list T (life 0.15) whose update
+  `0x492e20` counts `+0x1c` down by dt and, when out (at once), adds 0.2 and throws 8 billboards: life 0.8, list 4,
+  uv 0, turn rand() % 512, side 130, image 18 (`0x15f0` / 0x138), grey 0x80, alpha 0xff; billboard i's way (`+0x58`)
+  is (cos a, 0, sin a) normalized for a = i × 0.785, its start (`+0x64`) the timer's point + 50 × the way + 50 up, its
+  `+0x70` the timer's t. Their update `0x492c80`: pos = start + t × 200 × way, y + sin(t × 3.14) × `+0x70` × 60, side
+  += dt × 100, alpha fistp((1 − t) × 255) (grey >> 1 on list 5).
+- **The break** `0x46f8f0(0)`: sound event 0x6c (`0x46f860`, kind 0), `+0x150` = 0x100000, `+0x64` = 0xfff and slot
+  3 (1) (posed now); each mesh node whose N+0x20 has a bit of `+0x150` is a piece, at p = M × N+0x60 in the frame's
+  matrices; the centre is the middle of their box in x and z and its bottom in y. The floor `+0x1a4` = the ground
+  under `+0xc` + (0, 1, 0) (`0x4816b0`: y − dist, or y on none) + `+0x1c0`. Per piece: v = normalize(p − centre);
+  when |v.y| < 0.95 (a double) rand() % 2 picks the axis (0, ±1, 0), the spin's axis is normalize(axis × v) and its
+  speed `+0x1b4` ± 20 % (one rand01); all four spin words + 0.577 (`0x3f13b646`); the velocity `+0x1a8` × v.x, `+0x1ac`
+  × v.y, `+0x1a8` × v.z, each ± 10 % (3 rand01). Then `+0x164` &= ~0x800, `+8` |= 0x60 (on the dynamic list, skipped
+  by the floor and the walls), state 1 with `+0x17c` = 2, slot 28 (0.01), slot 29 (1, 0) and the mask's bit 4.
+- **The tick** `0x46f610` (slot 6, the frame's listed objects; nothing while paused), with the game's dt (`+0x28`):
+  state 0 SetVar(var, 0) with a var; state 1 var 1, `+0x17c` −= dt, at 0 state 2 and from 1 the fade's rate 1/s;
+  state 2 waits for the fade `+0x78` past 0.99 (`0x4bd3c0`), then state 3 with `+0x190` = `+0x18c` (or detached
+  without `+0x188`); state 3 counts `+0x190` down, then slot 2, slot 29 (1, 1), slot 28 (1), slot 29 (0, 0): back,
+  fading in over 1 s. Then the base fade `0x456920`.
+- **The pose** `0x4701e0` (slot 3), in state 1 with bit 1 and `+0x64` not the frame's: the nodes posed by `0x43de80`
+  (no clock, no relink), then, not paused, each piece moved by dt: its turn by the half angle −spin.w × dt × 0.5 about
+  the spin's axis (fsin and fcos), its offset by velocity × dt, gravity off its velocity's y, and below the floor
+  (its point's y + offset) while falling the velocity's y turned up × `+0x1b8` and the spin × `+0x1bc`; then each piece's matrix
+  turned about its N+0x60 by its turn and moved by its offset. The cull `0x4701c0` passes it in state 1 (`+0x7c` 0).
+- **The model's nodes.** N+0x20 is N+0x10 ORed from the node and its ancestors, 1 when that is 0 (the box: node 1 → 1,
+  the pieces 3, 4, 5 → 0x100000); N+0x60 is the float sum of the node's points less its pivot over their count
+  (`0x41d3a6` .. `0x41d40d`). `src/level/ins.c` reads both (InsNode.group, .center).
+
+**Checked** (step 134). `out/b134/btr.py LEVEL S DIR [--setpos T:X,Y,Z] [--obj ID] [--diff N]` traces the original's
+inits, resets, 345s and 340s (the nodes' N+0x20 and N+0x60), the break's arrays, the ticks and each pose's arrays and
+matrices before and after, with the rand() draws; `--diff 4` sets the difficulty at the load. `out/b134/run.sh TRACE`
+replays them through `src/crate.c` (`out/b134/mk.py`, `out/b134/chk.c`). Level_02 at difficulty 4, set on box 0x285
+at 3 s, 12 s: the 79 inits, the break and its 148 poses bit-exact; the trace's N+0x60 equal the loader's. The port's
+run (`--difficulty 4 --set-pos 3:55803,2330,12546`): 345 at 3.26 s, 340 at 4.26 s with the ground 925.176758 (the
+original's floor), state 2 at 6.26 s, 3 at 6.27 s and back at 9.28 s, as the original's at 3.36, 4.37, 6.37, 6.38 and
+9.38 s (she lands 0.1 s sooner); 201 steps of the pieces in the 2 s. The inits step the load's stream by 474, 42 and
+132 draws on Level_02, 04 and 05.
+
+**Not ported.** `+0x164` bit 0x800, read by her aim (`0x44e06a`, `0x473fc6`); messages 342, 343, 344 and 346 (no
+script sends them); `0x46f7b0`, the hit and the break from the projectile pool (`0x45b0a0`), which never runs.
+
 ## 11. Open
 
 - The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the

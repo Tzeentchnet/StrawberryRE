@@ -972,6 +972,65 @@ void part_spr_burst(ParticlePool *pp, const float pos[3], PartTimer *made[20])
     }
 }
 
+void part_crate_hit(ParticlePool *pp, const float pos[3])
+{
+    PartTimer *t = take_t(pp);
+    if (!t) return;
+    memcpy(t->pos, pos, sizeof t->pos);
+    t->age = 0;
+    t->life = 0.15f;   /* 0x3e19999a */
+    t->fn = PART_T_CRATE;
+    t->kclock = 0;     /* +0x1c (and +0x20, counted down but not read) */
+}
+
+/* 0x492e20 */
+static void crate_hit_t(ParticlePool *pp, PartTimer *t, float dt)
+{
+    t->kclock = t->kclock - dt;
+    if (t->kclock > 0.0f) return;
+    t->kclock = t->kclock + 0.2f;   /* 0x4bbde4 */
+    for (int i = 0; i < 8; i++) {
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        p->age = 0;
+        p->life = 0.8f;   /* 0x3f4ccccd */
+        p->kind = 4, p->uv = 0;
+        p->ang = (int32_t)(crt_rand() % 0x200u);   /* 0x41ffc0(0x200) */
+        p->fn = PART_CRATE;
+        p->size = 130.0f;   /* 0x43020000 */
+        p->img = 18;        /* the common bank's + 0x15f0 */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+        float a = (float)i * 0.785f;   /* fild, 0x4bf070 */
+        float c = (float)cos((double)a), s = (float)sin((double)a);   /* fcos / fsin: their sum with 0 rounds them */
+        float y = 0.0f;
+        float len = sqrtf((float)((float)(s * s) + (float)(y * y)) + (float)(c * c));
+        p->org[0] = c, p->org[1] = y, p->org[2] = s;   /* +0x58: its way */
+        if (len > 0.0f) {
+            float inv = 1.0f / len;
+            p->org[0] = c * inv, p->org[1] = y * inv, p->org[2] = s * inv;
+        }
+        memcpy(p->pos, t->pos, sizeof p->pos);
+        memcpy(p->dir, t->pos, sizeof p->dir);   /* +0x64: its start */
+        for (int j = 0; j < 3; j++) p->dir[j] = (float)(p->org[j] * 50.0f) + p->dir[j];   /* 0x4bbdac */
+        p->pos[1] = p->pos[1] + 50.0f;
+        p->dir[1] = p->dir[1] + 50.0f;
+        p->lift = t->t;   /* +0x70 */
+    }
+}
+
+/* 0x492c80 */
+static void crate_shard(Particle *p, float dt)
+{
+    float d = p->t * 200.0f;   /* 0x4bbd90 */
+    for (int j = 0; j < 3; j++) p->pos[j] = (float)(d * p->org[j]) + p->dir[j];
+    float k = (float)((float)(sin((double)(float)(p->t * 3.14f)) * (double)p->lift) * 60.0f);   /* 0x4be38c, 0x4bd480 */
+    p->pos[1] = k + p->pos[1];
+    p->size = (float)(dt * 100.0f) + p->size;   /* 0x4bb258 */
+    uint8_t c = (uint8_t)lrintf((float)((1.0f - p->t) * 255.0f));   /* 0x4bbf60, fistp */
+    if (p->kind == 5) p->rgba[0] = p->rgba[1] = p->rgba[2] = (uint8_t)(c >> 1);
+    else p->rgba[3] = c;
+}
+
 /* 0x492560 */
 static void spr_flash_t(ParticlePool *pp, PartTimer *t, float dt)
 {
@@ -1005,6 +1064,7 @@ void part_frame(ParticlePool *pp, float dt)
             else if (t->fn == PART_T_KEY) key_take_t(pp, t, dt);
             else if (t->fn == PART_T_SPIN) spin_t(pp, t, dt);
             else if (t->fn == PART_T_SPRFLASH) spr_flash_t(pp, t, dt);
+            else if (t->fn == PART_T_CRATE) crate_hit_t(pp, t, dt);
             else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
                 GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
                 if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
@@ -1046,6 +1106,7 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_SPIN_FAR: spin_far(pp, p); break;
             case PART_FLUTTER: flutter_spark(p, dt); break;
             case PART_SPR_FOLLOW: spr_follow(pp, p); break;
+            case PART_CRATE: crate_shard(p, dt); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);
