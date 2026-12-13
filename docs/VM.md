@@ -72,7 +72,9 @@ Differences from Woody:
 - There are **65 slots** (Woody: 63). The new **op 64 is `SENDNOW`** (`0x448970`), placed right after `SEND`.
 - Every handler up to `SEND` sits at Woody's address `+ 0x56d0`. Every handler after `SENDNOW` sits at `+ 0x5740`.
   The handler bodies are unchanged.
-- Ops 2 (`END`), 47 and 63 use the default handler `0x4488b0`, which stops the run.
+- Ops 2 (`END`), 47 and 63 use the default handler `0x4488b0`, which stops the run. Slot 63 is not a new opcode: it
+  only fills the gap before `SENDNOW`, and it stops the run as Woody's bounds check does for 63. `SENDNOW` is the only
+  new opcode.
 - **21 opcodes are never used** by the 16 levels. Among them are `FOREACH`, `CUT`, `MSGTEST`, `VOL_PAIR` and
   `VOL_SEQ`. The C VM implements them anyway, from the handlers.
 
@@ -158,13 +160,13 @@ while the queued SENDs of pass 1 are thrown away. The scripts use it 434 times, 
 
 | | Woody | Strawberry |
 |---|---|---|
-| opcodes | 63 | 65 (op 64 `SENDNOW`) |
+| opcodes | 63 (0..62; 63 or higher stops the run) | 65 slots; op 64 `SENDNOW` is new, slot 63 stops the run |
 | message delivery | queue only | queue, plus `SENDNOW` straight to the router |
-| init | one pass | pass 1 (`0x447e60`), then round 2 one object per call (`0x447fa0`), with the host draining the queue after each object |
+| init | two passes (`0x4427e0`): pass 1's messages are thrown away, only pass 2's are queued | the same two passes: pass 1 (`0x447e60`) clears the queue after each object, but its `SENDNOW` messages are delivered; then round 2 one object per call (`0x447fa0`), with the host draining the queue after each object |
 | DURING list | new entries at the tail | new entries at the **head** (`0x44a0a0`) |
-| wake list | run in list order | swapped, **qsorted ascending** (`0x4479b0`), run from the **highest object id down**, deduplicated with the frame stamp |
+| wake list | not sorted; deduplicated with a per-object frame stamp, run from the end, so the object woken last runs first (`0x442269`) | swapped, **qsorted ascending** (`0x4479b0`), run from the **highest object id down**, deduplicated with the frame stamp |
 | tick prologue | — | `0x4497e0` re-marks volumes with `flags & 0x24` as changed, so their watchers wake every tick |
-| random | `rand()` | MSVC `rand()`; `LoadLevel` `0x406760` calls `srand(1)` at every level load (`0x406795` → `0x41ffb0`), but the engine draws from the same `rand()` (`0x41ffb0..0x420011`) between ticks, so `RANDOM` is **not** deterministic from the script alone; a replay sets the seed at each op (§10) |
+| random | `rand()`, never seeded (the sequence starts at 1 when the process starts); the engine draws from the same `rand()`, so `RANDOM` is not deterministic from the script alone either | MSVC `rand()`; `LoadLevel` `0x406760` calls `srand(1)` at every level load (`0x406795` → `0x41ffb0`), but the engine draws from the same `rand()` (`0x41ffb0..0x420011`) between ticks, so `RANDOM` is **not** deterministic from the script alone; a replay sets the seed at each op (§10) |
 | delay compares | — | unsigned (`jbe`/`ja` on the time) |
 
 ## 5. Init and tick

@@ -66,11 +66,11 @@ The same VM, compiler version 6, 1/100 s tick. Details in [VM.md](VM.md) §4:
 
 | | Woody | Strawberry |
 |---|---|---|
-| Opcodes | 63 | 65: the new op 64 `SENDNOW` delivers a message straight to the router |
-| Init | one pass | pass 1, then one object per call with the queue drained after each |
+| Opcodes | 63 | 65 slots: the new op 64 `SENDNOW` delivers a message straight to the router; slot 63 stops the run |
+| Init | two passes; pass 1's messages are thrown away | the same two passes, but pass 1's `SENDNOW` messages are delivered; pass 2 one object per call with the queue drained after each |
 | DURING list | new entries at the tail | at the head |
-| Wake list | list order | sorted, run from the highest object id down, deduplicated |
-| Random | `rand()` | `srand(1)` at each level load, but the engine draws from the same `rand()` between ticks |
+| Wake list | not sorted, deduplicated, run from the end | sorted, run from the highest object id down, deduplicated |
+| Random | `rand()`, never seeded; the engine draws from it too | `srand(1)` at each level load, but the engine draws from the same `rand()` between ticks |
 | Message ids | WoodyRE's `MESSAGES.md` | renumbered per game: only the shape carries over |
 
 ### 3.2 Data
