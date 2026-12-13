@@ -248,8 +248,9 @@ graphics API directly.
       [docs/PARTICLE.md](docs/PARTICLE.md) §14), the gas jets (type 280: their puffs and the hurt of their cone,
       [docs/GASJET.md](docs/GASJET.md)), the bonus collectors and their lock's sequence (type 22,
       [docs/COLLECT.md](docs/COLLECT.md) §6), MG_02's game (types 70 and 71 and the sprite module,
-      [docs/TOWN.md](docs/TOWN.md)) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115,
-      116–125). Left:
+      [docs/TOWN.md](docs/TOWN.md)), the clouds (types 230–232: their puffs and the no-collide list,
+      [docs/CLOUD.md](docs/CLOUD.md)) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115,
+      116–126). Left:
       - the objects the original makes at run time
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
@@ -257,6 +258,8 @@ graphics API directly.
       - the hurt's other callers: type 102's slot 62, the NPCs' handler `0x463ef0` ([docs/GASJET.md](docs/GASJET.md)
         §10; `0x45b2c0` never runs)
       - the sprite module's other users, types 120, 130 and 360 ([docs/TOWN.md](docs/TOWN.md) §4.4)
+      - the load's other rand() users not ported, such as `0x498e80` (1,800 draws at Level_07's load), which keep
+        the stream off the original's there ([docs/CLOUD.md](docs/CLOUD.md) §7)
       - the camera's motions no script uses (kinds 1, 4, 7, 8 and 9; [docs/CAMERA.md](docs/CAMERA.md) §9)
       - the FX `0x494770` of the locks' sequence ([docs/HUD.md](docs/HUD.md) §7)
       - cartoon outlines, the shader-less paths of the non-skinned meshes (`0x444870`, `0x445a40`), particles; the

@@ -43,6 +43,7 @@
 #include "dialog.h"
 #include "lossfade.h"
 #include "gasjet.h"
+#include "cloud.h"
 #include "sprite.h"
 #include "town.h"
 #include "ekovm.h"
@@ -498,6 +499,10 @@ typedef struct {
                           * long frame of a --vm-gaps gap */
     GasJet jet[64];      /* type 280, the gas jets, in the order of their list [0x5586dc] (src/gasjet.c) */
     int njet;
+    Cloud *cloud;        /* types 230..232, the clouds, in the order of their messages 1200 (src/cloud.c) */
+    int ncloud, ccap;
+    int32_t nocol[128];  /* player 0's no-collide list (+0x860, +0x864: 0x4799d0), the slots her sweep skips */
+    int nnocol;
 } World;
 
 /* the level table 0x4c585c (VM.md 9.1): index -> StrawData folder; 15..17 are LvlMenu */
@@ -528,6 +533,8 @@ static int snd_level(const World *w)
 
 static void world_free(RhiDevice *dev, World *w)
 {
+    free(w->cloud);
+    w->cloud = NULL, w->ncloud = w->ccap = 0;
     free(w->gap);
     w->gap = NULL, w->ngap = 0;
     free(w->vf);
@@ -656,6 +663,11 @@ static int world_upload(RhiDevice *dev, World *w)
     }
     w->sky = find_sky(&w->mat);
     if (w->sky >= 0 && upload_material(dev, w, (uint32_t)w->sky)) return -1;
+    /* the models' materials with more than one frame (the instances' texture lists): the clouds' model has no
+     * polygon of its own, yet its list's material is their picture (cloud_texture) */
+    for (uint32_t i = 0; i < w->ins.nmodel; i++)
+        for (uint32_t k = 0; k < w->ins.model[i].nmatref; k++)
+            if (w->ins.model[i].matref[k] < w->mat.nmat && upload_material(dev, w, w->ins.model[i].matref[k])) return -1;
     {   /* 0x432ce0: 256 x 256, every row texels 0..127 = 0xFFCCCCCC, 128..255 white; one row samples the same */
         static uint32_t row[256];
         for (int i = 0; i < 256; i++) row[i] = i < 128 ? 0xFFCCCCCCu : 0xFFFFFFFFu;
@@ -795,6 +807,21 @@ static SprFrame g_spr;
  * matrix (0x485d50); a star's streak faces its eye (0x487330). The pool's quads are not drawn in tool 3's sequence
  * (0x486600 and 0x4862f0 test App+0x190 bit 0x40) */
 static GasJet *ph_jet(void *c, int32_t slot);
+/* a cloud's texture (0x487f53): its texture list's first entry through 0x4a9bc0 (mode 7: the cloud's frame), else the
+ * white 32 x 32 [0x50c570] */
+static RhiTexture *cloud_texture(RhiDevice *dev, World *w, const Cloud *c)
+{
+    const Obj *o = &w->obj[c->slot];
+    if (o->tex.n && o->tex.e[0].mat < w->mat.nmat && w->tex) {
+        const Material *m = &w->mat.mat[o->tex.e[0].mat];
+        uint32_t total = 0;
+        for (uint32_t l = 0; l < m->nlayers && l < 4; l++) total += m->nframes[l];
+        uint32_t fi = m->first + tex_frame(&o->tex.e[0], m->nframes[0], total, 0.0f);
+        return fi < w->mat.nframe ? w->tex[fi] : NULL;
+    }
+    return text_texture(dev, w, TEXT_TEX_WHITE);
+}
+
 static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float yaw, float pitch)
 {
     const ParticlePool *pp = w->part;
@@ -825,18 +852,27 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
     int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, ng = nb + nm + g_nglow, np = ng + g_npick, nt = np + nj;
     /* the sprite module's quads (src/sprite.c, MG_02's bonuses): its billboards (0x486d90), then its flat quads
      * (0x485880 -> 0x4862f0) */
-    int sq = pool ? g_spr.nq : 0, sm = pool ? g_spr.nm : 0, total = nt + sq + sm;
+    int sq = pool ? g_spr.nq : 0, sm = pool ? g_spr.nm : 0, ns = nt + sq + sm;
+    /* the clouds' batches (0x487f00, list 4): one entry a cloud, sorted by its +0x18, its puffs in order; not the
+     * pool's, so drawn in tool 3's sequence too */
+    static int cl[256];
+    int nc = 0;
+    for (int k = 0; k < w->ncloud && nc < 256; k++)
+        if (w->cloud[k].built) cl[nc++] = k;
+    int total = ns + nc;
     if (!total) return;
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
-    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX];
-    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX];
+    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256];
+    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256];
     int n = 0;
     for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets', the
-                                         * sprite module's */
+                                         * sprite module's, the clouds' */
         const float *pos;
-        if (i >= nt + sq)
+        if (i >= ns)
+            pos = w->cloud[cl[i - ns]].sort;
+        else if (i >= nt + sq)
             pos = g_spr.m[i - nt - sq].pos;
         else if (i >= nt)
             pos = g_spr.q[i - nt].pos;
@@ -866,6 +902,15 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
             PartVert pv[6];
             StsVertex v[6];
             RhiTexture *t;
+            if (i >= ns) {   /* a cloud: list 4 */
+                const Cloud *c = &w->cloud[cl[i - ns]];
+                if (pass || !(t = cloud_texture(dev, w, c))) continue;
+                StsVertex cv[CLOUD_PUFFS * 6];
+                for (int j = 0; j < CLOUD_PUFFS; j++) cloud_quad(&c->p[j], c->c[j], cam.r, cam.u, &cv[j * 6]);
+                rhi_set_texture(dev, 0, t);
+                rhi_draw_immediate(dev, RHI_TRIANGLES, cv, CLOUD_PUFFS * 6, sizeof cv[0]);
+                continue;
+            }
             if ((i >= nb && i < nb + nm) || i >= nt + sq) {
                 const PartMat *m = i >= nt + sq ? &g_spr.m[i - nt - sq] : &pp->m[i - nb];
                 if (m->kind != (pass ? 5 : 4) || !(t = text_texture(dev, w, m->img))) continue;
@@ -2459,7 +2504,9 @@ static void player_move(World *w, float now)
         memcpy(p->pos, t, sizeof t);
         return;
     }
+    for (int k = 0; k < w->nnocol; k++) w->obj[w->nocol[k]].gone = 1;   /* 0x479292: +8 bit 0x40 on the list */
     player_sweep(w, now, p->pos, t, s);
+    for (int k = 0; k < w->nnocol; k++) w->obj[w->nocol[k]].gone = 0;   /* 0x47930c: cleared, whatever it was */
     memcpy(p->pos, s, sizeof s);   /* the sweep's out is her feet +0x240; the ground test below moves them again */
     player_contacts(w);
     float n[3];   /* 0x479474: her contact's normal (0x4b6d40): off an object, the one the record keeps (+0x30), up after
@@ -4952,6 +4999,98 @@ static void jets_batch(World *w)
     }
 }
 
+/* ---- types 230..232, the clouds (src/cloud.c, docs/CLOUD.md) ---- */
+static int is_cloud(uint32_t type) { return type >= 230 && type <= 232; }
+
+static Cloud *cloud_of(World *w, uint32_t slot)
+{
+    for (int k = 0; k < w->ncloud; k++)
+        if (w->cloud[k].slot == (int32_t)slot) return &w->cloud[k];
+    return NULL;
+}
+
+/* one call of a cloud's slot 3 (0x487f00), by whatever caller: its count; the call that finds it at 0 adds the cloud
+ * to player 0's no-collide list (0x44cab0(0), 0x4799d0) */
+static void cloud_tap(World *w, uint32_t slot)
+{
+    Cloud *c = cloud_of(w, slot);
+    if (!c || !cloud_count(c)) return;
+    if (w->nnocol >= (int)(sizeof w->nocol / sizeof w->nocol[0])) {
+        fprintf(stderr, "Too many no collide instance!!!\n");
+        return;
+    }
+    w->nocol[w->nnocol++] = (int32_t)slot;
+    if (w->animlog) fprintf(w->animlog, "NOCOL %d %u n=%d\n", w->vm ? w->vm->time : 0, slot, w->nnocol);
+}
+
+/* message 1200 with 230..232: SetTypeInstance's 0x488900(type), then the init 0x488090: after the base init and its
+ * attach, its own slot 3 (1) poses it; then the puffs over the top face of its first press node (cloud_init), and its
+ * texture list's first entry shows the cloud's frame (+0x124: mode 7, frame +0x61c) */
+static void cloud_make(World *w, uint32_t slot, uint32_t type, float now)
+{
+    Cloud *c = cloud_of(w, slot);
+    if (!c) {
+        if (w->ncloud >= w->ccap) {
+            int cap = w->ccap ? w->ccap * 2 : 64;
+            Cloud *n = realloc(w->cloud, (size_t)cap * sizeof *n);
+            if (!n) return;
+            w->cloud = n, w->ccap = cap;
+        }
+        c = &w->cloud[w->ncloud++];
+    }
+    cloud_setup(c, (int32_t)slot, type);
+    Obj *o = &w->obj[slot];
+    if (o->model < 0) return;
+    obj_clock(w, (int32_t)slot, now);
+    cloud_tap(w, slot);
+    int anim;
+    float frame;
+    obj_pose(w, o, now, &anim, &frame);
+    const InsModel *md = &w->ins.model[o->model];
+    int ok = md->npress && cloud_init(c, md, &w->pose[md->press[0]]);
+    if (o->tex.n) {
+        o->tex.e[0].mode = 7;
+        o->tex.e[0].frame = c->frame;
+    }
+    if (w->animlog)   /* --anim-log: CLOUDINIT t slot type ok puff0 puff4 puff14 (their points), the rand() seed after */
+        fprintf(w->animlog, "CLOUDINIT %d %u %u ok=%d p0=%.3f,%.3f,%.3f p4=%.3f,%.3f,%.3f p14=%.3f,%.3f,%.3f seed=%u\n",
+                w->vm ? w->vm->time : 0, slot, type, ok, c->p[0].pt[0], c->p[0].pt[1], c->p[0].pt[2], c->p[4].pt[0],
+                c->p[4].pt[1], c->p[4].pt[2], c->p[14].pt[0], c->p[14].pt[1], c->p[14].pt[2], crt_rand_seed());
+}
+
+/* The render loop 0x402df0 (Game::Frame 0x40314a, after the walk 0x402990): slot 3 with 4 for each listed object
+ * whose cull passed, in the list's order, but hers. A cloud's (0x487f00) counts, poses (0x434950 without bit 4) and
+ * makes its batch for the renderer's list 4: the wobble by the pool's dt [0x55a110] (0x488580), then each puff's
+ * centre, its point through the first press node's pose now (0x438490) + (0, lift, 0) (0x4885d0). The texture is its
+ * list's frame (0x4a9bc0), else the white [0x50c570]. The quads, which face the frame's camera, are made at the draw */
+static void clouds_render(World *w, float now)
+{
+    for (int k = 0; k < w->ncloud; k++) w->cloud[k].built = 0;
+    for (uint32_t i = 0; w->obj && i < w->nlisted; i++) {
+        uint32_t s = w->listed[i];
+        Obj *o = &w->obj[s];
+        if (!o->drawn || o->model < 0 || !is_cloud(o->type) || (int32_t)s == w->player_slot) continue;
+        Cloud *c = cloud_of(w, s);
+        if (!c) continue;
+        cloud_tap(w, s);
+        obj_clock(w, (int32_t)s, now);
+        const InsModel *md = &w->ins.model[o->model];
+        if (!md->npress) continue;
+        int anim;
+        float frame;
+        obj_pose(w, o, now, &anim, &frame);
+        const float (*m)[4] = w->pose[md->press[0]].m;
+        cloud_wobble(c, w->vip_dt);
+        for (int j = 0; j < CLOUD_PUFFS; j++) {
+            const float *l = c->p[j].pt;
+            for (int r = 0; r < 3; r++) c->c[j][r] = ((m[r][2] * l[2] + m[r][1] * l[1]) + m[r][0] * l[0]) + m[r][3];
+            c->c[j][1] = c->c[j][1] + c->p[j].lift;
+        }
+        memcpy(c->sort, c->c[CLOUD_PUFFS - 1], sizeof c->sort);
+        c->built = 1;
+    }
+}
+
 /* ---- MG_02's game (src/town.c, docs/TOWN.md): type 70, the bonuses, and type 71, the game ---- */
 
 /* each marker's first point (0x4372c0(0, out, j)), j < n; 0 = none of them */
@@ -6817,6 +6956,7 @@ static void script_drain(World *w, Script *sc)
             }
             if (o->type == 330) fork_add(&w->forks, slot);   /* its init 0x45dad0 lists it (0x55866c) */
             if (o->type == 280) jet_make(w, slot, vm_now(w, vm->time));
+            if (is_cloud(o->type)) cloud_make(w, slot, o->type, vm_now(w, vm->time));
             if (o->type == 70 && o->model >= 0) town_make(w, o, vm_now(w, vm->time));
             if (o->type == 8) {   /* the ctor 0x46e420: +0x174 = [0x559acc]++; slots 1 and 2 clear +0x16c, +0x170 */
                 o->mote.idx = w->nmote++;
@@ -7156,6 +7296,7 @@ static void walk_pose(World *w, float now)
         Obj *o = &w->obj[w->listed[i]];
         if (!o->drawn || o->model < 0 || (o->type == 1 && w->listed[i] == w->player_slot)) continue;
         if (slot3_stub(o->type)) continue;
+        if (is_cloud(o->type)) cloud_tap(w, w->listed[i]);   /* 0x402a48: a cloud's slot 3 (1) counts */
         obj_clock(w, w->listed[i], now);
     }
 }
@@ -7549,6 +7690,7 @@ static void game_frame(World *w, Script *sc)
     plant_tick_all(w, w->fdt, now);   /* slot 6 of type 60, before the fades it ends with */
     box_tick(w, now);   /* slot 6 of type 350, her box */
     clear_tick_all(w, w->fdt);
+    clouds_render(w, now);   /* 0x402df0 after the walk: the clouds' slot 3 (4) */
     pick_fx_tick(w, sc->vm->time);
     /* her slot 4 runs in the players' update 0x4028b0, before Game::Frame's 0x487a70 sets the game's dt [0x55a110] to
      * this frame's (0x4032ef): the controllers 0x48a2f0, 0x48aa70 and 0x489880 step by the last frame's */
@@ -8023,8 +8165,10 @@ static int cull_view(World *w, Obj *o, const CullView *cv)
     if (cv->frustum) return obj_cull(w, o, &cv->vp, cv->xs, cv->ys, cv->eye, cv->now);
     const InsModel *md = &w->ins.model[o->model];
     int sphere = class_radius(o->type) > 0;
-    if ((md->nmesh || md->nhull) && (sphere ? !slot3_stub(o->type) : md->bbox >= 1 && md->bbox <= md->nnode))
+    if ((md->nmesh || md->nhull) && (sphere ? !slot3_stub(o->type) : md->bbox >= 1 && md->bbox <= md->nnode)) {
+        if (is_cloud(o->type)) cloud_tap(w, (uint32_t)(o - w->obj));   /* 0x4355dd: its slot 3 (1) counts */
         obj_clock(w, (int32_t)(o - w->obj), cv->now);
+    }
     return 1;
 }
 
@@ -8435,6 +8579,7 @@ static int obj_cull(World *w, Obj *o, const Mat4 *vp, float xs, float ys, const 
     if (md->bbox < 1 || md->bbox > md->nnode) return 1;   /* every model with a mesh has one (FORMAT_INS.md §2) */
     int a;
     float f;
+    if (is_cloud(o->type)) cloud_tap(w, (uint32_t)(o - w->obj));   /* 0x4355dd: a cloud's slot 3 (1) counts */
     if (!obj_clock(w, (int32_t)(o - w->obj), now)) {   /* slot 3: posed already in this frame, the clock not run */
         Mat34 base;
         obj_base(w, o, &base);
@@ -8516,6 +8661,9 @@ static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int p
     int fmode, cartoon = (o->look & 0x20) != 0;
     float alpha = obj_alpha(o, &fmode);
     if (!w->mesh[mi].ib) return 0;
+    /* a cloud's slot 3 (0x487f00) passes its argument to 0x434950 less bit 4: its model's blocks (0x443320) are never
+     * made, only its puffs (clouds_render) */
+    if (is_cloud(o->type)) return 0;
     if ((pass >= 2) != (fmode != 0) && pass != 1) return 0;   /* opaque packs: pass 0, or 2 and 3 when faded */
     if (pass == 2 && (fmode == 1 || cartoon)) return 0;      /* one draw: the second half only */
     int any = 0;

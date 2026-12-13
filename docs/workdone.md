@@ -2839,3 +2839,23 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - The 60 s logs against step 124: the 14 other levels byte-equal; MG_02 gains the TOWN and glow lines, and its
         rand() stream moves (types 120, 130 and 360, which also draw from it, are not ported).
       - shotcmp on MG_02 at 23 s: the HUD's two counts in the original's places.
+126. ~~The clouds: types 230, 231 and 232 (Phase 5).~~ Done 2026-12-12 ([docs/CLOUD.md](CLOUD.md)). A playtester
+    found the clouds missing before Level_01's first locked gate.
+    - **Found.** The 176 clouds (83 on Level_01, 89 on Level_08, a few on Level_03 and 07) were not ported. The port
+      drew their model's mesh, which the original never draws (slot 3 `0x487f00` passes bit 4 on to nothing), as
+      hard-edged shards. Their init's 97 rand() a cloud were not drawn, and the clouds' press boxes were solid to her
+      sweep, where the original's no-collide list lets her through.
+    - **Ported.** The type's sizes and picture `0x488900`; the init `0x488090` (the press box's top face, shrunk, 15
+      puffs at its edges' middles and random points); slot 3's count and its batch (the wobble `0x488580`, the
+      camera-facing puffs `0x4885d0`, the texture list's frame); the render loop's slot 3 call after the walk; player
+      0's no-collide list `0x4799d0` and its bit 0x40 around her sweep.
+    - **Checked.**
+      - `tools/randcount.py`: the original's cloud init draws 8,051 rand() on Level_01 and 145 on Level_07, in the
+        first tick, the port's counts.
+      - Shots before Level_01's first gate: the puffs under the key and beside the gate as in the retail picture;
+        Level_07 and Level_08's night clouds; Vulkan agrees with D3D11.
+      - Her feet set above a cloud at 60 s: she lands and stands on it in both builds.
+      - The 60 s logs against step 125: the 11 levels without clouds byte-equal; the four with clouds gain CLOUDINIT
+        and NOCOL lines and their rand() stream moves. The A/B tools: sound closer on Level_01 (116 to 97) and
+        Level_07 (839 to 642); Level_07's animation and blend scores worse (5.8 to 16.8, 0.03 to 15.8), its stream
+        being off by the 1,800 draws of `0x498e80` (not ported) either way.
