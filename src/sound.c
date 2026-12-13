@@ -788,6 +788,13 @@ void snd_set_pitch(int h, float pitch)
     if (v->smp) v->dur = (float)((float)v->smp->frames / (float)v->smp->rate / pitch);
 }
 
+void snd_set_volume(int h, float vol)
+{
+    if (h >= 0 && h < NVOICE && S.v[h].used) S.v[h].vol = vol;
+}
+
+void snd_stop(int h) { voice_stop(h); }
+
 static void voice_pause(int on)   /* 0x42d610(0) / 0x42d6b0(0) */
 {
     Stream *v = &S.voc;

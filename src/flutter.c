@@ -290,3 +290,209 @@ int flutter_frame(Flutter *f, ParticlePool *pp, int32_t tool, const float her[3]
     }
     return fly(f, her, dt, clock, out);
 }
+
+/* ---- type 301's hive ---- */
+
+/* 0x4970a0(i): a new target, by state. 2: at the owner, its wait (rand() x 0.03 + 0.02) x i; 3: at the owner, its
+ * wait 1.8; 4: at the owner; others: 300 along the owner's way, then (rand() x 400 - 200, rand() x 100 + 400,
+ * rand() x 400 - 200) about it, its wait rand() x 0.7 + 0.3. Then its rate */
+static void hive_target(Hive *f, int i)
+{
+    HiveBee *b = &f->b[i];
+    memcpy(b->target, f->pos, sizeof b->target);
+    switch (b->state) {
+    case 2:
+        b->timer = (rnd() * 0.0300000012f + 0.02f) * (float)i;   /* 0x4bf0ac (0x3cf5c290), 0x4bbdb8; fimul */
+        break;
+    case 3:
+        b->timer = 1.8f;   /* 0x3fe66666 */
+        break;
+    case 4:
+        break;
+    default:
+        for (int k = 0; k < 3; k++) b->target[k] = f->way[k] * 300.0f + b->target[k];   /* 0x4bbe10 */
+        b->target[0] = (rnd() * 400.0f + b->target[0]) - 200.0f;   /* 0x4bd478, 0x4bbd90 */
+        b->target[1] = (rnd() * 100.0f + b->target[1]) + 400.0f;   /* 0x4bb258 */
+        b->target[2] = (rnd() * 400.0f + b->target[2]) - 200.0f;
+        b->timer = rnd() * 0.7f + 0.3f;   /* 0x4bc318, 0x4bc314 */
+        break;
+    }
+    if (b->fast) {
+        b->rate = rnd() * 0.5f + 1.5f;   /* 0x4bbd50, 0x4bbdec */
+        b->fast = 0;
+    } else
+        b->rate = 3.0f;
+}
+
+/* 0x496fb0(i), mode 0's: state 0 about the owner (rand() x 200 - 100, rand() x 100, rand() x 200 - 100), others as
+ * 0x4970a0's without the way; its wait rand() x 0.7 + 0.3, its rate 1 when fast, else 3 */
+static void hive_target0(Hive *f, int i)
+{
+    HiveBee *b = &f->b[i];
+    memcpy(b->target, f->pos, sizeof b->target);
+    if (b->state == 0) {
+        b->target[0] = (rnd() * 200.0f + b->target[0]) - 100.0f;
+        b->target[1] = rnd() * 100.0f + b->target[1];
+        b->target[2] = (rnd() * 200.0f + b->target[2]) - 100.0f;
+    } else {
+        b->target[0] = (rnd() * 400.0f + b->target[0]) - 200.0f;
+        b->target[1] = (rnd() * 100.0f + b->target[1]) + 400.0f;
+        b->target[2] = (rnd() * 400.0f + b->target[2]) - 200.0f;
+    }
+    b->timer = rnd() * 0.7f + 0.3f;
+    if (b->fast) {
+        b->rate = 1.0f;
+        b->fast = 0;
+    } else
+        b->rate = 3.0f;
+}
+
+void hive_set(Hive *f, int32_t mode)
+{
+    f->mode = mode;
+    f->anim = 0.1f;   /* 0x3dcccccd */
+    f->img = 70;      /* [0x50ba1c] + 0x5550 */
+    f->alt = 0;
+    for (int i = 0; i < HIVE_N; i++) {
+        HiveBee *b = &f->b[i];
+        memcpy(b->pos, f->pos, sizeof b->pos);
+        float x = rnd(), z;
+        b->dir[0] = (x + x) - 1.0f;   /* fadd st(0), st(0); fsub 0x4bb250 */
+        b->dir[1] = 0;
+        z = rnd();
+        b->dir[2] = (z + z) - 1.0f;
+        float l = sqrtf((b->dir[2] * b->dir[2] + 0.0f * 0.0f) + b->dir[0] * b->dir[0]);
+        if (l > 0) {
+            float r = 1.0f / l;
+            b->dir[0] = r * b->dir[0], b->dir[1] = r * b->dir[1], b->dir[2] = r * b->dir[2];
+        }
+        b->speed = rnd() * 200.0f + 350.0f;   /* 0x4bbd90, 0x4bc4d8 */
+        b->fast = 0;
+        if (f->mode == 0) {
+            b->state = 0;
+            hive_target0(f, i);
+            b->alpha = 0xff;
+        } else {
+            b->state = 5;
+            b->fade = 0;
+            b->alpha = 0;
+            b->timer = 0;
+        }
+    }
+}
+
+void hive_call(Hive *f, int on)
+{
+    for (int i = 0; i < HIVE_N; i++) {
+        HiveBee *b = &f->b[i];
+        if (f->mode == 1) {
+            if (on) {   /* 0x497540 */
+                b->state = 2;
+                hive_target(f, i);
+            } else if (b->fade < 0.2f) {   /* 0x497570, 0x4bbde4 */
+                b->timer = 0;
+                b->state = 4;
+            } else {
+                b->state = 3;
+                b->fast = 1;
+            }
+        } else {   /* 0x497520 / 0x497500 */
+            b->state = on ? 1 : 0;
+            b->fast = 1;
+        }
+    }
+}
+
+int hive_active(const Hive *f)
+{
+    int32_t s = f->b[0].state;
+    return s != 4 && s != 5 && s != 3;
+}
+
+/* fistp((fade x 5) x 255), stored as a float first; its low byte */
+static uint8_t hive_alpha(float fade)
+{
+    float a = (fade * 5.0f) * 255.0f;   /* 0x4bd490, 0x4bbf60 */
+    return (uint8_t)lrintf(a);
+}
+
+int hive_tick(Hive *f, float dt, Particle *out, int max)
+{
+    f->anim = f->anim - dt;
+    if (!(f->anim > 0)) {
+        f->anim = 0.03f;   /* 0x3cf5c28f */
+        if (f->alt) f->alt = 0, f->img = 70;   /* + 0x5550 */
+        else f->alt = 1, f->img = 69;          /* + 0x5418 */
+    }
+    int n = 0;
+    for (int i = 0; i < HIVE_N; i++) {
+        HiveBee *b = &f->b[i];
+        if (b->state == 5) continue;
+        if (!(b->timer > 0)) {
+            if (f->mode == 0)
+                hive_target0(f, i);
+            else
+                switch (b->state) {
+                case 2:
+                    if (b->fade < 0.2f) {   /* 0x4bbde4 */
+                        b->alpha = hive_alpha(b->fade);
+                        b->fade = dt + b->fade;
+                    } else {
+                        b->state = 1;
+                        b->alpha = 0xff;
+                        b->fast = 1;
+                        hive_target(f, i);
+                        b->timer = 1.0f;
+                    }
+                    break;
+                case 3:
+                    b->alpha = 0xff;
+                    hive_target(f, i);
+                    b->fade = 0.2f;
+                    b->state = 4;
+                    break;
+                case 4:
+                    if (!(b->fade < 0)) {
+                        b->alpha = hive_alpha(b->fade);
+                        b->fade = b->fade - dt;
+                    } else
+                        b->state = 5;
+                    break;
+                default:
+                    hive_target(f, i);
+                    break;
+                }
+        }
+        if (f->mode == 1 && b->rate < 2.0f) {   /* 0x4bbdc0: eased onto the target */
+            b->pos[0] = ((b->target[0] - b->pos[0]) * dt) * b->rate + b->pos[0];
+            b->pos[2] = ((b->target[2] - b->pos[2]) * dt) * b->rate + b->pos[2];
+            b->pos[1] = ((b->target[1] - b->pos[1]) * dt) * b->rate + b->pos[1];
+        } else if (b->state != 2 && b->state != 4) {
+            float a1 = heading_wrap(atan2(b->dir[0], b->dir[2]));   /* 0x4474e0 */
+            float a2 = heading_wrap(atan2(b->target[0] - b->pos[0], b->target[2] - b->pos[2]));   /* 0x447450 */
+            float r = turn_toward(a1, a2, dt * 3.0f);   /* 0x4bb288 */
+            b->dir[0] = (float)cos((double)r);
+            b->dir[2] = (float)sin((double)r);
+            float s = dt * b->speed;
+            b->pos[0] = s * b->dir[0] + b->pos[0];
+            b->pos[1] = s * b->dir[1] + b->pos[1];
+            b->pos[2] = s * b->dir[2] + b->pos[2];
+            b->pos[1] = ((b->target[1] - b->pos[1]) * b->rate) * dt + b->pos[1];
+        }
+        if (n < max) {   /* 0x486d90(s, 0, 0) */
+            Particle *q = &out[n++];
+            memset(q, 0, sizeof *q);
+            memcpy(q->pos, b->pos, sizeof q->pos);
+            q->rgba[0] = q->rgba[1] = q->rgba[2] = 0x80;
+            q->rgba[3] = b->alpha;
+            q->ang = 0;
+            q->size = 30.0f;   /* 0x41f00000 */
+            q->uv = b->dir[0] > 0 ? 3 : 1;
+            q->kind = 4;
+            q->img = f->img;
+            q->mask = -1;
+        }
+        b->timer = b->timer - dt;
+    }
+    return n;
+}

@@ -223,6 +223,7 @@ The helpers all return 0 unless `[0x534cf0]+0x3e4` (the manager) is set:
 | `0x45ef00(s, v, p)` | 2D, group 0 |
 | `0x45ef40(s, v, p, loop)` | 2D, group 0, looping |
 | `0x45ef80(s, obj, min, v, p, pos)` | 3D |
+| `0x45efc0(s, obj, min, v, p, loop, group)` | 3D at obj `+0xc`: type 301's buzz (event 0xb, looping; [TOOLS.md](TOOLS.md) §10.8), its volume set each tick through the manager's slot 0x28 `0x42e870` |
 
 **The animation events** (the CSTM window, FORMAT_ANI.md §2.4; FACE.md §6). The records are int and float words:
 

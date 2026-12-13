@@ -881,6 +881,65 @@ original. randcount at 30 s: the port gains 1,487 draws on Level_03 (the origina
 Level_01 (1,256) and 249 on the Garden (240; its areas are never seen in 30 s, in both). shotcmp of Level_03 shows
 the little butterflies above the platform, as the original's.
 
+### 10.8 Type 301, the beehives
+
+Not a tool either, but the same family of FX (`0x496e90` .. `0x4975b0`): type 301 (class `0x467fb0`, vtable `0x4bdec4`,
+0x430 bytes, on the sphere base `0x466260`) is a beehive whose ten bees fly out of it and back. Ported in
+`src/flutter.c` (`hive_*`) and `src/view.c` (`hive_*`; step 133). The scripts make one on the Garden (the stump of
+object 619) and three on Level_01 (2281, 2282, 2285), each with 485 [obj, 1] then 487 [obj], and call the bees out
+and home with 486 [obj, on] from volumes she walks into (the Garden's 66: out as she enters it, home 2 s after she
+leaves it; on Level_01 2282 and 2285 come out at 0.5 s and go home while she is in volumes 734 / 735, and 2281 comes
+out in volume 708).
+
+- **The class.** The ctor sets `+0x178` = `+0x424` (the mode) = 1. Slot 1 `0x4680a0`: the sphere's radius 800, `+0x164
+  &= ~0x1f`, attached (`0x413a50`); the way `+0x418` = its first bit-1 marker's second point (`0x4372c0(1, out, 0)`)
+  less `+0xc`, normalized; the bees `0x496e90(this, +0x424)`; the sound `+0x410` and its volume `+0x414` 0. Slot 2
+  `0x468680`: the base reset `0x456840`, `+0x178` = 1. Slot 18 `0x4681a0` (leaving the frame's list): the sound
+  stopped (`0x4683d0`).
+- **The handler** `0x4682c0`: 485 [obj, on] `+0x424` = (on == 1), with on `+0x178` = 2, then `0x496e90(this,
+  +0x424)`; 486 [obj, on] on mode 1: on, `+0x178` = 1 and `0x497540`; off, `+0x178` = 2 and `0x497570`; on mode 0
+  `0x497520` / `0x497500`; 487 [obj] `+0x178` = 1 and `0x496e90(this, 1)`; 488 [obj] `+0x178` = 0. 487 and 488 carry
+  no argument.
+- **The tick** `0x4681b0` (slot 6, the frame's listed objects), with the game's dt `[0x55a110]` of the frame before:
+  with `+0x178` 1 or 2, the sphere tick `0x466390` and, when seen, the bees `0x4971d0`; a mode of 2 (never given)
+  sets `+0x178` = 0; otherwise `+0x174` = 0. Then the sound, seen or not: while the first bee is out (`0x4975b0`: its
+  state not 3, 4 or 5) sound event 0xb loops at the hive (`0x468400`: `0x45efc0(sample, this, range × 100, volume ×
+  0.01, 1, −1, 0)`) and its volume rises by dt × 0.5 to 1; otherwise it falls by as much to 0, where the sound stops.
+  Each tick sets the voice's volume to volume × the event's × 0.01 (`0x468460`, the manager's slot 0x28).
+- **The bees** `+0x17c` (0x294 bytes): the mode `+0`, ten bees of 0x40 bytes from `+4` (pos, heading (y 0), target,
+  speed `+0x24`, wait `+0x2c`, fade `+0x30`, rate `+0x34`, a flag `+0x38`, alpha `+0x39`, state `+0x3c`), the
+  picture's timer `+0x284`, the owner `+0x288`, the picture `+0x28c` and its toggle `+0x290`.
+  - The set `0x496e90(owner, mode)`: the picture's timer 0.1, picture 70; each bee at the owner, a heading (2r − 1, 0,
+    2r − 1) normalized and a speed r × 200 + 350 (3 rand()). Mode 0: state 0 and a target (`0x496fb0`), alpha 255.
+    Mode 1: state 5 (hidden), fade, alpha and wait 0.
+  - The target `0x4970a0(i)`: the owner's `+0xc`, then by state: 2, a wait (r × 0.0300000012 + 0.02) × i (the
+    constant `0x4bf0ac` is `0x3cf5c290`, not 0.03f); 3, a wait 1.8; 4, nothing; others, 300 along the way, then
+    (r × 400 − 200, r × 100 + 400, r × 400 − 200) about it and a wait r × 0.7 + 0.3. Then the rate: with the flag,
+    r × 0.5 + 1.5 and the flag cleared, else 3. Mode 0's `0x496fb0` is the same but for state 0's target (r × 200 −
+    100, r × 100, r × 200 − 100), no way, and a rate of 1 with the flag.
+  - 486 on mode 1: on (`0x497540`), every bee state 2 and a target (1 rand(): they come out one after another); off
+    (`0x497570`), a bee whose fade is below 0.2 fades out at once (wait 0, state 4), the others go home (state 3,
+    flag). On mode 0, every bee state 1 (`0x497520`) or 0 (`0x497500`), with the flag.
+  - The tick `0x4971d0`: every 0.03 s the picture swaps between 70 and 69. For each bee not hidden, when its wait is
+    out: on mode 0 a new target; else by state: 2, while the fade is below 0.2 the alpha fistp(fade × 5 × 255) and the
+    fade up by dt, then state 1, alpha 255, the flag, a target and a wait of 1; 3, alpha 255, a target (home), fade
+    0.2 and state 4; 4, while the fade is at least 0 the alpha from it and the fade down by dt, then state 5; 1 and 0,
+    a target. Then its move: on mode 1 with a rate below 2 it eases onto the target, pos += (target − pos) × dt ×
+    rate; otherwise, but in states 2 and 4, it turns toward the target as tool 4's butterflies (`0x4474e0`,
+    `0x447450`, `0x447560` with dt × 3), steps dt × speed along its heading and closes on the target's height by
+    (target.y − pos.y) × rate × dt. Then its billboard (`0x486d90(s, 0, 0)`, the struct on the stack): list 4, side 30,
+    grey 0x80 with its alpha, uv 3 when it heads to +x else 1 (mirrored), and its wait down by dt.
+
+**Checked** (step 133). `out/b133/ktr.py LEVEL S DIR [--setpos T:X,Y,Z] [--shot T]` traces the original's sets,
+handler, ticks and billboards as raw words; `out/b133/run.sh TRACE` replays them through `src/flutter.c`
+(`out/b133/mk.py`, `out/b133/chk.c`). The Garden, dropped through volume 66 at 2 s, 12 s: 3 sets, both 486s and 1,029
+ticks with their 3,556 billboards bit-exact. Level_01, set by 2282 at 62 s, 72 s: 6 sets, 2 486s and 204 ticks of
+the three hives with 1,660 billboards bit-exact. The sets' and 486's draws step the stream as the original's (30 a
+set, 10 a call). Under the original's frames (`--vm-frames`) the Garden's hive ticks from 3.64 s to 12 s in both
+(1,029 ticks), and the sound starts at 2.02 s; its first 20 ticks equal, then the rand() stream (other callers not
+ported) gives other targets. The original's shot shows the bees about the stump's top. Mode 0 (`0x496fb0`,
+`0x497520`, `0x497500`) is ported but no script gives it.
+
 ## 11. Open
 
 - The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the

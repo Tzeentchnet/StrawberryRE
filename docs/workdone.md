@@ -3013,3 +3013,38 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - The 60 s logs against step 131:
         - 12 levels byte-equal;
         - the Garden, Level_01 and Level_03 gain the AREA lines, and their rand() stream moves.
+133. ~~The rand() users of the Garden and Level_01, type 301's `0x496e90` and `0x4970a0` (the ROADMAP's "class
+    `0x467fb0`, messages 485..488").~~ Done 2026-12-13 ([docs/TOOLS.md](TOOLS.md) §10.8).
+    - **Found.** Type 301 is a beehive: one on the Garden (a stump, object 619), three on
+      Level_01. Each sends out ten bees (billboards, pictures 70 and 69 by turns) when the scripts' volumes send
+      message 486 [obj, 1], and calls them home with 486 [obj, 0]. While they are out the hive buzzes (sound event
+      0xb, looping, its volume ramped). The port made the objects but dropped messages 485..488, so no bee flew, no
+      buzz played and the load's draws were missing: 30 a set (three sets a hive), 10 a 486.
+    - **Ported.**
+      - In `src/flutter.c`: the bees `0x496e90` (the set), `0x4970a0` / `0x496fb0` (the targets), `0x497500` ..
+        `0x497570` (the calls), `0x4975b0` and the tick `0x4971d0` with its billboards.
+      - In `src/view.c`: the class (ctor, slots 1, 2 and 18, the handler `0x4682c0`, the tick `0x4681b0` with the
+        sound's start `0x468400`, volume `0x468460` and stop `0x4683d0`). The bees go to list 4 with the frame's
+        other billboards. Messages 487 and 488 carry no argument and pass the dispatcher.
+      - In `src/sound.c`: `snd_set_volume` (the manager's slot 0x28 `0x42e870`) and `snd_stop` (`0x42cb70`).
+      - `--anim-log` gains HIVE (the make, with its position and way, and each message), HIVEF (each tick of a seen
+        hive) and HIVESND lines.
+    - **Checked.**
+      - `out/b133/ktr.py` traces the original's sets, messages, ticks and billboards as raw words; `out/b133/run.sh`
+        replays them through `src/flutter.c`:
+        - the Garden, dropped through volume 66 at 2 s: 3 sets, both 486s, 1,029 ticks and 3,556 billboards
+          bit-exact;
+        - Level_01, set by 2282 at 62 s: 6 sets, 2 486s, 204 ticks of the three hives and 1,660 billboards
+          bit-exact.
+      - The 486's wait of each bee first missed by an ulp in two of ten bees: the constant `0x4bf0ac` is
+        0.0300000012 (`0x3cf5c290`), not 0.03f.
+      - The stream after each set and 486 equals the original's (30 and 10 draws). In 30 s (the logs' RANDEND, out/b132/nd.py) the port
+        gains 89 draws on the Garden and 285 on Level_01 (the original's callers: 90 and 290; other callers move with the
+        stream).
+      - Under the original's frames, the Garden's hive ticks from 3.64 s to 12 s in both (1,029 ticks), and the buzz
+        starts at 2.02 s. The first 20 ticks equal; then the stream (other callers) gives other targets.
+      - The original's shot: the bees about the stump's top.
+      - The 60 s logs against step 132:
+        - 13 levels byte-equal;
+        - the Garden and Level_01 gain the HIVE lines, and their rand() stream moves.
+      - ab.py: only soundcmp Level_01 differs (|d| 229.4 → 191.9).

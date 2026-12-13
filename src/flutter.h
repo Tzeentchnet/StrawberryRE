@@ -67,4 +67,44 @@ void flutter_area_reset(FlutterArea *a);
 /* 0x4968b0(dt, the game clock): the step and the wings of each one; returns n (at most max into out) */
 int flutter_area_fly(FlutterArea *a, float dt, float clock, FlutterQuad *out, int max);
 
+/* Type 301, a beehive (class 0x467fb0, vtable 0x4bdec4, 0x430 bytes; docs/TOOLS.md §10.8): its +0x17c (0x294 bytes) is
+ * ten billboards (images 70 / 69 by turns) that fly out of the object toward a point 300 along its marker's way and
+ * back. Mode 1 (all the scripts'): hidden (state 5) until message 486 [obj, 1] sends them out one after another */
+#define HIVE_N 10
+typedef struct {
+    float pos[3];       /* +0 */
+    float dir[3];       /* +0xc: its heading, y 0 */
+    float target[3];    /* +0x18 */
+    float speed;        /* +0x24: rand() x 200 + 350 */
+    float timer;        /* +0x2c: the time to its next target */
+    float fade;         /* +0x30: its fade in (states 2) and out (4), alpha = fade x 5 x 255 */
+    float rate;         /* +0x34: how fast it closes on the target's height (mode 1: below 2 it eases onto the
+                         * whole target) */
+    uint8_t fast;       /* +0x38: the next target gives a rate of rand() x 0.5 + 1.5 (mode 0: 1), else 3 */
+    uint8_t alpha;      /* +0x39 */
+    int32_t state;      /* +0x3c: 0 / 1 flying, 2 fading in, 3 going home, 4 fading out, 5 hidden */
+} HiveBee;
+
+typedef struct Hive {
+    int32_t mode;       /* +0: 0 about the object, 1 out along its way */
+    HiveBee b[HIVE_N];   /* +4 */
+    float anim;         /* +0x284: 0.03 s a picture */
+    uint8_t alt;        /* +0x290: picture 69 (else 70) */
+    int img;            /* +0x28c: a texture record of the common bank */
+    float pos[3];       /* the owner's +0xc */
+    float way[3];       /* the owner's +0x418: its marker's second point less +0xc, normalized (slot 1) */
+} Hive;
+
+/* 0x496e90(owner, mode): each one at the owner, a heading of two rand() in xz, its speed (1 rand()); mode 0 a target
+ * (0x496fb0), mode 1 hidden */
+void hive_set(Hive *f, int32_t mode);
+/* message 486 [obj, on] on mode 1: on, each one fading in after (rand() x 0.03 + 0.02) x i s (0x497540); off, each
+ * one home (0x497570). On mode 0: each one state 1 (0x497520) or 0 (0x497500), with fast set */
+void hive_call(Hive *f, int on);
+/* 0x4975b0: the first one not going home, fading out or hidden */
+int hive_active(const Hive *f);
+/* 0x4971d0 with the game's dt of the frame before: their states, steps and billboards (0x486d90: list 4, side 30,
+ * uv 3 heading +x else 1); returns the billboards made (at most max) */
+int hive_tick(Hive *f, float dt, Particle *out, int max);
+
 #endif

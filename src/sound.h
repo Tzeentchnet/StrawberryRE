@@ -87,5 +87,7 @@ uint32_t snd_event_sample(int32_t id);      /* the queue's vtable +0: event id's
 float snd_event_volume(int32_t id);         /* and its volume in % */
 float snd_event_range(int32_t id);          /* and its range r (+0x18): min distance r x 100 */
 void snd_set_pitch(int voice, float pitch); /* 0x42e090: a voice's pitch (snd_play's handle) */
+void snd_set_volume(int voice, float vol);  /* 0x42e870 (the manager's slot 0x28, mask 0xff): its volume */
+void snd_stop(int voice);                   /* 0x42cb70(voice, 0): stopped, its channels fading out */
 
 #endif

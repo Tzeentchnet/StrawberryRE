@@ -194,6 +194,12 @@ typedef struct {
     struct Bag *bag;         /* type 130 (the bag of icons; NULL = none) */
     FlutterArea *farea;      /* type 302, a butterfly area: its +0x180 (src/flutter.c); NULL = none */
     uint8_t fa_on;           /* type 302: +0x178, 1 from its ctor and slot 2, message 491 [obj, on] */
+    Hive *hive;            /* type 301, a beehive: its +0x17c (src/flutter.c); NULL = none */
+    uint8_t hv_on;           /* type 301: +0x178, 1 from its ctor and slot 2; 0, 1 or 2 from messages 485..488 */
+    uint8_t hv_listed;       /* it ticked in the last list: slot 18 0x4681a0 stops its sound as it leaves */
+    int32_t hv_mode;         /* +0x424: 1 from its ctor, message 485 [obj, on] */
+    int hv_snd;              /* +0x410: its sound's voice (sound event 0xb), -1 = none */
+    float hv_vol;            /* +0x414: that sound's volume, 0..1 */
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
     float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c); type 325 the same; type 22
                               * +0x178, its take's clock (0.75 s) */
@@ -608,6 +614,7 @@ static void world_free(RhiDevice *dev, World *w)
             free(w->obj[i].tgame);
             if (w->obj[i].farea) free(w->obj[i].farea->b);
             free(w->obj[i].farea);
+            free(w->obj[i].hive);
         }
     free(w->obj);
     free(w->head);
@@ -824,6 +831,10 @@ static SprFrame g_spr;
 #define AREAQ_MAX 512
 static FlutterQuad g_areaq[AREAQ_MAX];
 static int g_nareaq;
+/* type 301's billboards of the frame (0x4971d0 -> 0x486d90, list 4), made by the walk (hive_tick_obj) */
+#define HIVEQ_MAX 256
+static Particle g_hiveq[HIVEQ_MAX];
+static int g_nhive;
 
 /* the pool's lists B and M (src/particle.c) and the glows as the instance pass draws its lists (0x425bd0 -> 0x425c00,
  * after the models): kind 4 blended (EFFECT_BLEND, 0x425f81) then kind 5 added (EFFECT_ADD, ONE / ONE, 0x426178),
@@ -873,7 +884,8 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
         jetsort[nj++] = j->src;
     }
     int pool = !w->wand_hide;
-    int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, ng = nb + nm + g_nglow, np = ng + g_npick, nt = np + nj;
+    int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, ng = nb + nm + g_nglow, np = ng + g_npick, nk = np + g_nhive,
+        nt = nk + nj;
     /* the sprite module's quads (src/sprite.c, MG_02's bonuses): its billboards (0x486d90), then its flat quads
      * (0x485880 -> 0x4862f0) */
     int sq = pool ? g_spr.nq : 0, sm = pool ? g_spr.nm : 0, ns = nt + sq + sm;
@@ -890,10 +902,10 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
-    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 + FLUTTER_N +
-                     AREAQ_MAX];
-    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 + FLUTTER_N +
-                       AREAQ_MAX];
+    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + HIVEQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 +
+                     FLUTTER_N + AREAQ_MAX];
+    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + HIVEQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 +
+                       FLUTTER_N + AREAQ_MAX];
     int n = 0;
     for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets', the
                                          * sprite module's, the clouds' */
@@ -908,8 +920,10 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
             pos = g_spr.m[i - nt - sq].pos;
         else if (i >= nt)
             pos = g_spr.q[i - nt].pos;
+        else if (i >= nk)
+            pos = jetsort[i - nk];
         else if (i >= np)
-            pos = jetsort[i - np];
+            pos = g_hiveq[i - np].pos;
         else if (i < nb) {
             const Particle *p = &pp->b[i];
             if (p->hidden || !(p->mask & 1)) continue;
@@ -962,7 +976,7 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
                 part_mquad(m, pv);
             } else {
                 const Particle *p = i < nb ? &pp->b[i] : i < ng ? &g_glowq[i - nb - nm] : i < np ? &g_pickq[i - ng]
-                                    : i < nt ? &jetq[i - np] : &g_spr.q[i - nt];
+                                    : i < nk ? &g_hiveq[i - np] : i < nt ? &jetq[i - nk] : &g_spr.q[i - nt];
                 if (pass == 0 ? p->kind != 4 : !(p->kind == 5 || p->streak)) continue;
                 if (!(t = text_texture(dev, w, p->img))) continue;
                 if (pass == 0 || p->kind == 5) part_quad(p, &cam, pv);
@@ -2965,6 +2979,8 @@ static void class_start(World *w, Obj *o)
     if (o->farea) free(o->farea->b);
     free(o->farea);
     o->farea = NULL;
+    free(o->hive);
+    o->hive = NULL;
     if (o->type == 71 && (o->tgame = malloc(sizeof *o->tgame))) town_game_init(o->tgame);   /* slot 1 0x45f1b0 */
     if (o->type == 50 && o->model >= 0) {   /* NpcPath: its init 0x46d8e0 makes a zeroed record per point */
         const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
@@ -5214,6 +5230,136 @@ static void area_tick_obj(World *w, Obj *o, float now)
                 crt_rand_seed(), o->farea->b[0].pos[0], o->farea->b[0].pos[1], o->farea->b[0].pos[2]);
 }
 
+/* ---- type 301, the beehives (src/flutter.c, docs/TOOLS.md §10.8): the class 0x467fb0 on the sphere base 0x466260. Their
+ * billboards of the frame go to list 4 (g_hiveq) ---- */
+/* SetTypeInstance: the ctor 0x467fb0 (+0x178 = +0x424 = 1), slot 1 0x4680a0 (+0x170 = 800, +0x164 &= ~0x1f, attached
+ * (0x413a50); +0x418 = its first bit-1 marker's second point (0x4372c0(1, out, 0)) less +0xc, normalized; the bees
+ * 0x496e90(this, +0x424): 3 rand() a bee; +0x410 = +0x414 = 0), slot 2 0x468680 (the base reset 0x456840,
+ * +0x178 = 1). Nothing moves it. --anim-log: HIVE t slot what mode seed (make: its pos and way) */
+static void hive_make(World *w, Obj *o, float now)
+{
+    if (o->model < 0 || !(o->hive = calloc(1, sizeof *o->hive))) return;
+    Hive *f = o->hive;
+    obj_at(w, o, f->pos);
+    float p0[3], p1[3];
+    if (obj_marker_mask_pts(w, o, now, 1, 0, p0, p1)) {
+        float *v = f->way;
+        for (int k = 0; k < 3; k++) v[k] = p1[k] - f->pos[k];
+        float l = sqrtf((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]);
+        if (l > 0) {
+            float r = 1.0f / l;
+            v[0] = r * v[0], v[1] = r * v[1], v[2] = r * v[2];
+        }
+    }
+    o->hv_mode = 1;
+    hive_set(f, o->hv_mode);
+    o->hv_snd = -1;
+    o->hv_vol = 0;
+    o->hv_on = 1;
+    o->hv_listed = 0;
+    o->seen = 0;
+    if (w->animlog)
+        fprintf(w->animlog, "HIVE %d %u make mode=%d seed=%u pos=%.9g,%.9g,%.9g way=%.9g,%.9g,%.9g\n",
+                w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj), f->mode, crt_rand_seed(), f->pos[0], f->pos[1],
+                f->pos[2], f->way[0], f->way[1], f->way[2]);
+}
+
+/* its handler 0x4682c0: 485 [obj, on] +0x424 = on == 1 (on: +0x178 = 2), then 0x496e90(this, +0x424); 486 [obj, on]
+ * the bees called (0x497540 .. 0x497500; mode 1: +0x178 = 1 on, 2 off); 487 [obj] +0x178 = 1 and 0x496e90(this, 1)
+ * (+0x424 kept); 488 [obj] +0x178 = 0 */
+static void hive_msg(World *w, Obj *o, const EkoMsg *m, int32_t t)
+{
+    Hive *f = o->hive;
+    if (!f) return;
+    int on = m->nargs >= 2 && m->args[1] == 1;
+    switch (m->id) {
+    case 485:
+        if (on) o->hv_mode = 1, o->hv_on = 2;
+        else o->hv_mode = 0;
+        hive_set(f, o->hv_mode);
+        break;
+    case 486:
+        if (f->mode == 1) o->hv_on = on ? 1 : 2;
+        hive_call(f, on);
+        break;
+    case 487:
+        o->hv_on = 1;
+        hive_set(f, 1);
+        break;
+    case 488:
+        o->hv_on = 0;
+        break;
+    }
+    if (w->animlog)
+        fprintf(w->animlog, "HIVE %d %u m%u on=%d mode=%d seed=%u\n", t, (uint32_t)(o - w->obj), m->id, on, f->mode,
+                crt_rand_seed());
+}
+
+/* 0x4683d0 (and slot 18 0x4681a0): its sound stopped (0x42cb70) */
+static void hive_sound_stop(Obj *o)
+{
+    if (o->hv_snd < 0) return;
+    snd_stop(o->hv_snd);
+    o->hv_snd = -1;
+}
+
+/* its tick, slot 6 0x4681b0 (the frame's listed objects), with the game's dt of the frame before: +0x178 1 or 2, the
+ * sphere tick 0x466390 (radius 800) and, when seen, the bees 0x4971d0; mode 2 sets +0x178 = 0 (no script gives it);
+ * otherwise +0x174 = 0. Then its sound: while the first bee is out (0x4975b0) sound event 0xb loops at the object
+ * (0x468400: 0x45efc0(sample, this, range x 100, volume x 0.01, 1, -1, 0)), its volume up by dt x 0.5 to 1; else
+ * down to 0, where it stops. Each tick sets the voice's volume (0x468460: volume x the event's x 0.01).
+ * --anim-log: HIVEF t slot seed, the first bee's state and pos; HIVESND t slot on/off */
+static void hive_tick_obj(World *w, Obj *o)
+{
+    Hive *f = o->hive;
+    if (!f) return;
+    uint32_t slot = (uint32_t)(o - w->obj);
+    float dt = w->vip_dt;
+    o->hv_listed = 1;
+    if (o->hv_on == 1 || o->hv_on == 2) {
+        o->seen = (uint8_t)sphere_seen(w, f->pos, 800.0f);   /* +0x170 = 800 */
+        if (o->seen) {
+            g_nhive += hive_tick(f, dt, g_hiveq + g_nhive, HIVEQ_MAX - g_nhive);
+            if (w->animlog)
+                fprintf(w->animlog, "HIVEF %d %u seed=%u %d %.9g %.9g %.9g\n", w->vm ? w->vm->time : 0, slot,
+                        crt_rand_seed(), f->b[0].state, f->b[0].pos[0], f->b[0].pos[1], f->b[0].pos[2]);
+        }
+        if (f->mode == 2) o->hv_on = 0;
+    } else
+        o->seen = 0;
+    float ev = snd_event_volume(0xb);
+    if (hive_active(f)) {
+        if (o->hv_snd < 0) {   /* 0x468400 */
+            o->hv_snd = snd_play(snd_event_sample(0xb), f->pos, snd_event_range(0xb) * 100.0f, ev * 0.01f, 1.0f,
+                                 -1.0f, 0);
+            if (w->animlog && o->hv_snd >= 0)
+                fprintf(w->animlog, "HIVESND %d %u on\n", w->vm ? w->vm->time : 0, slot);
+        }
+        o->hv_vol = dt * 0.5f + o->hv_vol;   /* 0x4bbd50 */
+        if (o->hv_vol > 1.0f) o->hv_vol = 1.0f;
+        if (o->hv_snd >= 0) snd_set_volume(o->hv_snd, (o->hv_vol * ev) * 0.01f);
+        return;
+    }
+    o->hv_vol = o->hv_vol - dt * 0.5f;
+    if (o->hv_vol < 0) o->hv_vol = 0;
+    if (o->hv_snd >= 0) snd_set_volume(o->hv_snd, (o->hv_vol * ev) * 0.01f);
+    if (!(o->hv_vol > 0) && o->hv_snd >= 0) {
+        hive_sound_stop(o);
+        if (w->animlog) fprintf(w->animlog, "HIVESND %d %u off\n", w->vm ? w->vm->time : 0, slot);
+    }
+}
+
+/* slot 18 0x4681a0 for one that leaves the frame's list (0x4149d0): its sound stopped */
+static void hive_unlisted(World *w)
+{
+    for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++) {
+        Obj *o = &w->obj[i];
+        if (o->type != 301 || !o->hv_listed || o->stamp == w->stamp) continue;
+        o->hv_listed = 0;
+        hive_sound_stop(o);
+    }
+}
+
 /* ---- type 170, the blowers (src/wind.c, docs/WIND.md) ---- */
 static Wind *wind_of(World *w, uint32_t slot)
 {
@@ -5911,6 +6057,8 @@ static void class_tick(World *w, float now, int mode)
             spin_tick_obj(w, o);
         if (o->type == 302 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             area_tick_obj(w, o, now);
+        if (o->type == 301 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            hive_tick_obj(w, o);
         if ((o->type == 360 || o->type == 130) && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
             !(w->first_frame && w->page20)) {
             if (o->type == 360) bolt_tick_obj(w, o);
@@ -7186,7 +7334,8 @@ static void script_drain(World *w, Script *sc)
         }
         if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
                    m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457 &&
-                   m->id != 480 && m->id != 481 && m->id != 465 && m->id != 466))
+                   m->id != 480 && m->id != 481 && m->id != 465 && m->id != 466 && m->id != 487 &&
+                   m->id != 488))
             continue;
         switch (m->id) {
         case 30:
@@ -7523,6 +7672,9 @@ static void script_drain(World *w, Script *sc)
         case 321:   /* [obj, n], 0x456a40 -> slot 28 0x4065d0: the fade's rate +0x15c = n * 0.01 per second */
             if (m->nargs >= 2) o->clear_rate = (float)m->args[1] * 0.01f;
             break;
+        case 485: case 486: case 487: case 488:   /* type 301's handler 0x4682c0 */
+            if (o->type == 301) hive_msg(w, o, m, vm->time);
+            break;
         case 490: case 491:   /* [obj, n] / [obj, on], type 302's handler 0x466ea0 */
             if (o->type == 302) area_msg(w, o, m, vm->time);
             break;
@@ -7604,6 +7756,7 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 170) wind_make(w, slot);
             if (o->type == 240) spin_make(w, o, slot);
             if (o->type == 302) area_make(w, o);
+            if (o->type == 301) hive_make(w, o, vm_now(w, vm->time));
             if (o->type == 360) bolt_make(w, o);
             if (o->type == 130) bag_make(w, o);
             if (is_cloud(o->type)) cloud_make(w, slot, o->type, vm_now(w, vm->time));
@@ -8314,6 +8467,7 @@ static void game_frame(World *w, Script *sc)
      * swings (MG_05's shake of 3.65 s: its clock is the dt of the frame that sent it at the next camera; camcmp) */
     jets_batch(w);
     g_nareaq = 0;              /* the butterfly areas' wings, made again by the walk */
+    g_nhive = 0;               /* the hives' bees too */
     g_spr.nq = g_spr.nm = 0;   /* the sprite module's quads are made again: by the pool's timers (type 130's landing
                                 * flashes), then by the walk */
     part_frame(w->part, w->vip_dt);
@@ -8889,6 +9043,7 @@ static void tick_list(World *w)
     obj_list(w, e, floor, &cv);
     npc_unlisted(w);
     spin_unlisted(w);
+    hive_unlisted(w);
     for (int k = 0; w->animlog && w->vm && k < w->nlist_log; k++)
         if (w->list_log[k] == w->vm->time) {   /* OLIST t n slot:sector .. in the list's order (tools/pickfxcmp.py) */
             fprintf(w->animlog, "OLIST %d %u", w->vm->time, w->nlisted);
