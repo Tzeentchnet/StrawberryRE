@@ -117,11 +117,20 @@ int dialog_msg(Dialog *d, const DialogHost *h, uint32_t id, const uint32_t *arg,
     return 0;
 }
 
+float dialog_scale(float fov)
+{
+    /* fsin and fcos are not rounded by the precision control: each tangent is their extended quotient, rounded to a
+     * float once by fdivp (0x45ca70, 0x45ca8a), then the float quotient (0x45ca8c) */
+    const double c175 = 0.30543258413672447;     /* 0x4bd5b8: 17.5 degrees */
+    float tan17 = (float)(sin(c175) / cos(c175));
+    float x = fov * 0.00872664526f;              /* 0x4bd59c: pi / 360 */
+    float tx = (float)(sin(x) / cos(x));
+    return tx / tan17;
+}
+
 void dialog_place(const DialogCam *cam, float rows[3][4])
 {
-    double x = cam->fov * 0.00872664526104927;   /* 0x4bd59c: pi / 360 */
-    double c = 0.30543258413672447;              /* 0x4bd5b8: 17.5 degrees */
-    float s = (float)((sin(x) / cos(x)) / (sin(c) / cos(c)));
+    float s = dialog_scale(cam->fov);
     const float *c0 = cam->c[0], *c1 = cam->c[1], *c2 = cam->c[2];
     for (int r = 0; r < 3; r++) {
         rows[r][0] = -c0[r] * s;   /* +0x34 = -c0, x +0x58 */

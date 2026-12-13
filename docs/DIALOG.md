@@ -78,7 +78,10 @@ viewer's forward × up (`camera_axes`); the parallax reads the same object.
 The card's `+0xc` and rows `+0x34`, `+0x40`, `+0x4c` become the eye and −c0, c2, c1. `0x413ab0` re-cells the card
 there, so the card is filed in the sector of the camera, not its own. Then:
 
-- s = tan(fov / 2) / tan(17.5°) (`0x4bd59c` = π/360; `0x4bd5b8` = 0.3054 rad), so 2.2208 at 70°;
+- s = tan(fov / 2) / tan(17.5°) (`0x4bd59c` = π/360; `0x4bd5b8` = 0.3054 rad), so 2.2208 at 70°. In the x87 at 24
+  bits: fov × π/360 is a float; each tangent is `fsin` and `fcos` (not rounded by the precision control) divided by
+  `fdivp`, which rounds once; then their float quotient. Type 210's fade computes s the same way (PLAYER_MOVE.md
+  §14.1);
 - scales `+0x58`, `+0x5c`, `+0x60` = s, 1, s;
 - position = eye + 100 s · c0 − 190 s · c1 + 540 · c2 (`0x4ce388`, `0x4ce38c`, `0x4ce390`): 540 in front, below and
   to the left of the centre;
@@ -198,14 +201,15 @@ clears her layers before the tools' uses and `wh_layer` adds the wand's.
 - `src/view.c`: type 110 at its class start makes `World.dial`. Messages 372..376 go to it; 372 also gives the card
   MocapCha, its blender and bit `0x20`. The tick runs after the classes' (`class_tick`). `dial_place` writes the
   card's matrix into `Obj.rows` (`Obj.placed`, read by `obj_base`), re-cells it at the eye and poses it at once.
-- The camera object is `World.cam` (`cam_object`): rows −right, up, forward of the viewer's camera, and the fov across
-  at 4:3 from `--fov` (55.41 gives the game's 70). It is set before `--time` runs the level's code, then every frame.
-  `--anim-log` has no window and uses `--cam` or the default corner.
+- The camera object (`cam_obj`, also the fade's) is camera 0's holder once the game camera runs: its rows r (up ×
+  forward), u, f, its eye and its fov across, as `src/camera.c` keeps them, in `--time` runs too. With the free camera
+  (`--cam`, the window's G, `--vis-pos`) it is `World.cam` (`cam_object`): rows −right, up, forward of the viewer's
+  camera, and the fov across at 4:3 from `--fov` (55.41 gives the game's 70).
+- `dialog_scale` is s as the x87 computes it (§2), shared with the fade's `lossfade_place`.
 - `anim_play` = `0x435d70` and `anim_pass_len` = `0x435e30` (`src/level/anim.c`); type 190's messages use them too.
 
 Differences:
 
-- The viewer has no game camera, so the card stands in front of the free camera.
 - The original's VM clock starts with two long frames after the load (0 → 0.10 → 0.19 s). The viewer's ticks are
   0.01 s, so everything the scripts start at a given tick comes about 0.2 s earlier in VM time (§6).
 
@@ -247,6 +251,13 @@ Results (2026-12-04):
 talk, and `--view` with its camera. The card stands at the lower left in both, at the same size and pose, mouth open.
 The class-object cull agrees on all 12 listed objects, the card included. Not drawn in the viewer: the subtitle box
 (§5). The viewer's blend from talk to outro (`--time 11.9, 12.15, 12.5`) turns the card without a jump.
+
+**The camera object** (2026-12-12, step 122): with camera 0's holder, the viewer's `--time` runs read the original's
+camera. dialcmp `--view-only`: Garden's first DCAM and DCARD lines are the original's in every printed digit (eye
+−2634.6335, 455.3864, 1148.8685, fov 70, the card at −3006.0056, −30.1749, 767.7244, scale 2.2208); before, the card
+stood in front of the free camera's corner (−10085.8, 4183.0, −12240.2). On Level_06 the camera's pitch is 0.003 off
+the original's and its fov ramp runs 0.1 s early (the VM clock), and the card follows it. The formula's fit is 0.04 in
+both, the 4-decimal print's limit.
 
 **Faces** (`tools/facecmp.py --view-only`): Garden's friend now changes face 132 times in the viewer and 125 in the
 original (20 before the port). Level_06's speaker: 77 and 76. Level_03's: 26 and 92, because there the voice lines make

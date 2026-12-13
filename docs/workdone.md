@@ -2758,4 +2758,22 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         compared with the original's picture. Shots of Level_01, 03, 07 and 08 at 15 s byte-equal to step 120's.
       - The 15 levels' 60 s logs are byte-equal to step 120's (no loss in them; the first build broke every
         dialogue: the new cases sat between 372 and the 373 it falls into).
-    - **Not done.** The fade compared on screen with the original's. The dialogue's camera in `--time` runs (ROADMAP).
+    - **Not done.** The fade compared on screen with the original's. The dialogue's camera in `--time` runs (step 122).
+122. ~~The dialogue cards' camera object (Phase 5).~~ Done 2026-12-12 ([docs/DIALOG.md](DIALOG.md) §2, §4, §6):
+    - **Found.** `0x45c920` computes s as `0x45bea0` does (`0x45ca54` .. `0x45ca8c`): fov × π/360 in float, `fsin` /
+      `fcos` divided by `fdivp` for each tangent, then the float quotient. The port took it in doubles. The position's
+      sums (`0x45caad` .. `0x45cb43`): eye + (100 s) c0, then (−190 s) c1, then 540 c2, each product and sum a float,
+      as the port had them.
+    - **Ported.** `src/dialog.c` `dialog_scale` (s, also used by `lossfade_place`); `src/view.c` `cam_obj`: the camera
+      object is camera 0's holder once the game camera runs (as the fade's since step 121), else `World.cam`, for the
+      dialogue's tick, its DCAM/DCARD log and the fade.
+    - **Checked.**
+      - dialcmp `--view-only` (Garden 25 s, Level_06 22 s): the same events as before; Garden's first DCAM and DCARD
+        lines equal to the original's in every printed digit; Level_06's follow its camera (pitch 0.003 off, the fov
+        ramp 0.1 s early). Before, the cards stood in front of the free camera's corner.
+      - The 15 levels' 60 s logs: only DCAM and DCARD lines differ from step 121's (on the 12 levels with a dialogue;
+        Level_01, Level_07 and MG_06 byte-equal).
+      - Step 121's harness with `dialog_scale` linked in: 522 of 522 placements and 3,510 of 3,510 billboards still
+        bit-exact.
+      - Window shots (Garden at 6 and 12.5 s: within 2 levels, around the card; Level_06 at 7 s: 4,380 pixels over
+        2 levels spread over the scene, against 2,277 between two runs of the same exe).

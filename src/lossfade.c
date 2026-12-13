@@ -8,12 +8,8 @@ void lossfade_place(const DialogCam *c, float t, float len, int k, LossFadeObj *
     float u = t / len;
     float ang = u * 3.14159274f;                               /* 0x4bbddc */
     float cs = (float)cos(ang), sn = (float)sin(ang), nsn = -sn;
-    /* fsin and fcos are not rounded by the precision control: each tangent is their extended quotient, rounded to a
-     * float once by fdivp; the cosine and sine of the turn are stored as floats first */
-    const double c175 = 0.30543258413672447;                   /* 0x4bd5b8: 17.5 degrees */
-    float tan17 = (float)(sin(c175) / cos(c175));
-    float x = c->fov * 0.00872664526f;                         /* 0x4bd59c: pi / 360 */
-    float tx = (float)(sin(x) / cos(x)), s = tx / tan17;
+    /* the cosine and sine of the turn are stored as floats first; s as the cards' (dialog_scale) */
+    float s = dialog_scale(c->fov);
     float a = 0, b = 0, d = 100.0f;                            /* [0x55861c], [0x558620], 0x4ce37c */
     float X[3], Y[3], Z[3];
     for (int r = 0; r < 3; r++) {

@@ -5357,6 +5357,19 @@ static void lf_start(World *w, float len)
     if (w->animlog) fprintf(w->animlog, "LFADE %d %.3f\n", w->vm ? w->vm->time : 0, len);
 }
 
+/* the camera object 0x45c920 and 0x45bea0 read (DIALOG.md 2): camera 0's holder (+0xc r, u, f, +0x30, its fov
+ * across) once the game camera runs, else World.cam, the free camera's (--cam, the window's without G, --vis-pos) */
+static const DialogCam *cam_obj(const World *w, DialogCam *gc)
+{
+    if (!w->game_cam || w->pre_eye_fixed || !cam_live(&w->camera)) return &w->cam;
+    const CamHolder *ch = cam_cur(&w->camera);
+    gc->fov = ch->fov;
+    memcpy(gc->eye, ch->eye, sizeof gc->eye);
+    memcpy(gc->c[0], ch->r, sizeof gc->c[0]), memcpy(gc->c[1], ch->u, sizeof gc->c[1]);
+    memcpy(gc->c[2], ch->f, sizeof gc->c[2]);
+    return gc;
+}
+
 /* 0x45bea0, each frame of a fade: the three objects in front of camera 0's holder (lossfade_place), each re-celled at
  * the eye (0x413ab0), then +0x64 = +0x78 = 0, the pose (slot 3) and +0x78 = 10 as type 110's cards (dial_place). In
  * the fade's first half its first frame starts the particles 0x490d40 (each object's: way (0, 1, 0), object 1's
@@ -5365,15 +5378,7 @@ static void lf_start(World *w, float len)
 static void lf_place(World *w, float now)
 {
     DialogCam gc;
-    const DialogCam *c = &w->cam;
-    if (w->game_cam && !w->pre_eye_fixed && cam_live(&w->camera)) {   /* camera 0's holder: +0xc r, u, f, +0x30 */
-        const CamHolder *ch = cam_cur(&w->camera);
-        gc.fov = ch->fov;
-        memcpy(gc.eye, ch->eye, sizeof gc.eye);
-        memcpy(gc.c[0], ch->r, sizeof gc.c[0]), memcpy(gc.c[1], ch->u, sizeof gc.c[1]);
-        memcpy(gc.c[2], ch->f, sizeof gc.c[2]);
-        c = &gc;
-    }
+    const DialogCam *c = cam_obj(w, &gc);
     float half = w->lf.len * 0.5f;
     if (w->animlog) {
         fprintf(w->animlog, "LFCAM %d %.6f %.6f %.6f %.6f %.6f", w->vm ? w->vm->time : 0, w->lf.t, c->fov, c->eye[0],
@@ -5463,7 +5468,8 @@ static void dial_log_cam(World *w)
     const Dialog *d = w->dial;
     if (!w->animlog || !d || d->state == 0 || d->cur < 0 || g_facetime - last < 100) return;
     last = g_facetime;
-    const DialogCam *c = &w->cam;
+    DialogCam gc;
+    const DialogCam *c = cam_obj(w, &gc);
     const Obj *o = &w->obj[d->cur];
     fprintf(w->animlog, "DCAM %d %.4f %.4f %.4f %.4f", g_facetime, c->fov, c->eye[0], c->eye[1], c->eye[2]);
     for (int r = 0; r < 3; r++) fprintf(w->animlog, " %.4f %.4f %.4f", c->c[r][0], c->c[r][1], c->c[r][2]);
@@ -6939,7 +6945,8 @@ static void game_frame(World *w, Script *sc)
     swarm_frame(w, now);   /* Game::Frame 0x403154 */
     if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
         DialogHost h = dial_host(w);
-        dialog_tick(w->dial, &h, &w->cam, w->fdt, now);
+        DialogCam gc;
+        dialog_tick(w->dial, &h, cam_obj(w, &gc), w->fdt, now);
         dial_log_cam(w);
     }
     lf_tick(w, w->vip_dt, now);   /* Game::Frame 0x40317c: type 210's 0x45bd10 with the frame before's dt */

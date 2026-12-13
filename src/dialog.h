@@ -63,5 +63,7 @@ void dialog_face(const Dialog *d, const DialogHost *h, int talk, const char *tag
 /* 0x45c920's matrix: the card 540 in front of the eye, 100 s to the side and 190 s down, its axes (-c0, c2, c1) scaled
  * (s, 1, s), s = tan(fov / 2) / tan(17.5 degrees) */
 void dialog_place(const DialogCam *cam, float rows[3][4]);
+/* s = tan(fov / 2) / tan(17.5 degrees) as 0x45c920 and 0x45bea0 compute it in the x87 at 24 bits */
+float dialog_scale(float fov);
 
 #endif
