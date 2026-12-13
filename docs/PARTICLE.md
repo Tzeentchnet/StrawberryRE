@@ -29,6 +29,11 @@ sets the pool's dt `[0x55a110]` to the game's dt (`[0x50d174]+0x28`), or to 0 wh
 - if its age `+4` is below its life `+0`: `+8` = age / life; then its updates (below); then age += dt;
 - else its end (T `+0x54`, B `+0x90`, V `+0x68`) and it is taken out, so the walk looks at the same index again.
 
+Her start after a loss (PLAYER_MOVE.md §14) calls `0x487a50`, which does not empty the pool: `0x48d630` calls each live
+entry's `+0x18` in the four lists, and no take sets it (`0x48dd80` and `0x48ddc0` clear it), so every particle lives
+on. It then counts `[0x5cafe8]` up and calls `0x4902e0` (sound event 0x61 stopped, the flags `0x5cdab4`, `0x5cdac8`
+and `0x5cdac4` of `0x48f8e0` cleared).
+
 `0x48dd80` clears a T entry's `+4`, `+0x4c`, `+0x50`, `+0x54` and `+0x18`; `0x48de20` clears an M entry's `+4`,
 `+0x98`, `+0x9c`, `+0xa0`, `+0x18` and `+0x64`. A live M entry gets its update `+0x98`, then, unless `+0x64` is set,
 its quad `0x485d50` and its draw `0x4862f0` → `0x422b40`. Both draws (`0x486600`, `0x4862f0`) skip the quad while
@@ -525,3 +530,36 @@ Each line is checked against its update's closed form. Results, 2026-12-09:
   new `seed=` of the PORB and PBURST lines. With the lists in `--time` (step 90) MG_03 throws 148 times in 60 s
   (174 before) and MG_05 208 (369): a pickup that leaves the list keeps `+0x174`.
 - The glow quads (§13.2) are not checked against the original.
+
+## 14. The loss's fade (list T)
+
+Type 210's fade (PLAYER_MOVE.md §14.1) starts its particles in the first frame of the fade's first half, one call
+for each of its three objects: `0x490d40(&obj+0xc, way, life, period, blife, spread, dist, n)` from `0x45c434`, with
+way (0, 1, 0) for objects 0 and 2 and (0, −1, 0) for object 1, life = blife = half the fade's length (1 s), period
+0.2, spread 0.2618 (15 degrees), dist 300 and n 3.
+
+- **`0x490d40`** takes n T entries (`0x48dd80`): life `+0`, the update `+0x4c` = `0x490df0`, the object's `+0xc`
+  pointer at `+0x1c`, way at `+0x20`, period `+0x30`, clock `+0x34` = 0, blife `+0x38`, dist `+0x40`, and the turn
+  `+0x3c` = i × spread / (n − 1) − spread × 0.5 (−0.1309, 0, 0.1309).
+- **`0x490df0`**, the timer's update: clock −= the pool's dt; at 0 or below clock = period and a billboard
+  (`0x48ddc0`): life = blife, list 5 (added), uv 0, side 100, image 51 (the common bank's `+0x3e28`), the turn
+  `+0x20` = `0x41ffd0(0, 0x200)` (one rand()), white (`0xffffffff`), the update `+0x88` = `0x490ea0`, and from the
+  timer the object's pointer `+0x58`, way `+0x5c`, turn `+0x70` and dist `+0x74`. So each timer drops one at once and
+  then every 0.2 s: 45 in the fade (9 every 0.2 s).
+- **`0x490ea0`**, the billboard's update: t = age / life; grey (R = G = B) = _ftol((1 − t) × 255); w = row 2 of
+  `0x40f660`'s matrix of (0, sin h, 0, cos h), h = turn × 0.5, times t × dist; F = `0x489640`(way); the position =
+  ((F₆ w.z + F₃ w.y) + F₀ w.x, …) + the object's `+0xc` of the frame. `0x489640` makes a frame whose row 2 is v: near
+  the vertical (|v.x|, |v.z| < 0.001) A = (0, v.z, −v.y) normalized and the rows (A × v, A, v), else A = (v.z, 0,
+  −v.x) normalized and the rows (A, v × A, v). For the fade's ways the billboards fly 300 straight up (or down for
+  object 1) in the world, fanned ±7.5 degrees in x, from the object as it moves.
+
+**The port**: `src/particle.c` `part_lossfade`, the timer `lossfade_t` (`PART_T_LOSSFADE`), the billboard `lossfade`
+(`PART_LOSSFADE`, its `phi`, `pr` and `dir` the turn, dist and way), `way_frame` (`0x489640`) and `quat_matf`
+(`0x40f660` in floats), all in floats. `--anim-log` PART lines with `owner=`, `turn=` and `way=`.
+
+**Checked** (`out/b121/lftr.py`, the original's run with her moved into Level_03's pit at 4 s: the spawns at
+`0x490e5b` and each update's end `0x490fb9`): a harness that runs the port's `lossfade` on the original's inputs (age,
+life, turn, way, the object's place of the frame) gives the same position and grey, bit for bit, in all 3,510 updates
+of the 8 s run. The original drops its 45 in five bursts of 9 at VM times 429, 450, 470, 490 and 511, the port at 429,
+449, 470, 491 and 511 (its loss is a frame earlier, PLAYER_MOVE.md §14.1), and they live on through the respawn
+(above).

@@ -330,6 +330,111 @@ float part_spark(ParticlePool *pp, const float start[3], int32_t target, const f
     return s->life;
 }
 
+/* ---- the loss's fade (0x490d40, 0x490df0, 0x490ea0), in floats: the x87 at 24 bits ---- */
+
+/* 0x40f660 at 24 bits (src/camera.c's quat_mat) */
+static void quat_matf(const float q[4], float out[9])
+{
+    float X = -q[0], Y = -q[1], Z = -q[2], W = q[3];
+    float n = ((W * W + Z * Z) + Y * Y) + X * X;
+    float k = n == 0 ? 1.0f : 2.0f / n;
+    float kX = k * X, kY = k * Y, kZ = k * Z;
+    float WkX = kX * W, WkY = kY * W, WkZ = kZ * W;
+    float XkX = kX * X, XkY = kY * X, XkZ = kZ * X;
+    float YkY = kY * Y, YkZ = kZ * Y, ZkZ = kZ * Z;
+    out[0] = 1.0f - (ZkZ + YkY);
+    out[3] = XkY - WkZ;
+    out[6] = XkZ + WkY;
+    out[1] = XkY + WkZ;
+    out[4] = 1.0f - (ZkZ + XkX);
+    out[7] = YkZ - WkX;
+    out[2] = XkZ - WkY;
+    out[5] = YkZ + WkX;
+    out[8] = 1.0f - (YkY + XkX);
+}
+
+/* 0x489640(out, v): a frame whose row 2 is v. Near the vertical (|v.x|, |v.z| < 0.001): A = (0, v.z, -v.y)
+ * normalized, rows (A x v, A, v); else A = (v.z, 0, -v.x) normalized, rows (A, v x A, v) */
+static void way_frame(const float v[3], float out[9])
+{
+    float A[3], B[3];
+    int vert = v[0] < 0.001f && v[0] > -0.001f && v[2] < 0.001f && v[2] > -0.001f;
+    if (vert) A[0] = 0, A[1] = v[2] - 0.0f, A[2] = 0.0f - v[1];
+    else A[0] = v[2] - 0.0f, A[1] = 0, A[2] = 0.0f - v[0];
+    float l = sqrtf((A[2] * A[2] + A[1] * A[1]) + A[0] * A[0]);
+    if (l > 0) {
+        float k = 1.0f / l;
+        A[0] = A[0] * k, A[1] = k * A[1], A[2] = k * A[2];
+    }
+    if (vert) {
+        B[0] = A[1] * v[2] - A[2] * v[1];
+        B[1] = A[2] * v[0] - A[0] * v[2];
+        B[2] = A[0] * v[1] - A[1] * v[0];
+        memcpy(out, B, sizeof B), memcpy(out + 3, A, sizeof A);
+    } else {
+        B[0] = A[2] * v[1] - A[1] * v[2];
+        B[1] = A[0] * v[2] - A[2] * v[0];
+        B[2] = A[1] * v[0] - A[0] * v[1];
+        memcpy(out, A, sizeof A), memcpy(out + 3, B, sizeof B);
+    }
+    memcpy(out + 6, v, 3 * sizeof *v);
+}
+
+void part_lossfade(ParticlePool *pp, int32_t owner, const float way[3], float life, float period, float blife,
+                   float spread, float dist, int n)
+{
+    if (n <= 0) return;
+    float step = spread / (float)(n - 1), half = spread * 0.5f;
+    for (int i = 0; i < n; i++) {
+        PartTimer *s = take_t(pp);
+        if (!s) continue;
+        s->life = life;
+        s->fn = PART_T_LOSSFADE;
+        s->target = owner;
+        memcpy(s->way, way, sizeof s->way);
+        s->turn = (float)i * step - half;
+        s->dist = dist;
+        s->period = period;
+        s->blife = blife;
+        s->clock = 0;
+    }
+}
+
+/* 0x490df0 */
+static void lossfade_t(ParticlePool *pp, PartTimer *s, float dt)
+{
+    s->clock = s->clock - dt;
+    if (s->clock > 0) return;
+    s->clock = s->period;
+    Particle *p = part_take(pp);
+    if (!p) return;
+    p->life = s->blife;
+    p->kind = 5, p->uv = 0;
+    p->size = 100.0f, p->img = 51;                 /* the common bank's + 0x3e28 */
+    p->ang = (int32_t)(crt_rand() % 0x200u);       /* 0x41ffd0(0, 0x200) */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = p->rgba[3] = 0xff;
+    p->fn = PART_LOSSFADE;
+    p->owner = s->target;                          /* +0x58 */
+    memcpy(p->dir, s->way, sizeof p->dir);         /* +0x5c */
+    p->phi = s->turn, p->pr = s->dist;             /* +0x70, +0x74 */
+}
+
+/* 0x490ea0 */
+static void lossfade(const ParticlePool *pp, Particle *p)
+{
+    float t = p->age / p->life;
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = (uint8_t)ftol((1.0f - t) * 255.0f);
+    float d = t * p->pr, h = p->phi * 0.5f;
+    const float q[4] = { 0, (float)sin(h), 0, (float)cos(h) };
+    float M[9], F[9];
+    quat_matf(q, M);
+    float w[3] = { M[6] * d, M[7] * d, M[8] * d };
+    way_frame(p->dir, F);
+    float at[3] = { 0, 0, 0 };
+    if (pp->host.obj_pos) pp->host.obj_pos(pp->host.ctx, p->owner, at);
+    for (int j = 0; j < 3; j++) p->pos[j] = ((F[6 + j] * w[2] + F[3 + j] * w[1]) + F[j] * w[0]) + at[j];
+}
+
 /* a burst's way out: (r r - 1, r 0.7 [then r 1.5], r r - 1) normalized; n = 3 or 4 rand() */
 static void burst_way(float v[3], int four)
 {
@@ -579,6 +684,7 @@ void part_frame(ParticlePool *pp, float dt)
         if (t->age < t->life) {
             t->t = t->age / t->life;
             if (t->fn == PART_T_SPARK) spark(pp, t, dt);   /* +0x4c */
+            else if (t->fn == PART_T_LOSSFADE) lossfade_t(pp, t, dt);
             else if (t->fn == PART_T_SHAKE && pp->host.shake) pp->host.shake(pp->host.ctx, t->cam, dt);   /* 0x4895d0 */
             t->age = (float)((double)dt + t->age);
         } else {
@@ -608,6 +714,7 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_ORBIT: orbit(pp, p, dt, 0); break;
             case PART_ORBIT_FADE: orbit(pp, p, dt, 1); break;
             case PART_PICKBURST: pickburst(pp, p); break;
+            case PART_LOSSFADE: lossfade(pp, p); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);

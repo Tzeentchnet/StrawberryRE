@@ -881,12 +881,13 @@ VarInterpolators' step, per player: `+0x7c` the state, `+0x14` the clock.
 | 1 | when her `+0xb8` says state 2: state 2, clock = her `+0x300`; not above 0.5: the fade at once |
 | 2 | clock −= dt; passing 0.5, the fade; at 0 or below, the respawn |
 
-The fade is `[0x558618]`'s `0x45bd50(2.0)`, type 210 (`0x45bbe0`, three attached objects over 2 s; not ported).
+The fade is `[0x558618]`'s `0x45bd50(2.0)`, type 210 (§14.1).
 **The respawn**: `0x453bb0` (she leaves every volume `0x449730`, the message mask's bit 1 is set, `+0x2f4` = 2);
 the reset list's walk `0x456740` (each object's slot 2, then `0x449e40` on it; the count back to 0); `0x459fe0` (the
 active entries of a 200-entry pool at `0x5451b8` whose manager, vtable `0x4bea3c`, is not ported); the NPCs' reset
 `0x44a7e0`; and her start `0x44b760(i)`, as at the level's start: clock 1, state 0, `0x450cb0(0)`, the HUD's
-`0x457b30` (the KeyFinder's state 2), the particle pool's clear `0x487a50`, the camera feed's reset `0x44b8b0`, the
+`0x457b30` (the KeyFinder's state 2), `0x487a50` (not a clear: the particles live on, PARTICLE.md §1; it stops sound
+event 0x61), the camera feed's reset `0x44b8b0`, the
 stick switch `+0x78` = 1, the voice controller's reset `0x471880`, the stream stopped with `+0x11`, and the swarm's
 slot 2 (`[0x558654]`).
 
@@ -904,7 +905,8 @@ sends it; 80 runs slot 2 at once). Type 22's slot 6 removes its object. The slot
 
 **The port** (`src/view.c`: `player_save`, `player_loss`, `lose_tick`, `player_respawn`, `player_restart`,
 `reset_add`, `obj_reset`; `src/player.c`: `player_set_state`, the start's fields, `+0x2ec` in `player_timers`;
-`src/camera.c`: `cam_follow`). `--anim-log`: SAVE, LOSS, LOSE (the controller's changes), FADE, RESPAWN, RESET.
+`src/camera.c`: `cam_follow`). `--anim-log`: SAVE, LOSS, LOSE (the controller's changes), LFADE, RESPAWN, RESET.
+Until step 121 the port emptied the particle pool at the respawn (`part_clear`).
 
 **Checks** (`out/` tracer of `0x44baf0`, `0x453890`, `0x45bd50`, `0x451120`, `0x456730`..`0x456790`, with her feet
 moved into Level_03's pit volume 692 at 4 s):
@@ -922,3 +924,65 @@ moved into Level_03's pit volume 692 at 4 s):
 - **The reset list.** On Level_07 (no SaveAuto in 60 s) she takes seeds 1003 and 1004, and the pit's loss resets
   both (the count goes back to 0) and starts her at her `.ins` place.
 - **The 60 s logs** of all 15 levels are equal to step 119's but for the new lines.
+
+### 14.1 The fade (type 210, `0x45bbe0` .. `0x45c45c`)
+
+Levels 1 to 8 each make one type-210 object in their init (message 1200), which the ctor `0x45bbe0` stores in
+`[0x558618]` (vtable `0x4bd510`, size `0x19c`; its init, slot 1 `0x45bcd0`, clears it), and send it three 455s. Its
+three objects are ice-cream cones with a mint scoop (Level_03's model 45, scale 0.42; Level_04's and Level_07's model
+44) parked out of sight in the level. When her loss's controller starts the fade, they swing in front of the camera,
+cover the screen and swing out again over 2 s, the respawn halfway (0.5 s in, for a pit's loss).
+
+**Messages** (the handler, slot 15 `0x45bda0`; then the base handler `0x456a40`):
+
+| id | args | does |
+|---|---|---|
+| 455 | fade, obj | obj's listener `+0x9c` = `0x4d62ec`, `+0x128` and `+8` bit `0x20`; then `+0x16c`[`+0x188`++] = obj. It is not detached |
+| 456 | fade, n | `0x45bd50`(n × 0.01, not below 0). No script sends it |
+| 457 | fade | when `+0x17c` is set: the three objects out of their sectors (`0x413b10`), `+0x17c` = 0. No script sends it |
+
+**`0x45bd50(len)`**: when a fade runs (`+0x17c`), its three objects leave their sectors; then `+0x17c` = 1, `+0x180`
+= `+0x184` = len.
+
+**The tick** `0x45bd10`, from Game::Frame at `0x40317c` just after the dialogue's: `+0x180` −= the game's dt
+(`[0x55a110]`, the frame before's). At 0 or below `+0x17c` = `+0x18c` = 0 and the objects stay where they were last
+put. Else `0x45bea0`:
+
+- the camera object as the dialogue reads it (DIALOG.md §2): the fov, the eye and the rows c0 (up × forward), c1
+  (up), c2 (forward);
+- u = `+0x180` / `+0x184`, 1 down to 0; cos and sin of u π, stored as floats;
+- for each object k: the axes `+0x34` = −c0, `+0x40` = c2, `+0x4c` = c1, then turned by u π in the `+0x34`/`+0x40`
+  plane (X′ = cos X − sin Y, Y′ = sin X + cos Y); object 1 also by π in the `+0x40`/`+0x4c` plane (upside down);
+- a, b, d: object 1 a = 0, b = (1 − u) × 310 − 85, d = 100; objects 0 and 2 a = 28 and −28, b = 85 − (1 − u) × 320,
+  d = 115. So objects 0 and 2 come down from above and object 1 up from below, side by side;
+- `+0xc` = the eye, the re-cell `0x413ab0(0)` (the camera's sector, as the cards), then `+0xc` += s a c0 + s b c1 +
+  d c2 (`0x45c470` for the last), s = tan(fov / 2) / tan(17.5 degrees); the scale `+0x58` = `+0x5c` = `+0x60` = 0.09 s;
+- `+0x64` = `+0x78` = 0, `+0x24` = −1, `+0xc4` = −1, the pose (slot 3 with −1), `+0x78` = 10, as type 110's cards;
+- while `+0x180` > `+0x184` × 0.5 and `+0x18c` is clear, the particles `0x490d40` (PARTICLE.md §14); `+0x18c` is set
+  after object 2, so only the first frame starts them.
+
+**Precision.** The x87 runs at 24 bits, but its precision control rounds only `fadd`, `fsub`, `fmul`, `fdiv` and
+`fsqrt`: `fsin` and `fcos` give extended results. The two tangents (`fsin`, `fcos`, `fdivp`) are the quotient of the
+extended sine and cosine, rounded to a float once; the turn's cos and sin are stored as floats before use, and object
+1's cos π stays on the stack (−(1 − 4·10⁻¹⁵): the same float products as −1). Rounding the sine and cosine to floats
+first puts the scale 1 ulp off in about two thirds of the frames whose fov is not 70.
+
+**The port**: `src/lossfade.c` (`lossfade_place`, the matrix of `0x45bea0`); `src/view.c` (`World.lf`, messages
+455–457, `lf_start` from `lose_tick`, `lf_tick` after `dialog_tick` with the frame before's dt, `lf_place`: the camera
+object from camera 0's holder when the game camera runs, else `World.cam`, the objects placed and posed as type 110's
+cards by `dial_place`). `--anim-log`: LFADE t len, LFCAM t `+0x180` fov eye axes, LFOBJ t k slot u position axes
+(scaled), LFEND t.
+
+**Checked** (`out/b121/lftr.py`: her moved into Level_03's pit at 4 s, as in §14; at the end of `0x45bea0`, `0x45c452`,
+the camera locals, `+0x180`, `+0x184` and each object's `+0xc`, axes and scale):
+
+- A harness that runs `lossfade_place` on the original's camera and `+0x180` of each frame gives its position, axes
+  and scale bit for bit in all 522 (174 frames × 3). The fov goes from 68.24 back to 70 after the respawn.
+- The port's fade comes one frame earlier on the same frames (`--vm-frames`): its loss is at VM time 427, the
+  original's fade starts at 429. That is her fall into the volume after the `--set-pos`, not the fade. Both run 181
+  frames of the fade.
+- Shots of the pit test (`--time 4.36`, `4.6`, `5.2 --set-pos 4:49,-1634,-1372`): the cones come in from above and
+  below, cover the screen with their scoops at 4.6 s, and the star billboards fill it at 5.2 s. Not compared with the
+  original's picture.
+- Shots of Level_01, 03, 07 and 08 at 15 s are byte-equal to step 120's (the 455s' `+0x128` and `+8` bits); the 15
+  levels' 60 s logs are byte-equal (no loss in them).

@@ -13,7 +13,7 @@
 /* list B's updates +0x88: 0x48ba50, 0x48b940, 0x48ead0, 0x48f150, 0x48f210, 0x48f590, 0x49b8b0, 0x46e600, 0x46e810,
  * 0x495350 / 0x495b20 (a pickup's sparkle), 0x495430 / 0x495a70 (its fade), 0x495620 (the take's burst) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
-       PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST };
+       PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -28,13 +28,16 @@ typedef struct {
     uint8_t hidden;         /* +0x50, no quad */
     int32_t mask;           /* +0x54, the cameras it is shown in */
     float org[3];           /* +0x58, a star's start, a petal's centre; the smoke's way (normalized) */
-    float dir[3];           /* +0x64, a star's way out (normalized, in the camera's plane) */
-    float pr, phi, omega;   /* +0x64, +0x68, +0x6c in a petal: its radius, its turn at the start, its speed */
+    float dir[3];           /* +0x64, a star's way out (normalized, in the camera's plane); +0x5c in the loss's fade:
+                             * its way (0x489640 builds a frame from it) */
+    float pr, phi, omega;   /* +0x64, +0x68, +0x6c in a petal: its radius, its turn at the start, its speed; in the
+                             * loss's fade pr = +0x74 (how far it flies), phi = +0x70 (its turn about y) */
     uint8_t flag;           /* +0x70, a star turns forwards (else backwards); a petal waits for its start */
     int8_t follow;          /* +0x58 in a wake's: which of the pool's wake points (0x5ceb18, 0x5ceb24) it follows */
     float phase;            /* +0x58 in type 8's: its turn about her facing (x 0.5); +0x5c in a pickup's sparkle: its
                              * turn about the pickup, in steps of the 512-step tables */
-    int32_t owner;          /* +0x58 in a pickup's sparkle: the pickup (its +0xc and +0x174 are read each frame) */
+    int32_t owner;          /* +0x58 in a pickup's sparkle: the pickup (its +0xc and +0x174 are read each frame); in
+                             * the loss's fade the object whose +0xc it starts from (read each frame) */
     uint8_t held;           /* a seed's sparkle turns about the seed's +0xc of the frame, an energy pickup's about org */
     float delay;            /* +0x84 in the take's burst: the wait before its start */
     int32_t launch;         /* +0x5c there: 1 (a seed) or 2 on its first particle, which starts the dashboard's */
@@ -44,8 +47,9 @@ typedef struct {
 } Particle;
 
 /* list T (0x58 bytes, 1000 at +0, the count +0x70cb0; 0x48dd80): timers */
-/* the update +0x4c 0x48e760; the end +0x54 0x48f770; the update 0x4895d0 (the camera's shake) */
-enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE };
+/* the update +0x4c 0x48e760; the end +0x54 0x48f770; the update 0x4895d0 (the camera's shake); the update 0x490df0
+ * (the loss's fade) */
+enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -55,6 +59,11 @@ typedef struct {
     float ang;              /* +0x30: its turn about the way, 0..6.28 */
     float next_b;           /* +0x38: the time to the next glow */
     int32_t cam;            /* +0x1c in the shake's: the camera */
+    /* the loss's fade (0x490d40): target = +0x1c, the object it follows */
+    float way[3];           /* +0x20 */
+    float period, clock;    /* +0x30, +0x34: a billboard each period, the first at once */
+    float blife;            /* +0x38: their life */
+    float turn, dist;       /* +0x3c, +0x40: their turn about y, how far they fly */
     int fn;                 /* PART_T_* */
 } PartTimer;
 
@@ -130,6 +139,14 @@ void part_convert(ParticlePool *pp, const float obj_pos[3], int32_t a, int simpl
  * hands the pool's dt to that camera's scripts' holder each frame (the host's shake), so the shake stands still
  * while the pool does. 0 with no room (the original then starts no shake) */
 int part_shake(ParticlePool *pp, int32_t cam, float life);
+/* 0x490d40(&owner+0xc, way, life, period, blife, spread, dist, n), the loss's fade (type 210, 0x45c434: life = blife =
+ * half the fade's, period 0.2, spread 0.2618 (15 degrees), dist 300, n 3): n timers of list T, turns -spread/2 ..
+ * spread/2. Each one's update 0x490df0 counts its clock down by dt and, when out, sets it to the period and takes a
+ * billboard (image 51, list 5, side 100, white; one rand() % 512: its turn). The billboard's update 0x490ea0: grey
+ * _ftol((1 - t) 255), at the owner's +0xc of the frame + (0, 0, t dist) turned about y by its turn (0x40f660), then
+ * into the frame 0x489640 builds from the way */
+void part_lossfade(ParticlePool *pp, int32_t owner, const float way[3], float life, float period, float blife,
+                   float spread, float dist, int n);
 /* 0x49b930(her, v) from the ride (0x47f304, MG_01 and MG_06; v = her new facing x the speed): the clock [0x5ceb30]
  * counts dt down; with both points (her model's markers 0 and 1, 0x4372c0(0, out, 0 / 1); have = 0: "No vector in
  * the boat for the FX", nothing else) they are kept, and when the clock is out it is set to 0.5 and one billboard

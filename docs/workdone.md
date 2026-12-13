@@ -2731,3 +2731,31 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       equal to step 119's but for the new lines (a LOSE on each level, SAVE on Level_02, 03, 08).
     - **Not done.** The fade (type 210), losses of kinds 2–4, the pool `0x459fe0` resets, the level-specific camera
       fields of `0x44b760` (as at the level's start), the music request of her start (`0x456ce0(1)`).
+121. ~~The fade of her loss (Phase 5).~~ Done 2026-12-12 ([docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §14.1,
+    [docs/PARTICLE.md](PARTICLE.md) §14):
+    - **Traced.** `out/b121/lftr.py`: her feet moved into Level_03's pit at 4 s (as step 120), then at the end of
+      `0x45bea0` (`0x45c452`) the camera locals, `+0x180`, `+0x184` and the three objects' `+0xc`, axes and scale; the
+      billboard spawns (`0x490e5b`) and each billboard update's end (`0x490fb9`), all as `%.9g`.
+    - **Found.** Type 210 (`0x45bbe0`, vtable `0x4bd510`), one per level 1–8, gets three ice-cream cones by message
+      455 (456 and 457 are never sent). Its tick `0x45bd10` (Game::Frame `0x40317c`) swings them in front of the
+      camera over the fade's 2 s, turned by u π, object 1 upside down from below, scale 0.09 tan(fov/2)/tan(17.5°).
+      Its first frame starts 3 timers per object (`0x490d40`, `0x490df0`): a billboard of image 51 every 0.2 s for
+      1 s, flying 300 up (or down) from the moving object (`0x490ea0`, `0x489640`). The respawn's `0x487a50` does not
+      empty the pool (`0x48d630` calls each entry's `+0x18`, which nothing sets), so they live on. The x87's precision
+      control does not round `fsin`/`fcos`: the tangents are the extended quotient rounded once.
+    - **Ported.** `src/lossfade.c` (`lossfade_place`); `src/particle.c` (`part_lossfade`, `lossfade_t`, `lossfade`,
+      `way_frame`, `quat_matf`); `src/view.c` (`World.lf`, messages 455–457, `lf_start` from `lose_tick`, `lf_tick`,
+      `lf_place` from camera 0's holder, `player_respawn` no longer clears the pool and stops sound event 0x61);
+      `--anim-log` LFADE, LFCAM, LFOBJ, LFEND.
+    - **Checked.**
+      - A harness (`out/b121/chk.c`, which includes the port's `lossfade.c` and `particle.c`) on the original's
+        inputs: all 522 placements (position, axes, scale) and all 3,510 billboard updates (position, grey) bit for
+        bit. With the sine and cosine rounded to floats first, the scale was 1 ulp off in 351 of the 522.
+      - The port's run on the original's frames (`--vm-frames`): its loss comes one frame earlier (427 against the
+        original's fade at 429: her fall after the `--set-pos`). The billboards come in five bursts of 9 at 429, 449,
+        470, 491 and 511 against the original's 429, 450, 470, 490 and 511.
+      - Shots at 4.36, 4.6 and 5.2 s of the pit test: the cones come in, cover the screen, and the stars fill it. Not
+        compared with the original's picture. Shots of Level_01, 03, 07 and 08 at 15 s byte-equal to step 120's.
+      - The 15 levels' 60 s logs are byte-equal to step 120's (no loss in them; the first build broke every
+        dialogue: the new cases sat between 372 and the 373 it falls into).
+    - **Not done.** The fade compared on screen with the original's. The dialogue's camera in `--time` runs (ROADMAP).

@@ -41,6 +41,7 @@
 #include "view.h"
 #include "crtrand.h"
 #include "dialog.h"
+#include "lossfade.h"
 #include "ekovm.h"
 #include "face.h"
 #include "png.h"
@@ -328,6 +329,14 @@ typedef struct {
     CamFollow save_cam;      /* +0x424: the 2DCAMERA's fields from +4 */
     int32_t reset[1024];     /* 0x54415c: the objects whose slot 2 her next start runs ([0x545164] of them) */
     int nreset;
+    struct {                 /* type 210, the fade of her loss ([0x558618], vtable 0x4bd510; PLAYER_MOVE.md §14) */
+        int32_t self;        /* its slot, -1 = none */
+        int32_t obj[3];      /* +0x16c: the objects of its 455s, -1 = none */
+        int32_t n;           /* +0x188 */
+        uint8_t on;          /* +0x17c */
+        uint8_t sparked;     /* +0x18c: its particles started */
+        float t, len;        /* +0x180 (counted down), +0x184 */
+    } lf;
     Ways ways;           /* the WAY_2D objects (type 5) in the order messages 1200 made them (src/way.c) */
     uint32_t *floor_stamp;   /* per .gel polygon, the floor query that tested it last (poly+4) */
     uint32_t floor_gen;      /* 0x4ec268 */
@@ -996,6 +1005,7 @@ static int obj_setup(World *w)
     w->col_contact = -1;
     w->sbox = -1;
     w->bfly = -1;
+    w->lf.self = -1;
     w->pose_gen = 1;   /* Obj.pgen 0: never posed */
     wand_reset(&w->wand);   /* 0x455b10 from LoadLevel (0x406aa8) */
     swarm_reset(&w->swarm);
@@ -2786,6 +2796,11 @@ static void class_start(World *w, Obj *o)
         if (!w->dial) w->dial = malloc(sizeof *w->dial);
         if (w->dial) dialog_reset(w->dial, (int32_t)(o - w->obj));
     }
+    if (o->type == 210) {   /* the ctor 0x45bbe0 makes it [0x558618]; its init (slot 1) 0x45bcd0 clears it */
+        w->lf.self = (int32_t)(o - w->obj);
+        w->lf.obj[0] = w->lf.obj[1] = w->lf.obj[2] = -1;
+        w->lf.n = 0, w->lf.on = w->lf.sparked = 0;
+    }
     /* +0x128 (copied from the instance by 0x4342e0, so earlier bits stay): the player 0x61 (0x4506d0), types 100 and
      * 101 0x60 (their init 0x462230), type 111 0x60 (0x45e3d0) */
     if (o->type == 1) o->look |= 0x61, o->shadow_n = 1, o->shadow_a = 0, o->shadow_b = 1;   /* 0x450708 */
@@ -4066,6 +4081,9 @@ static void part_log(World *w, int32_t t)
             fprintf(w->animlog, " dir=%.4f,%.4f,%.4f", p->org[0], p->org[1], p->org[2]);
         else if (p->fn == PART_MOTE || p->fn == PART_MOTE_ADD)
             fprintf(w->animlog, " phase=%.4f", p->phase);
+        else if (p->fn == PART_LOSSFADE)
+            fprintf(w->animlog, " owner=%d turn=%.4f way=%.0f,%.0f,%.0f", p->owner, p->phi, p->dir[0], p->dir[1],
+                    p->dir[2]);
         else if (p->fn == PART_ORBIT || p->fn == PART_ORBIT_FADE)
             fprintf(w->animlog, " owner=%d phase=%.3f r=%.1f org=%.2f,%.2f,%.2f", p->owner, p->phase, p->pr, p->org[0],
                     p->org[1], p->org[2]);
@@ -5324,6 +5342,86 @@ static DialogHost dial_host(World *w)
     return h;
 }
 
+/* ---- type 210, the fade of her loss (0x45bbe0 .. 0x45c45c; docs/PLAYER_MOVE.md §14.1) ---- */
+
+/* 0x45bd50(len): a fade that runs takes its three objects out of their sectors (0x413b10); then +0x17c = 1 and
+ * +0x180 = +0x184 = len. --anim-log: LFADE t len */
+static void lf_start(World *w, float len)
+{
+    if (w->lf.self < 0) return;
+    if (w->lf.on)
+        for (int k = 0; k < 3; k++)
+            if (w->lf.obj[k] >= 0) obj_detach(w, (uint32_t)w->lf.obj[k]);
+    w->lf.on = 1;
+    w->lf.t = w->lf.len = len;
+    if (w->animlog) fprintf(w->animlog, "LFADE %d %.3f\n", w->vm ? w->vm->time : 0, len);
+}
+
+/* 0x45bea0, each frame of a fade: the three objects in front of camera 0's holder (lossfade_place), each re-celled at
+ * the eye (0x413ab0), then +0x64 = +0x78 = 0, the pose (slot 3) and +0x78 = 10 as type 110's cards (dial_place). In
+ * the fade's first half its first frame starts the particles 0x490d40 (each object's: way (0, 1, 0), object 1's
+ * (0, -1, 0)), +0x18c set after object 2. --anim-log: LFCAM t +0x180 fov eye axes (the camera object it read), LFOBJ
+ * t k slot u pos axes (scaled) */
+static void lf_place(World *w, float now)
+{
+    DialogCam gc;
+    const DialogCam *c = &w->cam;
+    if (w->game_cam && !w->pre_eye_fixed && cam_live(&w->camera)) {   /* camera 0's holder: +0xc r, u, f, +0x30 */
+        const CamHolder *ch = cam_cur(&w->camera);
+        gc.fov = ch->fov;
+        memcpy(gc.eye, ch->eye, sizeof gc.eye);
+        memcpy(gc.c[0], ch->r, sizeof gc.c[0]), memcpy(gc.c[1], ch->u, sizeof gc.c[1]);
+        memcpy(gc.c[2], ch->f, sizeof gc.c[2]);
+        c = &gc;
+    }
+    float half = w->lf.len * 0.5f;
+    if (w->animlog) {
+        fprintf(w->animlog, "LFCAM %d %.6f %.6f %.6f %.6f %.6f", w->vm ? w->vm->time : 0, w->lf.t, c->fov, c->eye[0],
+                c->eye[1], c->eye[2]);
+        for (int j = 0; j < 9; j++) fprintf(w->animlog, " %.6f", c->c[j / 3][j % 3]);
+        fputc('\n', w->animlog);
+    }
+    for (int k = 0; k < 3; k++) {
+        int32_t slot = w->lf.obj[k];
+        LossFadeObj lo;
+        float rows[3][4];
+        lossfade_place(c, w->lf.t, w->lf.len, k, &lo);
+        for (int r = 0; r < 3; r++) {   /* the world matrix: the axes times the scale */
+            for (int j = 0; j < 3; j++) rows[r][j] = lo.ax[j][r] * lo.scale;
+            rows[r][3] = lo.pos[r];
+        }
+        if (slot >= 0) dial_place(w, slot, rows, c->eye, now);
+        if (w->animlog) {
+            fprintf(w->animlog, "LFOBJ %d %d %d %.6f %.4f %.4f %.4f", w->vm ? w->vm->time : 0, k, slot,
+                    w->lf.t / w->lf.len, rows[0][3], rows[1][3], rows[2][3]);
+            for (int j = 0; j < 3; j++)
+                fprintf(w->animlog, " %.6f %.6f %.6f", rows[0][j], rows[1][j], rows[2][j]);
+            fputc('\n', w->animlog);
+        }
+        if (w->lf.t > half) {
+            if (!w->lf.sparked && slot >= 0 && w->part) {
+                const float way[3] = { 0, k == 1 ? -1.0f : 1.0f, 0 };
+                part_lossfade(w->part, slot, way, half, 0.2f, half, 0.261799395f, 300.0f, 3);
+            }
+            if (k == 2) w->lf.sparked = 1;
+        }
+    }
+}
+
+/* 0x45bd10 from Game::Frame 0x40317c, after the dialogue's: +0x180 -= the game's dt (the frame before's, [0x55a110]);
+ * at 0 or below the fade ends (+0x17c = +0x18c = 0; its objects stay where they are), else 0x45bea0 */
+static void lf_tick(World *w, float dt, float now)
+{
+    if (!w->lf.on) return;
+    w->lf.t = w->lf.t - dt;
+    if (!(w->lf.t > 0)) {
+        w->lf.on = w->lf.sparked = 0;
+        if (w->animlog) fprintf(w->animlog, "LFEND %d\n", w->vm ? w->vm->time : 0);
+        return;
+    }
+    lf_place(w, now);
+}
+
 /* ---- the voice controller's host (src/voice.c): the holder's speaker and the VM's variables ---- */
 static void voice_face(void *user, int talk)
 {
@@ -5755,7 +5853,7 @@ static void script_drain(World *w, Script *sc)
             continue;
         }
         if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
-                   m->id != 418 && m->id != 419 && m->id != 406))
+                   m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457))
             continue;
         switch (m->id) {
         case 30:
@@ -5928,6 +6026,28 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 1 && m->nargs >= 3 && msg_obj(w, m->args[2])) {
                 obj_detach(w, m->args[2] & 0xffffff);
                 tools_set(&w->tools, m->args[1], (int32_t)(m->args[2] & 0xffffff));
+            }
+            break;
+        case 455:   /* [fade, obj], type 210's handler 0x45bda0: obj's listener +0x9c = 0x4d62ec, +0x128 and +8 bit
+                     * 0x20, then +0x16c[+0x188++] (not detached: it stays where it is until a fade) */
+            if (o->type == 210 && (int32_t)slot == w->lf.self && msg_obj(w, m->args[1])) {
+                Obj *c = msg_obj(w, m->args[1]);
+                c->look |= 0x20, c->moves = 1;
+                if (w->lf.n < 3) w->lf.obj[w->lf.n] = (int32_t)(m->args[1] & 0xffffff);
+                w->lf.n++;
+            }
+            break;
+        case 456:   /* [fade, n]: 0x45bd50(n x 0.01, not below 0); no script sends it */
+            if (o->type == 210 && (int32_t)slot == w->lf.self) {
+                float len = (float)(int32_t)m->args[1] * 0.01f;
+                lf_start(w, len < 0 ? 0 : len);
+            }
+            break;
+        case 457:   /* [fade]: a fade that runs stops, its objects out of their sectors; no script sends it */
+            if (o->type == 210 && (int32_t)slot == w->lf.self && w->lf.on) {
+                for (int k = 0; k < 3; k++)
+                    if (w->lf.obj[k] >= 0) obj_detach(w, (uint32_t)w->lf.obj[k]);
+                w->lf.on = 0;
             }
             break;
         case 372:   /* [owner, i, obj], type 110's handler 0x45c7c0 (0x45c7df): obj gets MocapCha (App+0x50, 0x435900),
@@ -6693,8 +6813,10 @@ static void player_loss(World *w, int32_t kind)
  * message mask's bit 1 set 0x4495a0, +0x2f4 = 2), the reset list's walk 0x456740 (slot 2 of each, then its delays
  * dropped 0x449e40; the list emptied), 0x459fe0 (the active entries of the pool at 0x5451b8: its manager is not
  * ported), the NPCs' reset 0x44a7e0, and her start 0x44b760(0): the controller's state 0 with 1 s, her restart
- * 0x450cb0(0), the HUD's 0x457b30 (the KeyFinder's state 2, 0x459230), the particle pool's clear 0x487a50, the camera
- * feed's stick switch 0x44b7b2, the voice controller's reset 0x471880, the stream's stop with +0x11 (0x44b846) and
+ * 0x450cb0(0), the HUD's 0x457b30 (the KeyFinder's state 2, 0x459230), 0x487a50 (the pool's 0x48d630 calls each live
+ * entry's +0x18, which no take sets, so every particle lives on; [0x5cafe8]++; 0x4902e0 stops sound event 0x61 and
+ * clears the flags 0x5cdab4, 0x5cdac8, 0x5cdac4 of 0x48f8e0, not ported), the camera feed's stick switch 0x44b7b2,
+ * the voice controller's reset 0x471880, the stream's stop with +0x11 (0x44b846) and
  * the swarm's slot 2 ([0x558654]). --anim-log: RESPAWN t */
 static void player_respawn(World *w, Script *sc)
 {
@@ -6712,7 +6834,7 @@ static void player_respawn(World *w, Script *sc)
     w->lose_state = 0, w->lose_clock = 1.0f;
     player_restart(w);
     w->hud.kf_state = 2;
-    if (w->part) part_clear(w->part);
+    snd_event_stop(0x61, NULL);   /* 0x4902e0 */
     w->cam_stick = 1;
     w->voice.state = 0, w->voice.starting = w->voice.playing = 0, w->voice.shown = 0;
     if (w->voice.box) textbox_init(w->voice.box);
@@ -6729,8 +6851,8 @@ static void player_respawn(World *w, Script *sc)
 
 /* 0x44baf0 for player 0, each frame with its dt: state 0 counts the clock down to 0 or below, then state 1; state 1
  * waits for her state 2 (her +0xb8, 0x453ba0), then state 2 with the clock = her +0x300, the fade (type 210's
- * 0x45bd50(2.0), not ported) at once when that is not above 0.5; state 2 counts down, the fade when it passes 0.5,
- * and at 0 or below the respawn. --anim-log: LOSE t state clock on each change, FADE t */
+ * 0x45bd50(2.0), lf_start) at once when that is not above 0.5; state 2 counts down, the fade when it passes 0.5,
+ * and at 0 or below the respawn. --anim-log: LOSE t state clock on each change, LFADE t len */
 static void lose_tick(World *w, Script *sc, float dt)
 {
     Player *p = &w->player;
@@ -6744,12 +6866,12 @@ static void lose_tick(World *w, Script *sc, float dt)
         if (p->state != 2) break;
         w->lose_state = 2;
         w->lose_clock = p->loss_t;
-        if (!(w->lose_clock > 0.5f) && w->animlog) fprintf(w->animlog, "FADE %d 2.0\n", sc->vm->time);
+        if (!(w->lose_clock > 0.5f)) lf_start(w, 2.0f);   /* [0x558618]'s 0x45bd50(2.0) */
         break;
     case 2: {
         int above = w->lose_clock > 0.5f;
         w->lose_clock = w->lose_clock - dt;
-        if (!(w->lose_clock > 0.5f) && above && w->animlog) fprintf(w->animlog, "FADE %d 2.0\n", sc->vm->time);
+        if (!(w->lose_clock > 0.5f) && above) lf_start(w, 2.0f);
         if (!(w->lose_clock > 0)) player_respawn(w, sc);
         break;
     }
@@ -6820,6 +6942,7 @@ static void game_frame(World *w, Script *sc)
         dialog_tick(w->dial, &h, &w->cam, w->fdt, now);
         dial_log_cam(w);
     }
+    lf_tick(w, w->vip_dt, now);   /* Game::Frame 0x40317c: type 210's 0x45bd10 with the frame before's dt */
     w->vip_dt = w->fdt;   /* the VarInterpolators' and the particles' step, after this frame's VM tick: at the next
                            * game_frame's start */
     {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
