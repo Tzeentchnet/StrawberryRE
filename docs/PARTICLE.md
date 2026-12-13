@@ -626,3 +626,11 @@ each, the turn). Near the eye (within 2,449.5) they are image 51, added, flying 
 0.3 s, growing from 50 to 120 and fading (`0x491400`). Farther, one round of image 57, side 160, 40 out, turned by
 the way's slope, held at age 0 while the object stays far and seen (`0x4912a0`). Ported in step 128: `part_spin`,
 `PART_T_SPIN`, `PART_SPIN_NEAR`, `PART_SPIN_FAR` (`src/particle.c`); the host's `obj_d2` and `marker1`.
+
+## 20. Tool 4's butterflies' sparkles (list B)
+
+When tool 4 is picked, its controller ([TOOLS.md](TOOLS.md) §10.6) throws two sparkles at each of its five
+butterflies (`0x48b5a0`): list B, life 0.35, image 65, kind 5 (added), side 20, grey 0x80, alpha 0xff, one rand() %
+512 each (the turn). Their update `0x48b640`: side += dt × 150, grey `fistp((1 − t) × 255)`. Ported in step 129:
+`part_flutter_spark` and `PART_FLUTTER` (`src/particle.c`); 623 of 623 updates traced on Level_07 equal. The same
+function's two other callers, kind 0's and kind 1's controllers (`0x48a5b9`, `0x48ac4d`), are not ported.

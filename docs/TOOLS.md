@@ -772,8 +772,8 @@ The jumper (PLAYER_MOVE.md §8.2) reads `+0xbfc` = 2 through J`+0`:
 
 ### 10.4 Not ported
 
-The particles of the take-off and the landing (`0x49ba20`), tool 4's controller `+0xc78` (`0x48b450`, its sound
-`0x48b5a0`) and `+0x800`. The hurt's end of the ride (`0x480210`) and `+0xd18` are §6.
+The particles of the take-off and the landing (`0x49ba20`) and `+0x800`. The hurt's end of the ride (`0x480210`)
+and `+0xd18` are §6. Tool 4's controller `+0xc78` is §10.6 (step 129).
 
 ### 10.5 Checked
 
@@ -792,11 +792,57 @@ Level_07, difficulty 0 (2026-12-07):
 The viewer's other lines are byte-equal to the last build's on Level_01–04, 08, MG_02, Garden and Level_07 (with the
 box's, the wand's and the plant's keys).
 
+### 10.6 Tool 4's controller `+0xc78`: the butterflies about her
+
+Her ctor `0x4506d0` makes a 0x100-byte controller (`0x48b1a0`, the player at `+0`) that flies five little butterflies
+about her while tool 4 is picked. Ported in `src/flutter.c` (step 129). Each butterfly is 0x30 bytes from `+4`: where
+it heads from her `+0xc` (`+0`), its place (`+0xc`), its heading (`+0x18`, y 0), a timer (`+0x24`), its size
+(`+0x28`) and its picture (`+0x2c`). `+0xf4` is the state, `+0xf8` the game clock of the last sparkles, `+0xfc` the
+fade.
+
+- **The ctor** `0x48b1a0`: size = rand() / 32767 × 30 + 40 and picture 58 + i % 3 of the common bank for each, then
+  `0x48b220` about her `+0xc`; state 0, `+0xf8` = −1. The fade is left as operator new gave it (−1.75e‑26 in the
+  traced run, at most 0).
+- **The reset** `0x48b220` (also `0x48b540` from her start `0x4513c0`, at `0x4515f8`): each one's goal `0x48b130`
+  (y = r × 150 + 50, then x and z = r × 400 − 200: 3 rand()), its place her `+0xc` + that, a heading of
+  (2r − 1, 0, 2r − 1) normalized (2 rand()) and its timer 0. 25 rand() in all. Her start runs once from her ctor and
+  twice more in her begin (`0x450cb0`, `0x450c40`), and again at each start after a loss: with the ctor's 30, every
+  level draws 105 before the first frame.
+- **The frame** `0x48b450`, the first of her slot 4's controllers (`0x451b41`, before kind 0's, which draws rand()
+  too), by the game's dt `[0x55a110]` of the frame before and the game clock `[0x50d174]+0x20`:
+  - state 0, tool 4 picked: state 1; with the fade at most 0 the reset about her; the step; the sparkles if the clock
+    is 0.3 or more from `+0xf8` (`0x48b550`: `+0xf8` = the clock, `0x48b5a0` at each one's place); the fade 1.
+  - state 1: tool 4 put away, the fade −= dt × 4 and, once at most 0, state 0 and nothing drawn; tool 4 picked, the
+    fade += dt × 4 up to 1. Then the step.
+- **The step and the draw** `0x48b2e0`: the colour `fistp(fade × 255) << 24 + 0x808080`. Each one's timer −= dt;
+  out (at most 0), a new goal and timer = (r × 1.5 + timer) + 1. Its target is her `+0xc` + the goal. Its heading
+  turns toward the target by dt × 3 of the gap (`0x4474e0`, `0x447450`, `0x447560`; cos and sin of the result), it
+  moves dt × 550 along it, and its height closes on the target's by dt × 3 of the difference. `0x48ad70` then adds
+  it to camera 0's batches of list 4 (12 vertices, sorted by its place).
+- **The wings** `0x48ad70(pos, dir, img, clock × 5, size, colour)`: w = (dir.z, 0, −dir.x) and u = w × dir, both
+  normalized. The flap's step is k = `fistp(sin[fistp(clock × 5 × 512) & 511] × 110) & 511` (the 512-step tables
+  `0x5cb804`, `0x5cc814`), the same for all five. Each wing is the quad pos, pos − dir × size/2, that + q × size/2,
+  pos + q × size/2, with q = cos[k] w + sin[k] u for one and −cos[k] w + sin[k] u for the other (uvs 0.99/0.01).
+- **The sparkles** `0x48b5a0(at)`: two particles of list B (life 0.35, image 65, list 5, side 20, grey 0x80, alpha
+  0xff, a turn of rand() % 512 each). Their update `0x48b640`: side += dt × 150, grey `fistp((1 − t) × 255)`
+  (PARTICLE.md §20). `0x48b5a0` has two other callers, kind 0's controller (`0x48a5b9`) and kind 1's (`0x48ac4d`),
+  not ported (§11).
+
+**Checked** (step 129). `out/b129/btr.py LEVEL S DIR [--keys ..] [--shot T]` traces the original: the controller's
+frames (before and after), the ctor, resets and starts with her `+0xc` and the stream's count, the wings' vertices,
+the sparkles and their updates, and the rand() values. `out/b129/mk.py` and `out/b129/chk.c` replay them through
+`src/flutter.c`. On Level_07 with "3:NEXT 3.5:NEXT 4:NEXT 9:NEXT 10:PREV" (tool 4 at 4 s, put away at 9 s, picked
+again at 10 s), 14 s: 719 frames, the last start and 3,590 butterflies' wings are bit-exact (vertex 11's colour is
+stored after the traced point), and 623 of 623 sparkle updates. The three resets' places in the viewer equal the
+original's, and its stream stands at 55 draws after them as the original's. Tool 4 is picked at 4.00 s in both.
+The picture: the butterflies by her as in the original's at 5 s.
+
 ## 11. Open
 
 - The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the
   outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's glows
-  (§9.5); tool 4's particles (§10.4). Tool 3's HUD timed by the frames' dt, as the original's (§9.6).
+  (§9.5); tool 4's particles (§10.4); the sparkles `0x48b5a0` from kind 0's and kind 1's controllers (`0x48a5b9`,
+  `0x48ac4d`; §10.6). Tool 3's HUD timed by the frames' dt, as the original's (§9.6).
 - The hurt's other kinds: who sends kinds 1, 3, 4 (the slot-36 calls not ported: `0x45b2c0`, type 102's `0x463310`,
   the NPCs' `0x463ef0`, type 70's `0x46c210`; [GASJET.md](GASJET.md) §10); `+0xd2c`'s conversion (§6.2).
 - Type 325's sparkles and screen effect (`0x490350`, `0x495cf0`), and its return checked against the original (§6.4).

@@ -2905,3 +2905,29 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - The 60 s logs against step 127: 13 levels byte-equal. Level_03 gains its init timers, and Level_07 the
         sparks, sound 0x1c and a moved rand() stream. Tool 4's controller `0x48b1a0` (5 draws) is the last of
         the original's Level_07 callers in its first 10 s that is not ported.
+129. ~~Tool 4's controller: the butterflies about her (Phase 5).~~ Done 2026-12-13 ([docs/TOOLS.md](TOOLS.md) §10.6;
+    [PARTICLE.md](PARTICLE.md) §20). The roadmap listed tool 4's controller `0x48b1a0` as the last of the original's
+    Level_07 rand() callers in its first 10 s that was not ported.
+    - **Found.** `tools/randcount.py` on all 15 levels (30 s each): every level draws 105 rand() in tool 4's
+      controller before its first frame (her ctor's 30, then 25 in each of her three starts), whether or not tool 4
+      is ever picked. The controller is five little butterflies (images 58..60) that fly about her while tool 4 is
+      picked, each two flapping wing quads in list 4, fading out in 0.25 s when it is put away, with two sparkles
+      at each when it is picked. None of it was ported.
+    - **Ported.** `src/flutter.c`: the ctor `0x48b1a0`, the reset `0x48b220` / `0x48b540` (her creation's start,
+      both starts of her begin, her start after a loss), the frame `0x48b450` (first of her slot 4's controllers),
+      the step `0x48b2e0` with the angle helpers, the wings `0x48ad70` (drawn among list 4's entries after the
+      clouds), the sparkles' check `0x48b550`; `part_flutter_spark` and its update `0x48b640` in `src/particle.c`.
+    - **Checked.**
+      - `out/b129/btr.py` traces the original on Level_07 with tool 4 picked at 4 s, put away at 9 s and picked
+        again at 10 s; `out/b129/chk.c` replays 719 frames, the last start and 3,590 butterflies' wings through
+        `src/flutter.c`, all bit-exact; 623 of 623 sparkle updates equal.
+      - The viewer's three resets are at the original's places, and its stream is at the original's count after
+        the first two (55 draws). By her begin the viewer is 193 draws behind the original (2,242 against
+        2,435): `out/b129/win.py` puts them on types 130 and 360's sprite markers (`0x491de0` from `0x45fd90`, 28
+        calls, and `0x466600`, 12 calls, with `0x491e40`), not ported. This gap was there before this step.
+      - Shots: the butterflies by her as in the original's at 5 s; Vulkan equal to D3D11.
+      - The 60 s logs against step 128: on all 15 levels only the FLUTR lines are new, and the rand() stream moves
+        by the 105 draws.
+      - The A/B tools: Level_07's blend score from 15.75 to 0.03; its animation score from 5.91 to 38.59 and
+        Level_06's from 18.35 to 29.27; sound on Level_01 152 to 196 and Level_07 659 to 860. With the 193 draws
+        of types 130 and 360 still missing, these scores are not a measure of this step.

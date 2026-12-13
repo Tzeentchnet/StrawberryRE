@@ -47,6 +47,7 @@
 #include "sprite.h"
 #include "town.h"
 #include "wind.h"
+#include "flutter.h"
 #include "ekovm.h"
 #include "face.h"
 #include "png.h"
@@ -294,6 +295,9 @@ typedef struct {
     Player player;       /* the type-1 object's state (src/player.c); one player at most (0x404ea0) */
     int32_t player_slot; /* her object slot, -1 = none */
     Tools tools;         /* her tools' controllers +0xc98, +0xc7c, +0xcb8 (src/tool.c), set by message 495 */
+    Flutter flutter;     /* tool 4's controller +0xc78 (src/flutter.c): the butterflies about her */
+    FlutterQuad flutq[FLUTTER_N];   /* their wings of the frame (0x48ad70, list 4) */
+    int nflutq;
     Plants plants;       /* type 60, the dream plants tool 1 grows (src/plant.c; the list 0x559800) */
     /* tool 2 (docs/TOOLS.md §8): her StrawberryBox (message 333, +0xc10) and its fall (type 350's tick), the locks
      * (type 150, the list 0x559858) */
@@ -869,18 +873,21 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
     int nc = 0;
     for (int k = 0; k < w->ncloud && nc < 256; k++)
         if (w->cloud[k].built) cl[nc++] = k;
-    int total = ns + nc;
+    int nf = w->paused ? 0 : w->nflutq;   /* tool 4's butterflies (0x48ad70, list 4): after the clouds */
+    int total = ns + nc + nf;
     if (!total) return;
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
-    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256];
-    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256];
+    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 + FLUTTER_N];
+    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 + FLUTTER_N];
     int n = 0;
     for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets', the
                                          * sprite module's, the clouds' */
         const float *pos;
-        if (i >= ns)
+        if (i >= ns + nc)
+            pos = w->flutq[i - ns - nc].sort;
+        else if (i >= ns)
             pos = w->cloud[cl[i - ns]].sort;
         else if (i >= nt + sq)
             pos = g_spr.m[i - nt - sq].pos;
@@ -912,6 +919,19 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
             PartVert pv[6];
             StsVertex v[6];
             RhiTexture *t;
+            if (i >= ns + nc) {   /* a butterfly of tool 4: list 4 */
+                const FlutterQuad *q = &w->flutq[i - ns - nc];
+                if (pass || !(t = text_texture(dev, w, q->img))) continue;
+                StsVertex fv[12];
+                for (int j = 0; j < 12; j++) {
+                    fv[j].x = q->v[j].x, fv[j].y = q->v[j].y, fv[j].z = q->v[j].z;
+                    fv[j].color = q->v[j].c;
+                    fv[j].u = q->v[j].u, fv[j].v = q->v[j].v;
+                }
+                rhi_set_texture(dev, 0, t);
+                rhi_draw_immediate(dev, RHI_TRIANGLES, fv, 12, sizeof fv[0]);
+                continue;
+            }
             if (i >= ns) {   /* a cloud: list 4 */
                 const Cloud *c = &w->cloud[cl[i - ns]];
                 if (pass || !(t = cloud_texture(dev, w, c))) continue;
@@ -1411,6 +1431,14 @@ static void player_start_frame(Player *p)
     p->frame_set = 1;
 }
 
+/* 0x48b540 from her start 0x4513c0 (0x4515f8): tool 4's butterflies put about her +0xc again (25 rand()); --anim-log
+ * FLUTR her, the stream's seed after it */
+static void flutter_start(World *w, const float at[3])
+{
+    flutter_reset(&w->flutter, at);
+    if (w->animlog) fprintf(w->animlog, "FLUTR %.9g %.9g %.9g seed=%u\n", at[0], at[1], at[2], crt_rand_seed());
+}
+
 static void player_begin(World *w)
 {
     if (w->player_slot < 0 || w->player_started) return;
@@ -1429,11 +1457,13 @@ static void player_begin(World *w)
     player_way_snap(&w->ways, w->player.pos, dir);
     player_start_frame(&w->player);
     player_face(&w->player, dir);
+    flutter_start(w, w->player.pos);
     cam_restart(&w->camera, ax);
     player_drop(w, 0);
     player_way_snap(&w->ways, w->player.pos, dir);   /* 0x450c40: the start from her feet */
     player_start_frame(&w->player);
     player_face(&w->player, dir);
+    flutter_start(w, w->player.pos);
     w->player.reverse = 0;   /* 0x4514fe */
     /* 0x45146f: her controller's slot 6 (+0x7dc, 0x4359d0) drops what was posted before her start: the creation's
      * request 0 and the init's (MG_05's ride start 0x44), so the ride's first 0x4c (1009) wins in the frame that
@@ -1476,6 +1506,7 @@ static void player_restart(World *w)
     player_jump_reset(p);
     plat_reset(w);
     player_start(p);
+    flutter_start(w, p->pos);
     if (w->save_on) *cam_follow(&w->camera) = w->save_cam;
     else cam_restart(&w->camera, ax);
     player_drop(w, 0);
@@ -3006,6 +3037,11 @@ static void class_start(World *w, Obj *o)
         player_owned_init(&w->player, w->level_index, w->difficulty);
         player_start(&w->player);
         w->player_slot = (int32_t)(o - w->obj);
+        {   /* her ctor's 0x48b1a0 (30 rand()), then the start's 0x48b540 (25), both about her +0xc then */
+            const float *at = w->ins.model[o->model].inst[o->inst].pos;
+            flutter_ctor(&w->flutter, at);
+            flutter_start(w, at);
+        }
         w->logged_req = -2;
         const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
         w->player_id = in->id;
@@ -5955,6 +5991,13 @@ static void tool_tick_all(World *w, float dt, float now)
         fprintf(w->animlog, "INFO %d tool %d anim %d layers %u feet %.3f %.3f %.3f\n", (int)frame_t(w, now),
                 w->player.tool, anim, b ? b->nlayer : 0, w->player.pos[0], w->player.pos[1], w->player.pos[2]);
     }
+    /* 0x48b450, the first of the controllers: tool 4's butterflies, with the game clock [0x50d174]+0x20; --anim-log:
+     * FLUT t state fade last n and the first one's pos (while shown) */
+    w->nflutq = flutter_frame(&w->flutter, w->part, w->player.tool, w->player.pos, dt, now, w->flutq);
+    if (w->animlog && (w->nflutq || w->flutter.state))
+        fprintf(w->animlog, "FLUT %d %d %.9g %.9g %d %.9g %.9g %.9g\n", (int)frame_t(w, now), w->flutter.state,
+                w->flutter.fade, w->flutter.last, w->nflutq, w->flutter.b[0].pos[0], w->flutter.b[0].pos[1],
+                w->flutter.b[0].pos[2]);
     for (int k = 0; k < TOOL_NCTL; k++) {
         int32_t slot = w->tools.ctl[k].obj;
         if (slot < 0 || (uint32_t)slot >= w->ins.nslots || w->obj[slot].model < 0) continue;

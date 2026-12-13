@@ -14,10 +14,10 @@
 /* list B's updates +0x88: 0x48ba50, 0x48b940, 0x48ead0, 0x48f150, 0x48f210, 0x48f590, 0x49b8b0, 0x46e600, 0x46e810,
  * 0x495350 / 0x495b20 (a pickup's sparkle), 0x495430 / 0x495a70 (its fade), 0x495620 (the take's burst), 0x494e20 (a
  * bonus collector's sparkle), 0x495030 (its take's), 0x492250 (the sprite module's glow, src/sprite.c), 0x491400 /
- * 0x4912a0 (a pinwheel's spark near / far, type 240) */
+ * 0x4912a0 (a pinwheel's spark near / far, type 240), 0x48b640 (a sparkle of tool 4's butterflies) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
-       PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR };
+       PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -191,6 +191,11 @@ PartTimer *part_take_jet(ParticlePool *pp);
 void part_stars(ParticlePool *pp, const float at[3], int32_t mask, const int cam_on[4], const PartAxes cam[4]);
 /* 0x48d700's walk of lists T, B and M with the frame's dt ([0x55a110]) */
 void part_frame(ParticlePool *pp, float dt);
+/* 0x48b5a0(at), when tool 4 is picked (src/flutter.c): two sparkles of list B at at (life 0.35, image 65, list 5,
+ * side 20, grey 0x80, alpha 0xff, one rand() % 512 each: the turn). Their update 0x48b640: side += dt x 150, grey
+ * fistp((1 - t) x 255) */
+void part_flutter_spark(ParticlePool *pp, const float at[3]);
+
 /* 0x48e6c0(start, &target+0xc, ..): tool 3's spark from the wand's tip to an object, a timer of list T whose update
  * 0x48e760 spirals about the way and drops sparkles; its life (the distance x 0.00125) is returned, 0 with no room */
 float part_spark(ParticlePool *pp, const float start[3], int32_t target, const float to[3]);

@@ -916,6 +916,32 @@ static void spin_far(const ParticlePool *pp, Particle *p)
     else p->age = 0;
 }
 
+void part_flutter_spark(ParticlePool *pp, const float at[3])
+{
+    for (int k = 0; k < 2; k++) {
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        p->age = 0;
+        p->life = 0.35f;                              /* 0x3eb33333 */
+        p->fn = PART_FLUTTER;
+        p->img = 65;                                  /* the common bank's + 0x4f38 */
+        p->kind = 5, p->uv = 0;
+        p->ang = (int32_t)(crt_rand() % 0x200u);      /* 0x41ffc0(0x200) */
+        p->size = 20.0f;                              /* 0x41a00000 */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+        memcpy(p->pos, at, sizeof p->pos);
+    }
+}
+
+/* 0x48b640 */
+static void flutter_spark(Particle *p, float dt)
+{
+    p->size = dt * 150.0f + p->size;   /* 0x4bbd8c */
+    float g = (1.0f - p->t) * 255.0f;  /* 0x4bb250, 0x4bbf60: stored, then fistp */
+    uint8_t c = (uint8_t)lrintf(g);
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = c;
+}
+
 void part_frame(ParticlePool *pp, float dt)
 {
     for (int i = 0; i < pp->nt; i++) {   /* list T */
@@ -965,6 +991,7 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_SPR_GLOW: spr_glow(p); break;
             case PART_SPIN_NEAR: spin_near(pp, p); break;
             case PART_SPIN_FAR: spin_far(pp, p); break;
+            case PART_FLUTTER: flutter_spark(p, dt); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);

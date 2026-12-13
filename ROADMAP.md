@@ -250,17 +250,24 @@ graphics API directly.
       [docs/COLLECT.md](docs/COLLECT.md) §6), MG_02's game (types 70 and 71 and the sprite module,
       [docs/TOWN.md](docs/TOWN.md)), the clouds (types 230–232: their puffs and the no-collide list,
       [docs/CLOUD.md](docs/CLOUD.md)), the blowers (type 170: the wind that pushes her and its leaves,
-      [docs/WIND.md](docs/WIND.md)), the pinwheels (type 240 and their glitter, [docs/PINWHEEL.md](docs/PINWHEEL.md))
-      are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115, 116–128). Left:
+      [docs/WIND.md](docs/WIND.md)), the pinwheels (type 240 and their glitter, [docs/PINWHEEL.md](docs/PINWHEEL.md)), tool 4's
+      butterflies (its controller `+0xc78` and their sparkles, [docs/TOOLS.md](docs/TOOLS.md) §10.6)
+      are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115, 116–129). Left:
       - the objects the original makes at run time
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
       - the hurt's other callers: type 102's slot 62, the NPCs' handler `0x463ef0` ([docs/GASJET.md](docs/GASJET.md)
         §10; `0x45b2c0` never runs)
-      - the sprite module's other users, types 120, 130 and 360 ([docs/TOWN.md](docs/TOWN.md) §4.4)
-      - the other rand() users not ported, such as tool 4's controller `0x48b1a0` (5 draws in Level_07's first
-        10 s, the last one there not ported), which keep the stream off the original's
+      - the sprite module's other users, types 120, 130 and 360 ([docs/TOWN.md](docs/TOWN.md) §4.4): types 130
+        and 360's markers (`0x45fd90`, `0x466600` → `0x491de0`, `0x491e40`) are the 193 draws Level_07's load
+        is behind the original's by her begin (step 129)
+      - the other rand() users not ported, which keep the stream off the original's. The census of step 129
+        (`tools/randcount.py`, 30 s of each level): `0x496610`, `0x4967d0`, `0x496730`, `0x496e90`, `0x4968b0`,
+        `0x4970a0` (Garden 330, Level_01 1,546, Level_03 1,464), `0x4889d0` (Level_01 945, Level_08 792),
+        `0x49d650`, `0x496b60`, `0x496a60` (Level_08 5,418), `0x46f240` (Level_02 474, Level_04 42, Level_05
+        132), `0x466130` (Level_02 30), `0x499cd0` and `0x46aca0` (MG_04 74); the sparkles `0x48b5a0` of kind 0's
+        and kind 1's controllers ([docs/TOOLS.md](docs/TOOLS.md) §10.6)
       - the camera's motions no script uses (kinds 1, 4, 7, 8 and 9; [docs/CAMERA.md](docs/CAMERA.md) §9)
       - the FX `0x494770` of the locks' sequence ([docs/HUD.md](docs/HUD.md) §7)
       - cartoon outlines, the shader-less paths of the non-skinned meshes (`0x444870`, `0x445a40`), particles; the
@@ -349,7 +356,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–128 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–129 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
