@@ -634,3 +634,19 @@ butterflies (`0x48b5a0`): list B, life 0.35, image 65, kind 5 (added), side 20, 
 512 each (the turn). Their update `0x48b640`: side += dt × 150, grey `fistp((1 − t) × 255)`. Ported in step 129:
 `part_flutter_spark` and `PART_FLUTTER` (`src/particle.c`); 623 of 623 updates traced on Level_07 equal. The same
 function's two other callers, kind 0's and kind 1's controllers (`0x48a5b9`, `0x48ac4d`), are not ported.
+
+## 21. The bags' flashes and glows (lists T and B)
+
+Type 130 ([TOWN.md](TOWN.md) §4.4) uses two of the pool's lists.
+
+- **The landing's burst `0x492420`.** It takes 20 list-T entries, each with life 1.5 and its own sprite mark
+  (`0x491de0`, 5 rand()). Each entry's way is (2r − 1, 2r + 1, 2r − 1), normalized. The entry moves rand01 × 70 + 30
+  along that way, then the way is scaled by 200 (9 rand() an entry).
+  - Its update `0x492560`: way y −= dt × 200, pos += dt × way, alpha 255, or 255 × (1 − 2(t − 0.5)) after half its
+    life. Then the module's flash (picture 8, side 100 pulsing) with its mark, through `PartHost.spr_flash`.
+  - Ported in step 131: `part_spr_burst` and `PART_T_SPRFLASH`. Its 20 entries are bit-exact against the
+    original's for the traced seed and point (`out/b131/chk.c`).
+- **The glows that follow a bag `0x4922b0`.** Every 0.2 s it adds a list-B particle: image 16, kind 5, life 0.7,
+  one rand() % 512 for the turn.
+  - Its update `0x492360`: grey `fistp(f × 90)`, set at the object's `+0xc` plus a lift.
+  - Ported as `spr_mark_glow_obj` (`src/sprite.c`) and `PART_SPR_FOLLOW`.

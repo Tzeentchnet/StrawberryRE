@@ -190,6 +190,8 @@ typedef struct {
     NpcPoint *npts;          /* type 50, an NpcPath: its records per trajectory point (+0x16c, message 304) */
     TownBonus *tbonus;       /* type 70, a bonus of MG_02's game (src/town.c); NULL = none */
     TownGame *tgame;         /* type 71, MG_02's game */
+    SprMark *mark;           /* the sprite module's marks (0x491de0): type 360's +0x178 (one), type 130's +0x194 (7) */
+    struct Bag *bag;         /* type 130 (the bag of icons; NULL = none) */
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
     float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c); type 325 the same; type 22
                               * +0x178, its take's clock (0.75 s) */
@@ -2942,6 +2944,10 @@ static void class_start(World *w, Obj *o)
     o->tbonus = NULL;
     free(o->tgame);
     o->tgame = NULL;
+    free(o->mark);
+    o->mark = NULL;
+    free(o->bag);
+    o->bag = NULL;
     if (o->type == 71 && (o->tgame = malloc(sizeof *o->tgame))) town_game_init(o->tgame);   /* slot 1 0x45f1b0 */
     if (o->type == 50 && o->model >= 0) {   /* NpcPath: its init 0x46d8e0 makes a zeroed record per point */
         const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
@@ -5418,6 +5424,292 @@ static void town_bonus_tick_obj(World *w, Obj *o, float now)
         obj_detach(w, (uint32_t)(o - w->obj));
 }
 
+/* ---- types 360 and 130, the sprite module's other users (docs/TOWN.md §4.4, src/sprite.c) ---- */
+
+/* the flash's host as type 70's: the eye, camera 0's up axis, the ripples and event 0x60's sample */
+static SprHost spr_host(World *w)
+{
+    SprHost h = { { 0 }, { 0 }, w->level_index, w, town_ripple, town_splash };
+    wh_eye(w, h.eye);
+    PartAxes ax;
+    cam0_axes(w, &ax);
+    memcpy(h.up, ax.u, sizeof h.up);
+    return h;
+}
+
+/* type 360, a lightning mark (66: Level_02 27, Level_03 27, Level_07 12) on the sphere base 0x466260. Its init, slot
+ * 1 0x466600: the base's 0x456800, +0x170 = 100 (0x466380), the icon's turn 0 (0x491bf0), the quads' defaults
+ * (0x491a20), its mark +0x178 (0x491de0) with the period 1 (0x491e40: 6 rand() in all), the defaults again */
+static void bolt_make(World *w, Obj *o)
+{
+    (void)w;
+    if (!(o->mark = calloc(1, sizeof *o->mark))) return;
+    spr_turn_clear();
+    spr_begin();
+    spr_mark_init(o->mark);
+    spr_mark_period(o->mark, 1.0f);
+    spr_begin();
+}
+
+/* its tick, slot 6 0x466640 (the frame's listed objects): the sphere tick 0x466390 (+0x174: within 5000 of the camera,
+ * the sphere of radius 100 in its view) and, while seen and not faded out (+0x78 < 1), "Lightning": picture 8, grey
+ * 0x80 at alpha fistp((1 - +0x78) x 255), side 400 pulsing, the shadow's alpha 0 and the flash's side 400 left in the
+ * module's statics, then the flash 0x491e60 at +0xc with its mark (the game's dt). Its cull, slot 7 0x466430, is
+ * obj_cull's class_radius 100. Not ported: slot 33 0x466410 (+0x175 = +0x174, +0x174 = 0, detached), which no
+ * ported message calls */
+static void bolt_tick_obj(World *w, Obj *o)
+{
+    if (!o->mark || o->model < 0) return;
+    float at[3];
+    obj_at(w, o, at);
+    o->seen = (uint8_t)sphere_seen(w, at, 100.0f);
+    if (!o->seen || !(o->clear < 1.0f)) return;
+    spr_icon(8);
+    const uint8_t c[4] = { 0x80, 0x80, 0x80, (uint8_t)lrintf((float)((float)(1.0f - o->clear) * 255.0f)) };
+    spr_colour(c);
+    spr_size(400.0f, 1);
+    spr_shadow_alpha(0);
+    spr_flash_size(400.0f);
+    SprHost h = spr_host(w);
+    spr_mark_flash(o->mark, &g_spr, &h, at, w->town_y, w->vip_dt);
+}
+
+/* type 130, a bag of icons (11: Level_02 3, Level_03 3, Level_07 4, MG_02 1), vtable 0x4bbaf4 on the base 0x4345b0.
+ * Its state +0x188: 0 resting, 1 carried by +0x16c at the offset +0x170 in its frame (message 400), 2 falling
+ * (message 401) with the way +0x17c; +0x18c the one icon (set by its init and by 400, cleared by the landing), else
+ * the seven at its markers; +0x190 the variable the landing sets */
+typedef struct Bag {
+    int32_t state;     /* +0x188 */
+    int32_t carrier;   /* +0x16c, an object slot; -1 none */
+    float off[3];      /* +0x170 */
+    float vel[3];      /* +0x17c */
+    int32_t var;       /* +0x190 */
+    uint8_t one;       /* +0x18c */
+} Bag;
+
+/* its init, slot 1 0x45fd90: +8 |= 0x20, the state and offset 0, +0x190 = -1, +0x18c = 1, its seven marks +0x194
+ * (0x491de0 each: 35 rand()), the quads' defaults (0x491a20) */
+static void bag_make(World *w, Obj *o)
+{
+    (void)w;
+    if (!(o->mark = calloc(7, sizeof *o->mark)) || !(o->bag = calloc(1, sizeof *o->bag))) {
+        free(o->mark), o->mark = NULL;
+        return;
+    }
+    o->moves = 1;
+    o->bag->carrier = -1;
+    o->bag->var = -1;
+    o->bag->one = 1;
+    for (int k = 0; k < 7; k++) spr_mark_init(&o->mark[k]);
+    spr_begin();
+}
+
+/* its handler 0x460260: 400 [bag, obj] keeps the bag where it is in obj's frame (+0x170 = obj's matrix, inverted, at
+ * +0xc: 0x4602b4) and carries it (state 1, +0x18c = 1); 401 [bag, var] drops it (state 2, +0x190 = var, way 0) */
+static void bag_msg(World *w, Obj *o, const EkoMsg *m)
+{
+    Bag *b = o->bag;
+    if (!b || m->nargs < 2) return;
+    if (m->id == 401) {
+        b->state = 2;
+        b->var = (int32_t)(m->args[1] & 0xffffff);
+        b->vel[0] = b->vel[1] = b->vel[2] = 0;
+        return;
+    }
+    uint32_t cs = m->args[1] & 0xffffff;
+    if (cs >= w->ins.nslots || w->obj[cs].model < 0) return;
+    Mat34 c;
+    obj_base(w, &w->obj[cs], &c);
+    float p[3];
+    obj_at(w, o, p);
+    /* the carrier's axes +0x34.. (columns) and +0xc, inverted in 0x4602b4's order: the determinant by cofactors,
+     * the inverse's rows, its translation, each step a float */
+    const float a34 = c.m[0][0], a38 = c.m[1][0], a3c = c.m[2][0], a40 = c.m[0][1], a44 = c.m[1][1], a48 = c.m[2][1];
+    const float a4c = c.m[0][2], a50 = c.m[1][2], a54 = c.m[2][2], tx = c.m[0][3], ty = c.m[1][3], tz = c.m[2][3];
+    const float s24 = a54 * a44, s28 = a50 * a48, s30 = a54 * a40, s2c = a4c * a48;
+    float det = s24 * a34 - s28 * a34;
+    det = det - s30 * a38;
+    det = det + (a50 * a40) * a3c;
+    det = det + s2c * a38;
+    det = det - (a4c * a44) * a3c;
+    const float inv = det == 0 ? det : 1.0f / det;
+    const float r38 = (s24 - s28) * inv, r3c = (a50 * a3c - a54 * a38) * inv, r40 = (a48 * a38 - a44 * a3c) * inv;
+    const float r44 = (s2c - s30) * inv, r48 = (a54 * a34 - a4c * a3c) * inv, r4c = (a40 * a3c - a48 * a34) * inv;
+    const float r50 = (a50 * a40 - a4c * a44) * inv, r54 = (a4c * a38 - a50 * a34) * inv;
+    const float P = a44 * a34, Q = a40 * a38, r58 = (P - Q) * inv;
+    const float A1 = ty * a54, A2 = ty * a4c;
+    float v = (a4c * a44 - a50 * a40) * tz;
+    v = v + A1 * a40;
+    v = v - A2 * a48;
+    v = v - (tx * a54) * a44;
+    v = v + (tx * a50) * a48;
+    const float T0 = v * inv;
+    v = (tz * a50) * a34 - A1 * a34;
+    v = v - (tz * a4c) * a38;
+    v = v + (tx * a54) * a38;
+    v = v + A2 * a3c;
+    v = v - (tx * a50) * a3c;
+    const float T1 = v * inv;
+    v = (Q - P) * tz;
+    v = v + (ty * a48) * a34;
+    v = v - (ty * a40) * a3c;
+    v = v - (tx * a48) * a38;
+    v = v + (tx * a44) * a3c;
+    const float T2 = inv * v;
+    b->off[0] = ((r50 * p[2] + r44 * p[1]) + r38 * p[0]) + T0;
+    b->off[1] = ((r54 * p[2] + r48 * p[1]) + r3c * p[0]) + T1;
+    b->off[2] = ((r58 * p[2] + r4c * p[1]) + r40 * p[0]) + T2;
+    if (w->animlog)   /* --anim-log: M400 t bag c t, then OFF t off (out/b131/btr.py's lines) */
+        fprintf(w->animlog, "M400 %d bag=%.9g,%.9g,%.9g c=%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g t=%.9g,%.9g,%.9g\nOFF %d %.9g,%.9g,%.9g\n",
+                w->vm ? w->vm->time : 0, p[0], p[1], p[2], a34, a38, a3c, a40, a44, a48, a4c, a50, a54, tx, ty, tz,
+                w->vm ? w->vm->time : 0, b->off[0], b->off[1], b->off[2]);
+    b->carrier = (int32_t)cs;
+    b->state = 1;
+    b->one = 1;
+}
+
+/* the bag's +0xc set and re-celled (0x413ab0(0)) */
+static void bag_move(World *w, Obj *o, const float p[3])
+{
+    if (!o->placed) {
+        instance_rows(&w->ins.model[o->model].inst[o->inst], o->rows);
+        o->placed = 1;
+    }
+    for (int r = 0; r < 3; r++) o->rows[r][3] = p[r];
+    uint32_t s = (uint32_t)(o - w->obj);
+    obj_detach(w, s);
+    obj_attach(w, s);
+}
+
+/* its tick, slot 6 0x45fdf0 (the frame's listed objects), after the base's fade 0x456920, with the game's dt:
+ * state 1: +0xc = the carrier's matrix at the offset, in 0x45ff25's order; state 2: the way's y less dt x 900, the
+ * ray 0x416410 from +0xc a step along the way: nothing, +0xc moves there; a hit: +0xc's y = the floor under it + 1,
+ * state 0, the variable set to 1 (0x4493e0), +0x18c = 0, the burst 0x492420 50 above it and the sample 0x13 (2D) */
+static void bag_tick_obj(World *w, Obj *o, float now)
+{
+    Bag *b = o->bag;
+    if (!b || o->model < 0) return;
+    float p[3];
+    obj_at(w, o, p);
+    if (w->animlog && b->state)   /* --anim-log: BAG t state pos way dt, as the tick finds it (out/b131/btr.py's TICK) */
+        fprintf(w->animlog, "BAG %d %d %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", w->vm ? w->vm->time : 0, b->state, p[0],
+                p[1], p[2], b->vel[0], b->vel[1], b->vel[2], w->vip_dt);
+    if (b->state == 1) {
+        if (b->carrier < 0) return;
+        Mat34 c;
+        obj_base(w, &w->obj[b->carrier], &c);
+        const float (*m)[4] = c.m;
+        const float *f = b->off;
+        float q[3] = { ((m[0][2] * f[2] + m[0][1] * f[1]) + m[0][0] * f[0]) + m[0][3],
+                       ((m[1][0] * f[0] + m[1][2] * f[2]) + m[1][1] * f[1]) + m[1][3],
+                       ((m[2][0] * f[0] + m[2][2] * f[2]) + m[2][1] * f[1]) + m[2][3] };
+        bag_move(w, o, q);
+    } else if (b->state == 2) {
+        float dt = w->vip_dt;
+        b->vel[1] = b->vel[1] - (float)(dt * 900.0f);   /* 0x4bd7c0 */
+        float q[3];
+        for (int r = 0; r < 3; r++) q[r] = (float)(dt * b->vel[r]) + p[r];
+        GelRay ray;
+        ray_test(w, p, q, now, &ray);
+        if (!ray.type) {
+            bag_move(w, o, q);
+            return;
+        }
+        GelFloor f;
+        floor_query(w, p, now, &f);
+        p[1] = (float)(f.height + 1.0f);
+        b->state = 0;
+        if (w->vm && b->var != 0xffffff) eko_set_var(w->vm, (uint32_t)b->var, 1);
+        b->one = 0;
+        const float at[3] = { p[0], (float)(p[1] + 50.0f), p[2] };   /* 0x4bbdac */
+        PartTimer *made[20] = { 0 };
+        if (w->part) part_spr_burst(w->part, at, made);
+        for (int k = 0; k < 20 && w->animlog; k++)   /* --anim-log: BURST t pos way mark (out/b131/btr.py's lines) */
+            if (made[k])
+                fprintf(w->animlog, "BURST %d pos=%.9g,%.9g,%.9g vel=%.9g,%.9g,%.9g mk=%d,%d,%.9g,%.9g,%.9g\n",
+                        w->vm ? w->vm->time : 0, made[k]->pos[0], made[k]->pos[1], made[k]->pos[2], made[k]->vel[0],
+                        made[k]->vel[1], made[k]->vel[2], made[k]->mk.a, made[k]->mk.b, made[k]->mk.clock, made[k]->mk.period,
+                        made[k]->mk.emit);
+        int32_t s = mh_sample(w, 0x13);
+        if (s >= 0) mh_play(w, s, 1.0f, 1.0f);
+        bag_move(w, o, p);
+        if (w->animlog)
+            fprintf(w->animlog, "BAGLAND %d %u %.3f %.3f %.3f seed=%u\n", w->vm ? w->vm->time : 0,
+                    (uint32_t)(o - w->obj), p[0], p[1], p[2], crt_rand_seed());
+    }
+}
+
+/* 100 from p toward the eye [0x55a118] (0x460000's step, floats) */
+static void toward_eye(const float p[3], const float eye[3], float out[3])
+{
+    float dx = eye[0] - p[0], dy = eye[1] - p[1], dz = eye[2] - p[2];
+    float l = sqrtf((float)((float)(dz * dz) + (float)(dy * dy)) + (float)(dx * dx));
+    if (l > 0) {
+        float k = 1.0f / l;
+        dx = k * dx, dy = dy * k, dz = dz * k;
+    }
+    out[0] = (float)(dx * 100.0f) + p[0];   /* 0x4bb258 */
+    out[1] = (float)(dy * 100.0f) + p[1];
+    out[2] = (float)(dz * 100.0f) + p[2];
+}
+
+/* The render loop's slot 3 (4) for the bags (0x460620 -> 0x460000), each listed one whose cull passed, in the
+ * list's order: the bag's +8 bit 0x20 (its init) has the list's walk 0x414963 mark it drawn without its cull, so
+ * every listed bag (the original's shot of Level_02 has bag 584 drawn, 0xa1, and its sphere never computed). With +0x18c: picture 7 (image 39), side 130 still, grey 0x80 at alpha fistp((1 - +0x78) x 255), 50
+ * above +0xc and 100 toward the eye, then glows that follow it 50 above (0x4922b0 on the first mark, side 130).
+ * Else each of its seven markers k (0x4372c0(1 << (k + 1), out, 0)): picture k, side 100 still, alpha 0xff, 50
+ * above the marker's first point and 100 toward the eye, and a glow there (0x4921a0, side 100) by the first mark:
+ * its clock falls seven times a frame. The game's dt */
+static void bags_render(World *w, float now)
+{
+    float eye[3];
+    if (!wh_eye(w, eye)) return;
+    for (uint32_t i = 0; w->obj && i < w->nlisted; i++) {
+        uint32_t s = w->listed[i];
+        Obj *o = &w->obj[s];
+        if (o->stamp != w->stamp || o->model < 0 || o->type != 130 || !o->bag || (int32_t)s == w->player_slot) continue;
+        ParticlePool *pp = w->wand_hide ? NULL : w->part;
+        if (o->bag->one) {
+            float at[3], p[3];
+            obj_at(w, o, at);
+            at[1] = (float)(at[1] + 50.0f);   /* 0x4bbdac */
+            toward_eye(at, eye, p);
+            const uint8_t c[4] = { 0x80, 0x80, 0x80, (uint8_t)lrintf((float)((float)(1.0f - o->clear) * 255.0f)) };
+            spr_size(130.0f, 0);
+            spr_colour(c);
+            spr_icon(7);
+            spr_draw(&g_spr, p, w->town_y);
+            spr_mark_glow_obj(&o->mark[0], pp, (int32_t)s, -1, 130.0f, 50.0f, w->vip_dt);
+            continue;
+        }
+        for (int k = 0; k < 7; k++) {
+            float m0[3], m1[3], p[3];
+            if (!obj_marker_mask_pts(w, o, now, 1u << (k + 1), 0, m0, m1)) continue;
+            m0[1] = (float)(m0[1] + 50.0f);
+            toward_eye(m0, eye, p);
+            const uint8_t c[4] = { 0x80, 0x80, 0x80, 0xff };
+            spr_size(100.0f, 0);
+            spr_colour(c);
+            spr_icon(k);
+            spr_draw(&g_spr, p, w->town_y);
+            spr_mark_glow(&o->mark[0], pp, m0, 100.0f, w->vip_dt);
+        }
+    }
+}
+
+/* the pool's PartHost.spr_flash: 0x492560's draw of a flash of the landing's burst */
+static void ph_spr_flash(void *c, SprMark *m, const float pos[3], uint8_t a, float dt)
+{
+    World *w = c;
+    spr_icon(8);
+    spr_size(100.0f, 1);
+    const uint8_t col[4] = { 0x80, 0x80, 0x80, a };
+    spr_colour(col);
+    SprHost h = spr_host(w);
+    spr_mark_flash(m, &g_spr, &h, pos, w->town_y, dt);
+}
+
+
 static TownBonus *th_bonus(void *c, int32_t slot)
 {
     World *w = c;
@@ -5548,9 +5840,14 @@ static void class_tick(World *w, float now, int mode)
         /* the blowers tick as the jets, the frame's listed ones */
         if (o->type == 170 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             wind_tick_obj(w, o);
-        /* the pinwheels too */
+        /* the pinwheels too, and the lightning marks and the bags (types 360, 130) */
         if (o->type == 240 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             spin_tick_obj(w, o);
+        if ((o->type == 360 || o->type == 130) && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
+            !(w->first_frame && w->page20)) {
+            if (o->type == 360) bolt_tick_obj(w, o);
+            else bag_tick_obj(w, o, now);
+        }
         /* MG_02's game: the bonuses and the game tick as the jets, the frame's listed ones */
         if ((o->type == 70 || o->type == 71) && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
             !(w->first_frame && w->page20)) {
@@ -7198,6 +7495,9 @@ static void script_drain(World *w, Script *sc)
         case 493:   /* [obj, n], type 325's handler 0x466c90: its wade +0x180 = n s (0 below 0) */
             if (o->type == 325 && m->nargs >= 2) o->wade_len = (int32_t)m->args[1] < 0 ? 0 : (float)(int32_t)m->args[1];
             break;
+        case 400: case 401:   /* [bag, obj] / [bag, var], type 130's handler 0x460260 */
+            if (o->type == 130) bag_msg(w, o, m);
+            break;
         case 360:   /* [plant, leaf1, leaf2], type 60's handler 0x46d1a0: its leaves (+0x174, +0x178), each +8 bit 0x20;
                      * they must be soft presses ("Leafs for Dream plant must be platform physics object") */
             if (o->type == 60 && m->nargs >= 3) {
@@ -7232,6 +7532,8 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 280) jet_make(w, slot, vm_now(w, vm->time));
             if (o->type == 170) wind_make(w, slot);
             if (o->type == 240) spin_make(w, o, slot);
+            if (o->type == 360) bolt_make(w, o);
+            if (o->type == 130) bag_make(w, o);
             if (is_cloud(o->type)) cloud_make(w, slot, o->type, vm_now(w, vm->time));
             if (o->type == 70 && o->model >= 0) town_make(w, o, vm_now(w, vm->time));
             if (o->type == 8) {   /* the ctor 0x46e420: +0x174 = [0x559acc]++; slots 1 and 2 clear +0x16c, +0x170 */
@@ -7939,6 +8241,8 @@ static void game_frame(World *w, Script *sc)
      * frame's cameras: the shake's timer (0x4895d0) gives the scripts' holder its step, and the next frame's camera
      * swings (MG_05's shake of 3.65 s: its clock is the dt of the frame that sent it at the next camera; camcmp) */
     jets_batch(w);
+    g_spr.nq = g_spr.nm = 0;   /* the sprite module's quads are made again: by the pool's timers (type 130's landing
+                                * flashes), then by the walk */
     part_frame(w->part, w->vip_dt);
     spr_clock(w->vip_dt);   /* 0x492130, the end of 0x487a70: the sprite module's clock */
     if (w->animlog) part_log(w, sc->vm->time);
@@ -7950,7 +8254,7 @@ static void game_frame(World *w, Script *sc)
     player_volumes(w, sc->vm, now);   /* 0x479700 in her update; the VM's next tick has them */
     cam_frame(w, sc, 0);
     if (w->preroll) tick_list(w);
-    g_spr.nq = g_spr.nm = 0;   /* the sprite module's quads and MG_02's HUD are made again by the walk */
+    /* MG_02's HUD is made again by the walk */
     for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)
         if (w->obj[i].tgame) w->obj[i].tgame->hud.on = 0;
     class_tick(w, now, CT_WALK);
@@ -7967,6 +8271,7 @@ static void game_frame(World *w, Script *sc)
     box_tick(w, now);   /* slot 6 of type 350, her box */
     clear_tick_all(w, w->fdt);
     clouds_render(w, now);   /* 0x402df0 after the walk: the clouds' slot 3 (4) */
+    bags_render(w, now);     /* and the bags' (type 130) */
     pick_fx_tick(w, sc->vm->time);
     /* her slot 4 runs in the players' update 0x4028b0, before Game::Frame's 0x487a70 sets the game's dt [0x55a110] to
      * this frame's (0x4032ef): the controllers 0x48a2f0, 0x48aa70 and 0x489880 step by the last frame's */
@@ -9834,7 +10139,7 @@ next_level:
         w.part = &g_part;   /* the pool's lists are emptied with the level (0x48d610 from 0x4879b0, in LoadLevel at 0x40679d) */
         part_clear(w.part);
         w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w, ph_shake, ph_obj_seen, ph_frozen, ph_launch,
-                                   ph_jet, wh_eye, ph_obj_d2, ph_marker1 };
+                                   ph_jet, wh_eye, ph_obj_d2, ph_marker1, ph_spr_flash };
         g_nglow = g_npick = 0;
     }
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */
@@ -10170,6 +10475,9 @@ next_level:
         }
     }
     if (w.animlog) {   /* --anim-log: the level's code and the classes only, no window */
+        /* the rand() stream's state at the end (srand(1) at the level's load: tools/randcount.py's draws in as many
+         * seconds are the LCG's steps from 1 to it) */
+        fprintf(w.animlog, "RANDEND %d seed=%u\n", sc.vm ? sc.vm->time : 0, crt_rand_seed());
         fclose(w.animlog);
         w.animlog = NULL;
         g_facelog = NULL;

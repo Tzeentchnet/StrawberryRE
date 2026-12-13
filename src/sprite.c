@@ -92,6 +92,9 @@ void spr_icon(int k)
     memcpy(S.icon.uvr, t[k].r, sizeof S.icon.uvr);
 }
 
+void spr_shadow_alpha(uint8_t a) { S.shadow.rgba[3] = a; }
+void spr_flash_size(float size) { S.flash.size = size; }
+
 void spr_draw(SprFrame *f, const float pos[3], float ground)
 {
     memcpy(S.icon.pos, pos, sizeof S.icon.pos);
@@ -110,6 +113,35 @@ void spr_mark_init(SprMark *m)
     m->flip = (int32_t)(crt_rand() % 2) > 0;
     m->period = 14.0f;                      /* 0x41600000 */
     m->emit = (float)(rand01() * 0.2f);     /* 0x4bbde4 */
+}
+
+void spr_mark_period(SprMark *m, float p)
+{
+    m->period = p;
+    m->clock = (float)(rand01() * p);
+}
+
+void spr_mark_glow_obj(SprMark *m, ParticlePool *pp, int32_t obj, int32_t idx, float size, float lift, float dt)
+{
+    float c = (float)(m->emit - dt);
+    m->emit = c;
+    if (c > 0) return;
+    m->emit = (float)(c + 0.2f);   /* 0x4bbde4 */
+    Particle *p = pp ? part_take(pp) : NULL;
+    if (!p) return;
+    p->img = 16;   /* [0x50ba1c] + 0x1380 */
+    p->size = size;
+    p->uv = 0;
+    p->ang = (int32_t)(crt_rand() % 0x200);
+    p->kind = 5;
+    p->age = 0;
+    p->life = 0.7f;   /* 0x3f333333 */
+    p->rgba[3] = 0xff;
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = 0;   /* the update (grey 0 at t = 0) comes before its first quad */
+    p->fn = PART_SPR_FOLLOW;   /* 0x492360 */
+    p->idx = idx;
+    p->owner = obj;
+    p->lift = lift;
 }
 
 void spr_mark_glow(SprMark *m, ParticlePool *pp, const float pos[3], float size, float dt)

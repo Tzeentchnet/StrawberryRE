@@ -14,10 +14,11 @@
 /* list B's updates +0x88: 0x48ba50, 0x48b940, 0x48ead0, 0x48f150, 0x48f210, 0x48f590, 0x49b8b0, 0x46e600, 0x46e810,
  * 0x495350 / 0x495b20 (a pickup's sparkle), 0x495430 / 0x495a70 (its fade), 0x495620 (the take's burst), 0x494e20 (a
  * bonus collector's sparkle), 0x495030 (its take's), 0x492250 (the sprite module's glow, src/sprite.c), 0x491400 /
- * 0x4912a0 (a pinwheel's spark near / far, type 240), 0x48b640 (a sparkle of tool 4's butterflies) */
+ * 0x4912a0 (a pinwheel's spark near / far, type 240), 0x48b640 (a sparkle of tool 4's butterflies), 0x492360 (the
+ * sprite module's glow that follows an object, type 130) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
-       PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER };
+       PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -46,18 +47,30 @@ typedef struct {
     float delay;            /* +0x84 in the take's burst: the wait before its start */
     int32_t launch;         /* +0x5c there: 1 (a seed) or 2 on its first particle, which starts the dashboard's */
     int32_t idx;            /* +0x7c in a pinwheel's spark: its marker (0x4372c0(1, out, idx)); owner = +0x58, dir =
-                             * +0x5c (its way, normalized), org = +0x68 (the marker's first point), pr = +0x78 */
+                             * +0x5c (its way, normalized), org = +0x68 (the marker's first point), pr = +0x78; +0x5c
+                             * in the sprite module's following glow (owner +0x58) */
+    float lift;             /* +0x60 there: its height above the object */
     int fn;                 /* +0x88 */
     /* the streak 0x487330 a star's update adds to list 5 (from org to pos), kept for the frame */
     uint8_t streak;
 } Particle;
 
+/* a mark's state of the sprite module (src/sprite.c), 0x491de0 (0x18 bytes, 5 rand()): turn a, pulse phase b
+ * (0..511), clock, period 14, the glows' clock, flip */
+typedef struct {
+    int32_t a, b;          /* +0, +4 */
+    float clock, period;   /* +8, +0xc */
+    float emit;            /* +0x10: the time to the next glow (0x4921a0) */
+    uint8_t flip;          /* +0x14 */
+} SprMark;
+
 /* list T (0x58 bytes, 1000 at +0, the count +0x70cb0; 0x48dd80): timers */
 /* the update +0x4c 0x48e760; the end +0x54 0x48f770; the update 0x4895d0 (the camera's shake); the update 0x490df0
  * (the loss's fade) */
 /* the update 0x460f00: a gas jet's puff (src/gasjet.c); the update 0x494eb0: a bonus collector's take; the update
- * 0x491060: a pinwheel's sparks (type 240) */
-enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN };
+ * 0x491060: a pinwheel's sparks (type 240); the update 0x492560: a flash of type 130's landing (0x492420) */
+enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN,
+       PART_T_SPRFLASH };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -79,6 +92,9 @@ typedef struct {
      * spread's share, given to the sparks' +0x74, which nothing reads), dist +0x38, far_ +0x40 (far is a macro of
      * windef.h); +0x3c is the object's +0x174 (the host's obj_seen) */
     uint8_t far_;
+    /* a flash of type 130's landing (0x492420): its way +0x1c..+0x24 and its mark +0x28 (0x491de0) */
+    float vel[3];
+    SprMark mk;
     int fn;                 /* PART_T_* */
 } PartTimer;
 
@@ -159,6 +175,9 @@ typedef struct {
     /* 0x4372c0(1, out, idx): the idx-th marker node of the object's model whose N+8 holds bit 1, its two points
      * through the node's posed matrix. 0 = none */
     int (*marker1)(void *ctx, int32_t slot, int32_t idx, float p0[3], float p1[3]);
+    /* 0x492560's draw, a flash of type 130's landing: the sprite module's picture 8, side 100 pulsing, grey 0x80 at
+     * alpha a, then 0x491e60(pos) with the mark m, into the frame's sprites */
+    void (*spr_flash)(void *ctx, SprMark *m, const float pos[3], uint8_t a, float dt);
 } PartHost;
 
 #define PART_MAX 1000
@@ -195,6 +214,11 @@ void part_frame(ParticlePool *pp, float dt);
  * side 20, grey 0x80, alpha 0xff, one rand() % 512 each: the turn). Their update 0x48b640: side += dt x 150, grey
  * fistp((1 - t) x 255) */
 void part_flutter_spark(ParticlePool *pp, const float at[3]);
+/* 0x492420(pos), type 130's landing: 20 timers of list T (life 1.5), each a mark (0x491de0, 5 rand()), a way of
+ * three rand01 (2r - 1, 2r + 1, 2r - 1) normalized, moved rand01 x 70 + 30 along it and flying at 200 x it (9 rand()
+ * each). Their update 0x492560: its way's y less dt x 200, a step along it, alpha 255 to t = 0.5 then 255 x 2(1 - t),
+ * and the flash (PartHost.spr_flash) */
+void part_spr_burst(ParticlePool *pp, const float pos[3], PartTimer *made[20]);
 
 /* 0x48e6c0(start, &target+0xc, ..): tool 3's spark from the wand's tip to an object, a timer of list T whose update
  * 0x48e760 spirals about the way and drops sparkles; its life (the distance x 0.00125) is returned, 0 with no room */

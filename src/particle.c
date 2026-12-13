@@ -6,6 +6,7 @@
 #include "particle.h"
 #include "crtrand.h"
 #include "hud.h"
+#include "sprite.h"
 
 /* 0x41fff0: rand() / 32767 (fild, fdiv: kept in the x87's precision) */
 static double rand01(void) { return (double)crt_rand() / 32767.0; }
@@ -942,6 +943,57 @@ static void flutter_spark(Particle *p, float dt)
     p->rgba[0] = p->rgba[1] = p->rgba[2] = c;
 }
 
+void part_spr_burst(ParticlePool *pp, const float pos[3], PartTimer *made[20])
+{
+    for (int k = 0; k < 20; k++) {   /* 0x14 */
+        PartTimer *t = take_t(pp);
+        if (made) made[k] = t;
+        if (!t) continue;
+        t->age = 0;
+        t->life = 1.5f;   /* 0x3fc00000 */
+        t->fn = PART_T_SPRFLASH;
+        memcpy(t->pos, pos, sizeof t->pos);
+        spr_mark_init(&t->mk);   /* 0x491de0 on +0x28 */
+        float x = rand01f(), y, z;   /* 0x41fff0, fadd st0 st0, fsub 1 (0x4bb250) */
+        t->vel[0] = (float)((float)(x + x) - 1.0f);
+        y = rand01f();
+        t->vel[1] = (float)((float)(y + y) + 1.0f);
+        z = rand01f();
+        t->vel[2] = (float)((float)(z + z) - 1.0f);
+        float *v = t->vel;
+        float len = sqrtf((float)((float)(v[0] * v[0]) + (float)(v[1] * v[1])) + (float)(v[2] * v[2]));
+        if (len > 0) {
+            float inv = 1.0f / len;
+            v[0] = inv * v[0], v[1] = inv * v[1], v[2] = v[2] * inv;
+        }
+        float s = (float)(rand01f() * 70.0f) + 30.0f;   /* 0x4bd6f0, 0x4bd470 */
+        for (int j = 0; j < 3; j++) t->pos[j] = (float)(s * v[j]) + t->pos[j];
+        for (int j = 0; j < 3; j++) v[j] = v[j] * 200.0f;   /* 0x4bbd90 */
+    }
+}
+
+/* 0x492560 */
+static void spr_flash_t(ParticlePool *pp, PartTimer *t, float dt)
+{
+    t->vel[1] = t->vel[1] - (float)(dt * 200.0f);   /* 0x4bbd90 */
+    for (int j = 0; j < 3; j++) t->pos[j] = (float)(dt * t->vel[j]) + t->pos[j];
+    float f = 1.0f;
+    if (t->t > 0.5f) f = 1.0f - (float)((float)(t->t - 0.5f) * 2.0f);   /* 0x4bbd50 */
+    uint8_t a = (uint8_t)lrintf((float)(f * 255.0f));   /* 0x4bbf60 */
+    if (pp->host.spr_flash) pp->host.spr_flash(pp->host.ctx, &t->mk, t->pos, a, dt);
+}
+
+/* 0x492360 */
+static void spr_follow(ParticlePool *pp, Particle *p)
+{
+    float f = p->t > 0.5f ? 1.0f - (float)((float)(p->t - 0.5f) * 2.0f) : p->t + p->t;   /* 0x4bbd50 */
+    uint8_t g = (uint8_t)lrintf((float)(f * 90.0f));   /* 0x4bd494 */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
+    const PartHost *h = &pp->host;
+    if (p->idx < 0 && h->obj_pos) h->obj_pos(h->ctx, p->owner, p->pos);   /* +0x5c >= 0 (a marker): no caller */
+    p->pos[1] = p->lift + p->pos[1];
+}
+
 void part_frame(ParticlePool *pp, float dt)
 {
     for (int i = 0; i < pp->nt; i++) {   /* list T */
@@ -952,6 +1004,7 @@ void part_frame(ParticlePool *pp, float dt)
             else if (t->fn == PART_T_LOSSFADE) lossfade_t(pp, t, dt);
             else if (t->fn == PART_T_KEY) key_take_t(pp, t, dt);
             else if (t->fn == PART_T_SPIN) spin_t(pp, t, dt);
+            else if (t->fn == PART_T_SPRFLASH) spr_flash_t(pp, t, dt);
             else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
                 GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
                 if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
@@ -992,6 +1045,7 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_SPIN_NEAR: spin_near(pp, p); break;
             case PART_SPIN_FAR: spin_far(pp, p); break;
             case PART_FLUTTER: flutter_spark(p, dt); break;
+            case PART_SPR_FOLLOW: spr_follow(pp, p); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);

@@ -2949,3 +2949,40 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         port now finds no room at 9.5 s: leaf 50, 2.8 lower than in the original because of the frame lengths
         (§7.5), touches the probe's cylinder at +150.
       - The 60 s logs against step 129: byte-equal on all 15 levels.
+131. ~~The sprite module's other users, types 360 and 130 (the ROADMAP's "types 130 and 360's markers", the 193 draws
+    Level_07's load was behind by her begin).~~ Done 2026-12-13 ([docs/TOWN.md](TOWN.md) §4.4,
+    [docs/PARTICLE.md](PARTICLE.md) §21).
+    - **Found.** Type 360 (66 lightning marks on Level_02, Level_03 and Level_07) and type 130 (11 bags of icons on
+      Level_02, Level_03, Level_07 and MG_02) were made without their marks. Nothing drew them, and their load's
+      rand() was missing: 6 a mark, 35 a bag. MG_02's game carries its bag on a ride (message 400) and drops it
+      (401). When the bag lands it sets the game's variable, so the port's MG_02 never had the bag fall.
+    - **Ported.**
+      - Type 360: the init (`0x466600`) and the flash in its tick (`0x466640`).
+      - Type 130:
+        - the init `0x45fd90` and the handler `0x460260`;
+        - message 400's inverse in `0x4602b4`'s order;
+        - the tick `0x45fdf0` (the carry, then the fall onto the floor);
+        - the landing's variable, burst and sample, and the render `0x460000`.
+      - In the pool (`src/particle.c`): the burst `0x492420` and its update `0x492560`, and the following glows
+        `0x4922b0` / `0x492360` (`src/sprite.c`).
+      - The frame's sprite quads are now cleared before the pool's frame, so the pool's flashes are kept.
+      - `--anim-log` gains BAG, BAGLAND, M400, OFF and BURST lines on MG_02, and RANDEND (the seed at the end) on
+        every level.
+    - **Checked.**
+      - `out/b131/btr.py` traces the original on MG_02. Under its frames (`--vm-frames`) the bag is carried from
+        12.25 s: 218 of 218 carry ticks and 108 of 108 fall ticks are bit-exact. It lands at 15.50 s at
+        (1179.969, 251.224, −1244.177), as in the original.
+      - The burst: `out/b131/chk.c` seeds the port's burst with the original's traced holdrand and point. All 20
+        entries are bit-exact: position, way and mark.
+      - randcount at 30 s, the port against the original's census:
+        - MG_02: 10,223 against 10,244;
+        - Level_02: following glows 150 against 149; MG_02's 77 against 77; still glows 438 against 439.
+      - shotcmp:
+        - Level_01 and Level_02 match.
+        - Level_07 shows the lightning marks' flashes at the original's places.
+        - MG_02 at 24 s shows the pieces at the original's places. The original fogs the far house and the pieces;
+          the port does not (the fog, left in the ROADMAP).
+      - The 60 s logs against step 130:
+        - 11 levels byte-equal apart from RANDEND;
+        - Level_02, Level_03, Level_07 and MG_02 gain the marks' draws, so their rand() stream moves;
+        - MG_02 gains the bag's lines.

@@ -155,14 +155,35 @@ starts them. Nothing else reads them, so the port keeps only their timers.
 
 ### 4.4 Its other users
 
-Three types not ported use the module:
+Three other types use the module. Types 360 and 130 are ported (step 131); type 120 is not.
 
-- type 120 (vtable `0x4be2f0`, one instance): init `0x46ab60`, tick `0x46aca0` → `0x46b3f0`;
-- type 130 (vtable `0x4bbaf4`, 11 instances): init `0x45fd90`, tick `0x45fdf0` → `0x492420`, and `0x4922b0`;
-- type 360 (vtable `0x4bb328`, 66 instances): init `0x466600`.
-
-On MG_02 type 130 makes 7 marks at load and 20 at 15.5 s. With `0x4922b0`'s draws these are the rest of the original's
-rand() stream there that the port does not draw (§6).
+- **Type 120** (vtable `0x4be2f0`, one instance): init `0x46ab60`, tick `0x46aca0` → `0x46b3f0`.
+- **Type 360**, a lightning mark (vtable `0x4bb328`, 66 instances: Level_02 27, Level_03 27, Level_07 12).
+  - Its init (slot 1, `0x466600`) makes one mark `+0x178` (`0x491de0`) and sets its period to 1 (`0x491e40`): 6
+    rand() each.
+  - Its tick (slot 6, `0x466640`) runs the sphere tick `0x466390` (radius 100). While the mark is seen and not faded
+    out, it draws "Lightning": picture 8, side 400 pulsing, alpha `fistp((1 − +0x78) × 255)`. It leaves the shadow's
+    alpha 0 and the flash's side 400 in the module's statics, then calls the flash `0x491e60` with its mark.
+- **Type 130**, a bag of icons (vtable `0x4bbaf4`, 11 instances: Level_02 3, Level_03 3, Level_07 4, MG_02 1).
+  - Its init (`0x45fd90`) sets `+8` bit `0x20`, which puts it on the frame's dynamic list, and makes seven marks
+    `+0x194` (35 rand()).
+  - Its handler `0x460260`:
+    - message 400 [bag, obj] keeps it where it is in obj's frame. The offset `+0x170` is obj's matrix inverted by
+      cofactors at `0x4602b4`, applied to `+0xc`. The state becomes 1, and `+0x18c` = 1 (the one icon).
+    - message 401 [bag, var] drops it: state 2, `+0x190` = var, way 0.
+  - Its tick `0x45fdf0`:
+    - state 1 carries it by obj's matrix (`0x45ff25`);
+    - state 2 lets it fall (way y −= dt × 900, the ray `0x416410`). On a hit it rests on the floor + 1, sets the
+      variable to 1 and clears `+0x18c`. Then it calls the burst `0x492420` 50 above (20 list-T flashes, list T's
+      update `0x492560`: [PARTICLE.md](PARTICLE.md) §21) and plays sample 0x13.
+  - Its render, slot 3 (`0x460620` → `0x460000`), runs for each listed bag.
+    - With `+0x18c` set, it draws picture 7 at side 130, 50 above and 100 toward the eye. Then come glows that follow
+      it (`0x4922b0`: list B, image 16, one every 0.2 s, life 0.7, update `0x492360`).
+    - Otherwise each of its seven markers k (mask `1 << (k + 1)`) gets picture k at side 100, with a still glow
+      (`0x4921a0`) by the first mark.
+  - Bit `0x20` has the list's walk `0x414963` mark a bag drawn without its cull, so the original's shot dump shows
+    the bag drawn (`0xa1`) where the port's dump, which reads its model pass, does not. The bags themselves are
+    drawn in both.
 
 ## 5. The port
 
@@ -199,5 +220,5 @@ rand() stream there that the port does not draw (§6).
 
 ## 7. Not ported
 
-- Types 120, 130 and 360 (§4.4).
+- Type 120 (§4.4); type 360's slot 33 `0x466410`, which no ported message calls.
 - The ripples' look: nothing in the exe draws them (§4.3).
