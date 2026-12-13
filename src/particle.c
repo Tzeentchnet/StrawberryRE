@@ -800,6 +800,122 @@ static void spr_glow(Particle *p)
     p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
 }
 
+/* ---- type 240's FX 0x490fc0 (docs/PINWHEEL.md) ---- */
+#define SPIN_FAR2 6000000.0f   /* 0x4bf058 */
+
+void part_spin(ParticlePool *pp, int32_t owner, float period, float life, float spread, float dist, int n)
+{
+    for (int i = 0; i < n; i++) {
+        PartTimer *s = take_t(pp);
+        if (!s) return;   /* the original writes through 0x48dd80's NULL */
+        s->life = 1.0f;   /* 0x3f800000 */
+        s->fn = PART_T_SPIN;
+        s->turn = n > 1 ? (float)((float)(spread / (float)(n - 1)) * (float)i) - (float)(spread * 0.5f) : spread;
+        s->dist = dist;
+        s->period = period;
+        s->clock = 0;
+        s->blife = life;
+        s->target = owner;
+        s->far_ = 0;
+    }
+}
+
+/* the way from a marker's first point to its second, normalized when it has a length: ((z z + y y) + x x) */
+static void spin_way(const float q[6], float d[3])
+{
+    d[0] = q[3] - q[0], d[1] = q[4] - q[1], d[2] = q[5] - q[2];
+    float l = sqrtf((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]);
+    if (l > 0) {
+        float r = 1.0f / l;   /* 0x4bb250 */
+        d[0] = d[0] * r, d[1] = d[1] * r, d[2] = d[2] * r;
+    }
+}
+
+/* 0x491060 */
+static void spin_t(ParticlePool *pp, PartTimer *s, float dt)
+{
+    const PartHost *h = &pp->host;
+    if (!h->obj_seen || !h->obj_seen(h->ctx, s->target)) {   /* +0x3c: the object's +0x174 */
+        s->life = 0;
+        return;
+    }
+    s->age = 0;
+    float at[3] = { 0, 0, 0 }, e[3] = { 0, 0, 0 };
+    if (h->obj_pos) h->obj_pos(h->ctx, s->target, at);
+    if (h->eye) h->eye(h->ctx, e);
+    float dx = at[0] - e[0], dy = at[1] - e[1], dz = at[2] - e[2];
+    float d2 = (dz * dz + dy * dy) + dx * dx;
+    float *pd = h->obj_d2 ? h->obj_d2(h->ctx, s->target) : NULL;
+    if (pd) *pd = d2;   /* +0x17c */
+    s->clock = s->clock - dt;
+    if (s->clock > 0) return;
+    s->clock = s->period;
+    if (d2 <= SPIN_FAR2) s->far_ = 0;
+    if (s->far_) return;
+    if (!(d2 < SPIN_FAR2)) s->far_ = 1;
+    float q[6];
+    for (int32_t i = 0; h->marker1 && h->marker1(h->ctx, s->target, i, q, q + 3); i++) {
+        Particle *p = part_take(pp);
+        if (!p) continue;   /* the original writes through 0x48ddc0's NULL */
+        p->life = s->blife;
+        p->kind = 5, p->uv = 0;
+        p->ang = (int32_t)(crt_rand() % 0x200u);   /* 0x41ffd0(0, 0x200) */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = p->rgba[3] = 0xff;
+        spin_way(q, p->dir);                        /* +0x5c */
+        memcpy(p->org, q, sizeof p->org);           /* +0x68 */
+        p->idx = i;                                 /* +0x7c */
+        p->owner = s->target;                       /* +0x58 */
+        if (s->far_) {
+            p->img = 57, p->size = 160.0f;           /* the common bank's + 0x4578; 0x43200000 */
+            p->fn = PART_SPIN_FAR;
+        } else {
+            p->pr = s->dist;                         /* +0x78 */
+            p->img = 51;                             /* + 0x3e28 */
+            p->fn = PART_SPIN_NEAR;
+        }
+    }
+}
+
+/* 0x491400: t = age / life; grey fistp((1 - t) x 255); side t x 70 + 50; at org + t dist x the way; it ends once the
+ * object is far */
+static void spin_near(const ParticlePool *pp, Particle *p)
+{
+    float t = p->age / p->life;
+    float g = (1.0f - t) * 255.0f;   /* 0x4bbf60 */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = p->rgba[3] = (uint8_t)lrintf(g);
+    p->size = t * 70.0f + 50.0f;     /* 0x4bd6f0, 0x4bbdac */
+    float s = t * p->pr;
+    for (int j = 0; j < 3; j++) p->pos[j] = s * p->dir[j] + p->org[j];
+    const float *pd = pp->host.obj_d2 ? pp->host.obj_d2(pp->host.ctx, p->owner) : NULL;
+    if (pd && !(*pd < SPIN_FAR2)) p->life = 0;
+}
+
+/* 0x4912a0: ends with the object's +0x174 clear; else its marker again, 40 out along its way, turned by the way's
+ * slope (atan(y / x) / pi x -256, + 256 for x < 0, + 128; x within 0.001 of 0 taken as 0.001); held at age 0 while
+ * the object is far, ended once it is near */
+static void spin_far(const ParticlePool *pp, Particle *p)
+{
+    const PartHost *h = &pp->host;
+    if (!h->obj_seen || !h->obj_seen(h->ctx, p->owner)) {
+        p->life = 0;
+        return;
+    }
+    float q[6] = { 0, 0, 0, 0, 0, 0 }, d[3];
+    if (h->marker1) h->marker1(h->ctx, p->owner, p->idx, q, q + 3);
+    spin_way(q, d);
+    for (int j = 0; j < 3; j++) p->pos[j] = d[j] * 40.0f + q[j];   /* 0x4bd2c4 */
+    float x = d[0];
+    if (!(x > 0.001f) && !(x < -0.001f)) x = 0.001f;   /* 0x4bbe94, 0x4bef98, 0x3a83126f */
+    float a = (float)(atan((double)(float)(d[1] / x)) * (double)0.31830987f);   /* fpatan, then 0x4bbde8 */
+    a = a * -256.0f;   /* 0x4bbfa0 */
+    if (x < 0) a = a + 256.0f;
+    a = a + 128.0f;    /* 0x4bb234 */
+    p->ang = (int32_t)lrintf(a);
+    const float *pd = h->obj_d2 ? h->obj_d2(h->ctx, p->owner) : NULL;
+    if (pd && *pd < SPIN_FAR2) p->life = 0;
+    else p->age = 0;
+}
+
 void part_frame(ParticlePool *pp, float dt)
 {
     for (int i = 0; i < pp->nt; i++) {   /* list T */
@@ -809,6 +925,7 @@ void part_frame(ParticlePool *pp, float dt)
             if (t->fn == PART_T_SPARK) spark(pp, t, dt);   /* +0x4c */
             else if (t->fn == PART_T_LOSSFADE) lossfade_t(pp, t, dt);
             else if (t->fn == PART_T_KEY) key_take_t(pp, t, dt);
+            else if (t->fn == PART_T_SPIN) spin_t(pp, t, dt);
             else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
                 GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
                 if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
@@ -846,6 +963,8 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_KEY: key_spark_upd(p, dt, 0); break;
             case PART_KEY_TAKE: key_spark_upd(p, dt, 1); break;
             case PART_SPR_GLOW: spr_glow(p); break;
+            case PART_SPIN_NEAR: spin_near(pp, p); break;
+            case PART_SPIN_FAR: spin_far(pp, p); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);

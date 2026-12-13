@@ -13,10 +13,11 @@
 
 /* list B's updates +0x88: 0x48ba50, 0x48b940, 0x48ead0, 0x48f150, 0x48f210, 0x48f590, 0x49b8b0, 0x46e600, 0x46e810,
  * 0x495350 / 0x495b20 (a pickup's sparkle), 0x495430 / 0x495a70 (its fade), 0x495620 (the take's burst), 0x494e20 (a
- * bonus collector's sparkle), 0x495030 (its take's), 0x492250 (the sprite module's glow, src/sprite.c) */
+ * bonus collector's sparkle), 0x495030 (its take's), 0x492250 (the sprite module's glow, src/sprite.c), 0x491400 /
+ * 0x4912a0 (a pinwheel's spark near / far, type 240) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
-       PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW };
+       PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -44,6 +45,8 @@ typedef struct {
     uint8_t held;           /* a seed's sparkle turns about the seed's +0xc of the frame, an energy pickup's about org */
     float delay;            /* +0x84 in the take's burst: the wait before its start */
     int32_t launch;         /* +0x5c there: 1 (a seed) or 2 on its first particle, which starts the dashboard's */
+    int32_t idx;            /* +0x7c in a pinwheel's spark: its marker (0x4372c0(1, out, idx)); owner = +0x58, dir =
+                             * +0x5c (its way, normalized), org = +0x68 (the marker's first point), pr = +0x78 */
     int fn;                 /* +0x88 */
     /* the streak 0x487330 a star's update adds to list 5 (from org to pos), kept for the frame */
     uint8_t streak;
@@ -52,8 +55,9 @@ typedef struct {
 /* list T (0x58 bytes, 1000 at +0, the count +0x70cb0; 0x48dd80): timers */
 /* the update +0x4c 0x48e760; the end +0x54 0x48f770; the update 0x4895d0 (the camera's shake); the update 0x490df0
  * (the loss's fade) */
-/* the update 0x460f00: a gas jet's puff (src/gasjet.c); the update 0x494eb0: a bonus collector's take */
-enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY };
+/* the update 0x460f00: a gas jet's puff (src/gasjet.c); the update 0x494eb0: a bonus collector's take; the update
+ * 0x491060: a pinwheel's sparks (type 240) */
+enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -71,6 +75,10 @@ typedef struct {
     GasPuff jet;            /* a gas jet's puff: +0x1c.. (gasjet.h) */
     int32_t jet_idx;        /* +0x30: its jet (the object's slot) */
     float kclock;           /* +0x1c in a bonus collector's take: the time to its next sparkle */
+    /* a pinwheel's (0x490fc0): target = +0x1c the object, period +0x28, clock +0x2c, blife +0x30, turn +0x34 (its
+     * spread's share, given to the sparks' +0x74, which nothing reads), dist +0x38, far_ +0x40 (far is a macro of
+     * windef.h); +0x3c is the object's +0x174 (the host's obj_seen) */
+    uint8_t far_;
     int fn;                 /* PART_T_* */
 } PartTimer;
 
@@ -147,6 +155,10 @@ typedef struct {
     void (*launch)(void *ctx, int kind);                     /* 0x494190 (1) / 0x4943a0 (2) at her place on the screen */
     GasJet *(*jet)(void *ctx, int32_t slot);                 /* a puff's jet (its +0x30) */
     int (*eye)(void *ctx, float out[3]);                     /* [0x55a118]: the camera's eye; 0 = none */
+    float *(*obj_d2)(void *ctx, int32_t slot);               /* a pinwheel's +0x17c: its distance to the eye, squared */
+    /* 0x4372c0(1, out, idx): the idx-th marker node of the object's model whose N+8 holds bit 1, its two points
+     * through the node's posed matrix. 0 = none */
+    int (*marker1)(void *ctx, int32_t slot, int32_t idx, float p0[3], float p1[3]);
 } PartHost;
 
 #define PART_MAX 1000
@@ -242,6 +254,16 @@ int part_key_fx(ParticlePool *pp, PartKeyFx *k, const float at[3], const float e
 /* 0x494e70, at the take's crossing of 0.5625: a timer of 0.5 s at at that starts a sparkle every 0.07 s (0x494eb0) */
 void part_key_take(ParticlePool *pp, const float at[3]);
 void part_pick_glow(const float at[3], const float eye[3], float a, int kind, Particle out[2], float sort[3]);
+/* 0x490fc0(obj, &obj+0x174, period, life, spread, dist, n): n timers of list T (life 1, held at age 0 while the
+ * object's +0x174 is set, ended at the first update where it is clear). Each update 0x491060 writes the object's
+ * distance to the eye, squared, to its +0x17c and counts its clock down by dt; when out it is set to the period and,
+ * within 2449.5 of the eye (6e6) or the first time beyond it, each marker of bit 1 (0x4372c0(1, out, i), i = 0, 1, ..)
+ * throws a billboard of list B (added, white, one rand() % 512: its turn; life the timer's). Near (0x491400): image
+ * 51, from the marker's first point out along its way, t x dist, side 50 .. 120, grey (1 - t) x 255; it ends once the
+ * object is far. Far (0x4912a0, once, while the object is far): image 57, side 160, 40 out along the way at each
+ * frame, turned by the way's slope in x, y; held while the object is far and seen. Type 240 passes 0.05, 0.3, 0, 100,
+ * 1 */
+void part_spin(ParticlePool *pp, int32_t owner, float period, float life, float spread, float dist, int n);
 
 /* the quad of one (0x485450, 0x486c40) facing a camera: 6 vertices (two triangles), with the colour as D3DCOLOR */
 typedef struct { float x, y, z; uint32_t c; float u, v; } PartVert;

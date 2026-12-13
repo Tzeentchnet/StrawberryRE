@@ -2882,3 +2882,26 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - The 60 s logs against step 126: the 8 levels without blowers byte-equal; the 7 with them gain the WIND
         lines and their rand() stream moves (type 240's FX `0x490fc0` and others still keep it off the
         original's).
+128. ~~The pinwheels: type 240 and its glitter (Phase 5).~~ Done 2026-12-12 ([docs/PINWHEEL.md](PINWHEEL.md);
+    [PARTICLE.md](PARTICLE.md) §19). The roadmap listed type 240's FX `0x490fc0` among the rand() users not ported.
+    - **Found.** Type 240 is the pinwheels along Level_07's path (75, and 5 on Level_03). The port drew them, but
+      none of the glitter they throw from their six arms. Its timer `0x491060` is the original's busiest rand()
+      user on Level_07: 1,092 draws in its first 10 s. The scripts' message 465 (on) carries the object alone, and
+      the dispatcher dropped such one-argument messages unless listed.
+    - **Ported.** The class: the ctor and slots 1 and 2, 465 / 466, the tick (the sphere test of radius 120, the FX
+      started again every tick while unseen, sound 0x1c in and out of view), slot 18's stop. The FX: a timer of list
+      T held while the object is seen. It writes the object's distance to the eye and, every 0.05 s, throws a
+      billboard from each marker with bit 1: near, image 51 flying 100 out in 0.3 s, growing and fading; far
+      (beyond 2,449.5), one held round of image 57. Also `0x4372c0(mask, out, idx)` for any mask and index.
+    - **Checked.**
+      - `out/b128/ftr.py` traces the original (and takes the shim's picture); `out/b128/chk.c` replays the trace
+        through `src/particle.c`. On Level_07 from its start: 3,414 near updates and 360 billboards made, all
+        equal. With her feet set back so that the first pinwheel is far: 1,836 near and 366 far updates and 228
+        billboards made, all equal.
+      - The picture at 3 s from the original's camera: the glitter as in the original's.
+      - The rand() stream: 120 draws a second in the port against the original's ~109. The round is the same; the
+        timer's clock is set back to the period, not carried over, so the frame length decides how often it
+        throws (Next steps 5).
+      - The 60 s logs against step 127: 13 levels byte-equal. Level_03 gains its init timers, and Level_07 the
+        sparks, sound 0x1c and a moved rand() stream. Tool 4's controller `0x48b1a0` (5 draws) is the last of
+        the original's Level_07 callers in its first 10 s that is not ported.

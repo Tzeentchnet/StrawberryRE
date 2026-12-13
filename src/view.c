@@ -196,6 +196,10 @@ typedef struct {
     uint8_t taken;           /* type 325: +0x178, taken (0x466b20) until its reset brings it back */
     uint8_t seen;            /* types 20, 21, 23 and 325: +0x174, within 5000 of the camera and in its view (0x466390,
                               * sphere_seen); a pickup's sparkles start when it becomes set (pick_fx_tick) */
+    uint8_t pw_on, pw_was;   /* type 240, the pinwheels (docs/PINWHEEL.md): +0x178 on (messages 465 / 466), +0x175
+                              * seen the tick before (0x466390); seen is its +0x174 */
+    uint8_t pw_listed;       /* it ticked in the last list: slot 18 0x468870 stops its sound as it leaves */
+    float pw_d2;             /* +0x17c: its distance to the eye, squared, from its sparks' timer (0x491060) */
     float wade_len;          /* type 325: +0x180, the wade it gives (10 s; message 493 [obj, n]: n s) */
     SeedFly seed;            /* type 20: a dropped seed's throw and flight; seed.left (+0x18c) is its retake delay */
     uint32_t mask;           /* +0x150: the draw skips the .hsm packs whose field4 has none of these bits (0x44283f);
@@ -1512,6 +1516,34 @@ static int obj_marker_dir(World *w, const Obj *o, float now, float dir[3])
                 q[k][r] = (float)(((double)v[2] * m[r][2] + (double)v[0] * m[r][0]) + (double)m[r][1] * v[1] + m[r][3]);
         }
         for (int r = 0; r < 3; r++) dir[r] = (float)((double)q[1][r] - q[0][r]);
+        return 1;
+    }
+    return 0;
+}
+
+/* 0x4372c0(mask, out, idx): the idx-th marker node whose N+8 holds the mask, its pose asked again (slot 3 with 1),
+ * its two points through the node's posed matrix in the x87's float steps: ((z m2 + x m0) + m1 y) + m3. 0 = none */
+static int obj_marker_mask_pts(World *w, const Obj *o, float now, uint32_t mask, int32_t idx, float p0[3],
+                               float p1[3])
+{
+    if (o->model < 0 || idx < 0) return 0;
+    const InsModel *md = &w->ins.model[o->model];
+    int32_t k = 0;
+    for (uint32_t i = 0; i < md->nmarker; i++) {
+        uint32_t nd = md->marker[i];
+        const InsNode *n = &md->node[nd - 1];
+        if ((n->head1 & mask) != mask) continue;
+        if (k++ != idx) continue;
+        if (n->npoints < 2 || !md->pt || n->first_pt + 2 > md->npt) return 0;
+        int anim;
+        float frame;
+        obj_pose(w, o, now, &anim, &frame);
+        const float (*m)[4] = w->pose[nd].m;
+        float *q[2] = { p0, p1 };
+        for (int c = 0; c < 2; c++) {
+            const float *v = md->pt[n->first_pt + c];
+            for (int r = 0; r < 3; r++) q[c][r] = ((v[2] * m[r][2] + v[0] * m[r][0]) + m[r][1] * v[1]) + m[r][3];
+        }
         return 1;
     }
     return 0;
@@ -4211,7 +4243,8 @@ static void part_log(World *w, int32_t t)
                 pp->ride_dir[2], pp->ride_pt[0], pp->ride_pt[1], pp->ride_pt[2]);
     for (int i = 0; i < pp->nt; i++) {
         const PartTimer *p = &pp->tl[i];
-        if (p->fn == PART_T_JET) continue;   /* the gas jets' puffs: out/b123's trace check */
+        if (p->fn == PART_T_JET || p->fn == PART_T_SPIN) continue;   /* the gas jets' puffs: out/b123's trace check;
+                                                                      * type 240's timers: out/b128's */
         fprintf(w->animlog, "PARTT %d %d fn=%d t=%.4f life=%.4f age=%.4f pos=%.2f,%.2f,%.2f start=%.2f,%.2f,%.2f "
                 "target=%d na=%.4f ang=%.4f nb=%.4f\n", t, i, p->fn, p->t, p->life, p->age, p->pos[0], p->pos[1],
                 p->pos[2], p->start[0], p->start[1], p->start[2], p->target, p->next_a, p->ang, p->next_b);
@@ -4238,6 +4271,8 @@ static void part_log(World *w, int32_t t)
         else if (p->fn == PART_ORBIT || p->fn == PART_ORBIT_FADE)
             fprintf(w->animlog, " owner=%d phase=%.3f r=%.1f org=%.2f,%.2f,%.2f", p->owner, p->phase, p->pr, p->org[0],
                     p->org[1], p->org[2]);
+        else if (p->fn == PART_SPIN_NEAR || p->fn == PART_SPIN_FAR)
+            fprintf(w->animlog, " owner=%d idx=%d life=%.4f", p->owner, p->idx, p->life);
         else if (p->fn == PART_PICKBURST)
             fprintf(w->animlog, " org=%.2f,%.2f,%.2f phi=%.4f om=%.4f delay=%.4f launch=%d", p->org[0], p->org[1],
                     p->org[2], p->phi, p->omega, p->delay, p->launch);
@@ -4269,6 +4304,17 @@ static int ph_obj_seen(void *c, int32_t slot)
     return w->obj && slot >= 0 && (uint32_t)slot < w->ins.nslots && w->obj[slot].seen;
 }
 static int ph_frozen(void *c) { return ((World *)c)->wand_hide; }
+static float *ph_obj_d2(void *c, int32_t slot)
+{
+    World *w = c;
+    return w->obj && slot >= 0 && (uint32_t)slot < w->ins.nslots ? &w->obj[slot].pw_d2 : NULL;
+}
+static int ph_marker1(void *c, int32_t slot, int32_t idx, float p0[3], float p1[3])
+{
+    World *w = c;
+    if (!w->obj || slot < 0 || (uint32_t)slot >= w->ins.nslots) return 0;
+    return obj_marker_mask_pts(w, &w->obj[slot], w->vm ? vm_now(w, w->vm->time) : 0, 1, idx, p0, p1);
+}
 static GasJet *ph_jet(void *c, int32_t slot)
 {
     World *w = c;
@@ -5007,6 +5053,58 @@ static void jets_batch(World *w)
     }
 }
 
+/* ---- type 240, the pinwheels (docs/PINWHEEL.md): the class 0x468750 on the sphere base 0x466260; its sparks are
+ * the pool's (part_spin, src/particle.c) ---- */
+
+/* SetTypeInstance: the ctor 0x468750 (+0x178 = 0; the base's +0x174 = +0x175 = 0), slot 1 0x468800 (+0x170 = 120,
+ * +0x164 &= ~0x1f, the sparks' FX 0x490fc0(0.05, 0.3, 0, 100, 1): with +0x174 clear its timer ends at its first
+ * update), slot 2 0x468850 (the base reset 0x456840, +0x178 = 0) */
+static void spin_make(World *w, Obj *o, uint32_t slot)
+{
+    o->pw_on = o->pw_was = o->pw_listed = 0;
+    o->seen = 0;
+    if (w->part) part_spin(w->part, (int32_t)slot, 0.05f, 0.3f, 0, 100.0f, 1);   /* 0x46883c */
+}
+
+/* its tick, slot 6 0x468890 (the frame's listed objects). On: the sphere tick 0x466390 (+0x175 = +0x174, +0x174 =
+ * within 5000 of the camera and the sphere of radius 120 in its view) and, unless it was seen the tick before, the
+ * sparks' FX again (0x4688c6: every tick while unseen, each timer ending at its first update). Off: +0x174 = 0 alone.
+ * Then sound event 0x1c starts as it comes into view and stops as it leaves it */
+static void spin_tick_obj(World *w, Obj *o)
+{
+    uint32_t slot = (uint32_t)(o - w->obj);
+    if (o->model < 0) return;
+    float at[3];
+    obj_at(w, o, at);
+    uint8_t s0 = o->seen, w0 = o->pw_was;
+    o->pw_listed = 1;
+    if (o->pw_on == 1) {
+        o->pw_was = o->seen;
+        o->seen = (uint8_t)sphere_seen(w, at, 120.0f);
+        if (!o->pw_was && w->part) part_spin(w->part, (int32_t)slot, 0.05f, 0.3f, 0, 100.0f, 1);
+    } else
+        o->seen = 0;
+    if (o->seen) {
+        if (!o->pw_was) snd_event(0x1c, o, at);   /* 0x456200 */
+    } else if (o->pw_was)
+        snd_event_stop(0x1c, o);   /* 0x456240 */
+    if (w->animlog && (o->seen != s0 || o->pw_was != w0))
+        fprintf(w->animlog, "SPIN %d %u seen=%d was=%d d2=%.1f seed=%u\n", w->vm ? w->vm->time : 0, slot, o->seen,
+                o->pw_was, o->pw_d2, crt_rand_seed());
+}
+
+/* slot 18 0x468870 for one that leaves the frame's list (0x4149d0): the base's 0x42de10, then sound event 0x1c
+ * stopped */
+static void spin_unlisted(World *w)
+{
+    for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++) {
+        Obj *o = &w->obj[i];
+        if (o->type != 240 || !o->pw_listed || o->stamp == w->stamp) continue;
+        o->pw_listed = 0;
+        snd_event_stop(0x1c, o);
+    }
+}
+
 /* ---- type 170, the blowers (src/wind.c, docs/WIND.md) ---- */
 static Wind *wind_of(World *w, uint32_t slot)
 {
@@ -5413,6 +5511,9 @@ static void class_tick(World *w, float now, int mode)
         /* the blowers tick as the jets, the frame's listed ones */
         if (o->type == 170 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             wind_tick_obj(w, o);
+        /* the pinwheels too */
+        if (o->type == 240 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            spin_tick_obj(w, o);
         /* MG_02's game: the bonuses and the game tick as the jets, the frame's listed ones */
         if ((o->type == 70 || o->type == 71) && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
             !(w->first_frame && w->page20)) {
@@ -6676,7 +6777,7 @@ static void script_drain(World *w, Script *sc)
         }
         if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
                    m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457 &&
-                   m->id != 480 && m->id != 481))
+                   m->id != 480 && m->id != 481 && m->id != 465 && m->id != 466))
             continue;
         switch (m->id) {
         case 30:
@@ -7013,6 +7114,12 @@ static void script_drain(World *w, Script *sc)
         case 321:   /* [obj, n], 0x456a40 -> slot 28 0x4065d0: the fade's rate +0x15c = n * 0.01 per second */
             if (m->nargs >= 2) o->clear_rate = (float)m->args[1] * 0.01f;
             break;
+        case 465: case 466:   /* [obj], type 240's handler 0x468910: slot 34 0x468950 (on) / 35 0x468960 (off) */
+            if (o->type == 240) {
+                o->pw_on = m->id == 465;
+                if (w->animlog) fprintf(w->animlog, "SPINMSG %d %u %u\n", vm->time, slot, (unsigned)m->id);
+            }
+            break;
         case 430: case 431: case 432:   /* type 170's handler 0x46a370 (src/wind.c): 430 [obj, len, r0, r1] the cone
                                          * on its marker, 431 [obj, on, ms, mode] the wind, 432 [obj, on, ms, mode]
                                          * the leaves alone */
@@ -7076,6 +7183,7 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 330) fork_add(&w->forks, slot);   /* its init 0x45dad0 lists it (0x55866c) */
             if (o->type == 280) jet_make(w, slot, vm_now(w, vm->time));
             if (o->type == 170) wind_make(w, slot);
+            if (o->type == 240) spin_make(w, o, slot);
             if (is_cloud(o->type)) cloud_make(w, slot, o->type, vm_now(w, vm->time));
             if (o->type == 70 && o->model >= 0) town_make(w, o, vm_now(w, vm->time));
             if (o->type == 8) {   /* the ctor 0x46e420: +0x174 = [0x559acc]++; slots 1 and 2 clear +0x16c, +0x170 */
@@ -8349,6 +8457,7 @@ static void tick_list(World *w)
     }
     obj_list(w, e, floor, &cv);
     npc_unlisted(w);
+    spin_unlisted(w);
     for (int k = 0; w->animlog && w->vm && k < w->nlist_log; k++)
         if (w->list_log[k] == w->vm->time) {   /* OLIST t n slot:sector .. in the list's order (tools/pickfxcmp.py) */
             fprintf(w->animlog, "OLIST %d %u", w->vm->time, w->nlisted);
@@ -9677,7 +9786,7 @@ next_level:
         w.part = &g_part;   /* the pool's lists are emptied with the level (0x48d610 from 0x4879b0, in LoadLevel at 0x40679d) */
         part_clear(w.part);
         w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w, ph_shake, ph_obj_seen, ph_frozen, ph_launch,
-                                   ph_jet, wh_eye };
+                                   ph_jet, wh_eye, ph_obj_d2, ph_marker1 };
         g_nglow = g_npick = 0;
     }
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */

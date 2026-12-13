@@ -2,7 +2,8 @@
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe keeps its particles, how it puts
 them into the renderer's lists, and how the hurt's stars (`0x48b690`), tool 3's glows, spark and bursts, the
-mini-games' wake and motes (§11), and the pickups' sparkles and take's burst (§13) use them. Ported in
+mini-games' wake and motes (§11), the pickups' sparkles and take's burst (§13) and the pinwheels' glitter (§19) use
+them. Ported in
 `src/particle.c` (lists T, B and M, the stars, the spark, the bursts, the wake, the motes, the sparkles),
 `src/wand.c` (the glow) and `src/view.c` (the tick and the draw, `--view`). Checked against the original with
 `tools/partcmp.py`, `tools/wandpartcmp.py` (§9), `tools/wakecmp.py` (§11.4) and `tools/pickfxcmp.py` (§13.5).
@@ -616,3 +617,12 @@ itself, not in the pool: its init `0x498e80` (5 or 7 rand() a leaf), its step `0
 the game's dt `[0x55a110]`, and the stop `0x499840`. Mode 0 draws them as quads turned by their own matrix
 (`0x485d50` into `0x55a120`, `0x486320(0)`), mode 1 as billboards (`0x486d90`). Ported in step 127:
 `part_wind_init`, `part_wind_tick`, `part_wind_stop` (`src/particle.c`); [WIND.md](WIND.md) §4.
+
+## 19. The pinwheels' glitter (lists T and B)
+
+Type 240's FX `0x490fc0` ([PINWHEEL.md](PINWHEEL.md) §2) is a timer of list T held while its object's `+0x174` is
+set. Every 0.05 s it throws one billboard of list B from each of the model's markers with bit 1 (one rand() % 512
+each, the turn). Near the eye (within 2,449.5) they are image 51, added, flying 100 out along the marker's way in
+0.3 s, growing from 50 to 120 and fading (`0x491400`). Farther, one round of image 57, side 160, 40 out, turned by
+the way's slope, held at age 0 while the object stays far and seen (`0x4912a0`). Ported in step 128: `part_spin`,
+`PART_T_SPIN`, `PART_SPIN_NEAR`, `PART_SPIN_FAR` (`src/particle.c`); the host's `obj_d2` and `marker1`.
