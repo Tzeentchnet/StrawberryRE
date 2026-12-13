@@ -563,3 +563,9 @@ life, turn, way, the object's place of the frame) gives the same position and gr
 of the 8 s run. The original drops its 45 in five bursts of 9 at VM times 429, 450, 470, 490 and 511, the port at 429,
 449, 470, 491 and 511 (its loss is a frame earlier, PLAYER_MOVE.md §14.1), and they live on through the respawn
 (above).
+
+## 15. The gas jets' puffs (list T)
+
+Type 280's puffs are entries of list T (`0x48dd80`) whose update `0x460f00` moves them and writes their quad into
+the jet's own batch (`0x461740` before the walk, `0x4875e0`, `0x461a50` after it): [GASJET.md](GASJET.md) §4–§6.
+Ported since step 123 (`PART_T_JET`); the trace check there covers 7,591 updates bit for bit.

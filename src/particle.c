@@ -23,6 +23,13 @@ static PartTimer *take_t(ParticlePool *pp)
 }
 
 /* 0x48de20: clears +4, +0x98, +0x9c, +0xa0, +0x18, +0x64 */
+PartTimer *part_take_jet(ParticlePool *pp)
+{
+    PartTimer *t = take_t(pp);
+    if (t) t->fn = PART_T_JET;
+    return t;
+}
+
 static PartMat *take_m(ParticlePool *pp)
 {
     if (pp->nm >= PART_M_MAX) return NULL;
@@ -685,6 +692,10 @@ void part_frame(ParticlePool *pp, float dt)
             t->t = t->age / t->life;
             if (t->fn == PART_T_SPARK) spark(pp, t, dt);   /* +0x4c */
             else if (t->fn == PART_T_LOSSFADE) lossfade_t(pp, t, dt);
+            else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
+                GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
+                if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
+            }
             else if (t->fn == PART_T_SHAKE && pp->host.shake) pp->host.shake(pp->host.ctx, t->cam, dt);   /* 0x4895d0 */
             t->age = (float)((double)dt + t->age);
         } else {

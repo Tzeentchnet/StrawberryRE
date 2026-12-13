@@ -42,6 +42,7 @@
 #include "crtrand.h"
 #include "dialog.h"
 #include "lossfade.h"
+#include "gasjet.h"
 #include "ekovm.h"
 #include "face.h"
 #include "png.h"
@@ -476,6 +477,8 @@ typedef struct {
     float vf_off;        /* a later frame after a tick at the same time: the dt of the ones before it (frame_now) */
     float fdt;           /* the frame's dt (App::UpdateTime 0x402470, the game's [0x55a110]): a tick's 0.01 s, or the
                           * long frame of a --vm-gaps gap */
+    GasJet jet[64];      /* type 280, the gas jets, in the order of their list [0x5586dc] (src/gasjet.c) */
+    int njet;
 } World;
 
 /* the level table 0x4c585c (VM.md 9.1): index -> StrawData folder; 15..17 are LvlMenu */
@@ -766,22 +769,47 @@ static int g_npick;
  * each farthest first. The quads face this frame's camera (0x486c40 with 0x55a0dc), list M's turn with their own
  * matrix (0x485d50); a star's streak faces its eye (0x487330). The pool's quads are not drawn in tool 3's sequence
  * (0x486600 and 0x4862f0 test App+0x190 bit 0x40) */
+static GasJet *ph_jet(void *c, int32_t slot);
 static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float yaw, float pitch)
 {
     const ParticlePool *pp = w->part;
     if (!pp || !w->have_text || w->paused) return;
+    /* the gas jets' batches (0x461740, filled by their puffs' update 0x460f00 through 0x4875e0, which does not test
+     * tool 3's sequence): one entry of the jet's list (4 or 5) a jet, sorted by its source +0x184, its quads in the
+     * walk's order */
+    static Particle jetq[PART_T_MAX];
+    static const float *jetsort[PART_T_MAX];
+    int nj = 0;
+    for (int i = 0; i < pp->nt; i++) {
+        const PartTimer *t = &pp->tl[i];
+        if (t->fn != PART_T_JET || !(t->life > 0)) continue;   /* one that ended in this walk drew alpha 0 */
+        GasJet *j = ph_jet(w, t->jet_idx);
+        if (!j || !j->drawn) continue;
+        Particle *q = &jetq[nj];
+        memset(q, 0, sizeof *q);
+        memcpy(q->pos, t->pos, sizeof q->pos);
+        memcpy(q->rgba, t->jet.rgba, sizeof q->rgba);
+        q->ang = (int32_t)lrintf((float)(t->jet.spin * 81.52865600585938f));   /* 0x4bd7cc: 512 / 6.28 */
+        q->size = t->jet.size;
+        q->img = j->img;
+        q->kind = j->kind;
+        q->mask = -1;
+        jetsort[nj++] = j->src;
+    }
     int pool = !w->wand_hide;
-    int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, ng = nb + nm + g_nglow, total = ng + g_npick;
+    int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, ng = nb + nm + g_nglow, np = ng + g_npick, total = np + nj;
     if (!total) return;
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
-    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX];
-    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX];
+    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX];
+    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX];
     int n = 0;
-    for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, then the glows, then the pickups' quads */
+    for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets' */
         const float *pos;
-        if (i < nb) {
+        if (i >= np)
+            pos = jetsort[i - np];
+        else if (i < nb) {
             const Particle *p = &pp->b[i];
             if (p->hidden || !(p->mask & 1)) continue;
             pos = p->pos;
@@ -810,7 +838,8 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
                 if (m->kind != (pass ? 5 : 4) || !(t = text_texture(dev, w, m->img))) continue;
                 part_mquad(m, pv);
             } else {
-                const Particle *p = i < nb ? &pp->b[i] : i < ng ? &g_glowq[i - nb - nm] : &g_pickq[i - ng];
+                const Particle *p = i < nb ? &pp->b[i] : i < ng ? &g_glowq[i - nb - nm] : i < np ? &g_pickq[i - ng]
+                                                                                            : &jetq[i - np];
                 if (pass == 0 ? p->kind != 4 : !(p->kind == 5 || p->streak)) continue;
                 if (!(t = text_texture(dev, w, p->img))) continue;
                 if (pass == 0 || p->kind == 5) part_quad(p, &cam, pv);
@@ -1399,6 +1428,32 @@ static int obj_marker_dir(World *w, const Obj *o, float now, float dir[3])
                 q[k][r] = (float)(((double)v[2] * m[r][2] + (double)v[0] * m[r][0]) + (double)m[r][1] * v[1] + m[r][3]);
         }
         for (int r = 0; r < 3; r++) dir[r] = (float)((double)q[1][r] - q[0][r]);
+        return 1;
+    }
+    return 0;
+}
+
+/* 0x4372c0(1, out, 0): the first marker node whose N+8 holds bit 1, its two points through the node's posed matrix
+ * (the gas jet's source and way). 0 = none */
+static int obj_marker1_pts(World *w, const Obj *o, float now, float p0[3], float p1[3])
+{
+    if (o->model < 0) return 0;
+    const InsModel *md = &w->ins.model[o->model];
+    for (uint32_t i = 0; i < md->nmarker; i++) {
+        uint32_t nd = md->marker[i];
+        const InsNode *n = &md->node[nd - 1];
+        if (!(n->head1 & 1)) continue;
+        if (n->npoints < 2 || !md->pt || n->first_pt + 2 > md->npt) return 0;
+        int anim;
+        float frame;
+        obj_pose(w, o, now, &anim, &frame);
+        const float (*m)[4] = w->pose[nd].m;
+        float *q[2] = { p0, p1 };
+        for (int k = 0; k < 2; k++) {
+            const float *v = md->pt[n->first_pt + k];
+            for (int r = 0; r < 3; r++)
+                q[k][r] = (float)(((double)v[2] * m[r][2] + (double)v[0] * m[r][0]) + (double)m[r][1] * v[1] + m[r][3]);
+        }
         return 1;
     }
     return 0;
@@ -4061,6 +4116,7 @@ static void part_log(World *w, int32_t t)
                 pp->ride_dir[2], pp->ride_pt[0], pp->ride_pt[1], pp->ride_pt[2]);
     for (int i = 0; i < pp->nt; i++) {
         const PartTimer *p = &pp->tl[i];
+        if (p->fn == PART_T_JET) continue;   /* the gas jets' puffs: out/b123's trace check */
         fprintf(w->animlog, "PARTT %d %d fn=%d t=%.4f life=%.4f age=%.4f pos=%.2f,%.2f,%.2f start=%.2f,%.2f,%.2f "
                 "target=%d na=%.4f ang=%.4f nb=%.4f\n", t, i, p->fn, p->t, p->life, p->age, p->pos[0], p->pos[1],
                 p->pos[2], p->start[0], p->start[1], p->start[2], p->target, p->next_a, p->ang, p->next_b);
@@ -4118,6 +4174,13 @@ static int ph_obj_seen(void *c, int32_t slot)
     return w->obj && slot >= 0 && (uint32_t)slot < w->ins.nslots && w->obj[slot].seen;
 }
 static int ph_frozen(void *c) { return ((World *)c)->wand_hide; }
+static GasJet *ph_jet(void *c, int32_t slot)
+{
+    World *w = c;
+    for (int k = 0; k < w->njet; k++)
+        if (w->jet[k].slot == slot) return &w->jet[k];
+    return NULL;
+}
 static int wh_eye(void *c, float out[3]);
 static int mh_project(void *c, const float p[3], float out[2]);
 /* 0x49577b, the take's burst once its first particle is a fifth of its way: her +0xc, 100 up, on camera 0's screen
@@ -4588,6 +4651,62 @@ static void pick_fx_tick(World *w, int32_t t)
     }
 }
 
+/* Type 280, the gas jets (src/gasjet.c, docs/GASJET.md). SetTypeInstance's init (slot 1, 0x4608f0) appends it to the
+ * list [0x5586dc] and reads its marker */
+static GasJet *jet_of(World *w, uint32_t slot)
+{
+    for (int k = 0; k < w->njet; k++)
+        if (w->jet[k].slot == (int32_t)slot) return &w->jet[k];
+    return NULL;
+}
+static void jet_make(World *w, uint32_t slot, float now)
+{
+    GasJet *j = jet_of(w, slot);
+    if (!j) {
+        if (w->njet >= (int)(sizeof w->jet / sizeof w->jet[0])) return;
+        j = &w->jet[w->njet++];
+    }
+    float p0[3], p1[3];
+    int have = obj_marker1_pts(w, &w->obj[slot], now, p0, p1);
+    gasjet_init(j, (int32_t)slot, have, p0, p1);
+    if (w->animlog)
+        fprintf(w->animlog, "JETINIT %d %u have=%d src=%.3f,%.3f,%.3f dir=%.5f,%.5f,%.5f\n", w->vm ? w->vm->time : 0, slot,
+                have, j->src[0], j->src[1], j->src[2], j->dir[0], j->dir[1], j->dir[2]);
+}
+
+/* its tick, slot 6 0x460b10 (the frame's listed objects): the puffs due, then the cone's test on player 0; inside it
+ * she is hurt with kind 0 and no object (0x461450: hit {0, 0, .., its +0xc, 0, 0, -1}) */
+static void jet_tick(World *w, Obj *o, float now)
+{
+    GasJet *j = jet_of(w, (uint32_t)(o - w->obj));
+    if (!j) return;
+    float p0[3], p1[3];
+    int have = obj_marker1_pts(w, o, now, p0, p1);
+    int her = w->player_slot >= 0 && w->obj[w->player_slot].model >= 0;
+    if (gasjet_tick(j, w->part, w->fdt, have, p0, p1, her, w->player.pos, PLAYER_HALF)) {
+        if (w->animlog)
+            fprintf(w->animlog, "JETHIT %d %u feet=%.3f,%.3f,%.3f\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj),
+                    w->player.pos[0], w->player.pos[1], w->player.pos[2]);
+        player_hurt(w, 0, -1);
+    }
+}
+
+/* 0x461740 from the pool's frame, before its walk: each jet's batch for camera 0 (its +0xc seen within 2000) */
+static void jets_batch(World *w)
+{
+    for (int k = 0; k < w->njet; k++) {
+        GasJet *j = &w->jet[k];
+        const Obj *o = &w->obj[j->slot];
+        int seen = 0;
+        if (o->model >= 0) {
+            float c[3];
+            for (int r = 0; r < 3; r++) c[r] = o->placed ? o->rows[r][3] : w->ins.model[o->model].inst[o->inst].pos[r];
+            seen = cam_sees(w, c, 2000.0f);   /* 0x44fa0000 */
+        }
+        gasjet_batch(j, seen);
+    }
+}
+
 /* The classes' ticks in Game::Frame's order: the players' update first (0x4028b0), then the walk 0x402990 over the
  * frame's list in its order (slot 6: an NPC's step, a seed's flight, type 200's face, ...), then, in slot order, what
  * the viewer still ticks off the list (the controllers' clocks, the pickups' clocks). The walk's order is the list's,
@@ -4622,6 +4741,12 @@ static void class_tick(World *w, float now, int mode)
             else seed_mg_tick(w, o, now, w->fdt);
         }
         if (o->type == 325 && o->sector >= 0 && o->stamp == w->stamp) wade_tick(w, o, w->fdt);
+        /* the gas jets: the frame's listed ones. Not before the port's first list (stamp 0: under --time the game
+         * camera is not live before the tick at 10), and not in the first frame under page 0x20, whose list is the
+         * "confirm" screen's last (type 200 below): Level_04's jets throw no puff in the original's first 10 s
+         * (tools/randcount.py), where the port would tick them all there */
+        if (o->type == 280 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            jet_tick(w, o, now);
         if ((o->type == 21 || o->type == 23) && o->pick_clock > 0 && o->sector >= 0 && w->player_slot >= 0) {
             /* slot 6 0x465f60: the respawn clock; back (0x465f40 -> 0x456840) once she is 130 away */
             const float *p = md->inst[o->inst].pos, *f = w->player.pos;
@@ -6183,6 +6308,21 @@ static void script_drain(World *w, Script *sc)
         case 321:   /* [obj, n], 0x456a40 -> slot 28 0x4065d0: the fade's rate +0x15c = n * 0.01 per second */
             if (m->nargs >= 2) o->clear_rate = (float)m->args[1] * 0.01f;
             break;
+        case 470:   /* [obj, sub, a, b, c, d, e], type 280's handler 0x460d70 (src/gasjet.c); sub 2's picture by 0x4282c0:
+                     * a texture of the common bank (bank 0, type 1) or the level's */
+            if (o->type == 280) {
+                GasJet *j = jet_of(w, slot);
+                int img = -1;
+                if (m->nargs >= 3 && m->args[1] == 2) {
+                    uint32_t ref = (uint32_t)m->args[2];
+                    if ((ref >> 16 & 0xff) == 1) img = (ref >> 24 ? TEXT_TEX_LEVEL : 0) + (int)(ref & 0xffff);
+                    if (w->animlog) fprintf(w->animlog, "JETIMG %d %u ref=0x%08x img=%d\n", vm->time, slot, ref, img);
+                }
+                if (j) gasjet_msg(j, (const int32_t *)m->args, (int)m->nargs, img);
+                if (w->animlog && m->nargs >= 3)
+                    fprintf(w->animlog, "JETMSG %d %u %d %d\n", vm->time, slot, (int)m->args[1], (int)m->args[2]);
+            }
+            break;
         case 493:   /* [obj, n], type 325's handler 0x466c90: its wade +0x180 = n s (0 below 0) */
             if (o->type == 325 && m->nargs >= 2) o->wade_len = (int32_t)m->args[1] < 0 ? 0 : (float)(int32_t)m->args[1];
             break;
@@ -6213,6 +6353,7 @@ static void script_drain(World *w, Script *sc)
                 reset_add(w, slot);   /* its slot 1, 0x45cf40 */
             }
             if (o->type == 330) fork_add(&w->forks, slot);   /* its init 0x45dad0 lists it (0x55866c) */
+            if (o->type == 280) jet_make(w, slot, vm_now(w, vm->time));
             if (o->type == 8) {   /* the ctor 0x46e420: +0x174 = [0x559acc]++; slots 1 and 2 clear +0x16c, +0x170 */
                 o->mote.idx = w->nmote++;
                 o->mote.phase = o->mote.clock = 0;
@@ -6907,6 +7048,7 @@ static void game_frame(World *w, Script *sc)
      * pool with that frame's dt. So what the tick's messages put in the pool is stepped once before the next
      * frame's cameras: the shake's timer (0x4895d0) gives the scripts' holder its step, and the next frame's camera
      * swings (MG_05's shake of 3.65 s: its clock is the dt of the frame that sent it at the next camera; camcmp) */
+    jets_batch(w);
     part_frame(w->part, w->vip_dt);
     if (w->animlog) part_log(w, sc->vm->time);
     /* Game::Frame 0x403000 from here (the VM's tick above ends the last one, 0x402600): the dynamic list
@@ -8777,7 +8919,8 @@ next_level:
         static ParticlePool g_part;
         w.part = &g_part;   /* the pool's lists are emptied with the level (0x48d610 from 0x4879b0, in LoadLevel at 0x40679d) */
         part_clear(w.part);
-        w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w, ph_shake, ph_obj_seen, ph_frozen, ph_launch };
+        w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w, ph_shake, ph_obj_seen, ph_frozen, ph_launch,
+                                   ph_jet };
         g_nglow = g_npick = 0;
     }
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */

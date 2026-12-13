@@ -2777,3 +2777,26 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         bit-exact.
       - Window shots (Garden at 6 and 12.5 s: within 2 levels, around the card; Level_06 at 7 s: 4,380 pixels over
         2 levels spread over the scene, against 2,277 between two runs of the same exe).
+123. ~~The gas jets, type 280 (Phase 5).~~ Done 2026-12-12 ([docs/GASJET.md](GASJET.md); [PARTICLE.md](PARTICLE.md)
+    §15; [TOOLS.md](TOOLS.md) §6.2). A playtester found damaging terrain that did not hurt her.
+    - **Found.** Eight places in the exe call her slot 36, the hurt. The port had three: the swarm, the NPCs' contact
+      and her contacts. Type 280 (89 objects on seven levels; "Jet de gaz") was not ported at all. Each jet blows
+      puffs of list T along its marker (`0x460b10`: 5 `rand()` a puff) and hurts her with kind 0 inside a cone (`0x461450`).
+      The cone runs from the source along the marker; it is speed² / 140 + 125 long, or as message 470 [7] gives it,
+      and its radius grows from 30 to 250 (470 [8]). The scripts switch the hurt on and off with 470 [6]. The puffs'
+      update `0x460f00` slows them across y, lifts the slow ones, grows them and fades them out, and their quads go into
+      a batch per jet (`0x461740`, `0x4875e0`).
+    - **Ported.** `src/gasjet.c` (the init, message 470, the tick, the puff, the cone), `PART_T_JET` in
+      `src/particle.c`, the list and the hooks in `src/view.c` (`jet_make`, `jet_tick`, `jets_batch`, the draw).
+      The jets tick only for the frame's listed objects: not before the port's first list, nor in the first frame
+      under page 0x20.
+    - **Checked.**
+      - `out/b123/jttr.py` traces the original and `out/b123/chk.c` runs the port's functions on the traced inputs.
+        Level_02, her feet set in front of jet 756 at 4 s: 50 cone tests (3 hits), 514 emissions and 7,591 puff
+        updates, all bit-exact.
+      - wadecmp: the hurt at 4.00 s in both.
+      - randcount: the jets' draws are 400 / 400 on Level_05 (20 s), 202 / 200 on Level_08, and none in either on
+        Level_04 (10 s).
+      - The 60 s logs: equal on the eight levels without jets; on the others they differ only in the JET lines and,
+        where jets are in view, the rand() stream.
+      - A Level_05 shot shows the steam.

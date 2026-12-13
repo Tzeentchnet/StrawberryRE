@@ -9,6 +9,7 @@
 #ifndef PARTICLE_H
 #define PARTICLE_H
 #include <stdint.h>
+#include "gasjet.h"
 
 /* list B's updates +0x88: 0x48ba50, 0x48b940, 0x48ead0, 0x48f150, 0x48f210, 0x48f590, 0x49b8b0, 0x46e600, 0x46e810,
  * 0x495350 / 0x495b20 (a pickup's sparkle), 0x495430 / 0x495a70 (its fade), 0x495620 (the take's burst) */
@@ -49,7 +50,8 @@ typedef struct {
 /* list T (0x58 bytes, 1000 at +0, the count +0x70cb0; 0x48dd80): timers */
 /* the update +0x4c 0x48e760; the end +0x54 0x48f770; the update 0x4895d0 (the camera's shake); the update 0x490df0
  * (the loss's fade) */
-enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE };
+/* the update 0x460f00: a gas jet's puff (src/gasjet.c) */
+enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -64,6 +66,8 @@ typedef struct {
     float period, clock;    /* +0x30, +0x34: a billboard each period, the first at once */
     float blife;            /* +0x38: their life */
     float turn, dist;       /* +0x3c, +0x40: their turn about y, how far they fly */
+    GasPuff jet;            /* a gas jet's puff: +0x1c.. (gasjet.h) */
+    int32_t jet_idx;        /* +0x30: its jet (the object's slot) */
     int fn;                 /* PART_T_* */
 } PartTimer;
 
@@ -96,12 +100,13 @@ typedef struct {
     int (*obj_seen)(void *ctx, int32_t slot);                /* a pickup's +0x174 (the sphere tick 0x466390) */
     int (*frozen)(void *ctx);                                /* App+0x190 bit 0x40: tool 3's sequence */
     void (*launch)(void *ctx, int kind);                     /* 0x494190 (1) / 0x4943a0 (2) at her place on the screen */
+    GasJet *(*jet)(void *ctx, int32_t slot);                 /* a puff's jet (its +0x30) */
 } PartHost;
 
 #define PART_MAX 1000
 #define PART_T_MAX 1000
 #define PART_M_MAX 500
-typedef struct {
+typedef struct ParticlePool {
     PartTimer tl[PART_T_MAX];
     int nt;                 /* +0x70cb0 */
     Particle b[PART_MAX];
@@ -121,6 +126,8 @@ typedef struct { float r[3], u[3], f[3]; } PartAxes;
 void part_clear(ParticlePool *pp);
 /* 0x48ddc0: the next free one, cleared as the original clears it; NULL with 1000 live */
 Particle *part_take(ParticlePool *pp);
+/* 0x48dd80 for a gas jet's puff (gasjet_tick); NULL with 1000 live */
+PartTimer *part_take_jet(ParticlePool *pp);
 /* 0x48b690(at, mask): the hurt's stars at her middle, in each camera of mask that is on (cam_on[i], 0x419f10):
  * a glow and 8 stars thrown out across the screen; 4 rand() a star */
 void part_stars(ParticlePool *pp, const float at[3], int32_t mask, const int cam_on[4], const PartAxes cam[4]);

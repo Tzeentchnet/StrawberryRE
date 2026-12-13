@@ -245,12 +245,15 @@ graphics API directly.
       portrait ([docs/TEXT.md](docs/TEXT.md) §3, §5), the dialogue cards' camera object (camera 0's holder,
       [docs/DIALOG.md](docs/DIALOG.md) §2, §4), her loss, SaveAuto and her start again with the reset
       list ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md) §14), the fade of her loss (type 210, §14.1, and its particles,
-      [docs/PARTICLE.md](docs/PARTICLE.md) §14) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67,
-      70–95, 115, 116–122). Left:
+      [docs/PARTICLE.md](docs/PARTICLE.md) §14), the gas jets (type 280: their puffs and the hurt of their cone,
+      [docs/GASJET.md](docs/GASJET.md)) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67,
+      70–95, 115, 116–123). Left:
       - the objects the original makes at run time
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
       - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
+      - the hurt's other callers: `0x45b2c0` (from Game::Frame's `0x45a010`), type 102's slot 62, the NPCs' handler
+        `0x463ef0`, type 70's slot 33 ([docs/GASJET.md](docs/GASJET.md) §10)
       - the camera's motions no script uses (kinds 1, 4, 7, 8 and 9; [docs/CAMERA.md](docs/CAMERA.md) §9)
       - the locks' sequence and the bonus
         collectors' fill (type 22; [docs/HUD.md](docs/HUD.md) §8)
@@ -340,7 +343,13 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–122 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+Steps 1–123 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. Next:
+
+0. The playtester's report (2026-12-12): the key does nothing. The KeyFinder leads her to the active lock's bonus
+   collectors (type 22, [docs/HUD.md](docs/HUD.md) §7), but type 22's fill and the lock's sequence (`0x467100`,
+   `0x467140`, `0x4674a0`: the done bytes, the camera, the placed object's animation, sounds 0x18..0x1a) are not
+   ported, so filling one changes nothing. The report's other half, damaging terrain that did not hurt her, was the
+   gas jets (step 123).
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
