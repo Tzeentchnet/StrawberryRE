@@ -569,3 +569,34 @@ of the 8 s run. The original drops its 45 in five bursts of 9 at VM times 429, 4
 Type 280's puffs are entries of list T (`0x48dd80`) whose update `0x460f00` moves them and writes their quad into
 the jet's own batch (`0x461740` before the walk, `0x4875e0`, `0x461a50` after it): [GASJET.md](GASJET.md) §4–§6.
 Ported since step 123 (`PART_T_JET`); the trace check there covers 7,591 updates bit for bit.
+
+## 16. The bonus collectors' sparkles (lists B and T)
+
+Type 22 (COLLECT.md §6) has two effects.
+
+**While it is in view and not taken**, `0x494bb0` on its FX (`+0x17c`: the clock +0, the turn +8). Nothing while
+App+0x190 bit 0x40 is set (tool 3's sequence). The clock goes down by the game's dt `[0x55a110]` and the turn up by
+dt × 512 (`0x4bd4ac`), less 512 once it is not below it. When the clock is out (≤ 0) it is 0.03 and two sparkles
+start. d = the object's `+0xc` − the camera's eye `[0x55a118]`; v = (−dz, 0, dx) normalized (`0x40e8a0`:
+r = 1 / √((x² + y²) + z²)); u = (v.z dy − v.y dz, dz v.x − v.z dx, v.y dx − dy v.x) normalized. For b = 0, 256:
+i = (`fistp`(turn) + b) & 511, the sparkle at `+0xc` + cos[i] · 60 · v, then + sin[i] · 60 · u (each component
+c · v + p, in that order). Each sparkle (`0x48ddc0`): size = rand01 · 20 + 50, then × 0.4; image 67 when
+`rand() % 3` > 0, else 16 (the common bank's `+0x51a8` / `+0x1380`); added (kind 5), uv 0, a turn of `rand() % 512`,
+life 0.45, grey 0x80, alpha 0xff. Its update `0x494e20`: grey = `fistp`((1 − t) · 128), size += dt · 20.
+
+**The take's**, `0x494e70` at the crossing of 0.5625: a timer of list T (0.5 s, `+0x1c` = 0, at the object's `+0xc`)
+whose update `0x494eb0` takes dt from `+0x1c`. When it is out (≤ 0) it adds 0.07 and starts one sparkle as above,
+1.5 × the size, life 0.5, at the timer's point less 60 × the unit way to the eye (d = eye − p; l = √((dz² + dy²) +
+dx²), d / l when l > 0). Its update `0x495030`: c = t below 0.5, else 1 − t; grey = `fistp`((c + c) · 128), size +=
+dt · 20.
+
+**The tables.** The 512-step tables `0x5cc814` (cos) and `0x5cb804` (sin) that `0x4895f0` fills hold
+cos / sin of i × `0x4bef94` with the product rounded to a float (PC24): the original's 1,024 entries, read from its
+memory (`out/b124/tabtr.py`), all equal that, where the port had kept the product in double (299 cosines and 288
+sines one step off). Fixed in `src/hud.c` (step 124); the orbits of §13 move by 0.01 in the 60 s logs.
+
+**Ported** (step 124): `part_key_fx`, `part_key_take`, `PART_KEY`, `PART_KEY_TAKE` and `PART_T_KEY` in
+`src/particle.c`; the camera's eye through the host's `eye`. **Checked**: `out/b124/ktr.py` traces the original's
+calls (clock, turn, dt, the object, the eye, the rand() values, the sparkles); `out/b124/chk.c` replays them through
+the port: on Level_03 (her feet on collector 164 at 17 s, 19 s) 78 calls, 56 sparkles and 40 timer steps with 8
+sparkles, all bit-exact. Not ported: the FX `0x494770` of the lock's fill and of its state 3 (HUD.md §7).

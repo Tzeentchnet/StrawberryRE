@@ -199,13 +199,41 @@ The scripts send 406 and then their 405s from a lock object's handler when a lev
 159 one tick after its 1200 (global 1 = 100), Level_01's 1769 and others later in the story. In Level_08 a lock is
 active from the first tick.
 
-When a bonus collector is filled (type 22's tick `0x464d90` → `0x467100`, for each active lock) `0x467140` finds its
-entry, sets its done byte and the lock's `+0x208`, and starts the lock's sequence (`+0x204` = 1, the slot-6 tick
-`0x4674a0`: the camera, the placed object's animation, sounds 0x18, 0x19, 0x1a). The port lists the locks, their
-entries and the active one, and places the entries' objects (since 2026-12-12, step 117: `--anim-log` `LOCKP t lock
-n placed pos axes scale`; a tracer after `0x4677f0`'s `0x413ab0` logs the same, and the 14 placements of Level_03, 05, 06, 07
-and 08 are equal to the original's to the printed digits). The done bytes and the sequence are not ported
-(§9).
+When a bonus collector is filled (type 22's tick `0x464d90` → `0x467100`, for each active lock; COLLECT.md §6)
+`0x467140(collector)` finds its entry ("Bonus collector %x n'est pas dans l'instance lock active !!" when none), sets
+its done byte and the lock's `+0x208` (the entry), and starts the lock's sequence:
+
+- state `+0x204` = 1, its clock `+0x20c` = 1, the view `0x467300` (below);
+- the camera: `0x40cfa0(0, 0, 1)` and `0x40d1a0(0, 0, 1)` (the eye's and the look-at's glides in 0 s),
+  `0x40cd40(0, +0x1f8, 0)` (holder 1 selected, `0x40bf60`; it looks at `+0x1f8`), `0x40ca00(0, +0x1ec)` (kind 2 at
+  `+0x1ec`); both vectors are the lock's own, which `0x467300` updates each tick;
+- the placed object: `0x435d70(obj, 3, 1, −1, −1, −1)` (clip 1 at speed 3), `+0x64` = 0, slot 3 (1) (posed now),
+  `+0xc4` = 0 (held at its start); the FX `0x494770(obj, pos, axis40 · k, 1)`; 2D sound 0x18.
+
+`0x467300`: the look-at `+0x1f8` = b's `+0xc`, or the placed object's; the eye `+0x1ec` = a's `+0xc`, or the
+look-at − the placed object's `+0x40` · 400, + its `+0x34` · 150, + its `+0x4c` · 150 (its matrix's columns, scaled;
+componentwise, in that order). On Level_03 a and b are CAMERA points of the `.ins`.
+
+The tick `0x4674a0` (slot 6, the frame's listed objects) runs `0x467300` while a state runs, then counts its clock
+down by the game's dt `[0x55a110]`:
+
+| state | each tick | when the clock is out (≤ 0) |
+|---|---|---|
+| 1 | `[0x5349b4]+8` = 1 (the VM's hold) | the placed object's mask `+0x150` = `0xffffffff`; state 2, clock 0 |
+| 2 | | the clip again (speed 3, `+0x64` = 0); state 3, clock 2.5 |
+| 3 | crossing 2.2: sound 0x19; crossing 0.5: the FX `0x494770(…, 0.7)` | clock 1, state 4, sound 0x1a |
+| 4 | the placed object's `+0x78` = 1 − clock | `+0x78` = 1, the object detached; state 5, clock 1 |
+| 5 | | `0x40cd40(0, her slot 16 vector, 0)`, `0x40c900(0, it, 0, 0)` (kind 10 follows it, without its init); state 0, `[0x5349b4]+8` = 0 |
+
+The port lists the locks, their entries and the active one, and places the entries' objects (since 2026-12-12, step
+117: `--anim-log` `LOCKP t lock n placed pos axes scale`; a tracer after `0x4677f0`'s `0x413ab0` logs the same, and
+the 14 placements of Level_03, 05, 06, 07 and 08 are equal to the original's to the printed digits). The fill and
+the sequence are ported since step 124 (`klock_fill`, `klock_tick`, `klock_view` in `src/view.c`; the camera's
+`cam_snap_glides`, `cam_look_ptr`, `cam_at_ptr`, `cam_follow_ptr`; `--anim-log` `KLOCK t lock state entry eye
+look-at` at each state change). Level_03, her feet on collector 164 at 17 s: the eye (−42699.7, −1000, −30991.6)
+and the look-at (−42329.7, −1350, −31072.2) equal to the original's to the printed digits, and the states'
+lengths equal (1, 0, 2.5, 1, 1 s: the original's at 17.93, 18.92, 18.93, 21.43, 22.44, 23.44 s, the port's 0.05 to
+0.09 s earlier, after her take at 17.09 s against 17.17 s). The FX `0x494770` is not ported (§9).
 
 **The key.** `0x467cc0` returns the first active lock (logging "#%d Lock %d" for each). `0x467ba0(her, 17e6)` walks
 its entries: not done, the collector attached (`+0x18` ≠ −1) and its floor group seeing hers (the `.vis` table that
@@ -291,7 +319,7 @@ original's from tick 14, its frames 9 or 10 ticks apart at x 484..578); the firs
 
 ## 9. Not ported
 
-- The locks' done bytes (type 22's fill is not ported) and their sequence (§7). `+0xac` is not kept by the port.
+- The FX `0x494770` of the locks' sequence (§7). `+0xac` is not kept by the port.
 - The dashboard pool's menu users (`0x49b710` and the menu pages' runs) and the flights of types 22 and 27 (§8).
 - The mini-games' HUD (`0x4908b0`, `0x458b30`), the bar their player draws (`0x47f9b0`) and the forks' overlay
   (`0x45de60`) are ported since 2026-12-08 (MINIGAME.md). Their ring's centre follows the mini-games' camera

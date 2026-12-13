@@ -225,3 +225,38 @@ lines).
   from that (MINIGAME.md §7).
 - The viewer's logs are byte-equal to the last build's on Level_01–08, MG_02 and Garden (60 s). MG_01, 03, 05 and
   06 change from their first crash: the seeds, their volumes and the rand() drawn after them.
+
+## 6. The bonus collectors (type 22)
+
+Type 22 (73 instances: 30 on Level_01, 8 on Level_03, 5 on Level_05, 10 on Level_06, 6 on Level_07, 14 on Level_08; ctor in the factory at `0x40525d`, 0x194 bytes, vtable
+`0x4bbc9c`) is the "Collector bonus": the key that the KeyFinder points at (HUD.md §7) and that fills a lock (type
+310). It derives from the class of §1 (`0x465160`): a sphere of radius 40, its message handler `0x464e80`.
+
+- **Init** (slot 1, `0x464cb0`): `[0x5586e4]`++, the class word `+0x164` = (`& 0xfffff844`) | `0x44`, and its FX at
+  `+0x17c` (`0x494b90`: the clock +0, the object +4, the turn +8 and +0xc cleared).
+- **Reset** (slot 2, `0x464cf0`): the base reset `0x456840`, `+0x178` = 0, the fade snapped to 0 (slot 29 (0, 1)) at
+  rate 2 (slot 28).
+- **Messages** (`0x464e80`): **480 [obj]** appends obj to the current list `0x5586e8` (count `0x55873c`, at most 20:
+  "Too many Collector bonus in current list"); **481 [obj]** empties the list and the collected count `0x558738`;
+  **482 [obj, varN, varAll]** (a SENDNOW) answers varN = the collected count, varAll = 1 when it equals the list's
+  count and that is not 0 (VM.md §6). The rest go to `0x465210` (300 to slot 34).
+- **Take** (slot 34, `0x464d20`, from message 300): unless the object is on the current list ("Bonus collector got
+  but not in current list!!!"), nothing. With `+0x178` ≤ 0: 2D sound 4, `+0x178` = 0.75, and the object goes on the
+  reset list (`0x456790`).
+- **Tick** (slot 6, `0x464d90`, the frame's listed objects): the sphere tick `0x466390` (the fade, `+0x174`). With
+  `+0x178` > 0 it goes down by the App's dt (`[0x50d174]+0x28`); crossing 0.5625 (`0x4bd9f0`) the take's FX
+  `0x494e70` and the object gone at once (slot 29 (1, 1), slot 28 (2)). At 0 or below, unless her `+0x25c` is 2 (her
+  slot 46 `0x453ba0`: the loss), slot 33 `0x466410` (`+0x175` = `+0x174`, `+0x174` = 0, detached), off the reset list
+  (`0x4567c0`), the locks' fill `0x467100(self)` (HUD.md §7) and `0x558738`++. Not taken and in view (`+0x174`): its
+  sparkles `0x494bb0` (PARTICLE.md §16).
+
+A loss during the 0.75 s brings it back through the reset list (PLAYER_MOVE.md §14): the take starts again on the
+next 300.
+
+**The port** (step 124, 2026-12-12): the list and the counts in `World` (`key`, `nkey`, `key_got`), 480 and 481 in
+the message switch, 482 in `script_now`, the take in `pickup`, the tick in `key_tick` (from `pick_fx_tick`'s walk
+over the frame's list), the reset in `obj_reset`. `--anim-log`: `KEYLIST t slot msg count collected pos`, `KEY t
+slot clock collected gone|got`. Checked with `out/b124/ktr.py` (the original's take, its crossing, the fill, the
+lock's states, the FX's inputs and sparkles): on Level_03 with her feet set on collector 164 at 17 s, the take at
+17.17 / 17.09 s (her fall from the set point differs), the crossing (clock 0.5524 / 0.5600) and the fill 0.74 /
+0.75 s after the take; the sparkles bit-exact (PARTICLE.md §16).

@@ -451,7 +451,8 @@ Two more SENDNOWs are asked every tick on most levels (the references hold 38,62
 - 1175 [var, x], `0x44ad01`: var = `0x4841d0(6)` on the first action table (the action button down), 1 or 0
   ([INPUT.md](INPUT.md) §2).
 
-`--view` answers 482 with 0 (its player collects nothing) and 1175 from its action table (INPUT.md §7). The
+`--view` answers 482 from the collectors' list and count (since step 124, [COLLECT.md](COLLECT.md) §6) and 1175
+from its action table (INPUT.md §7). The
 player's own messages (325, 330, 331, 339, 368) are in [FORMAT_ANI.md](FORMAT_ANI.md) §9, and her volume events in
 [FORMAT_INS.md](FORMAT_INS.md) §10.
 

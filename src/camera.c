@@ -837,6 +837,47 @@ void cam_hold(Camera *c)
     h->m.pos.p = h->m.pos.v;
 }
 
+/* the bonus collectors' lock (type 310, 0x467140 and its tick 0x4674a0), on vectors of the caller's that it keeps
+ * up to date each frame:
+ * - 0x40cfa0(0, 0, 1) and 0x40d1a0(0, 0, 1): the eye and the scripts' look-at glide in 0 s;
+ * - 0x40cd40(0, look, h): holder 1 selected (0x40bf60), the scripts' holder looks at look + (0, h, 0);
+ * - 0x40ca00(0, eye): kind 2 at eye (the motion once with dt 0);
+ * - 0x40c900(0, p, 0, 0): kind 10 follows p, without the init 0x40e930 */
+void cam_snap_glides(Camera *c)
+{
+    CamHolder *hs = &c->h[CAM_SCRIPT];
+    eye_glide(holder_sel(c), 0, 1);
+    hs->look_mode = 1;
+    glide(&hs->ilook, 0, 1, hs->at, hs->tgt);
+}
+
+void cam_look_ptr(Camera *c, float *look, float h)
+{
+    c->sel = 1;
+    CamHolder *hs = &c->h[CAM_SCRIPT];
+    hs->look.slot = -1;
+    hs->look.p = look;
+    hs->off[0] = 0, hs->off[1] = h, hs->off[2] = 0;
+}
+
+void cam_at_ptr(Camera *c, const CamHost *host, float *eye)
+{
+    CamHolder *h = holder_sel(c);
+    h->m.kind = 2;
+    h->m.pos.slot = -1;
+    h->m.pos.p = eye;
+    motion_run(&h->m, host, 0);
+}
+
+void cam_follow_ptr(Camera *c, const CamHost *host, float *p)
+{
+    CamHolder *h = holder_sel(c);
+    h->m.kind = 10;
+    h->m.target.slot = -1;
+    h->m.target.p = p;
+    motion_run(&h->m, host, 0);
+}
+
 int cam_msg(Camera *c, const CamHost *host, uint32_t id, const uint32_t *a, int n)
 {
     if (id < 500 || id > 564) return 0;

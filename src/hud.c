@@ -76,7 +76,8 @@ static void trig_init(void)
     if (g_trig) return;
     const float k = 0.012271846644580364f;   /* 0x4bef94 */
     for (int i = 0; i < 512; i++) {
-        double a = (double)i * (double)k;   /* fild, fmul dword: the product kept in the x87's precision */
+        double a = (float)((double)i * (double)k);   /* fild, fmul dword: the product rounded under PC24 (all 1024
+                                                       * entries equal to the original's, out/b124/tabtr.py) */
         g_cos[i] = (float)cos(a);
         g_sin[i] = (float)sin(a);
     }

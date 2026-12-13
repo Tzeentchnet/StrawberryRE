@@ -12,9 +12,11 @@
 #include "gasjet.h"
 
 /* list B's updates +0x88: 0x48ba50, 0x48b940, 0x48ead0, 0x48f150, 0x48f210, 0x48f590, 0x49b8b0, 0x46e600, 0x46e810,
- * 0x495350 / 0x495b20 (a pickup's sparkle), 0x495430 / 0x495a70 (its fade), 0x495620 (the take's burst) */
+ * 0x495350 / 0x495b20 (a pickup's sparkle), 0x495430 / 0x495a70 (its fade), 0x495620 (the take's burst), 0x494e20 (a
+ * bonus collector's sparkle), 0x495030 (its take's) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
-       PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE };
+       PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
+       PART_KEY, PART_KEY_TAKE };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -50,8 +52,8 @@ typedef struct {
 /* list T (0x58 bytes, 1000 at +0, the count +0x70cb0; 0x48dd80): timers */
 /* the update +0x4c 0x48e760; the end +0x54 0x48f770; the update 0x4895d0 (the camera's shake); the update 0x490df0
  * (the loss's fade) */
-/* the update 0x460f00: a gas jet's puff (src/gasjet.c) */
-enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET };
+/* the update 0x460f00: a gas jet's puff (src/gasjet.c); the update 0x494eb0: a bonus collector's take */
+enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -68,6 +70,7 @@ typedef struct {
     float turn, dist;       /* +0x3c, +0x40: their turn about y, how far they fly */
     GasPuff jet;            /* a gas jet's puff: +0x1c.. (gasjet.h) */
     int32_t jet_idx;        /* +0x30: its jet (the object's slot) */
+    float kclock;           /* +0x1c in a bonus collector's take: the time to its next sparkle */
     int fn;                 /* PART_T_* */
 } PartTimer;
 
@@ -101,6 +104,7 @@ typedef struct {
     int (*frozen)(void *ctx);                                /* App+0x190 bit 0x40: tool 3's sequence */
     void (*launch)(void *ctx, int kind);                     /* 0x494190 (1) / 0x4943a0 (2) at her place on the screen */
     GasJet *(*jet)(void *ctx, int32_t slot);                 /* a puff's jet (its +0x30) */
+    int (*eye)(void *ctx, float out[3]);                     /* [0x55a118]: the camera's eye; 0 = none */
 } PartHost;
 
 #define PART_MAX 1000
@@ -187,6 +191,14 @@ void part_pickburst(ParticlePool *pp, const float at[3], int img, int launch);
  * frame through 0x486d90, a = 1 - its +0x78. out[0]: the glow (image 9 / 49, list 5, side 230, grey fistp(a x 255)),
  * sorted by sort = at pushed 200 away from the eye; out[1]: its picture (image 47 / 48 / 55, list 4, side 55 / 90,
  * grey 0x80, that alpha). The energy pickups' are turned by 256 steps. Not made in tool 3's sequence */
+/* a bonus collector's FX (type 22, +0x17c: 0x494b90 clears it): the clock +0, the turn +8 (0..512) */
+typedef struct { float clock, phase; } PartKeyFx;
+/* 0x494bb0, from type 22's tick while it is in view and not taken: unless frozen (App+0x190 bit 0x40), clock -= dt
+ * and the turn += dt x 512 (less 512 once past it); with the clock out (<= 0) it is 0.03 and two sparkles (images
+ * 67 or 16, added) start 60 off the object about the camera's line of sight, half a turn apart. 1 = a pair started */
+int part_key_fx(ParticlePool *pp, PartKeyFx *k, const float at[3], const float eye[3], float dt);
+/* 0x494e70, at the take's crossing of 0.5625: a timer of 0.5 s at at that starts a sparkle every 0.07 s (0x494eb0) */
+void part_key_take(ParticlePool *pp, const float at[3]);
 void part_pick_glow(const float at[3], const float eye[3], float a, int kind, Particle out[2], float sort[3]);
 
 /* the quad of one (0x485450, 0x486c40) facing a camera: 6 vertices (two triangles), with the colour as D3DCOLOR */

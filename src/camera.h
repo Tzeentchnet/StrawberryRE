@@ -206,6 +206,11 @@ CamFollow *cam_follow(Camera *c);
 void cam_shake_step(Camera *c, float dt);
 /* the forks (0x45e0c0, message 396): kind 2 at a point that stays where the eye is (the fork's +0x170 = 0x55a118) */
 void cam_hold(Camera *c);
+/* the bonus collectors' lock (src/camera.c): 0x40cfa0 / 0x40d1a0 in 0 s, 0x40cd40, 0x40ca00 and 0x40c900 on raw vectors */
+void cam_snap_glides(Camera *c);
+void cam_look_ptr(Camera *c, float *look, float h);
+void cam_at_ptr(Camera *c, const CamHost *host, float *eye);
+void cam_follow_ptr(Camera *c, const CamHost *host, float *p);
 /* 0x40c800(cam, ref, dir, 1) from the forks' state 2 (0x45dcc4): kind 6 about the instance, its angle dir's */
 void cam_circle(Camera *c, const CamHost *h, uint32_t inst, const float dir[3]);
 /* 0x40c320 for camera 0 with the frame's dt: the selected holder's frame */

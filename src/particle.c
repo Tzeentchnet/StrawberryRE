@@ -684,6 +684,109 @@ void part_pick_glow(const float at[3], const float eye[3], float a, int kind, Pa
     out[1].rgba[0] = out[1].rgba[1] = out[1].rgba[2] = 0x80, out[1].rgba[3] = v;
 }
 
+/* 0x41fff0 as a float: the quotient rounded under PC24 */
+static float rand01f(void) { return (float)(int32_t)crt_rand() / 32767.0f; }
+
+/* a bonus collector's sparkle (0x494d0a.. and 0x494f0a..): size rand01 x 20 + 50, then x scale; image 67 or 16 (the
+ * common bank's + 0x51a8 / + 0x1380: rand() % 3 > 0 picks 67); added; a turn of rand() % 512; grey 0x80 */
+static Particle *key_spark(ParticlePool *pp, float scale, float life, int fn)
+{
+    Particle *p = part_take(pp);
+    if (!p) return NULL;
+    float size = rand01f() * 20.0f + 50.0f;   /* 0x4bbdf4, 0x4bbdac */
+    p->img = crt_rand() % 3 > 0 ? 67 : 16;
+    p->size = size * scale;
+    p->uv = 0, p->kind = 5;
+    p->ang = crt_rand() % 0x200;
+    p->life = life;
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+    p->fn = fn;
+    return p;
+}
+
+int part_key_fx(ParticlePool *pp, PartKeyFx *k, const float at[3], const float eye[3], float dt)
+{
+    const PartHost *h = &pp->host;
+    if (h->frozen && h->frozen(h->ctx)) return 0;
+    k->clock = k->clock - dt;
+    float ph = dt * 512.0f + k->phase;   /* 0x4bd4ac */
+    k->phase = ph;
+    if (!(ph < 512.0f)) k->phase = ph - 512.0f;
+    if (k->clock > 0) return 0;
+    k->clock = 0.03f;   /* 0x3cf5c28f */
+    float d[3] = { at[0] - eye[0], at[1] - eye[1], at[2] - eye[2] };
+    float v[3] = { 0.0f - d[2], 0, d[0] - 0.0f };   /* across the line of sight, flat */
+    float l = sqrtf((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]);   /* 0x40e8a0 */
+    if (l > 0) {
+        float r = 1.0f / l;
+        v[0] = r * v[0], v[1] = r * v[1], v[2] = r * v[2];
+    }
+    float u[3] = { v[2] * d[1] - v[1] * d[2], d[2] * v[0] - v[2] * d[0], v[1] * d[0] - d[1] * v[0] };
+    l = sqrtf((u[0] * u[0] + u[1] * u[1]) + u[2] * u[2]);
+    if (l > 0) {
+        float r = 1.0f / l;
+        u[0] = r * u[0], u[1] = r * u[1], u[2] = r * u[2];
+    }
+    const float *ct = hud_cos_table(), *st = hud_sin_table();   /* 0x5cc814, 0x5cb804 */
+    for (int b = 0; b < 0x200; b += 0x100) {
+        Particle *p = key_spark(pp, 0.4f, 0.45f, PART_KEY);   /* 0x4bd2bc, 0x3ee66666 */
+        if (!p) continue;
+        memcpy(p->pos, at, sizeof p->pos);
+        int32_t i = (lrintf(k->phase) + b) & 0x1ff;
+        float c = ct[i] * 60.0f, s = st[i] * 60.0f;   /* 0x4bd480 */
+        for (int j = 0; j < 3; j++) p->pos[j] = c * v[j] + p->pos[j];
+        for (int j = 0; j < 3; j++) p->pos[j] = s * u[j] + p->pos[j];
+    }
+    return 1;
+}
+
+void part_key_take(ParticlePool *pp, const float at[3])
+{
+    PartTimer *t = take_t(pp);
+    if (!t) return;
+    t->life = 0.5f;
+    t->fn = PART_T_KEY;
+    t->kclock = 0;
+    memcpy(t->pos, at, sizeof t->pos);
+}
+
+/* 0x494eb0: clock -= dt; out (<= 0): += 0.07, and a sparkle 1.5 times the size, 0.5 s, 60 toward the camera */
+static void key_take_t(ParticlePool *pp, PartTimer *t, float dt)
+{
+    float c = t->kclock - dt;
+    t->kclock = c;
+    if (c > 0) return;
+    t->kclock = c + 0.07f;   /* 0x4bf09c */
+    Particle *p = key_spark(pp, 1.5f, 0.5f, PART_KEY_TAKE);   /* 0x4bbdec */
+    if (!p) return;
+    memcpy(p->pos, t->pos, sizeof p->pos);
+    float e[3] = { 0, 0, 0 };
+    if (pp->host.eye) pp->host.eye(pp->host.ctx, e);
+    float dx = e[0] - p->pos[0], dy = e[1] - p->pos[1], dz = e[2] - p->pos[2];
+    float l = sqrtf((dz * dz + dy * dy) + dx * dx);
+    if (l > 0) {
+        float r = 1.0f / l;
+        dx = dx * r, dy = dy * r, dz = dz * r;
+    }
+    p->pos[0] = p->pos[0] - dx * 60.0f;
+    p->pos[1] = p->pos[1] - dy * 60.0f;
+    p->pos[2] = p->pos[2] - dz * 60.0f;
+}
+
+/* 0x494e20 (fade 1 - t) and 0x495030 (in and out: t, then 1 - t past 0.5, doubled): grey x 128 (fistp), the size
+ * grows by dt x 20 */
+static void key_spark_upd(Particle *p, float dt, int take)
+{
+    float c;
+    if (!take) c = (1.0f - p->t) * 128.0f;
+    else {
+        c = p->t < 0.5f ? p->t : 1.0f - p->t;
+        c = (c + c) * 128.0f;
+    }
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = (uint8_t)lrintf(c);
+    p->size = dt * 20.0f + p->size;
+}
+
 void part_frame(ParticlePool *pp, float dt)
 {
     for (int i = 0; i < pp->nt; i++) {   /* list T */
@@ -692,6 +795,7 @@ void part_frame(ParticlePool *pp, float dt)
             t->t = t->age / t->life;
             if (t->fn == PART_T_SPARK) spark(pp, t, dt);   /* +0x4c */
             else if (t->fn == PART_T_LOSSFADE) lossfade_t(pp, t, dt);
+            else if (t->fn == PART_T_KEY) key_take_t(pp, t, dt);
             else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
                 GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
                 if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
@@ -726,6 +830,8 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_ORBIT_FADE: orbit(pp, p, dt, 1); break;
             case PART_PICKBURST: pickburst(pp, p); break;
             case PART_LOSSFADE: lossfade(pp, p); break;
+            case PART_KEY: key_spark_upd(p, dt, 0); break;
+            case PART_KEY_TAKE: key_spark_upd(p, dt, 1); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);

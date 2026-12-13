@@ -2800,3 +2800,24 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - The 60 s logs: equal on the eight levels without jets; on the others they differ only in the JET lines and,
         where jets are in view, the rand() stream.
       - A Level_05 shot shows the steam.
+124. ~~The key: the bonus collectors and their lock's sequence (Phase 5).~~ Done 2026-12-12 ([docs/COLLECT.md](COLLECT.md)
+    §6; [HUD.md](HUD.md) §7; [PARTICLE.md](PARTICLE.md) §16; [VM.md](VM.md) §6). A playtester found that the key did
+    nothing.
+    - **Found.** The KeyFinder leads her to a lock's bonus collectors (type 22), but the port ran none of type 22:
+      480 and 481 (its list) were dropped, 482 always answered 0, 0, message 300 took nothing, and the lock's fill and
+      sequence (`0x467100`, `0x467140`, `0x4674a0`) were missing. So a key could not be taken, and the scripts
+      waiting on 482 for all keys never went on.
+    - **Ported.** Type 22's list, take (0.75 s, the reset list), tick (the crossing of 0.5625, the fill, the count)
+      and reset; its sparkles `0x494bb0` and its take's `0x494e70`; the lock's fill and its five states (the VM held,
+      the placed object shown and played, sounds 0x18..0x1a, its fade and detach, the camera on the lock and back to
+      her), with four camera entry points on raw vectors in `src/camera.c`.
+    - **Also fixed.** The 512-step cos / sin tables (`0x4895f0`) take the angle product rounded to a float: the
+      original's memory holds that in all 1,024 entries; the port had 299 cosines and 288 sines one step off.
+    - **Checked.**
+      - `out/b124/ktr.py` traces the original on Level_03 with her feet set on collector 164 at 17 s: the take, the
+        crossing, the fill (0.74 s after the take; the port's 0.75 s), the lock's eye and look-at equal to the printed
+        digits, the states' lengths equal (1, 0, 2.5, 1, 1 s).
+      - `out/b124/chk.c` replays the original's sparkle inputs through the port: 78 calls with 56 sparkles and 40
+        take steps with 8 sparkles, all bit-exact (3 sparkles were one step off in y before the tables' fix).
+      - The 60 s logs against step 123: the new KEYLIST lines on the six levels with collectors; the pickups' orbit
+        sparkles move by 0.01 on Level_04, MG_01, 03, 05 and 06 (the tables); nothing else.

@@ -184,7 +184,9 @@ typedef struct {
     Npc *npc;                /* types 100 and 101: their walk along an NpcPath (src/npc.c); NULL = none */
     NpcPoint *npts;          /* type 50, an NpcPath: its records per trajectory point (+0x16c, message 304) */
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
-    float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c); type 325 the same */
+    float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c); type 325 the same; type 22
+                              * +0x178, its take's clock (0.75 s) */
+    PartKeyFx kfx;           /* type 22: +0x17c, its sparkles (0x494b90, 0x494bb0) */
     uint8_t taken;           /* type 325: +0x178, taken (0x466b20) until its reset brings it back */
     uint8_t seen;            /* types 20, 21, 23 and 325: +0x174, within 5000 of the camera and in its view (0x466390,
                               * sphere_seen); a pickup's sparkles start when it becomes set (pick_fx_tick) */
@@ -303,10 +305,19 @@ typedef struct {
             int32_t placed, collector, a, b;   /* +0x16c (placed at the lock's marker: not ported), +0x17c, +0x170,
                                                 * +0x174: slots, -1 = none */
             float f;         /* +0x178 */
-            uint8_t done;    /* +0x180: its collector filled (0x467140, from type 22's tick: not ported) */
+            uint8_t done;    /* +0x180: its collector filled (0x467140, from type 22's tick) */
         } e[5];
+        int32_t state;       /* +0x204: 0 idle, 1..5 the fill's sequence (0x4674a0) */
+        float eye[3], tgt[3]; /* +0x1ec, +0x1f8: the camera's eye and look-at of the sequence (0x467300) */
+        int32_t idx;         /* +0x208: the entry being filled, -1 = none */
+        float t;             /* +0x20c: the state's clock */
     } klock[16];
     int nklock;
+    /* type 22, the bonus collectors (the KeyFinder's keys, docs/COLLECT.md §6): the current list 0x5586e8 (message
+     * 480 appends, at most 20, "Too many Collector bonus in current list"; 481 empties it), its count 0x55873c and
+     * the collected count 0x558738 (481 clears it, each take's end adds one) */
+    int32_t key[20];
+    int nkey, key_got;
     /* tool 3 (docs/TOOLS.md §9): the dream convertible objects 0x534d48, and whether the sequence hides the rest */
     WandList wand;
     WandHud whud;           /* tool 3's HUD of the last tick (src/wandhud.c), drawn by the frame */
@@ -2810,6 +2821,7 @@ static void class_start(World *w, Obj *o)
     if (o->type == 100 || o->type == 101 || o->type == 326)
         wand_register(w, (int32_t)(o - w->obj), o->type == 326 ? 2 : 0, -1);
     o->pick_clock = 0;   /* types 20, 21, 23: zeroed memory; type 20's reset 0x465350 and 21/23's 0x465f40 clear it */
+    memset(&o->kfx, 0, sizeof o->kfx);   /* type 22's init 0x464cb0: 0x494b90 */
     o->taken = o->seen = 0;
     if (o->type == 325) wade_reset(o);   /* its start, slot 2 0x466ae0 */
     memset(&o->seed, 0, sizeof o->seed);
@@ -2830,7 +2842,7 @@ static void class_start(World *w, Obj *o)
             if (w->nklock < 16) w->klock[w->nklock++].slot = (int32_t)(o - w->obj);
             else fprintf(stderr, "Trop d'instance lock\n");
         }
-        if (k < 16) w->klock[k].n = 0, w->klock[k].active = 0;
+        if (k < 16) w->klock[k].n = 0, w->klock[k].active = 0, w->klock[k].state = 0, w->klock[k].idx = -1;
     }
     if (o->type == 350 && (int32_t)(o - w->obj) == w->sbox)   /* its init 0x45f8e0 and reset 0x45f930 */
         w->box_vy = w->box_slide = 0, w->box_fall = w->box_ground = 0;
@@ -4612,6 +4624,205 @@ static const float *fork_branch_pos(void *c, uint32_t slot)
     return q;
 }
 
+static CamHost cam_host(World *w);
+static int cam_ref(void *ctx, CamRef *r);
+
+/* 0x4567c0: off the reset list, the last one into its place */
+static void reset_del(World *w, uint32_t slot)
+{
+    for (int k = 0; k < w->nreset; k++)
+        if (w->reset[k] == (int32_t)slot) {
+            w->reset[k] = w->reset[w->nreset - 1];
+            w->nreset--;
+            return;
+        }
+}
+
+static int klock_of(const World *w, uint32_t slot)
+{
+    for (int k = 0; k < w->nklock; k++)
+        if (w->klock[k].slot == (int32_t)slot) return k;
+    return -1;
+}
+
+/* 0x467300: the sequence's look-at (+0x1f8) is b's +0xc, or the placed object's; its eye (+0x1ec) a's +0xc, or the
+ * look-at less the placed object's axis +0x40 x 400, plus its +0x34 and +0x4c x 150 (its matrix's columns, scaled) */
+static void klock_view(World *w, int k)
+{
+    int i = w->klock[k].idx;
+    int32_t ps = w->klock[k].e[i].placed, a = w->klock[k].e[i].a, b = w->klock[k].e[i].b;
+    float *T = w->klock[k].tgt, *E = w->klock[k].eye;
+    const Obj *pl = ps >= 0 ? msg_obj(w, (uint32_t)ps) : NULL;
+    if (pl && pl->model < 0) pl = NULL;
+    CamRef r = { .slot = b };   /* an object's +0xc, or a CAMERA point's (a and b are such points on Level_03) */
+    if (b >= 0 && cam_ref(w, &r) && r.p) memcpy(T, r.p, 3 * sizeof *T);
+    else if (pl) obj_at(w, pl, T);
+    r.slot = a, r.p = NULL;
+    if (a >= 0 && cam_ref(w, &r) && r.p) {
+        memcpy(E, r.p, 3 * sizeof *E);
+        return;
+    }
+    memcpy(E, T, 3 * sizeof *E);
+    if (!pl) return;
+    for (int r = 0; r < 3; r++) E[r] = E[r] - pl->rows[r][1] * 400.0f;   /* 0x4bd478 */
+    for (int r = 0; r < 3; r++) E[r] = pl->rows[r][0] * 150.0f + E[r];   /* 0x4bbd8c */
+    for (int r = 0; r < 3; r++) E[r] = pl->rows[r][2] * 150.0f + E[r];
+}
+
+/* anim_play(obj, 3.0, clip 1, -1, -1, -1), +0x64 = 0 and slot 3 (1): posed now */
+static void klock_play(World *w, int32_t slot, float now)
+{
+    Obj *o = slot >= 0 && (uint32_t)slot < w->ins.nslots ? &w->obj[slot] : NULL;
+    if (!o || o->model < 0 || !w->astate) return;
+    InsAnimState *st = &w->astate[o->model][o->inst];
+    anim_play(st, &w->ins.model[o->model], now, 3.0f, 1, -1, -1, -1);
+    if (w->pose) {
+        int a;
+        float f;
+        obj_pose(w, o, now, &a, &f);
+    }
+}
+
+/* 0x467100(collector), from type 22's take: each active lock's 0x467140. The entry with that collector is done
+ * (+0x180) and the one filled (+0x208); none: "Bonus collector %x n'est pas dans l'instance lock active". State 1
+ * for 1 s, the camera's glides cut (0x40cfa0, 0x40d1a0 in 0 s), holder 1 looking at +0x1f8 (0x40cd40) from +0x1ec
+ * (0x40ca00, kind 2); the placed object plays clip 1 at speed 3 posed at its start and held there (+0xc4 = 0); the
+ * FX 0x494770 (not ported); 2D sound 0x18. --anim-log: KLOCK t lock state idx eye look */
+static void klock_fill(World *w, uint32_t key, float now)
+{
+    for (int k = 0; k < w->nklock; k++) {
+        if (!w->klock[k].active) continue;
+        int i = 0;
+        w->klock[k].idx = -1;
+        while (i < w->klock[k].n && w->klock[k].e[i].collector != (int32_t)key) i++;
+        if (i == w->klock[k].n) {
+            fprintf(stderr, "Bonus collector %x n'est pas dans l'instance lock active !!\n", key);
+            continue;
+        }
+        w->klock[k].idx = i;
+        w->klock[k].e[i].done = 1;
+        w->klock[k].state = 1;
+        w->klock[k].t = 1.0f;
+        klock_view(w, k);
+        CamHost ch = cam_host(w);
+        cam_snap_glides(&w->camera);
+        cam_look_ptr(&w->camera, w->klock[k].tgt, 0);
+        cam_at_ptr(&w->camera, &ch, w->klock[k].eye);
+        int32_t ps = w->klock[k].e[i].placed;
+        klock_play(w, ps, now);
+        if (ps >= 0 && (uint32_t)ps < w->ins.nslots && w->obj[ps].model >= 0 && w->astate)
+            w->astate[w->obj[ps].model][w->obj[ps].inst].speed = 0;   /* +0xc4 */
+        snd_event(0x18, NULL, NULL);
+        if (w->animlog) {
+            const float *E = w->klock[k].eye, *T = w->klock[k].tgt;
+            fprintf(w->animlog, "KLOCK %d %d 1 %d %.3f %.3f %.3f %.3f %.3f %.3f\n", w->vm ? w->vm->time : 0,
+                    w->klock[k].slot, i, E[0], E[1], E[2], T[0], T[1], T[2]);
+        }
+    }
+}
+
+/* type 310's tick 0x4674a0 (slot 6, the frame's listed objects), with the game's dt [0x55a110] (the last frame's
+ * here, before 0x487a70 sets it): 0x467300 while a state runs, then
+ * 1: the VM held ([0x5349b4]+8 = 1); after 1 s the placed object's mask 0xffffffff, state 2 at 0;
+ * 2: at 0 the clip again at speed 3 (+0x64 = 0), state 3 for 2.5 s;
+ * 3: sound 0x19 crossing 2.2 (the FX 0x494770 crossing 0.5: not ported); at 0 sound 0x1a, state 4 for 1 s;
+ * 4: the placed object's +0x78 = 1 - t; at 0 it is 1 and the object detached, state 5 for 1 s;
+ * 5: at 0 holder 1 looks at her slot 16 vector and follows it (kind 10, 0x40c900 without its init), state 0, the
+ *    VM let go */
+static void klock_tick(World *w, Obj *o, uint32_t slot, int32_t tm)
+{
+    int k = klock_of(w, slot);
+    if (k < 0 || w->klock[k].state == 0 || w->klock[k].idx < 0) return;
+    (void)o;
+    float dt = w->vip_dt, now = vm_now(w, tm);
+    klock_view(w, k);
+    int32_t ps = w->klock[k].e[w->klock[k].idx].placed;
+    Obj *pl = ps >= 0 && (uint32_t)ps < w->ins.nslots ? &w->obj[ps] : NULL;
+    int st = w->klock[k].state;
+    float old = w->klock[k].t, t = old - dt;
+    w->klock[k].t = t;
+    switch (st) {
+    case 1:
+        w->hud.vm8 = 1;
+        if (!(t > 0)) {
+            if (pl) pl->mask = 0xffffffffu;
+            w->klock[k].state = 2, w->klock[k].t = 0;
+        }
+        break;
+    case 2:
+        if (!(t > 0)) {
+            klock_play(w, ps, now);
+            w->klock[k].state = 3, w->klock[k].t = 2.5f;
+        }
+        break;
+    case 3:
+        if (t < 2.2f && !(old < 2.2f)) snd_event(0x19, NULL, NULL);   /* 0x4bde28 */
+        if (!(t > 0)) {
+            w->klock[k].t = 1.0f, w->klock[k].state = 4;
+            snd_event(0x1a, NULL, NULL);
+        }
+        break;
+    case 4:
+        if (pl) pl->clear = 1.0f - t;
+        if (!(t > 0)) {
+            if (pl) pl->clear = 1.0f;
+            if (pl) obj_detach(w, (uint32_t)ps);
+            w->klock[k].state = 5, w->klock[k].t = 1.0f;
+        }
+        break;
+    case 5:
+        if (!(t > 0)) {
+            CamHost ch = cam_host(w);
+            cam_look_ptr(&w->camera, w->cam_target, 0);
+            cam_follow_ptr(&w->camera, &ch, w->cam_target);
+            w->klock[k].state = 0;
+            w->hud.vm8 = 0;
+        }
+        break;
+    }
+    if (w->animlog && w->klock[k].state != st) {
+        const float *E = w->klock[k].eye, *T = w->klock[k].tgt;
+        fprintf(w->animlog, "KLOCK %d %u %d %d %.3f %.3f %.3f %.3f %.3f %.3f\n", tm, slot, w->klock[k].state,
+                w->klock[k].idx, E[0], E[1], E[2], T[0], T[1], T[2]);
+    }
+}
+
+/* type 22's tick 0x464d90 (slot 6, the frame's listed objects): the sphere tick 0x466390 (the fade ran in
+ * clear_tick_all; +0x174 in view at radius 40), then with the take's clock running: down by the App's dt; crossing
+ * 0.5625 the FX 0x494e70 and the object gone at once (slot 29 (1, 1), slot 28 (2)); out (<= 0) and her not in state
+ * 2 (her slot 46 0x453ba0: +0x25c = 2): slot 33 0x466410 (+0x174 = 0, detached), off the reset list, the locks'
+ * fill 0x467100 and one more collected. Not taken and in view: its sparkles 0x494bb0 with the game's dt (the last
+ * frame's here). --anim-log: KEY t slot clock got, on the take's events */
+static void key_tick(World *w, Obj *o, uint32_t slot, int32_t tm)
+{
+    float at[3];
+    obj_at(w, o, at);
+    uint8_t was = o->seen;
+    o->seen = (uint8_t)sphere_seen(w, at, 40.0f);
+    if (o->seen != was && w->animlog) fprintf(w->animlog, "PSEEN %d %u %d\n", tm, slot, o->seen);
+    if (o->pick_clock > 0) {
+        float old = o->pick_clock, c = old - w->fdt;
+        o->pick_clock = c;
+        if (c < 0.5625f && !(old < 0.5625f)) {   /* 0x4bd9f0 */
+            if (w->part) part_key_take(w->part, at);
+            o->clear = o->clear_to = 1.0f;
+            o->clear_rate = 2.0f;
+            if (w->animlog) fprintf(w->animlog, "KEY %d %u %.4f %d gone\n", tm, slot, c, w->key_got);
+        }
+        if (!(c > 0) && !(w->player_slot >= 0 && w->player.state == 2)) {
+            o->seen = 0;
+            obj_detach(w, slot);
+            reset_del(w, slot);
+            klock_fill(w, slot, vm_now(w, tm));
+            w->key_got++;
+            if (w->animlog) fprintf(w->animlog, "KEY %d %u %.4f %d got\n", tm, slot, c, w->key_got);
+        }
+        return;
+    }
+    float eye[3];
+    if (o->seen && w->part && wh_eye(w, eye)) part_key_fx(w->part, &o->kfx, at, eye, w->vip_dt);
+}
+
 /* The pickups' part of slot 6 (the seed 0x465400, types 21 and 23 0x465f60), after the fade: the sphere tick's +0x174
  * (0x466390: +0x175 keeps the last one; an energy pickup skips it while its clock runs), and while it is set the two
  * quads of the frame (0x495090 / 0x495860 with 1 - +0x78), and on the frame it became set the three sparkles
@@ -4630,6 +4841,11 @@ static void pick_fx_tick(World *w, int32_t t)
     for (uint32_t k = 0; k < n; k++) {
         uint32_t i = w->stamp ? (uint32_t)w->listed[k] : k;
         Obj *o = &w->obj[i];
+        if ((o->type == 22 || o->type == 310) && o->model >= 0 && o->sector >= 0) {
+            if (o->type == 22) key_tick(w, o, i, t);
+            else klock_tick(w, o, i, t);
+            continue;
+        }
         if (o->type != 20 && o->type != 21 && o->type != 23) continue;
         if (o->model < 0 || o->sector < 0) continue;
         if (o->type != 20 && o->pick_clock > 0) continue;   /* 0x465f77 */
@@ -5685,6 +5901,16 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
                 }
             }
         }
+    } else if (o->type == 22) {   /* slot 34 0x464d20: on the current list only; the take's clock 0.75 s */
+        int k = 0;
+        while (k < w->nkey && w->key[k] != (int32_t)slot) k++;
+        if (k == w->nkey) fprintf(stderr, "Bonus collector got but not in current list!!!\n");
+        else if (!(o->pick_clock > 0)) {
+            snd_event(4, NULL, NULL);   /* 0x464d6c: 2D */
+            o->pick_clock = 0.75f;      /* 0x3f400000 */
+            reset_add(w, slot);
+            taken = 1;
+        }
     } else if (o->type == 21 || o->type == 23) {
         float none = 0, *gauge = w->player_slot >= 0 ? &w->player.gauge : &none;
         if ((taken = energy_take(&o->pick_clock, gauge))) {
@@ -5984,7 +6210,8 @@ static void script_drain(World *w, Script *sc)
             continue;
         }
         if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
-                   m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457))
+                   m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457 &&
+                   m->id != 480 && m->id != 481))
             continue;
         switch (m->id) {
         case 30:
@@ -6091,6 +6318,19 @@ static void script_drain(World *w, Script *sc)
                 hud_tool_given(&w->hud, w->player.tool);   /* 0x4549d8 -> 0x459070 */
             if (m->id == 330 && o->type == 350 && (int32_t)slot == w->sbox && w->box_ground && m->nargs >= 2)
                 w->box_slide = (float)(int32_t)m->args[1];   /* type 350's handler 0x45fd60: +0x174, on the ground */
+            break;
+        case 480: case 481:   /* type 22's handler 0x464e80: 480 [obj] appends it to the current list, 481 [obj] empties
+                               * the list and the collected count */
+            if (o->type != 22) break;
+            if (m->id == 481) w->nkey = w->key_got = 0;
+            else if (w->nkey < 20) w->key[w->nkey++] = (int32_t)slot;
+            else fprintf(stderr, "Too many Collector bonus in current list\n");
+            if (w->animlog) {   /* --anim-log: KEYLIST t slot msg count collected pos */
+                float at[3];
+                obj_at(w, o, at);
+                fprintf(w->animlog, "KEYLIST %d %u %d %d %d %.1f %.1f %.1f\n", vm->time, slot, m->id, w->nkey,
+                        w->key_got, at[0], at[1], at[2]);
+            }
             break;
         case 405: case 406:   /* type 310's handler 0x4677f0: 405 [lock, placed, collector, a, b, f] an entry, 406
                                * [lock] the active lock (0x4670c0) */
@@ -6424,7 +6664,7 @@ static void script_free(Script *sc)
  *   dans cet objet..." and leaves var alone; the original lets anim = nanim through (one past the table), not
  *   followed here;
  * - 482 [obj, n, all] (type 22, the "Collector bonus" list, 0x464e80): n = the bonuses collected (0x558738), all = 1
- *   when that equals the list's count (480 adds, 481 clears) and is not 0. The viewer's player collects nothing: 0, 0.
+ *   when that equals the list's count (480 adds, 481 clears) and is not 0 (key_tick, the take's end, adds them).
  *   Level_07's opening waits on it before it makes her run (message 331);
  * - 1175 [var, x] (0x44ad01): var = 0x4841d0(6) on the first table: the action button down, 1 or 0;
  * - 1064 [line, var] (0x44b252 -> 0x471bc0): var = (the voice line's length + 1.5 s) x 100 (src/voice.c) */
@@ -6479,9 +6719,13 @@ static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
     Script *sc = user;
     if (m->id == 1100 && sc->w) vip_start(sc->w, vm, m);
     if (m->id == 1181 && m->nargs >= 1) eko_set_var(vm, m->args[0], sc->difficulty);
-    if (m->id == 482 && m->nargs >= 3) {
-        eko_set_var(vm, m->args[1], 0);
-        eko_set_var(vm, m->args[2], 0);
+    if (m->id == 482 && m->nargs >= 3 && sc->w) {   /* type 22's handler 0x464e80 */
+        World *w = sc->w;
+        const Obj *o = msg_obj(w, m->args[0]);
+        if (o && o->type == 22) {
+            eko_set_var(vm, m->args[1], w->key_got);
+            eko_set_var(vm, m->args[2], w->nkey == w->key_got && w->nkey != 0);
+        }
     }
     if (m->id == 1175 && m->nargs >= 1)
         eko_set_var(vm, m->args[0], sc->w ? input_active(&sc->w->in, ACT_JUMP) : 0);
@@ -6878,8 +7122,8 @@ static void reset_add(World *w, uint32_t slot)
 
 /* slot 2 of an object on the reset list: type 20's 0x465350 (the base reset 0x456840: +0x78 = 0, the message mask's
  * bit 8 cleared; +0x178, +0x18c, +0x190 = 0, back to +0x198, its place at the init 0x4653d0, re-celled, and off the
- * list of the seeds taken, whose count drops) and type 320's 0x45cf70 (swarm_stop). Type 22's slot 34 also lists its
- * object (not ported) */
+ * list of the seeds taken, whose count drops), type 22's 0x464cf0 (a take cut short) and type 320's 0x45cf70
+ * (swarm_stop) */
 static void obj_reset(World *w, EkoVM *vm, uint32_t slot)
 {
     if (slot >= w->ins.nslots) return;
@@ -6898,6 +7142,11 @@ static void obj_reset(World *w, EkoVM *vm, uint32_t slot)
                 w->coll.count--;
                 break;
             }
+    } else if (o->type == 22) {   /* 0x464cf0: the base reset 0x456840, +0x178 = 0, slot 29 (0, 1), slot 28 (2) */
+        eko_msgmask_clear(vm, slot, 8);
+        o->pick_clock = 0;
+        o->clear = o->clear_to = 0;
+        o->clear_rate = 2.0f;
     } else if (o->type == 320 && w->swarm.alive) {
         SwarmHost h = swarm_host(w);
         swarm_stop(&w->swarm, &h);
@@ -8920,7 +9169,7 @@ next_level:
         w.part = &g_part;   /* the pool's lists are emptied with the level (0x48d610 from 0x4879b0, in LoadLevel at 0x40679d) */
         part_clear(w.part);
         w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w, ph_shake, ph_obj_seen, ph_frozen, ph_launch,
-                                   ph_jet };
+                                   ph_jet, wh_eye };
         g_nglow = g_npick = 0;
     }
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */
