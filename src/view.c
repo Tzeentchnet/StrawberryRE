@@ -192,6 +192,8 @@ typedef struct {
     TownGame *tgame;         /* type 71, MG_02's game */
     SprMark *mark;           /* the sprite module's marks (0x491de0): type 360's +0x178 (one), type 130's +0x194 (7) */
     struct Bag *bag;         /* type 130 (the bag of icons; NULL = none) */
+    FlutterArea *farea;      /* type 302, a butterfly area: its +0x180 (src/flutter.c); NULL = none */
+    uint8_t fa_on;           /* type 302: +0x178, 1 from its ctor and slot 2, message 491 [obj, on] */
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
     float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c); type 325 the same; type 22
                               * +0x178, its take's clock (0.75 s) */
@@ -604,6 +606,8 @@ static void world_free(RhiDevice *dev, World *w)
             if (w->obj[i].tbonus) town_bonus_free(w->obj[i].tbonus);
             free(w->obj[i].tbonus);
             free(w->obj[i].tgame);
+            if (w->obj[i].farea) free(w->obj[i].farea->b);
+            free(w->obj[i].farea);
         }
     free(w->obj);
     free(w->head);
@@ -816,6 +820,10 @@ static int g_npick;
 
 /* the sprite module's quads of the frame (src/sprite.c), made by the bonuses' ticks, drawn with the particles */
 static SprFrame g_spr;
+/* type 302's butterflies of the frame (0x496250, list 4), made by the walk (area_tick_obj) */
+#define AREAQ_MAX 512
+static FlutterQuad g_areaq[AREAQ_MAX];
+static int g_nareaq;
 
 /* the pool's lists B and M (src/particle.c) and the glows as the instance pass draws its lists (0x425bd0 -> 0x425c00,
  * after the models): kind 4 blended (EFFECT_BLEND, 0x425f81) then kind 5 added (EFFECT_ADD, ONE / ONE, 0x426178),
@@ -875,19 +883,24 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
     int nc = 0;
     for (int k = 0; k < w->ncloud && nc < 256; k++)
         if (w->cloud[k].built) cl[nc++] = k;
-    int nf = w->paused ? 0 : w->nflutq;   /* tool 4's butterflies (0x48ad70, list 4): after the clouds */
+    int nf0 = w->paused ? 0 : w->nflutq;   /* tool 4's butterflies (0x48ad70, list 4): after the clouds */
+    int nf = nf0 + (w->paused ? 0 : g_nareaq);   /* then type 302's (0x496250, list 4) */
     int total = ns + nc + nf;
     if (!total) return;
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
-    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 + FLUTTER_N];
-    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 + FLUTTER_N];
+    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 + FLUTTER_N +
+                     AREAQ_MAX];
+    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 + FLUTTER_N +
+                       AREAQ_MAX];
     int n = 0;
     for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets', the
                                          * sprite module's, the clouds' */
         const float *pos;
-        if (i >= ns + nc)
+        if (i >= ns + nc + nf0)
+            pos = g_areaq[i - ns - nc - nf0].sort;
+        else if (i >= ns + nc)
             pos = w->flutq[i - ns - nc].sort;
         else if (i >= ns)
             pos = w->cloud[cl[i - ns]].sort;
@@ -921,8 +934,8 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
             PartVert pv[6];
             StsVertex v[6];
             RhiTexture *t;
-            if (i >= ns + nc) {   /* a butterfly of tool 4: list 4 */
-                const FlutterQuad *q = &w->flutq[i - ns - nc];
+            if (i >= ns + nc) {   /* a butterfly of tool 4 or of an area: list 4 */
+                const FlutterQuad *q = i >= ns + nc + nf0 ? &g_areaq[i - ns - nc - nf0] : &w->flutq[i - ns - nc];
                 if (pass || !(t = text_texture(dev, w, q->img))) continue;
                 StsVertex fv[12];
                 for (int j = 0; j < 12; j++) {
@@ -1417,6 +1430,7 @@ static void player_place(World *w, const float pos[3], int drop, float now)
  *   not the 0.568242192 the .ins position gives), then her feet = +0x3fc (the .ins position), the snap alone, the
  *   drop. Both drops find the same floor */
 static void instance_rows(const InsInstance *in, float rows[3][4]);
+static void instance_rot(const InsInstance *in, float R[3][3]);
 static void plat_reset(World *w);
 static void reset_add(World *w, uint32_t slot);
 static void player_save(World *w, const Obj *so, float now);
@@ -2948,6 +2962,9 @@ static void class_start(World *w, Obj *o)
     o->mark = NULL;
     free(o->bag);
     o->bag = NULL;
+    if (o->farea) free(o->farea->b);
+    free(o->farea);
+    o->farea = NULL;
     if (o->type == 71 && (o->tgame = malloc(sizeof *o->tgame))) town_game_init(o->tgame);   /* slot 1 0x45f1b0 */
     if (o->type == 50 && o->model >= 0) {   /* NpcPath: its init 0x46d8e0 makes a zeroed record per point */
         const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
@@ -5148,6 +5165,55 @@ static void spin_unlisted(World *w)
     }
 }
 
+/* ---- type 302, the butterfly areas (src/flutter.c, docs/TOOLS.md §10.7): the class 0x466ce0 on the sphere base
+ * 0x466260. Their wings of the frame go to list 4 with tool 4's (g_areaq) ---- */
+/* SetTypeInstance: the ctor 0x466ce0 (+0x178 = 1; +0x180's count 0, 0x496220), slot 1 0x466e20 (+0x170 = 100,
+ * +0x164 &= ~0x1f), slot 2 0x466e40 (the base reset 0x456840, +0x178 = 1, 0x4967d0 on no butterflies). The owner's
+ * axes, scale and +0xc are its .ins placement's: nothing moves it */
+static void area_make(World *w, Obj *o)
+{
+    if (o->model < 0 || !(o->farea = calloc(1, sizeof *o->farea))) return;
+    const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+    instance_rot(in, o->farea->rot);
+    memcpy(o->farea->scale, in->scale, sizeof o->farea->scale);
+    memcpy(o->farea->pos, in->pos, sizeof o->farea->pos);
+    o->fa_on = 1;
+    o->seen = 0;
+}
+
+/* its handler 0x466ea0: 490 [obj, n] (SetButterflyArea) its butterflies (0x496730: n rand() and 0x4967d0's 5 each),
+ * +0x17c = n, +0x178 = 1; 491 [obj, on] +0x178 = on == 1 (no script sends it). --anim-log: AREA t slot n seed */
+static void area_msg(World *w, Obj *o, const EkoMsg *m, int32_t t)
+{
+    if (!o->farea || m->nargs < 2) return;
+    if (m->id == 491) {
+        o->fa_on = m->args[1] == 1;
+        return;
+    }
+    flutter_area_set(o->farea, (int32_t)m->args[1]);
+    o->fa_on = 1;
+    if (w->animlog)
+        fprintf(w->animlog, "AREA %d %u n=%d seed=%u\n", t, (uint32_t)(o - w->obj), o->farea->n, crt_rand_seed());
+}
+
+/* its tick, slot 6 0x466e60 (the frame's listed objects): on, the sphere tick 0x466390 (+0x174 = within 5000 of the
+ * camera and the sphere of radius 100 about +0xc in its view) and, when seen, 0x4968b0 with the game's dt of the
+ * frame before and the game clock; off, +0x174 = 0. --anim-log: AREAF t slot seed and the first one's pos */
+static void area_tick_obj(World *w, Obj *o, float now)
+{
+    if (!o->farea) return;
+    if (o->fa_on != 1) {
+        o->seen = 0;
+        return;
+    }
+    o->seen = (uint8_t)sphere_seen(w, o->farea->pos, 100.0f);
+    if (!o->seen) return;
+    g_nareaq += flutter_area_fly(o->farea, w->vip_dt, now, g_areaq + g_nareaq, AREAQ_MAX - g_nareaq);
+    if (w->animlog && o->farea->n)
+        fprintf(w->animlog, "AREAF %d %u seed=%u %.9g %.9g %.9g\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj),
+                crt_rand_seed(), o->farea->b[0].pos[0], o->farea->b[0].pos[1], o->farea->b[0].pos[2]);
+}
+
 /* ---- type 170, the blowers (src/wind.c, docs/WIND.md) ---- */
 static Wind *wind_of(World *w, uint32_t slot)
 {
@@ -5843,6 +5909,8 @@ static void class_tick(World *w, float now, int mode)
         /* the pinwheels too, and the lightning marks and the bags (types 360, 130) */
         if (o->type == 240 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             spin_tick_obj(w, o);
+        if (o->type == 302 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            area_tick_obj(w, o, now);
         if ((o->type == 360 || o->type == 130) && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
             !(w->first_frame && w->page20)) {
             if (o->type == 360) bolt_tick_obj(w, o);
@@ -7455,6 +7523,9 @@ static void script_drain(World *w, Script *sc)
         case 321:   /* [obj, n], 0x456a40 -> slot 28 0x4065d0: the fade's rate +0x15c = n * 0.01 per second */
             if (m->nargs >= 2) o->clear_rate = (float)m->args[1] * 0.01f;
             break;
+        case 490: case 491:   /* [obj, n] / [obj, on], type 302's handler 0x466ea0 */
+            if (o->type == 302) area_msg(w, o, m, vm->time);
+            break;
         case 465: case 466:   /* [obj], type 240's handler 0x468910: slot 34 0x468950 (on) / 35 0x468960 (off) */
             if (o->type == 240) {
                 o->pw_on = m->id == 465;
@@ -7532,6 +7603,7 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 280) jet_make(w, slot, vm_now(w, vm->time));
             if (o->type == 170) wind_make(w, slot);
             if (o->type == 240) spin_make(w, o, slot);
+            if (o->type == 302) area_make(w, o);
             if (o->type == 360) bolt_make(w, o);
             if (o->type == 130) bag_make(w, o);
             if (is_cloud(o->type)) cloud_make(w, slot, o->type, vm_now(w, vm->time));
@@ -8241,6 +8313,7 @@ static void game_frame(World *w, Script *sc)
      * frame's cameras: the shake's timer (0x4895d0) gives the scripts' holder its step, and the next frame's camera
      * swings (MG_05's shake of 3.65 s: its clock is the dt of the frame that sent it at the next camera; camcmp) */
     jets_batch(w);
+    g_nareaq = 0;              /* the butterfly areas' wings, made again by the walk */
     g_spr.nq = g_spr.nm = 0;   /* the sprite module's quads are made again: by the pool's timers (type 130's landing
                                 * flashes), then by the walk */
     part_frame(w->part, w->vip_dt);
@@ -8603,18 +8676,23 @@ typedef struct {            /* c0..c64, register by register (game.hlsl, cbuffer
  * start object, whose file quaternion (1.4142135, 0, 0, -1.4142135) gives x (1, 0, 0), y (0, 0, -1) as in the
  * original; the formula this replaced made -1.2e-7 and -1.00000012 there, and the platform motion through that
  * walked her 0.13 in 60 s) */
-static void instance_rows(const InsInstance *in, float rows[3][4])
+static void instance_rot(const InsInstance *in, float R[3][3])
 {
     const float x = in->quat[0], y = in->quat[1], z = in->quat[2], w = in->quat[3];
     float n = ((w * w + z * z) + y * y) + x * x;
     float sc = n == 0 ? 1.0f : 2.0f / n;
     float A = sc * x, B = sc * y, C = sc * z;
     float wx = w * A, wy = w * B, wz = w * C, xx = A * x, xy = B * x, xz = C * x, yy = B * y, yz = C * y, zz = C * z;
-    const float R[3][3] = {   /* column c is inst+0x34 + 12 c */
-        { 1.0f - (zz + yy), xy - wz, xz + wy },
-        { xy + wz, 1.0f - (zz + xx), yz - wx },
-        { xz - wy, yz + wx, 1.0f - (yy + xx) },
-    };
+    /* column c is inst+0x34 + 12 c */
+    R[0][0] = 1.0f - (zz + yy), R[0][1] = xy - wz, R[0][2] = xz + wy;
+    R[1][0] = xy + wz, R[1][1] = 1.0f - (zz + xx), R[1][2] = yz - wx;
+    R[2][0] = xz - wy, R[2][1] = yz + wx, R[2][2] = 1.0f - (yy + xx);
+}
+
+static void instance_rows(const InsInstance *in, float rows[3][4])
+{
+    float R[3][3];
+    instance_rot(in, R);
     for (int r = 0; r < 3; r++) {
         for (int c = 0; c < 3; c++) rows[r][c] = R[r][c] * in->scale[c];
         rows[r][3] = in->pos[r];

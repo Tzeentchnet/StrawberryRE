@@ -2986,3 +2986,30 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         - 11 levels byte-equal apart from RANDEND;
         - Level_02, Level_03, Level_07 and MG_02 gain the marks' draws, so their rand() stream moves;
         - MG_02 gains the bag's lines.
+132. ~~The rand() users of the Garden, Level_01 and Level_03 (the ROADMAP's `0x496610`, `0x4967d0`, `0x496730`,
+    `0x4968b0`).~~ Done 2026-12-13 ([docs/TOOLS.md](TOOLS.md) §10.7).
+    - **Found.** They are type 302, the butterfly areas (class `0x466ce0`): 4 on the Garden, 16 on Level_01 and 1 on
+      Level_03, each given its butterflies by message 490. The port made the objects but dropped the message, so
+      nothing flew and the load's rand() was missing: 5 draws a butterfly, 1 more for its size. The butterflies are
+      tool 4's (step 129): the same wings and step, their targets random points of the object's box.
+      The other rand() users the census lists by these levels are types 301 (`0x496e90`, `0x4970a0`) and 303
+      (Level_08's `0x496a60`, `0x496b60`, `0x49d650`), left in the ROADMAP.
+    - **Ported.**
+      - In `src/flutter.c`: the set `0x496730`, the reset `0x4967d0`, the goal `0x496610` and the step `0x4968b0`.
+      - In `src/view.c`: the class (ctor, slots 1 and 2, the handler `0x466ea0`'s 490 / 491, the tick `0x466e60`).
+        Their wings go to list 4 with tool 4's. `instance_rot` gives the owner's axes as LoadIns builds them.
+      - `--anim-log` gains AREA (the set) and AREAF (each tick of a seen area) lines.
+    - **Checked.**
+      - `out/b132/atr.py` traces the original's sets and ticks as raw words; `out/b132/chk.c` replays them through
+        `src/flutter.c`:
+        - Level_03, 6 s: the set and 102 ticks of 20 butterflies bit-exact;
+        - Level_01, 4 s: 16 sets and 81 ticks bit-exact, the boxes turned and scaled.
+      - Level_03's stream after the set equals the original's. On Level_01 the port is 953 draws behind before the
+        first set (`0x4889d0`, not ported).
+      - Under the original's frames Level_03's area first ticks at 1.27 s, as in the original.
+      - randcount at 30 s, the port's gain against the original's callers: Level_03 1,487 (1,464), Level_01 1,263
+        (1,256), Garden 249 (240). The Garden's areas are not seen in 30 s, in both.
+      - shotcmp of Level_03: the little butterflies above the platform, as in the original's.
+      - The 60 s logs against step 131:
+        - 12 levels byte-equal;
+        - the Garden, Level_01 and Level_03 gain the AREA lines, and their rand() stream moves.

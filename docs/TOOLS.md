@@ -845,6 +845,42 @@ stored after the traced point), and 623 of 623 sparkle updates. The three resets
 original's, and its stream stands at 55 draws after them as the original's. Tool 4 is picked at 4.00 s in both.
 The picture: the butterflies by her as in the original's at 5 s.
 
+### 10.7 Type 302, the butterfly areas
+
+Not a tool, but the same butterflies: type 302 (class `0x466ce0`, vtable `0x4bdd08`, 0x19c bytes, on the sphere base
+`0x466260`) flies n of them about random points of its own box. Ported in `src/flutter.c` (`flutter_area_*`) and
+`src/view.c` (`area_*`; step 132). The scripts make 4 on the Garden (10 butterflies each), 16 on Level_01 (138 in all)
+and 1 on Level_03 (20), each with message 490.
+
+- **The class.** The ctor sets `+0x178` = 1 and the FX `+0x180` (0x14 bytes, ctor `0x496220`: the owner `+0`, the
+  butterflies `+4`, their count `+8`, the fade `+0x10`) empty. Slot 1 `0x466e20`: the sphere's radius 100
+  (`0x466380`). Slot 2 `0x466e40`: the base reset `0x456840`, `+0x178` = 1, `0x4967d0`. The handler `0x466ea0`:
+  490 [obj, n] (SetButterflyArea; its checks print "SetButterflyArea() doit etre uniquement fait dans Init du
+  virtual !!!" and "Too much butterflies or negative butterfly number in area!") sets `+0x17c` = n, `0x496730(n,
+  this)` and `+0x178` = 1; 491 [obj, on] sets `+0x178` = (on == 1). No script sends 491.
+- **The tick** `0x466e60` (slot 6, the frame's listed objects): with `+0x178` = 1, the sphere tick `0x466390` and,
+  when seen, `0x4968b0`; otherwise `+0x174` = 0. The game's dt `[0x55a110]` is the frame before's there.
+- **The set** `0x496730(n, owner)`: operator new(n × 0x30), each one's size and picture as tool 4's (rand() / 32767
+  × 30 + 40, image 58 + i % 3), then `0x4967d0`, the fade 1. Nothing else writes the fade.
+- **The reset** `0x4967d0` (also `0x496a50`): each one's goal `0x496610(i)`, its place the owner's `+0xc` + the goal,
+  a heading (2r − 1, 0, 2r − 1) normalized and its timer 0. 5 rand() a butterfly.
+- **The goal** `0x496610(i)`: with the owner's scale s (`+0x58`..`+0x60`), a = r × (200 s.x − (−200 s.x)) − 200 s.x,
+  b = r × 400 s.y − 400 s.y (from −400 s.y to 0), c as a with s.z: 3 rand(). The goal is a × the axis `+0x34` +
+  b × the axis `+0x4c` + c × the axis `+0x40`: b, the scale's y, goes along the third axis. The models are z-up, so
+  that axis is the world's y and the box stands above the object.
+- **The step** `0x4968b0` is tool 4's (§10.6) but for the target, the goal + the owner's `+0xc`, and the timer's
+  order: timer = (r × 1.5 + 1) + timer. The wings `0x496250` are `0x48ad70` (the same code, another `fistp` scratch
+  word).
+
+**Checked** (step 132). `out/b132/atr.py LEVEL S OUT` traces the original's sets (`0x496730`, `0x4967b5`) and ticks
+(`0x4968b0`, `0x496a47`) as raw words, with holdrand, the dt and the clock; `out/b132/mk.py` and `out/b132/chk.c`
+replay them through `src/flutter.c`. Level_03, 6 s: the set and 102 ticks of 20 butterflies bit-exact, and the stream
+after the set equal to the original's. Level_01, 4 s: 16 sets (boxes turned by 45° and others, scales up to 3.72)
+and 81 ticks bit-exact. Under the original's frames (`--vm-frames`) Level_03's area first ticks at 1.27 s, as in the
+original. randcount at 30 s: the port gains 1,487 draws on Level_03 (the original's callers: 1,464), 1,263 on
+Level_01 (1,256) and 249 on the Garden (240; its areas are never seen in 30 s, in both). shotcmp of Level_03 shows
+the little butterflies above the platform, as the original's.
+
 ## 11. Open
 
 - The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the

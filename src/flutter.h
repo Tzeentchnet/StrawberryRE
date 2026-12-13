@@ -47,4 +47,24 @@ void flutter_reset(Flutter *f, const float her[3]);
 int flutter_frame(Flutter *f, ParticlePool *pp, int32_t tool, const float her[3], float dt, float clock,
                   FlutterQuad out[FLUTTER_N]);
 
+/* Type 302, a butterfly area (class 0x466ce0, vtable 0x4bdd08; docs/TOOLS.md §10.7): its +0x180 (0x14 bytes, ctor
+ * 0x496220) is n butterflies (0x30 bytes each, FlutterBug's layout) flying about random points of the owner's box:
+ * the same wings 0x496250 (= 0x48ad70) and step as tool 4's, their targets from 0x496610 instead of about her */
+typedef struct FlutterArea {
+    int32_t n;          /* +8: message 490's count */
+    FlutterBug *b;      /* +4: operator new(n x 0x30) */
+    float fade;         /* +0x10: 1 from 0x496730; nothing else writes it */
+    float rot[3][3];    /* the owner's +0x34..+0x54: rot[r][c] is row c's element r (inst+0x34 + 12 c + 4 r) */
+    float scale[3];     /* the owner's +0x58..+0x60 */
+    float pos[3];       /* the owner's +0xc */
+} FlutterArea;
+
+/* 0x496730(n, owner): each one's size and picture (1 rand()), then 0x4967d0; fade 1 */
+void flutter_area_set(FlutterArea *a, int32_t n);
+/* 0x4967d0 (and 0x496a50, slot 2): each one at a new point (0x496610: 3 rand()) + the owner's +0xc, a heading of two
+ * rand() in xz, its timer 0 */
+void flutter_area_reset(FlutterArea *a);
+/* 0x4968b0(dt, the game clock): the step and the wings of each one; returns n (at most max into out) */
+int flutter_area_fly(FlutterArea *a, float dt, float clock, FlutterQuad *out, int max);
+
 #endif

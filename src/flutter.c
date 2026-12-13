@@ -5,6 +5,7 @@
 #include "flutter.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "crtrand.h"
@@ -177,6 +178,86 @@ static int fly(Flutter *f, const float her[3], float dt, float clock, FlutterQua
         wings(b->pos, b->dir, b->img, clock * 5.0f, b->size, col, &out[i]);   /* 0x4bbdd4 */
     }
     return FLUTTER_N;
+}
+
+/* ---- type 302's butterfly areas ---- */
+
+/* 0x496610(i): a point of the owner's box, its scale x 200 about the middle in x and z, x 400 below it in y, then
+ * turned by the owner's axes, y and z each by the other's axis (+0x4c with the y value, +0x40 with the z value) */
+static void area_point(const FlutterArea *a, FlutterBug *b)
+{
+    float hi = a->scale[0] * 200.0f, lo = a->scale[0] * -200.0f;   /* 0x4bbd90, 0x4bd508, both stored */
+    float x = (hi - lo) * rnd() + lo;
+    float d = a->scale[1] * -400.0f;                                /* 0x4bf0a8 */
+    float y = rnd() * -d + d;
+    hi = a->scale[2] * 200.0f, lo = a->scale[2] * -200.0f;
+    float z = (hi - lo) * rnd() + lo;
+    for (int r = 0; r < 3; r++) b->off[r] = (x * a->rot[r][0] + y * a->rot[r][2]) + z * a->rot[r][1];
+}
+
+void flutter_area_reset(FlutterArea *a)
+{
+    for (int i = 0; i < a->n; i++) {
+        FlutterBug *b = &a->b[i];
+        area_point(a, b);
+        for (int k = 0; k < 3; k++) b->pos[k] = b->off[k] + a->pos[k];
+        float x = rnd(), z;
+        x = (x + x) - 1.0f;
+        b->dir[0] = x;
+        b->dir[1] = 0;
+        z = rnd();
+        z = (z + z) - 1.0f;
+        b->dir[2] = z;
+        float l = sqrtf((x * x + 0.0f * 0.0f) + z * z);
+        if (l > 0) {
+            float r = 1.0f / l;
+            b->dir[0] = r * b->dir[0], b->dir[1] = r * b->dir[1], b->dir[2] = r * b->dir[2];
+        }
+        b->timer = 0;
+    }
+}
+
+void flutter_area_set(FlutterArea *a, int32_t n)
+{
+    free(a->b);
+    a->b = NULL;
+    a->n = 0;
+    if (n > 0 && !(a->b = calloc((size_t)n, sizeof *a->b))) return;
+    a->n = n > 0 ? n : 0;
+    for (int i = 0; i < a->n; i++) {
+        a->b[i].size = rnd() * 30.0f + 40.0f;   /* 0x4bd470, 0x4bd2c4 */
+        a->b[i].img = 58 + i % 3;
+    }
+    flutter_area_reset(a);
+    a->fade = 1.0f;
+}
+
+int flutter_area_fly(FlutterArea *a, float dt, float clock, FlutterQuad *out, int max)
+{
+    float fa = a->fade * 255.0f;   /* 0x4bbf60, stored */
+    uint32_t col = ((uint32_t)lrintf(fa) << 24) + 0x808080u;
+    int n = 0;
+    for (int i = 0; i < a->n; i++) {
+        FlutterBug *b = &a->b[i];
+        b->timer = b->timer - dt;
+        if (!(b->timer > 0)) {
+            area_point(a, b);
+            b->timer = (rnd() * 1.5f + 1.0f) + b->timer;   /* 0x4bbdec, 0x4bb250 */
+        }
+        float t[3] = { b->off[0] + a->pos[0], b->off[1] + a->pos[1], b->off[2] + a->pos[2] };
+        float a1 = heading_wrap(atan2(b->dir[0], b->dir[2]));   /* 0x4474e0 */
+        float a2 = heading_wrap(atan2(t[0] - b->pos[0], t[2] - b->pos[2]));   /* 0x447450(pos, t) */
+        float r = turn_toward(a1, a2, dt * 3.0f);   /* 0x4bb288 */
+        b->dir[0] = (float)cos((double)r);
+        b->dir[2] = (float)sin((double)r);
+        float s = dt * 550.0f;   /* 0x4befd0 */
+        b->pos[0] = s * b->dir[0] + b->pos[0];
+        b->pos[1] = s * b->dir[1] + b->pos[1];
+        b->pos[2] = s * b->dir[2] + b->pos[2];
+        b->pos[1] = ((t[1] - b->pos[1]) * dt) * 3.0f + b->pos[1];
+        if (n < max) wings(b->pos, b->dir, b->img, clock * 5.0f, b->size, col, &out[n++]);   /* 0x496250 */
+    }
+    return n;
 }
 
 int flutter_frame(Flutter *f, ParticlePool *pp, int32_t tool, const float her[3], float dt, float clock,
