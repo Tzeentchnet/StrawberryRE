@@ -2931,3 +2931,21 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - The A/B tools: Level_07's blend score from 15.75 to 0.03; its animation score from 5.91 to 38.59 and
         Level_06's from 18.35 to 29.27; sound on Level_01 152 to 196 and Level_07 659 to 860. With the 193 draws
         of types 130 and 360 still missing, these scores are not a measure of this step.
+130. ~~A playtester's report: the trees she plants have no collision.~~ Done 2026-12-13 ([docs/TOOLS.md](TOOLS.md) §7.3–7.5).
+    - **Found.** Two kinds of object appear at run time: the wand's replacements (§9) and tool 1's dream plant (§7).
+      The wand's are placed in the level: they are in the `.col` refs of their cells (Level_07's two trees, model 18,
+      and its 48 flowers, model 34; Level_08's the same), and on Level_07 she walks into tree 877 after bush 123's
+      conversion and stops at x 101831, as before against the bush. The dream plant's leaves are the platforms she
+      climbs, and the message 360 handler `0x46d1a0` sets `+8` bit `0x20` on both (`0x46d1fe`, `0x46d20c`), which
+      puts them on the frame's dynamic list wherever the plant moves them. The port set the bit on the plant alone,
+      so the floor and the walls never saw the leaves: she fell through them.
+    - **Fixed.** Message 360 sets `Obj.moves` on both leaves.
+    - **Checked.**
+      - Her feet set above leaf 49 at 8.5 s after "6:USE" on Level_07: the original (a wandcmp copy logging every tick)
+        and the port both land her on it at 8.9 s and ride its soft press between y 164 and 181; the step-129 exe
+        drops her through to the ground (y -2.9).
+      - plantcmp "6:USE 9.5:USE" on a fresh run of the original under its frames (`--vm-frames`): plant 46 at 6.29 s
+        and plant 47 at 9.80 s as in the original, positions and probe within 0.011 (both builds). Running free, the
+        port now finds no room at 9.5 s: leaf 50, 2.8 lower than in the original because of the frame lengths
+        (§7.5), touches the probe's cylinder at +150.
+      - The 60 s logs against step 129: byte-equal on all 15 levels.

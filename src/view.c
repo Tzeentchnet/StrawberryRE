@@ -174,7 +174,7 @@ typedef struct {
     float clear;             /* +0x78: how far faded out (0 = opaque), moved toward clear_to by the tick 0x456920 */
     float clear_to, clear_rate; /* +0x158, +0x15c: message 320's target (n / 100) and 321's rate (n / 100 per s) */
     uint8_t gone;            /* +8 bit 0x40: faded past 0.9 (clear_tick_all); the floor and wall queries skip it */
-    uint8_t moves;           /* +8 bit 0x20, as far as ported: the dream plant's start (0x46c9b5); dyn_list */
+    uint8_t moves;           /* +8 bit 0x20, as far as ported: the dream plant (0x46c9b5) and its leaves (360); dyn_list */
     int drawn;               /* +8 bit 0x80 this frame */
     AnimCtl *ctl;            /* the class's animation controller (types 1, 100, 101), NULL = none */
     int32_t own_ani;         /* type 190: the .ani message 445 loaded (+0x16c), an index of World.ani; -1 = none */
@@ -1696,8 +1696,9 @@ static void inst_floor(World *w, Obj *o, const float p[3], uint32_t ref, float n
  * 0x4ec214, at most 1023) the floor (0x4169e0) and wall (0x414e10) queries test after the .col refs of their cells.
  * The .vis entry at the player's feet + 71 (0x4bb270; App+0x9c's +0xc) through 0x4143c0, none without one; each of its
  * pairs' sectors once (stamp +4), its attached objects (+0x18 != -1) once (+0x20) with +8 bit 0x20, kind 1 (+8 & 0x1f)
- * and press or volume nodes (S+0x54, S+0x44). Bit 0x20 marks the objects that move; the port sets it for the dream
- * plant only (Obj.moves): the objects 0x43fe40 poses and those the classes carry are not on the port's list */
+ * and press or volume nodes (S+0x54, S+0x44). Bit 0x20 marks the objects that move; the port sets it (Obj.moves) for
+ * the dream plant and its leaves, the wand's replacements while they grow and what the ported classes carry: the
+ * objects 0x43fe40 poses and those the classes not ported carry are not on the port's list */
 static void dyn_list(World *w)
 {
     w->ndyn = 0;
@@ -3494,7 +3495,7 @@ static void tool_plant(World *w, float now, const float at[3], const float b[3],
         l->clear = 0;
         l->gone = 1;
     }
-    o->moves = 1;   /* 0x46c9b5: +8 |= 0x20, the plant (not its leaves) on the dynamic list */
+    o->moves = 1;   /* 0x46c9b5: +8 |= 0x20, the plant on the dynamic list (its leaves have it since message 360) */
     snd_event(9, o, p->pos);   /* 0x483f2d, after the sparkle 0x493ce0 (not ported) */
     if (w->animlog)
         fprintf(w->animlog, "PLANTED %d %d %.3f %.3f %.3f %.4f %.4f %.4f %.3f %.3f %.3f %d\n",
@@ -7204,6 +7205,10 @@ static void script_drain(World *w, Script *sc)
                 if (pl && msg_obj(w, m->args[1]) && msg_obj(w, m->args[2])) {
                     pl->leaf[0] = (int32_t)(m->args[1] & 0xffffff);
                     pl->leaf[1] = (int32_t)(m->args[2] & 0xffffff);
+                    /* 0x46d1fe, 0x46d20c: +8 |= 0x20 on both, for good: wherever the plant puts them they are on
+                     * the frame's dynamic list (dyn_list), which the floor and the walls test */
+                    w->obj[pl->leaf[0]].moves = 1;
+                    w->obj[pl->leaf[1]].moves = 1;
                 }
             }
             break;

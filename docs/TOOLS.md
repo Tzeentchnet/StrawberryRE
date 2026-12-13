@@ -370,7 +370,8 @@ plant, and kind 0's timer `+0xc98` = 0.
 
 Ctor `0x46c570`, a list `0x559800` of at most 16. Each story level has three (Level_07: 46..48), and its script gives
 each two leaves with **360 [plant, leaf1, leaf2]** (`0x46d1a0`; Level_07: 49..54), which are soft presses (122 [leaf,
-3], SOFT_PRESS.md). A plant without leaves complains ("No physical leafs assigned to the dream plant...") and does not
+3], SOFT_PRESS.md). The handler also sets `+8` bit `0x20` on both leaves for good (`0x46d1fe`, `0x46d20c`), so
+wherever the plant puts them they are on the frame's dynamic list (§7.4) and can be stood on. A plant without leaves complains ("No physical leafs assigned to the dream plant...") and does not
 start.
 
 - **The pick** `0x46c740`: the first with `+0x18c` = 0, else the one with the largest age `+0x190` above 0.
@@ -399,8 +400,9 @@ start.
 bit `0x20`, kind 1 and press or volume nodes, in the sectors of the `.vis` entry at her feet + 71 (`0x4bb270`) through
 `0x4143c0` (none without an entry), each sector and object once. The floor (`0x4169e0`) and the walls (`0x414e10`) test
 them after their cells' `.col` refs, at every phase (ref `+4 | 0xffff0000`). So a grown plant blocks the probe and
-other plants' state 2. The port builds the list before each tick (`dyn_list`) but sets the bit for the plant alone:
-the objects `0x43fe40` poses along their paths and those classes carry (PLAYER_MOVE.md §5) are still not on it.
+other plants' state 2. The port builds the list before each tick (`dyn_list`) and sets the bit for the plant, its
+leaves (message 360, step 130), the wand's replacements while they grow and what the ported classes carry; the objects
+`0x43fe40` poses along their paths and those the classes not ported carry (PLAYER_MOVE.md §5) are still not on it.
 
 ### 7.5 Checked
 
@@ -422,6 +424,12 @@ Level_07, difficulty 0 (2026-12-06):
   walls. The leaves are 5–13 units off: they keep the markers of state 1's last frame, whose scale differs with the
   frame's length (1.050 / 1.031).
 - The tracer's keys sometimes miss: one run of "6:USE 9.5:USE" saw no PRESS at 9.5 s.
+- The leaves can be stood on (step 130, a playtester's report: before it the port left them off the dynamic list and
+  she fell through them). Her feet set to (807, 320, 149) at 8.5 s after "6:USE" (out/b130/wc.py, wandcmp logging
+  every tick): in both she lands on leaf 49 at 8.9 s and rides its press at y 164..181. With the leaves on the list
+  the free-running viewer finds no room at 9.5 s: the probe's +150 cylinder (top at y 316.8) touches leaf 50, which
+  the frame lengths leave 2.8 lower than the original's. With the original's frames (`--vm-frames` from a fresh run's
+  `# F` lines) both plants start as in the original: 46 at 6.29 s, 47 at 9.80 s from the probe at +150, within 0.011.
 
 movecmp (Level_01, Level_02, Garden, MG_02, Level_07 with its keys), toolcmp (Level_02, Level_07, MG_02, Garden),
 animcmp and blendcmp Level_02 give the same numbers as before.
