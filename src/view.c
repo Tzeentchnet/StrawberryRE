@@ -46,6 +46,7 @@
 #include "cloud.h"
 #include "sprite.h"
 #include "town.h"
+#include "wind.h"
 #include "ekovm.h"
 #include "face.h"
 #include "png.h"
@@ -503,6 +504,9 @@ typedef struct {
     int ncloud, ccap;
     int32_t nocol[128];  /* player 0's no-collide list (+0x860, +0x864: 0x4799d0), the slots her sweep skips */
     int nnocol;
+    Wind *wind;          /* type 170, the blowers, in the order of their list 0x5594b8 (src/wind.c); WIND_MAX */
+    int nwind;
+    uint8_t in_wind;     /* player 0's +0x3d8: she was in a blower's cone at her last physics (0x478ffa) */
 } World;
 
 /* the level table 0x4c585c (VM.md 9.1): index -> StrawData folder; 15..17 are LvlMenu */
@@ -535,6 +539,8 @@ static void world_free(RhiDevice *dev, World *w)
 {
     free(w->cloud);
     w->cloud = NULL, w->ncloud = w->ccap = 0;
+    free(w->wind);
+    w->wind = NULL, w->nwind = 0;
     free(w->gap);
     w->gap = NULL, w->ngap = 0;
     free(w->vf);
@@ -2490,12 +2496,14 @@ static void player_smooth(World *w, float now)
     p->ax_own = 1;
 }
 
+static void wind_push(World *w, AnimCtl *c);
 static void player_move(World *w, float now)
 {
     Player *p = &w->player;
     float t[3], s[3], mv[3];
     const float back[3] = { -p->face[0], -p->face[1], -p->face[2] };   /* 0x478f8c: her facing negated */
     plat_fwd(w, now, back);   /* 0x478fc1 (her contact's type is never 3 here) */
+    if (w->player_slot >= 0) wind_push(w, w->obj[w->player_slot].ctl);   /* 0x479012: the blowers */
     int had = w->plat.slot >= 0;   /* 0x47948b: the contact's type before the ground test */
     /* 0x4791aa: the sweep's target, her feet + the platform motion + the step */
     plat_motion(w, now, mv);
@@ -4999,6 +5007,98 @@ static void jets_batch(World *w)
     }
 }
 
+/* ---- type 170, the blowers (src/wind.c, docs/WIND.md) ---- */
+static Wind *wind_of(World *w, uint32_t slot)
+{
+    for (int k = 0; k < w->nwind; k++)
+        if (w->wind[k].slot == (int32_t)slot) return &w->wind[k];
+    return NULL;
+}
+
+static void obj_at(const World *w, const Obj *o, float p[3]);
+
+/* SetTypeInstance: the ctor 0x46a080 lists it (0x5594b8, at most 64), then slots 1 and 2 each start the leaves */
+static void wind_make(World *w, uint32_t slot)
+{
+    Wind *b = wind_of(w, slot);
+    if (!b) {
+        if (!w->wind && !(w->wind = calloc(WIND_MAX, sizeof *w->wind))) return;
+        if (w->nwind >= WIND_MAX) {
+            fprintf(stderr, "Too many Blowing Instance (max is %d)\n", WIND_MAX);
+            return;
+        }
+        b = &w->wind[w->nwind++];
+    }
+    wind_ctor(b, (int32_t)slot);
+    wind_start(b);   /* slot 1 0x46a220 */
+    wind_start(b);   /* slot 2 0x46a250 */
+    if (w->animlog)
+        fprintf(w->animlog, "WINDINIT %d %u n=%d seed=%u\n", w->vm ? w->vm->time : 0, slot, w->nwind, crt_rand_seed());
+}
+
+/* its tick, slot 6 0x46a280 (the frame's listed objects): the strength, the sphere test of radius len (0x466390), the
+ * sound started as it comes into view and stopped out of it, the leaves in view into the frame's quads */
+static void wind_tick_obj(World *w, Obj *o)
+{
+    Wind *b = wind_of(w, (uint32_t)(o - w->obj));
+    if (!b || o->model < 0) return;
+    float at[3];
+    obj_at(w, o, at);
+    int seen = sphere_seen(w, at, b->len);
+    float p0 = b->power;
+    WindOut out = { g_spr.q, g_spr.nq, SPR_MAX, g_spr.m, g_spr.nm, SPR_MAX };
+    int s = wind_tick(b, w->fdt, seen, w->vip_dt, w->wand_hide ? NULL : &out);
+    if (!w->wand_hide) g_spr.nq = out.nq, g_spr.nm = out.nm;
+    if (s > 0) snd_event(wind_sound(b), o, at);
+    else if (s < 0) snd_event_stop(wind_sound(b), o);
+    if (w->animlog && (s > 0 || (s < 0 && b->was_seen) || p0 != b->power))
+        fprintf(w->animlog, "WIND %d %u power=%.4f seen=%d\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj),
+                b->power, b->seen);
+}
+
+/* her physics 0x478fd1..0x479148, before the sweep: 0x46a560 on her feet +0x240 (entering: +0x3d8 clear). In a cone
+ * her step +0x250 gains its way (normalized again) x +0x3ec x 400, her controller is posted 47 (slot 4) and the jumper
+ * reset (0x44cb40); entering, sound 0x15 and 0x68 + rand() % 2. Leaving, sound 0x16 and, one time in three, 0x71 */
+static void wind_push(World *w, AnimCtl *c)
+{
+    Player *p = &w->player;
+    const Wind *list[WIND_MAX];
+    uint8_t att[WIND_MAX];
+    for (int k = 0; k < w->nwind; k++) {
+        list[k] = &w->wind[k];
+        att[k] = w->obj[w->wind[k].slot].sector >= 0;
+    }
+    float d[3];
+    if (wind_test(list, att, w->nwind, p->pos, !w->in_wind, d)) {
+        float n = sqrtf((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]);
+        if (n > 0) {
+            float k = 1.0f / n;
+            d[0] = d[0] * k, d[1] = d[1] * k, d[2] = d[2] * k;
+        }
+        float f = w->fdt * 400.0f;   /* 0x4bd478 */
+        for (int i = 0; i < 3; i++) p->step[i] = d[i] * f + p->step[i];
+        anim_ctl_post(c, 47);
+        player_jump_reset(p);
+        if (!w->in_wind) {
+            snd_event(0x15, NULL, NULL);
+            snd_event(0x68 + (int32_t)(crt_rand() % 2), NULL, NULL);
+            if (w->animlog)
+                fprintf(w->animlog, "WINDIN %d 1 dir=%.5f,%.5f,%.5f feet=%.3f,%.3f,%.3f\n", w->vm ? w->vm->time : 0,
+                        d[0], d[1], d[2], p->pos[0], p->pos[1], p->pos[2]);
+        }
+        w->in_wind = 1;
+    } else {
+        if (w->in_wind) {
+            snd_event(0x16, NULL, NULL);
+            if (crt_rand() % 3 == 0) snd_event(0x71, NULL, NULL);
+            if (w->animlog)
+                fprintf(w->animlog, "WINDIN %d 0 feet=%.3f,%.3f,%.3f\n", w->vm ? w->vm->time : 0, p->pos[0],
+                        p->pos[1], p->pos[2]);
+        }
+        w->in_wind = 0;
+    }
+}
+
 /* ---- types 230..232, the clouds (src/cloud.c, docs/CLOUD.md) ---- */
 static int is_cloud(uint32_t type) { return type >= 230 && type <= 232; }
 
@@ -5310,6 +5410,9 @@ static void class_tick(World *w, float now, int mode)
          * (tools/randcount.py), where the port would tick them all there */
         if (o->type == 280 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             jet_tick(w, o, now);
+        /* the blowers tick as the jets, the frame's listed ones */
+        if (o->type == 170 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            wind_tick_obj(w, o);
         /* MG_02's game: the bonuses and the game tick as the jets, the frame's listed ones */
         if ((o->type == 70 || o->type == 71) && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
             !(w->first_frame && w->page20)) {
@@ -6910,6 +7013,22 @@ static void script_drain(World *w, Script *sc)
         case 321:   /* [obj, n], 0x456a40 -> slot 28 0x4065d0: the fade's rate +0x15c = n * 0.01 per second */
             if (m->nargs >= 2) o->clear_rate = (float)m->args[1] * 0.01f;
             break;
+        case 430: case 431: case 432:   /* type 170's handler 0x46a370 (src/wind.c): 430 [obj, len, r0, r1] the cone
+                                         * on its marker, 431 [obj, on, ms, mode] the wind, 432 [obj, on, ms, mode]
+                                         * the leaves alone */
+            if (o->type == 170) {
+                Wind *b = wind_of(w, slot);
+                float p0[3], p1[3];
+                int have = m->id == 430 && obj_marker1_pts(w, o, vm_now(w, vm->time), p0, p1);
+                if (b && wind_msg(b, (int32_t)m->id, (const int32_t *)m->args, (int)m->nargs, have, p0, p1))
+                    snd_event_stop(wind_sound(b), o);
+                if (w->animlog && b && m->nargs >= 4)
+                    fprintf(w->animlog, "WINDMSG %d %u %u %d %d %d have=%d pos=%.3f,%.3f,%.3f dir=%.5f,%.5f,%.5f "
+                            "seed=%u\n", vm->time, slot, (unsigned)m->id, (int)m->args[1], (int)m->args[2],
+                            (int)m->args[3], have, b->pos[0], b->pos[1], b->pos[2], b->dir[0], b->dir[1], b->dir[2],
+                            crt_rand_seed());
+            }
+            break;
         case 470:   /* [obj, sub, a, b, c, d, e], type 280's handler 0x460d70 (src/gasjet.c); sub 2's picture by 0x4282c0:
                      * a texture of the common bank (bank 0, type 1) or the level's */
             if (o->type == 280) {
@@ -6956,6 +7075,7 @@ static void script_drain(World *w, Script *sc)
             }
             if (o->type == 330) fork_add(&w->forks, slot);   /* its init 0x45dad0 lists it (0x55866c) */
             if (o->type == 280) jet_make(w, slot, vm_now(w, vm->time));
+            if (o->type == 170) wind_make(w, slot);
             if (is_cloud(o->type)) cloud_make(w, slot, o->type, vm_now(w, vm->time));
             if (o->type == 70 && o->model >= 0) town_make(w, o, vm_now(w, vm->time));
             if (o->type == 8) {   /* the ctor 0x46e420: +0x174 = [0x559acc]++; slots 1 and 2 clear +0x16c, +0x170 */
@@ -8540,8 +8660,9 @@ static int distance_cut(const World *w, Obj *o, const float eye[3])
 }
 
 /* The radius +0x170 of the classes whose slot 7 is 0x466430: 40 from their constructor 0x466260, unless the
- * class's init (slot 1) sets its own through 0x466380. 0 = the class culls as the base class does. Type 170 takes
- * +0x198 (not known here: 40); types 11 (0x4701c0) and 290 (0x466700) have culls of their own, not ported */
+ * class's init (slot 1) sets its own through 0x466380. 0 = the class culls as the base class does. Type 170's tick
+ * sets its length +0x198 (obj_cull reads it, src/wind.c); types 11 (0x4701c0) and 290 (0x466700) have culls of their
+ * own, not ported */
 static float class_radius(uint32_t type)
 {
     switch (type) {
@@ -8568,6 +8689,10 @@ static int obj_cull(World *w, Obj *o, const Mat4 *vp, float xs, float ys, const 
 {
     const InsModel *md = &w->ins.model[o->model];
     float cr = class_radius(o->type);
+    if (o->type == 170) {   /* +0x170: its tick sets the length (0x466380) */
+        const Wind *b = wind_of(w, (uint32_t)(o - w->obj));
+        if (b) cr = b->radius;
+    }
     o->fade = 0;
     if (cr > 0) {
         if (!in_frustum(vp, xs, ys, md->inst[o->inst].pos, cr)) return 0;

@@ -608,3 +608,11 @@ MG_02's bonuses (type 70, TOWN.md §2) start a glow at each icon every 0.2 s (`0
 `fistp`(50 · 2t) up to t = 0.5, then `fistp`(50 · (1 − 2(t − 0.5))). Ported in step 125: `spr_mark_glow`
 (`src/sprite.c`) and `PART_SPR_GLOW` (`src/particle.c`). The bonuses' icons, shadows and flashes are the sprite
 module's own quads, not the pool's (TOWN.md §4).
+
+## 18. The blowers' leaves (not the pool's)
+
+Type 170's FX "WindyLeaf" (`0x498e40..0x499840`) keeps its 20 records of 0xa4 bytes (list M's layout) in the blower
+itself, not in the pool: its init `0x498e80` (5 or 7 rand() a leaf), its step `0x499180` from the blower's tick with
+the game's dt `[0x55a110]`, and the stop `0x499840`. Mode 0 draws them as quads turned by their own matrix
+(`0x485d50` into `0x55a120`, `0x486320(0)`), mode 1 as billboards (`0x486d90`). Ported in step 127:
+`part_wind_init`, `part_wind_tick`, `part_wind_stop` (`src/particle.c`); [WIND.md](WIND.md) §4.

@@ -117,6 +117,7 @@ quad, in floats in the original's order. `src/view.c`:
 - Her feet set 450 above Level_01's cloud at (6870, 954, 137) at 60 s: she lands and stands on it at about 1012.
 - The 60 s logs against step 125: the 11 levels without clouds are byte-equal. Level_01, 03, 07 and 08 gain the
   CLOUDINIT and NOCOL lines, and their rand() stream moves. Level_07's stream was already off the original's by
-  the 1,800 draws of `0x498e80` at its load (not ported), so its NPC animations' picks move with it.
+  the 1,800 draws of `0x498e80` at its load (not ported then; step 127, [WIND.md](WIND.md)), so its NPC animations'
+  picks move with it.
 
 Not traced: the puffs' points and quads against the original's memory, and her jump up through a cloud.

@@ -2859,3 +2859,26 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         and NOCOL lines and their rand() stream moves. The A/B tools: sound closer on Level_01 (116 to 97) and
         Level_07 (839 to 642); Level_07's animation and blend scores worse (5.8 to 16.8, 0.03 to 15.8), its stream
         being off by the 1,800 draws of `0x498e80` (not ported) either way.
+127. ~~The blowers: type 170 and its leaves (Phase 5).~~ Done 2026-12-12 ([docs/WIND.md](WIND.md); [PARTICLE.md](PARTICLE.md)
+    §18). The roadmap listed `0x498e80`'s 1,800 draws at Level_07's load among the rand() users not ported.
+    - **Found.** `0x498e80` is the init of the FX "WindyLeaf" of type 170, the "Blowing Instance": 71 fans and vents
+      on seven levels that blow along a marker. None of it was ported: messages 430..432 were dropped, nothing
+      blew, no leaf flew, and the updrafts that carry her (Level_04's pulsing vents, Level_07's red fans,
+      Level_08's slanted ones) did nothing.
+    - **Ported.** The class (the list `0x5594b8`, the ctor's defaults, slots 1 and 2 each starting the leaves, the
+      handler: the cone on its marker, the wind on or off with its ramp, the leaves alone; the tick: the strength,
+      the sphere, the sound 0xc / 0xd); the leaves (`0x498e80`, `0x499180`, `0x499840`: billboards or quads turned
+      by their own matrix, spiralling along the cone); her push in her physics (`0x46a560`: the nearest cone, 300
+      deeper to enter than to stay; her step + way × dt × 400, request 47, the jumper's reset, sounds 0x15, 0x16,
+      0x68/0x69, 0x71).
+    - **Checked.**
+      - `tools/randcount.py`: the original's `0x498e80` draws 1,800 on Level_07 and 1,020 on Level_01 in the first
+        3 s, as the port.
+      - `out/b127/wtr.py` traces the original with her feet set in a cone; the port on its frames: her step after
+        the push equal in 111 of 111 frames on Level_04 and 198 of 198 on Level_08 (a slanted blower, and the next
+        one catching her), the enter and leave times equal through two of Level_04's fan cycles.
+      - `out/b127/chk.c` replays the traced leaves through `src/particle.c`: Level_08's quads (44 inits, 1,074
+        steps) and Level_04's billboards (291 inits, 691 steps), 42,000 leaves, all bit-exact.
+      - The 60 s logs against step 126: the 8 levels without blowers byte-equal; the 7 with them gain the WIND
+        lines and their rand() stream moves (type 240's FX `0x490fc0` and others still keep it off the
+        original's).

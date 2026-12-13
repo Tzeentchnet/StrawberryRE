@@ -93,6 +93,48 @@ typedef struct {
     int fn;                 /* +0x98 */
 } PartMat;
 
+/* the FX "WindyLeaf" of a blower (type 170, src/wind.c): 20 records of 0xa4 bytes at its +0x1ac + 4 (the ctor
+ * 0x498e40), not the pool's; its mode +0xcd4: 1 billboards (0x486d90), 0 quads turned by their own matrix (0x485d50
+ * into 0x55a120, then 0x486320(0)) */
+typedef struct {
+    float life, age;        /* +0, +4: a flight lasts life - 1 s (the init's t); age < 0 waits */
+    float pos[3];           /* +0xc */
+    uint8_t rgba[4];        /* +0x1c..+0x1f */
+    int32_t ang;            /* +0x20: the billboard's turn (512 steps) */
+    float size;             /* +0x24 */
+    int img;                /* +0x30: a texture record of the common bank */
+    int uv;                 /* +0x34 */
+    int kind;               /* +0x3c: the renderer's list (4) */
+    float m[9];             /* +0x40: the quad's matrix (mode 0) */
+    float r0, r1, len;      /* +0x68, +0x6c, +0x70: the blower's +0x178, +0x17c, +0x198 at the flight's start */
+    float phase, turns;     /* +0x84, +0x88: its turn about the cone's axis at the start, the half-turns of a flight */
+    uint8_t fresh, stop;    /* +0x8c: shown from its next step; +0x8d: ends at the end of its flight (0x499840) */
+} WindLeaf;
+typedef struct {
+    WindLeaf l[20];
+    int32_t mode;           /* +0xcd4 */
+} WindLeaves;
+/* what a step of the leaves makes for the frame: billboards and turned quads */
+typedef struct {
+    Particle *q;
+    int nq, maxq;
+    PartMat *m;
+    int nm, maxm;
+} WindOut;
+/* 0x498e80(owner, t, mode): the 20 flights of t s (life t + 1), leaf i waiting i x (0.05 t + a rand() of 0.02);
+ * its turn, its half-turns len / 300 .. len / 200, and its picture (mode 0: three turns of its matrix, side 100,
+ * image 13 or 124; mode 1: side 60 or 180, image 54 or 4 by rand() % len < 500, a turn of rand() % 512). 7 (mode 0)
+ * or 5 rand() a leaf */
+void part_wind_init(WindLeaves *e, float t, int mode, float len, float r0, float r1);
+/* 0x499840: each leaf ends after its flight */
+void part_wind_stop(WindLeaves *e);
+/* 0x499180(speed) ("ProcessFxWindyLeaf Speed : %f", the tick passes -1) with the game's dt [0x55a110]: a leaf past
+ * its flight starts another (2 rand(): the picture and the half-turns) or ends; one flying is at u = age / flight
+ * along the cone (pos, dir), r0 .. r1 out from its axis, turned u x turns half-turns from its phase, faded out in
+ * its last 0.3 s; mode 0 turns its matrix, mode 1 its billboard (dt x 400 steps) */
+void part_wind_tick(WindLeaves *e, float speed, float dt, float len, float r0, float r1, const float pos[3],
+                    const float dir[3], WindOut *out);
+
 /* what the pool reads of the world */
 typedef struct {
     void *ctx;

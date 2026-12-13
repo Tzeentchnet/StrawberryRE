@@ -1081,3 +1081,185 @@ void part_mquad(const PartMat *p, PartVert out[6])
         out[q].u = uv[n][0], out[q].v = uv[n][1];
     }
 }
+
+/* ---- a blower's leaves, the FX "WindyLeaf" (0x498e80, 0x499180, 0x499840), in floats: the x87 at 24 bits ---- */
+
+/* 0x40fb40(out, a, b) at 24 bits: out = b a (rows), each sum in the original's order */
+static void mat_mulf(float out[9], const float a[9], const float b[9])
+{
+    float r[9];
+    r[0] = (a[3] * b[1] + a[0] * b[0]) + b[2] * a[6];
+    r[1] = (a[7] * b[2] + a[1] * b[0]) + a[4] * b[1];
+    r[2] = (a[5] * b[1] + a[8] * b[2]) + b[0] * a[2];
+    r[3] = (b[5] * a[6] + a[3] * b[4]) + b[3] * a[0];
+    r[4] = (a[7] * b[5] + a[4] * b[4]) + a[1] * b[3];
+    r[5] = (b[3] * a[2] + a[8] * b[5]) + a[5] * b[4];
+    r[6] = (b[8] * a[6] + a[3] * b[7]) + b[6] * a[0];
+    r[7] = (a[7] * b[8] + a[4] * b[7]) + b[6] * a[1];
+    r[8] = (b[6] * a[2] + a[8] * b[8]) + a[5] * b[7];
+    memcpy(out, r, sizeof r);
+}
+
+/* 0x41ffd0(0, n) on a float fistp'd (rounded to nearest) */
+static int32_t rand_len(float len)
+{
+    int32_t n = (int32_t)lrintf(len);
+    return n ? (int32_t)(crt_rand() % (uint32_t)n) : (int32_t)crt_rand();
+}
+
+/* the picture of a flight (0x498f59.., 0x499207..): r = rand() % len */
+static void wind_pic(WindLeaf *l, int mode, float len)
+{
+    int32_t r = rand_len(len);
+    if (!mode) {
+        l->size = 100.0f;                   /* 0x42c80000 */
+        l->img = r < 500 ? 13 : 124;        /* the common bank's + 0xfd8 / + 0x9720 */
+    } else if (r < 500) {
+        l->size = 60.0f, l->img = 54;       /* + 0x41d0 */
+    } else
+        l->size = 180.0f, l->img = 4;       /* + 0x4e0 */
+}
+
+/* the half-turns of a flight: len / 300 .. len / 200 (0x4bf0b8, 0x4bd9e0) */
+static float wind_turns(float len)
+{
+    float hi = len * 0.005f, lo = len * 0.0033333334f;
+    return rand01f() * (hi - lo) + lo;
+}
+
+void part_wind_init(WindLeaves *e, float t, int mode, float len, float r0, float r1)
+{
+    float s = t * 0.05f;                  /* 0x4bf054 */
+    float a = s - 0.02f;                  /* 0x4bbdb8 */
+    float c = s - a;
+    float life = t + 1.0f;
+    e->mode = mode;
+    for (int i = 0; i < 20; i++) {
+        WindLeaf *l = &e->l[i];
+        float w = rand01f() * c + a;
+        l->age = -(w * (float)i);         /* fimul i */
+        l->life = life;
+        l->phase = rand01f() * 6.2831855f;   /* 0x4bbde0 */
+        l->turns = wind_turns(len);
+        l->stop = 0;
+        l->fresh = 1;
+        l->r0 = r0, l->r1 = r1, l->len = len;
+        if (!mode) {
+            /* three turns, about y, x and z, by rand() x pi each: M = Rz Rx Ry (0x40fb40 twice) */
+            float ta = rand01f() * 3.1415927f, tb = rand01f() * 3.1415927f, tc = rand01f() * 3.1415927f;
+            float ca = (float)cos(ta), sa = (float)sin(ta), cb = (float)cos(tb), sb = (float)sin(tb);
+            float cc = (float)cos(tc), sc = (float)sin(tc);
+            const float A[9] = { ca, 0, -sa, 0, 1, 0, sa, 0, ca };
+            float B[9] = { 1, 0, 0, 0, cb, -sb, 0, sb, cb };
+            const float C[9] = { cc, -sc, 0, sc, cc, 0, 0, 0, 1 };
+            mat_mulf(B, A, B);
+            mat_mulf(l->m, B, C);
+            l->kind = 4, l->uv = 0;
+            wind_pic(l, 0, len);
+        } else {
+            l->kind = 4, l->uv = 0;
+            wind_pic(l, 1, len);
+            l->ang = (int32_t)(crt_rand() % 0x200u);   /* 0x41ffd0(0, 0x200) */
+        }
+        l->rgba[0] = l->rgba[1] = l->rgba[2] = l->rgba[3] = 0;
+    }
+}
+
+void part_wind_stop(WindLeaves *e)
+{
+    for (int i = 0; i < 20; i++) e->l[i].stop = 1;
+}
+
+void part_wind_tick(WindLeaves *e, float speed, float dt, float len, float r0, float r1, const float pos[3],
+                    const float dir[3], WindOut *out)
+{
+    for (int i = 0; i < 20; i++) {
+        WindLeaf *l = &e->l[i];
+        float lim = l->life - 1.0f;
+        if (l->age > lim) {   /* its flight is over */
+            if (l->stop) {
+                l->life = 0;
+                l->age = dt + l->age;
+                continue;
+            }
+            if (!(speed < 0)) l->life = speed + 1.0f;
+            wind_pic(l, e->mode, len);
+            l->age = l->age - lim;
+            l->fresh = 1;
+            l->rgba[0] = l->rgba[1] = l->rgba[2] = l->rgba[3] = 0;
+            l->r0 = r0, l->r1 = r1, l->len = len;
+            l->turns = wind_turns(len);
+        }
+        if (!(l->age < 0)) {
+            if (l->fresh) {
+                l->fresh = 0;
+                l->rgba[0] = l->rgba[1] = l->rgba[2] = 0x80, l->rgba[3] = 0xff;
+            }
+            float u = l->age / lim;
+            float d = lim - 0.3f;   /* 0x4bc314 */
+            if (d < l->age) {   /* the last 0.3 s: _ftol, truncated */
+                float g = 1.0f - (l->age - d) * 3.3333333f;   /* 0x4bd3cc */
+                if (l->kind == 4) l->rgba[3] = (uint8_t)(int32_t)(g * 255.0f);
+                else l->rgba[0] = l->rgba[1] = l->rgba[2] = (uint8_t)(int32_t)(g * 128.0f);
+            }
+            float rad = (l->r1 - l->r0) * u + l->r0;
+            float along = u * l->len;
+            float ph = u * l->turns * 3.1415927f + l->phase;
+            float h = -ph * 0.5f;
+            const float q[4] = { 0, 0, (float)sin(h), (float)cos(h) };
+            float M[9], F[9], v[3];
+            quat_matf(q, M);
+            v[0] = M[6] * along + M[3] * rad;
+            v[1] = M[7] * along + M[4] * rad;
+            v[2] = M[8] * along + M[5] * rad;
+            way_frame(dir, F);   /* 0x489640 */
+            float x = (F[6] * v[2] + F[3] * v[1]) + v[0] * F[0];
+            float y = (F[1] * v[0] + F[7] * v[2]) + F[4] * v[1];
+            float z = (F[2] * v[0] + F[8] * v[2]) + F[5] * v[1];
+            l->pos[0] = x + pos[0], l->pos[1] = y + pos[1], l->pos[2] = z + pos[2];
+            if (!e->mode) {
+                /* its matrix turned each step: rows 1 and 2 by u / 6 about row 0, then each row's (x, z) by
+                 * cos(ph / pi x 512 steps) / 2 + the flight's turn a step (sin kept at the x87's width) */
+                float step = (l->turns * 3.1415927f + l->phase) / ((l->life - 1.0f) / dt);
+                float fi = ph * 0.31830987f * 512.0f;   /* 0x4bbde8, 0x4bd4ac */
+                float ct = hud_cos_table()[(int32_t)lrintf(fi) & 0x1ff];
+                float *m = l->m;
+                float a2 = u * 0.16666667f;   /* 0x4bedd0 */
+                double s2 = sin(a2);
+                float c2 = (float)cos(a2), n2 = -(float)s2;
+                float n3 = (n2 * m[6] + c2 * m[3]) + 0.0f, n4 = (n2 * m[7] + c2 * m[4]) + 0.0f;
+                float n5 = (n2 * m[8] + c2 * m[5]) + 0.0f;
+                float n6 = ((float)(s2 * m[3]) + c2 * m[6]) + 0.0f, n7 = ((float)(s2 * m[4]) + c2 * m[7]) + 0.0f;
+                float n8 = ((float)(s2 * m[5]) + c2 * m[8]) + 0.0f;
+                m[3] = n3, m[4] = n4, m[5] = n5, m[6] = n6, m[7] = n7, m[8] = n8;
+                float a3 = ct * 0.5f + step;
+                double s3 = sin(a3);
+                float c3 = (float)cos(a3), n3s = -(float)s3;
+                float r0x = ((float)(s3 * m[2]) + c3 * m[0]) + 0.0f, r0z = (n3s * m[0] + c3 * m[2]) + 0.0f;
+                float r1x = ((float)(s3 * m[5]) + c3 * m[3]) + 0.0f, r1z = (n3s * m[3] + c3 * m[5]) + 0.0f;
+                float r2x = ((float)(s3 * m[8]) + c3 * m[6]) + 0.0f, r2z = (n3s * m[6] + c3 * m[8]) + 0.0f;
+                m[0] = r0x, m[2] = r0z, m[3] = r1x, m[5] = r1z, m[6] = r2x, m[8] = r2z;
+                if (out && out->nm < out->maxm) {   /* 0x485d50(leaf) into 0x55a120, 0x486320(0) */
+                    PartMat *pm = &out->m[out->nm++];
+                    memset(pm, 0, sizeof *pm);
+                    memcpy(pm->pos, l->pos, sizeof pm->pos);
+                    memcpy(pm->rgba, l->rgba, sizeof pm->rgba);
+                    pm->ang = l->ang, pm->size = l->size, pm->img = l->img, pm->uv = l->uv, pm->kind = l->kind;
+                    memcpy(pm->m, l->m, sizeof pm->m);
+                }
+            } else {
+                float da = dt * 400.0f;   /* 0x4bd478 */
+                l->ang += (int32_t)lrintf(da);
+                if (out && out->nq < out->maxq) {   /* 0x486d90(leaf's copy, 0, 0) */
+                    Particle *p = &out->q[out->nq++];
+                    memset(p, 0, sizeof *p);
+                    memcpy(p->pos, l->pos, sizeof p->pos);
+                    memcpy(p->rgba, l->rgba, sizeof p->rgba);
+                    p->ang = l->ang, p->size = l->size, p->img = l->img, p->uv = l->uv, p->kind = l->kind;
+                    p->mask = -1;
+                }
+            }
+        }
+        l->age = dt + l->age;
+    }
+}
