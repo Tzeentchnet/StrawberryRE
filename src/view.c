@@ -43,6 +43,8 @@
 #include "dialog.h"
 #include "lossfade.h"
 #include "gasjet.h"
+#include "sprite.h"
+#include "town.h"
 #include "ekovm.h"
 #include "face.h"
 #include "png.h"
@@ -183,6 +185,8 @@ typedef struct {
                               * the .ins placement */
     Npc *npc;                /* types 100 and 101: their walk along an NpcPath (src/npc.c); NULL = none */
     NpcPoint *npts;          /* type 50, an NpcPath: its records per trajectory point (+0x16c, message 304) */
+    TownBonus *tbonus;       /* type 70, a bonus of MG_02's game (src/town.c); NULL = none */
+    TownGame *tgame;         /* type 71, MG_02's game */
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
     float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c); type 325 the same; type 22
                               * +0x178, its take's clock (0.75 s) */
@@ -336,6 +340,10 @@ typedef struct {
     int32_t lose_state;      /* +0x7c: 0 the start's clock, 1 waiting for her state 2, 2 the loss's clock */
     float lose_clock;        /* +0x14 */
     uint8_t save_on;         /* her +0x420: message 1030 saved where she starts again */
+    uint8_t save_set;        /* +0x408 / +0x414 written by 0x450fa0 (MG_02's game), without +0x420 */
+    float town_y;            /* [0x5597fc]: the floor under the last type-70 bonus made (src/town.c) */
+    int32_t ntown;           /* [0x5597f8]: the type-70 bonuses made */
+    struct { float pos[3], t; } ripple[32];   /* [0x5585e8]: the traps' ripples (town_ripple) */
     float save_pos[3];       /* +0x408: the instance's place, snapped to the Way */
     float save_dir[3];       /* +0x414: its marker's direction (else her facing), flat, normalized, the Way's */
     CamFollow save_cam;      /* +0x424: the 2DCAMERA's fields from +4 */
@@ -570,6 +578,9 @@ static void world_free(RhiDevice *dev, World *w)
             free(w->obj[i].face);
             free(w->obj[i].npc);
             free(w->obj[i].npts);
+            if (w->obj[i].tbonus) town_bonus_free(w->obj[i].tbonus);
+            free(w->obj[i].tbonus);
+            free(w->obj[i].tgame);
         }
     free(w->obj);
     free(w->head);
@@ -775,6 +786,9 @@ static Particle g_pickq[PICKQ_MAX];
 static float g_picksort[PICKQ_MAX][3];
 static int g_npick;
 
+/* the sprite module's quads of the frame (src/sprite.c), made by the bonuses' ticks, drawn with the particles */
+static SprFrame g_spr;
+
 /* the pool's lists B and M (src/particle.c) and the glows as the instance pass draws its lists (0x425bd0 -> 0x425c00,
  * after the models): kind 4 blended (EFFECT_BLEND, 0x425f81) then kind 5 added (EFFECT_ADD, ONE / ONE, 0x426178),
  * each farthest first. The quads face this frame's camera (0x486c40 with 0x55a0dc), list M's turn with their own
@@ -808,17 +822,25 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
         jetsort[nj++] = j->src;
     }
     int pool = !w->wand_hide;
-    int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, ng = nb + nm + g_nglow, np = ng + g_npick, total = np + nj;
+    int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, ng = nb + nm + g_nglow, np = ng + g_npick, nt = np + nj;
+    /* the sprite module's quads (src/sprite.c, MG_02's bonuses): its billboards (0x486d90), then its flat quads
+     * (0x485880 -> 0x4862f0) */
+    int sq = pool ? g_spr.nq : 0, sm = pool ? g_spr.nm : 0, total = nt + sq + sm;
     if (!total) return;
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
-    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX];
-    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX];
+    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX];
+    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + PART_T_MAX + 2 * SPR_MAX];
     int n = 0;
-    for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets' */
+    for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets', the
+                                         * sprite module's */
         const float *pos;
-        if (i >= np)
+        if (i >= nt + sq)
+            pos = g_spr.m[i - nt - sq].pos;
+        else if (i >= nt)
+            pos = g_spr.q[i - nt].pos;
+        else if (i >= np)
             pos = jetsort[i - np];
         else if (i < nb) {
             const Particle *p = &pp->b[i];
@@ -844,13 +866,13 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
             PartVert pv[6];
             StsVertex v[6];
             RhiTexture *t;
-            if (i >= nb && i < nb + nm) {
-                const PartMat *m = &pp->m[i - nb];
+            if ((i >= nb && i < nb + nm) || i >= nt + sq) {
+                const PartMat *m = i >= nt + sq ? &g_spr.m[i - nt - sq] : &pp->m[i - nb];
                 if (m->kind != (pass ? 5 : 4) || !(t = text_texture(dev, w, m->img))) continue;
                 part_mquad(m, pv);
             } else {
                 const Particle *p = i < nb ? &pp->b[i] : i < ng ? &g_glowq[i - nb - nm] : i < np ? &g_pickq[i - ng]
-                                                                                            : &jetq[i - np];
+                                    : i < nt ? &jetq[i - np] : &g_spr.q[i - nt];
                 if (pass == 0 ? p->kind != 4 : !(p->kind == 5 || p->streak)) continue;
                 if (!(t = text_texture(dev, w, p->img))) continue;
                 if (pass == 0 || p->kind == 5) part_quad(p, &cam, pv);
@@ -1381,7 +1403,7 @@ static void player_restart(World *w)
     Player *p = &w->player;
     float dir[3];
     const float ax[3] = { -p->face[0], 0, -p->face[2] };
-    if (w->save_on) {
+    if (w->save_on || w->save_set) {
         memcpy(p->pos, w->save_pos, sizeof p->pos);
         memcpy(dir, w->save_dir, sizeof dir);
     } else {
@@ -1391,7 +1413,7 @@ static void player_restart(World *w)
         memcpy(p->pos, w->ins.model[o->model].inst[o->inst].pos, sizeof p->pos);
     }
     player_way_snap(&w->ways, p->pos, dir);
-    if (w->save_on) memcpy(w->save_dir, dir, sizeof dir);
+    if (w->save_on || w->save_set) memcpy(w->save_dir, dir, sizeof dir);
     player_start_frame(p);
     player_face(p, dir);
     p->reverse = 0;
@@ -2796,6 +2818,12 @@ static void class_start(World *w, Obj *o)
     o->npc = NULL;
     free(o->npts);
     o->npts = NULL;
+    if (o->tbonus) town_bonus_free(o->tbonus);
+    free(o->tbonus);
+    o->tbonus = NULL;
+    free(o->tgame);
+    o->tgame = NULL;
+    if (o->type == 71 && (o->tgame = malloc(sizeof *o->tgame))) town_game_init(o->tgame);   /* slot 1 0x45f1b0 */
     if (o->type == 50 && o->model >= 0) {   /* NpcPath: its init 0x46d8e0 makes a zeroed record per point */
         const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
         if (in->ntraj) o->npts = calloc(in->ntraj, sizeof *o->npts);
@@ -4251,6 +4279,7 @@ static void player_hurt(World *w, int kind, int32_t obj)
     float back[3] = { (float)(p->face[0] * -1.0f), (float)(p->face[1] * -1.0f), (float)(p->face[2] * -1.0f) };
     if (kind == 2 && p->on_way)   /* 0x453d6e: +0x674, times -1 (0x4bbd94) unless +0x29f */
         for (int i = 0; i < 3; i++) back[i] = p->reverse ? p->walk_dir[i] : (float)(p->walk_dir[i] * -1.0f);
+    if (kind == 1) back[0] = back[1] = back[2] = 0;   /* 0x453f8c: 0x4475f0(0, 0, 0), the push straight down */
     player_push(p, back, (float)anim_ctl_len(me->ctl, st, md, 28, 0));
     me->ctl->nreq = 0, me->ctl->hold = 0, me->ctl->cur = -1;   /* slot 6 */
     anim_ctl_post(me->ctl, 28);
@@ -4923,6 +4952,185 @@ static void jets_batch(World *w)
     }
 }
 
+/* ---- MG_02's game (src/town.c, docs/TOWN.md): type 70, the bonuses, and type 71, the game ---- */
+
+/* each marker's first point (0x4372c0(0, out, j)), j < n; 0 = none of them */
+static float (*town_pts(World *w, const Obj *o, float now))[3]
+{
+    static float pts[256][3];
+    const TownBonus *b = o->tbonus;
+    if (!b || b->n > 256) return NULL;
+    for (uint32_t j = 0; j < b->n; j++)
+        if (!obj_marker_pt(w, o, now, j, pts[j])) pts[j][0] = pts[j][1] = pts[j][2] = 0;
+    return pts;
+}
+
+/* the init, slot 1 0x46c370 (its ctor 0x46bec0 lists it at 0x5595f8, at most 128), then slot 2 0x46c4c0. The floor
+ * under its +0xc (0x4169e0) becomes the bonuses' height [0x5597fc]: the last one made sets it for all */
+static void town_make(World *w, Obj *o, float now)
+{
+    if (o->tbonus) town_bonus_free(o->tbonus);
+    else o->tbonus = malloc(sizeof *o->tbonus);
+    if (!o->tbonus) return;
+    if (w->ntown >= 128) fprintf(stderr, "Trop de bonus Town !!!\n");
+    else w->ntown++;
+    const InsModel *md = &w->ins.model[o->model];
+    uint8_t good[256] = { 0 };
+    uint32_t n = md->nmarker < 256 ? md->nmarker : 256;
+    for (uint32_t j = 0; j < n; j++) good[j] = !(md->node[md->marker[j] - 1].head1 & 1);   /* 0x46c520(1, j) */
+    if (town_bonus_init(o->tbonus, n, good)) {
+        free(o->tbonus);
+        o->tbonus = NULL;
+        return;
+    }
+    float p[3];
+    obj_at(w, o, p);
+    GelFloor f;
+    floor_query(w, p, now, &f);
+    w->town_y = f.height;   /* [0x4ec1f8] -> [0x5597fc] */
+    town_bonus_reset(o->tbonus);
+    if (w->animlog) {
+        int ng = 0;
+        for (uint32_t j = 0; j < n; j++) ng += good[j];
+        fprintf(w->animlog, "TOWNINIT %d %u n=%u good=%d y=%.3f seed=%u", w->vm ? w->vm->time : 0,
+                (uint32_t)(o - w->obj), n, ng, w->town_y, crt_rand_seed());
+        float (*pts)[3] = town_pts(w, o, now);
+        for (uint32_t j = 0; pts && j < n; j++)
+            fprintf(w->animlog, " %c%.1f,%.1f,%.1f", good[j] ? '+' : '-', pts[j][0], pts[j][1], pts[j][2]);
+        fputc('\n', w->animlog);
+    }
+}
+
+/* the ripples [0x5585e8] (LoadLevel's 0x45b8c0): 32 clocks the traps' flashes take for 4 s (0x45b8f0), counted down
+ * by Game::Frame 0x45b940 with the pool's dt; nothing reads their places */
+static int town_ripple(void *c, const float pos[3], float life)
+{
+    World *w = c;
+    for (int k = 0; k < 32; k++)
+        if (!(w->ripple[k].t > 0)) {
+            w->ripple[k].t = life;
+            memcpy(w->ripple[k].pos, pos, sizeof w->ripple[k].pos);
+            return 1;
+        }
+    return 0;
+}
+static void ripple_tick(World *w, float dt)
+{
+    for (int k = 0; k < 32; k++)
+        if (w->ripple[k].t > 0) w->ripple[k].t = (float)(w->ripple[k].t - dt);
+}
+/* event 0x60's sample at pos, 3D: 0x45ef80(sample, 0, range x 100, volume x 0.01, 1, pos) */
+static void town_splash(void *c, const float pos[3])
+{
+    World *w = c;
+    snd_play(snd_event_sample(0x60), pos, (float)(snd_event_range(0x60) * 100.0f),
+             (float)(snd_event_volume(0x60) * 0.01f), 1.0f, 0, 0);
+    if (w->animlog) fprintf(w->animlog, "TOWNSPLASH %d %.1f %.1f %.1f\n", w->vm ? w->vm->time : 0, pos[0], pos[1], pos[2]);
+}
+
+/* type 70's tick, slot 6 0x46c040 (the frame's listed objects), with the pool's dt */
+static void town_bonus_tick_obj(World *w, Obj *o, float now)
+{
+    TownBonus *b = o->tbonus;
+    if (!b) return;
+    float (*pts)[3] = town_pts(w, o, now);
+    if (!pts) return;
+    SprHost h = { { 0 }, { 0 }, w->level_index, w, town_ripple, town_splash };
+    wh_eye(w, h.eye);
+    PartAxes ax;
+    cam0_axes(w, &ax);
+    memcpy(h.up, ax.u, sizeof h.up);
+    if (town_bonus_tick(b, (const float (*)[3])pts, w->town_y, w->vip_dt, w->wand_hide ? NULL : w->part, &g_spr, &h))
+        obj_detach(w, (uint32_t)(o - w->obj));
+}
+
+static TownBonus *th_bonus(void *c, int32_t slot)
+{
+    World *w = c;
+    return slot >= 0 && (uint32_t)slot < w->ins.nslots ? w->obj[slot].tbonus : NULL;
+}
+static void th_show(void *c, int32_t slot, int hide)   /* 0x46c550 */
+{
+    World *w = c;
+    TownBonus *b = th_bonus(c, slot);
+    if (!b) return;
+    b->hidden = (uint8_t)hide;
+    if (hide) obj_detach(w, (uint32_t)slot);
+    else obj_attach(w, (uint32_t)slot);
+}
+/* slot 33 0x46c210 on player 0's +0xc: a trap hurts her with kind 1 (hit {0, 0, 0, .., 0, kind 1, -1}: 0x479a80,
+ * no way, so she is pushed straight down), an icon plays sound 0x13 */
+static void th_test(void *c, int32_t slot)
+{
+    World *w = c;
+    TownBonus *b = th_bonus(c, slot);
+    if (!b || w->player_slot < 0) return;
+    float now = w->vm ? vm_now(w, w->vm->time) : 0.0f;
+    float (*pts)[3] = town_pts(w, &w->obj[slot], now);
+    if (!pts) return;
+    uint8_t hit[256];
+    town_bonus_test(b, (const float (*)[3])pts, w->player.pos, hit);
+    for (uint32_t j = 0; j < b->n; j++) {
+        if (!hit[j]) continue;
+        if (w->animlog)
+            fprintf(w->animlog, "TOWNHIT %d %d %u %s feet=%.3f,%.3f,%.3f\n", w->vm ? w->vm->time : 0, slot, j,
+                    hit[j] == 1 ? "icon" : "trap", w->player.pos[0], w->player.pos[1], w->player.pos[2]);
+        if (hit[j] == 1) snd_event(0x13, NULL, NULL);
+        else player_hurt(w, 1, -1);
+    }
+}
+/* 0x450fa0(0, 0, 0): unless she is in state 2, +0x408 = her feet +0x240, +0x414 = her facing (0x44caf0), both moved
+ * onto a Way (0x451690); +0x420 (SaveAuto's camera) is left */
+static void th_save(void *c)
+{
+    World *w = c;
+    Player *p = &w->player;
+    if (w->player_slot < 0 || p->state == 2) return;
+    memcpy(w->save_pos, p->pos, sizeof w->save_pos);
+    float d[3];
+    memcpy(d, p->face, sizeof d);
+    player_way_snap(&w->ways, w->save_pos, d);
+    memcpy(w->save_dir, d, sizeof d);
+    w->save_set = 1;
+    if (w->animlog)
+        fprintf(w->animlog, "TOWNSAVE %d %.3f %.3f %.3f %.5f %.5f %.5f\n", w->vm ? w->vm->time : 0, w->save_pos[0],
+                w->save_pos[1], w->save_pos[2], d[0], d[1], d[2]);
+}
+static void th_restart(void *c)
+{
+    World *w = c;
+    if (w->player_slot >= 0) player_restart(w);
+}
+static void th_set_var(void *c, int32_t var)
+{
+    World *w = c;
+    if (w->vm) eko_set_var(w->vm, (uint32_t)var, 1);
+}
+static void th_fade(void *c, int out)
+{
+    World *w = c;
+    if (out) menu_fade_out(&w->menu, 1.0f, 0);   /* 0x401e70(1, 0) */
+    else menu_fade_in(&w->menu, 1.0f, 0);       /* 0x401e20(1, 0) */
+}
+static TownHost town_host(World *w)
+{
+    TownHost h = { w, th_bonus, th_show, th_test, th_save, th_restart, th_set_var, th_fade };
+    return h;
+}
+
+/* type 71's tick, slot 6 0x45f320 (the frame's listed objects). --anim-log: TOWN t slot state n done bad fade */
+static void town_game_tick_obj(World *w, Obj *o)
+{
+    TownGame *g = o->tgame;
+    if (!g) return;
+    int32_t st = g->state, done = g->done, bad = g->bad;
+    TownHost h = town_host(w);
+    town_game_tick(g, &h, w->fdt, w->vip_dt);
+    if (w->animlog && (g->state != st || g->done != done || g->bad != bad))
+        fprintf(w->animlog, "TOWN %d %u state=%d n=%d done=%d bad=%d fade=%.4f\n", w->vm ? w->vm->time : 0,
+                (uint32_t)(o - w->obj), g->state, g->n, g->done, g->bad, g->fade);
+}
+
 /* The classes' ticks in Game::Frame's order: the players' update first (0x4028b0), then the walk 0x402990 over the
  * frame's list in its order (slot 6: an NPC's step, a seed's flight, type 200's face, ...), then, in slot order, what
  * the viewer still ticks off the list (the controllers' clocks, the pickups' clocks). The walk's order is the list's,
@@ -4963,6 +5171,12 @@ static void class_tick(World *w, float now, int mode)
          * (tools/randcount.py), where the port would tick them all there */
         if (o->type == 280 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             jet_tick(w, o, now);
+        /* MG_02's game: the bonuses and the game tick as the jets, the frame's listed ones */
+        if ((o->type == 70 || o->type == 71) && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
+            !(w->first_frame && w->page20)) {
+            if (o->type == 70) town_bonus_tick_obj(w, o, now);
+            else town_game_tick_obj(w, o);
+        }
         if ((o->type == 21 || o->type == 23) && o->pick_clock > 0 && o->sector >= 0 && w->player_slot >= 0) {
             /* slot 6 0x465f60: the respawn clock; back (0x465f40 -> 0x456840) once she is 130 away */
             const float *p = md->inst[o->inst].pos, *f = w->player.pos;
@@ -6209,6 +6423,15 @@ static void script_drain(World *w, Script *sc)
             o->shadow_a = 0, o->shadow_b = 1;
             continue;
         }
+        if (o && o->tgame && (m->id == 370 || m->id == 371)) {   /* type 71's handler 0x45f1d0 (src/town.c) */
+            TownHost th = town_host(w);
+            int32_t a[3] = { 0, -1, -1 };
+            for (int k = 0; k < 3 && k < (int)m->nargs; k++) a[k] = (int32_t)m->args[k];
+            town_game_msg(o->tgame, &th, m->id, a, (int)m->nargs);
+            if (w->animlog)
+                fprintf(w->animlog, "TOWNMSG %d %u %u %d %d\n", vm->time, slot, m->id, a[1], a[2]);
+            continue;
+        }
         if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
                    m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457 &&
                    m->id != 480 && m->id != 481))
@@ -6594,6 +6817,7 @@ static void script_drain(World *w, Script *sc)
             }
             if (o->type == 330) fork_add(&w->forks, slot);   /* its init 0x45dad0 lists it (0x55866c) */
             if (o->type == 280) jet_make(w, slot, vm_now(w, vm->time));
+            if (o->type == 70 && o->model >= 0) town_make(w, o, vm_now(w, vm->time));
             if (o->type == 8) {   /* the ctor 0x46e420: +0x174 = [0x559acc]++; slots 1 and 2 clear +0x16c, +0x170 */
                 o->mote.idx = w->nmote++;
                 o->mote.phase = o->mote.clock = 0;
@@ -7299,6 +7523,7 @@ static void game_frame(World *w, Script *sc)
      * swings (MG_05's shake of 3.65 s: its clock is the dt of the frame that sent it at the next camera; camcmp) */
     jets_batch(w);
     part_frame(w->part, w->vip_dt);
+    spr_clock(w->vip_dt);   /* 0x492130, the end of 0x487a70: the sprite module's clock */
     if (w->animlog) part_log(w, sc->vm->time);
     /* Game::Frame 0x403000 from here (the VM's tick above ends the last one, 0x402600): the dynamic list
      * (0x402780), the players' update with her volume query (0x4028b0), the cameras (0x4025d0), the frame's list
@@ -7308,6 +7533,9 @@ static void game_frame(World *w, Script *sc)
     player_volumes(w, sc->vm, now);   /* 0x479700 in her update; the VM's next tick has them */
     cam_frame(w, sc, 0);
     if (w->preroll) tick_list(w);
+    g_spr.nq = g_spr.nm = 0;   /* the sprite module's quads and MG_02's HUD are made again by the walk */
+    for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)
+        if (w->obj[i].tgame) w->obj[i].tgame->hud.on = 0;
     class_tick(w, now, CT_WALK);
     for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)   /* 0x402990 after her update: type 8's slot 6 */
         if (w->obj[i].type == 8) {   /* --anim-log: MOTE t slot idx n phase seed, on each spawn (tools/wakecmp.py) */
@@ -7341,6 +7569,7 @@ static void game_frame(World *w, Script *sc)
         dial_log_cam(w);
     }
     lf_tick(w, w->vip_dt, now);   /* Game::Frame 0x40317c: type 210's 0x45bd10 with the frame before's dt */
+    ripple_tick(w, w->vip_dt);    /* Game::Frame 0x403190: 0x45b940, the traps' ripples */
     w->vip_dt = w->fdt;   /* the VarInterpolators' and the particles' step, after this frame's VM tick: at the next
                            * game_frame's start */
     {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
@@ -8418,6 +8647,12 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
             const WhSprite *s = &w->whud.s[i];
             hud_sprite(&w->q2d, &w->bank, s->x, s->y, s->sprite, s->sx, s->sy, s->c, s->flag);
         }
+    for (uint32_t i = 0; !w->paused && w->obj && i < w->ins.nslots; i++) {   /* MG_02's counts (0x45f650), from the walk */
+        const TownGame *g = w->obj[i].tgame;
+        if (!g || !g->hud.on) continue;
+        const int32_t n[2] = { g->hud.left, g->hud.lives };
+        hud_town_draw(&w->q2d, &w->font, &w->bank, g->hud.alpha, n, g->hud.size, g->hud.col);
+    }
     if (!w->paused && w->ride.on && w->ride.drawn) {   /* her frame's bar (0x47f9b0), then the forks' (0x45de60) */
         HudIn hi = hud_in(w);
         hud_ride_draw(&w->q2d, &w->font, &w->bank, &hi);

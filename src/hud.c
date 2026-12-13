@@ -9,6 +9,8 @@
  * y1 in texels); the entries this file draws */
 typedef struct { int img, x0, y0, x1, y1; } HudSprite;
 static const HudSprite k_sprite[] = {
+    [16] = { 34, 0, 0, 63, 63 },       /* 0x4cddd8: MG_02's icons left (0x45f650) */
+    [17] = { 35, 0, 0, 63, 63 },       /* 0x4cddec: its traps left */
     [20] = { 56, 0, 255, 255, 131 },   /* 0x4cde28: menu page 0x27's picture, upside down */
     [21] = { 78, 0, 0, 127, 127 },     /* the outfit icons 0x457f70 picks: +0xba4 + 1 = 0..5 -> 21..26, else 27 */
     [22] = { 85, 0, 0, 127, 127 },
@@ -497,6 +499,29 @@ static void timer(TextList *l, TextFont *f, const TextBank *b, const HudIn *in)
     text_font_draw(f, l, &sx, &sy, s);
     f->colour = c;
     text_font_draw(f, l, &X, &Y, s);
+}
+
+/* 0x45f650, from MG_02's game's tick (src/town.c): sprite 16 at (530, 160) and the icons left at (555, 185), sprite
+ * 17 at (530, 240) and the traps left (3 - those trodden on) at (555, 265), x 1.3, each count shadowed 5 % of its
+ * size down and right; alpha = the game's fade x 254 */
+void hud_town_draw(TextList *l, TextFont *f, const TextBank *b, uint32_t alpha, const int32_t n[2],
+                   const float size[2], const uint32_t col[2])
+{
+    static const float y[2] = { 185.0f, 265.0f };   /* 0x4bd7b8, 0x4bd7b0 */
+    const uint16_t *dg = text_string(b, 0x20000);
+    for (int k = 0; k < 2; k++) {
+        sprite_int(l, b, 530, k ? 240 : 160, &k_sprite[16 + k], 1.3f, 1.3f, alpha + 0x808080u, 0x107);
+        if (!f || !dg) continue;
+        uint16_t s[16];
+        digits(s, n[k], dg);
+        text_font_size(f, size[k]);
+        float o = (float)(size[k] * 0.05f);   /* 0x4bbd98 */
+        float sx = (float)(o + 555.0f), sy = (float)(o + y[k]), x = 555.0f, yy = y[k];   /* 0x4bd7bc */
+        f->colour = alpha + 0x330033u;
+        text_font_draw(f, l, &sx, &sy, s);
+        f->colour = alpha + col[k];
+        text_font_draw(f, l, &x, &yy, s);
+    }
 }
 
 void hud_ride_draw(TextList *l, TextFont *f, const TextBank *b, const HudIn *in)

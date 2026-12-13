@@ -109,6 +109,9 @@ int hud_shown(const Hud *h);
 void hud_tick(Hud *h, const HudIn *in, float dt);
 /* the ride's progress bar 0x47f9b0 and, at time 0, 0x4598f0's text; her frame draws them before the HUD */
 void hud_ride_draw(TextList *l, TextFont *f, const TextBank *b, const HudIn *in);
+/* 0x45f650: MG_02's two counts, n[0] the icons left, n[1] the traps (src/town.c's TownGame.hud) */
+void hud_town_draw(TextList *l, TextFont *f, const TextBank *b, uint32_t alpha, const int32_t n[2],
+                   const float size[2], const uint32_t col[2]);
 /* type 330's choice 0x45de60 at height y (blink, right: +0x191, +0x190; pic the level image of message 397) and its
  * black quad 0x45e260 (alpha < 0: none) */
 void hud_fork_draw(TextList *l, TextFont *f, const TextBank *b, const TextBank *lb, float y, int blink, int right,

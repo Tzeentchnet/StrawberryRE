@@ -85,6 +85,7 @@ int snd_output(void);                       /* 1 when the output runs */
 double snd_now(void);                       /* [0x50d174]: the clock the streams' ramps read */
 uint32_t snd_event_sample(int32_t id);      /* the queue's vtable +0: event id's sample (0x477e02) */
 float snd_event_volume(int32_t id);         /* and its volume in % */
+float snd_event_range(int32_t id);          /* and its range r (+0x18): min distance r x 100 */
 void snd_set_pitch(int voice, float pitch); /* 0x42e090: a voice's pitch (snd_play's handle) */
 
 #endif

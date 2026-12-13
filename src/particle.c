@@ -787,6 +787,19 @@ static void key_spark_upd(Particle *p, float dt, int take)
     p->size = dt * 20.0f + p->size;
 }
 
+/* 0x492250, the sprite module's glow (src/sprite.c): grey fistp(50 x (2t, then 2 - 2t past 0.5)) */
+static void spr_glow(Particle *p)
+{
+    float t = p->t, v;
+    if (!(t > 0.5f)) v = t + t;
+    else {
+        v = (float)(t - 0.5f);
+        v = (float)(1.0f - (float)(v + v));
+    }
+    uint8_t g = (uint8_t)lrintf((float)(v * 50.0f));   /* 0x4bbdac */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
+}
+
 void part_frame(ParticlePool *pp, float dt)
 {
     for (int i = 0; i < pp->nt; i++) {   /* list T */
@@ -832,6 +845,7 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_LOSSFADE: lossfade(pp, p); break;
             case PART_KEY: key_spark_upd(p, dt, 0); break;
             case PART_KEY_TAKE: key_spark_upd(p, dt, 1); break;
+            case PART_SPR_GLOW: spr_glow(p); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);

@@ -13,10 +13,10 @@
 
 /* list B's updates +0x88: 0x48ba50, 0x48b940, 0x48ead0, 0x48f150, 0x48f210, 0x48f590, 0x49b8b0, 0x46e600, 0x46e810,
  * 0x495350 / 0x495b20 (a pickup's sparkle), 0x495430 / 0x495a70 (its fade), 0x495620 (the take's burst), 0x494e20 (a
- * bonus collector's sparkle), 0x495030 (its take's) */
+ * bonus collector's sparkle), 0x495030 (its take's), 0x492250 (the sprite module's glow, src/sprite.c) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
-       PART_KEY, PART_KEY_TAKE };
+       PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */

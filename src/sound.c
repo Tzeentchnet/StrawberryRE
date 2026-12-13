@@ -776,6 +776,7 @@ int snd_output(void) { return S.out && audio_ok(); }
 
 uint32_t snd_event_sample(int32_t id) { return id >= 0 && id < NEV ? k_ev[id].smp : 0; }
 float snd_event_volume(int32_t id) { return id >= 0 && id < NEV ? k_ev[id].vol : 0; }
+float snd_event_range(int32_t id) { return id >= 0 && id < NEV ? k_ev[id].range : 0; }
 
 /* 0x42e090 (the manager [0x50bb88]'s slot 0x2c, 0x42e8c0): +0x50 = the pitch, +0x34 = frames / rate / pitch; the
  * frequency follows on the next frame */

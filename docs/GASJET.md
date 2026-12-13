@@ -197,7 +197,9 @@ frame, so after each lock she is hurt again.
 - List 5's second puffs (`0x461ab0`, `+0x204`, `+0x208`): no script sets sub 5.
 - The jet's `+0x24` bit 1 in the batch's test (the port asks the camera only).
 - The other callers of her slot 36:
-  - `0x45ad70` → `0x45b2c0`, from Game::Frame `0x403000` → `0x45a010`;
+  - `0x45ad70` → `0x45b2c0`, from Game::Frame `0x403000` → `0x45a010`: a pool of 200 projectiles (`0x5451b8`, 0x184
+    bytes each) that only type 10 fills (vtable `0x4bea3c`, ctor `0x470970`, `0x47106c`). No script makes a type 10,
+    so this code never runs;
   - type 102's slot 62 (`0x463310`);
   - the NPCs' handler `0x4626e0` → `0x463ef0` (a message);
-  - type 70's slot 33 (`0x46c210`, MG_02's 91 objects).
+  - type 70's slot 33 (`0x46c210`, MG_02's 91 objects): ported in step 125 ([TOWN.md](TOWN.md) §2).

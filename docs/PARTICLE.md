@@ -600,3 +600,11 @@ sines one step off). Fixed in `src/hud.c` (step 124); the orbits of §13 move by
 calls (clock, turn, dt, the object, the eye, the rand() values, the sparkles); `out/b124/chk.c` replays them through
 the port: on Level_03 (her feet on collector 164 at 17 s, 19 s) 78 calls, 56 sparkles and 40 timer steps with 8
 sparkles, all bit-exact. Not ported: the FX `0x494770` of the lock's fill and of its state 3 (HUD.md §7).
+
+## 17. The Town's glows (list B)
+
+MG_02's bonuses (type 70, TOWN.md §2) start a glow at each icon every 0.2 s (`0x4921a0`): a list-B particle of image
+16, kind 5, life 0.7, alpha 0xff, turn `rand() % 512`, at the icon with its size (200). Its update `0x492250`: grey =
+`fistp`(50 · 2t) up to t = 0.5, then `fistp`(50 · (1 − 2(t − 0.5))). Ported in step 125: `spr_mark_glow`
+(`src/sprite.c`) and `PART_SPR_GLOW` (`src/particle.c`). The bonuses' icons, shadows and flashes are the sprite
+module's own quads, not the pool's (TOWN.md §4).

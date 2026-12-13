@@ -2821,3 +2821,21 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         take steps with 8 sparkles, all bit-exact (3 sparkles were one step off in y before the tables' fix).
       - The 60 s logs against step 123: the new KEYLIST lines on the six levels with collectors; the pickups' orbit
         sparkles move by 0.01 on Level_04, MG_01, 03, 05 and 06 (the tables); nothing else.
+125. ~~MG_02's game: types 70 and 71 and the sprite module (Phase 5).~~ Done 2026-12-12 ([docs/TOWN.md](TOWN.md);
+    [GASJET.md](GASJET.md) §10). The roadmap listed type 70's slot 33 among the hurt's other callers.
+    - **Found.** MG_02's 91 bonuses (type 70) and its game (type 71, object 55) were not ported: the rounds' messages
+      370 and 371 were dropped, nothing was drawn, no icon could be taken nor trap trodden on, and a round's variable
+      was never set. Of the hurt's other callers, `0x45b2c0` is a projectile pool that only type 10 fills, and no
+      script makes one.
+    - **Ported.** Type 70's init, reset, tick, test and counts; type 71's handler, its four states (the fail's fade and
+      her start again from the save, the end's variable) and its HUD (sprites 16 and 17 with their counts); the save
+      `0x450fa0`; the hurt's kind 1 (no push direction); the sprite module `0x491a20..0x492250` (the icon, its shadow,
+      the traps' flash, the marks' glows `PART_SPR_GLOW`, its clock) and the 32 ripples' timers.
+    - **Checked.**
+      - `out/b125/ttr.py` traces the original on MG_02 with her feet set at 21 s on bonus 63's icon and on one of its
+        traps: the hits (the marker, the time), the save's position and facing, and the game's counts equal to the
+        printed digits.
+      - `out/b125/mc.py`: 1,848 marks made for type 70 at load in both.
+      - The 60 s logs against step 124: the 14 other levels byte-equal; MG_02 gains the TOWN and glow lines, and its
+        rand() stream moves (types 120, 130 and 360, which also draw from it, are not ported).
+      - shotcmp on MG_02 at 23 s: the HUD's two counts in the original's places.

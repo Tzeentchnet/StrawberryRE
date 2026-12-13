@@ -320,6 +320,7 @@ original's from tick 14, its frames 9 or 10 ticks apart at x 484..578); the firs
 ## 9. Not ported
 
 - The FX `0x494770` of the locks' sequence (§7). `+0xac` is not kept by the port.
+- MG_02's counts (`0x45f650`, sprites 16 and 17) are ported since step 125: `hud_town_draw` (TOWN.md §3).
 - The dashboard pool's menu users (`0x49b710` and the menu pages' runs) and the flights of types 22 and 27 (§8).
 - The mini-games' HUD (`0x4908b0`, `0x458b30`), the bar their player draws (`0x47f9b0`) and the forks' overlay
   (`0x45de60`) are ported since 2026-12-08 (MINIGAME.md). Their ring's centre follows the mini-games' camera
