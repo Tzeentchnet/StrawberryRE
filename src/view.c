@@ -341,6 +341,8 @@ typedef struct {
     uint8_t box_fall, box_ground; /* +0x178 (0x45fd50 at the use's end), +0x179 (0x4b7210 found the ground) */
     int32_t lock[16];        /* type 150 in the order messages 1200 made them ("Trop de StrawberryBox Lock !!!") */
     float lock_r[16];        /* +0x240: 1000 from the ctor, message 365 */
+    WandObj lock_glow[16];   /* +0x16c: its glow (0x48dfc0, height 100; src/wand.c), ticked by its slot 6 0x46d6c0 */
+    uint8_t lock_lit[16];    /* +0x23c: 0x46d5e0 picked it this frame (0x46d6a0: its glow forced to 1) */
     int nlock;
     /* type 310, the bonus collectors' lock (docs/HUD.md §7): its ctor 0x466f50 lists it (0x5593fc, at most 16, "Trop
      * d'instance lock"), its init 0x4670a0 empties it; message 405 (0x4677f0) adds an entry (at most 5, +0x16c, 0x18
@@ -3246,10 +3248,17 @@ static void class_start(World *w, Obj *o)
             if (w->nlock < 16) w->lock[w->nlock++] = (int32_t)(o - w->obj);
             else fprintf(stderr, "Trop de StrawberryBox Lock !!!\n");
         }
-        if (k < 16) w->lock_r[k] = 1000.0f;
-        /* 0x46d546: its glow at +0x16c, 0x48dfc0(obj, 0, 0), takes one rand() (0x41fff0, the phase); the glow itself
-         * is not ported */
-        crt_rand();
+        /* 0x46d546: its glow at +0x16c, 0x48dfc0(obj, 0, 0), takes one rand() (0x41fff0, the phase); 0x48e680(100) */
+        int32_t r = crt_rand();
+        if (k < 16) {
+            w->lock_r[k] = 1000.0f;
+            WandObj *g = &w->lock_glow[k];
+            memset(g, 0, sizeof *g);
+            g->obj = (int32_t)(o - w->obj);
+            wand_glow_init(g, r, 0);
+            g->height = 100.0f;
+            w->lock_lit[k] = 0;
+        }
     }
     if (o->type == 310) {   /* the bonus collectors' lock: listed by its ctor 0x466f50, emptied by its init 0x4670a0 */
         int k = 0;
@@ -3826,7 +3835,7 @@ static void box_set(World *w, Obj *o, const float p[3], float scale, int axes)
 }
 
 /* 0x46d5e0(p, out): the nearest lock whose radius +0x240 is more than its distance from p; out = its position, and
- * it lights up (+0x23c, its particles +0x16c at 1: not ported). 0 = none */
+ * it lights up for the frame (0x46d6a0: +0x23c, its glow +0x16c forced to 1; lock_tick). 0 = none */
 static int lock_find(World *w, const float p[3], float out[3])
 {
     float best = 1e20f;
@@ -3843,6 +3852,9 @@ static int lock_find(World *w, const float p[3], float out[3])
     if (k < 0) return 0;
     const Obj *l = &w->obj[w->lock[k]];
     for (int r = 0; r < 3; r++) out[r] = l->placed ? l->rows[r][3] : w->ins.model[l->model].inst[l->inst].pos[r];
+    w->lock_lit[k] = 1;   /* 0x46d6a0 */
+    w->lock_glow[k].forced = 1.0f, w->lock_glow[k].forced_on = 1;
+    if (w->animlog) fprintf(w->animlog, "LOCKLIT %d %d\n", w->vm ? w->vm->time : 0, w->lock[k]);
     return 1;
 }
 
@@ -5351,6 +5363,36 @@ static void key_tick(World *w, Obj *o, uint32_t slot, int32_t tm)
  * attached one, in slot order. --anim-log: PSEEN t slot on when the flag changes, PORB t slot energy seed for
  * each three sparkles */
 static void gift_tick(World *w, Obj *o, uint32_t slot, int32_t tm);
+
+/* Type 150's slot 6 0x46d6c0 (the StrawberryBox lock, docs/TOOLS.md §8.1): after the base tick (the fade, elsewhere),
+ * its glow's light is forced to 0 unless 0x46d5e0 picked it this frame (forced to 1, lock_find), then the glow ticks
+ * (0x48e080, src/wand.c: dark and idle until lit; the rings and the disc at 100 above it while it fades in and out)
+ * and +0x23c is cleared. --anim-log: LOCKGLOW t slot dt w=+0x9c..+0xc0 (raw words, out/b150/ltr.py's G lines:
+ * the phase, clocks, pulse, light, forced light, its flag | simple << 8, height, base, timer) on entry while it is
+ * awake (light or forced light > 0) */
+static uint32_t f2u(float f)
+{
+    uint32_t u;
+    memcpy(&u, &f, sizeof u);
+    return u;
+}
+static void lock_tick(World *w, Obj *o, uint32_t slot, int32_t t)
+{
+    int k = 0;
+    while (k < w->nlock && w->lock[k] != (int32_t)slot) k++;
+    if (k == w->nlock) return;
+    (void)o;
+    WandObj *g = &w->lock_glow[k];
+    if (!w->lock_lit[k]) g->forced = 0, g->forced_on = 1;   /* 0x48e660(0) */
+    if (w->animlog && (g->glow > 0 || g->forced > 0))
+        fprintf(w->animlog, "LOCKGLOW %d %u dt=%08x w=%08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n", t, slot,
+                f2u(w->vip_dt), f2u(g->phase), f2u(g->clk1), f2u(g->clk2), f2u(g->pulse), f2u(g->glow), f2u(g->forced),
+                (uint32_t)g->forced_on | (uint32_t)g->simple << 8, f2u(g->height), f2u(g->base), f2u(g->timer));
+    WandHost h = wand_host(w);
+    wand_glow_tick(g, &h, 0, wand_frozen(&w->player), w->vip_dt);   /* her +0xbe8's object is never a lock */
+    w->lock_lit[k] = 0;
+}
+
 static void pick_fx_tick(World *w, int32_t t)
 {
     g_npick = 0;
@@ -5368,6 +5410,10 @@ static void pick_fx_tick(World *w, int32_t t)
         if ((o->type == 22 || o->type == 310) && o->model >= 0 && o->sector >= 0) {
             if (o->type == 22) key_tick(w, o, i, t);
             else klock_tick(w, o, i, t);
+            continue;
+        }
+        if (o->type == 150 && o->model >= 0 && o->sector >= 0) {
+            lock_tick(w, o, i, t);
             continue;
         }
         int pow = o->type >= 24 && o->type <= 26;   /* the power-ups' slot 6 0x46de60 / 0x46e050 / 0x46e260 */

@@ -153,7 +153,8 @@ forces the light (`0x48e660`, the box locks only). Its quads are a B-shaped stru
 1. Nothing when she has no target here, the light and the forced light are 0 and it is not fading; nothing while
    frozen (`0x455ab0`).
 2. The clocks: `+0xa0` += dt, `+0xa4` += dt·0.5, both wrapping at 1.
-3. The centre: the object's position + (0, height, 0), moved 50 toward the eye `[0x55a118]`.
+3. The centre: the object's position + (0, height, 0), moved 50 away from the eye `[0x55a118]` (c − (eye − c) / |eye −
+   c| × 50).
 4. Dim: pulse target 0.1, speed 80, light target 0. Bright (she targets it, or the timer, counting down, is ≥ 0):
    0.4, 160, 0.6. A forced light replaces the target.
 5. The phase += dt·speed, wrapping at 512; the turn is fistp(phase). The pulse moves to its target at 2/s, the light
@@ -164,6 +165,20 @@ forces the light (`0x48e660`, the box locks only). Its quads are a B-shaped stru
    - disc, image 46, list 4, rgb 0x80, alpha fistp(light·255), side 195;
    - when simple and v = light·1.6667 > 0: a sign, image 112, 140 higher, alpha fistp(v·255), side 100, uvs 2, turn
      fistp(sin[fistp(clock·512)]·48.9172) by the game clock `[0x50d174]+0x20`.
+
+The x87 runs at 24 bits, so each `fmul`, `fadd` and `fsub` above rounds to a float: dt·speed, dt·3 and dt·4 (the fade)
+round before their sums, and a clock wraps by subtracting from the rounded sum. The port does these steps in float
+(step 150; before, dt·3 + light in double put the light 1 ulp off after a few frames).
+
+**The StrawberryBox locks** (type 150, TOOLS.md §8.1) have one at `+0x16c`: the ctor `0x46d470` calls `0x48dfc0(obj, 0,
+0)` and `0x48e680(100)` (height 100). The lock's slot 6 `0x46d6c0` runs the base tick, then `0x48e660(0)` (forced light
+0, flag set) unless `+0x23c` is set, then the glow's tick and clears `+0x23c`; `0x46d5e0`, when it picks the lock, calls
+`0x46d6a0`: `+0x23c` = 1 and `0x48e660(1)`. Her target `+0xbe8` is a wand entry, never a lock, so a lock's glow sleeps
+until the box's use picks it (the press, and each frame of the box's last 2 s), its light then rising to 1 at 3 a second
+and falling back once no longer picked. Ported in `lock_tick` (`src/view.c`, through `wand_glow_tick`); `--anim-log`
+LOCKLIT and LOCKGLOW lines. `out/b150/ltr.py` traces the original raw; on Level_07 (her set beside lock 0x266 at 20 s,
+NEXT NEXT USE) all 106 awake states (phase, clocks, pulse, light, forced light, timer) equal the port's under
+`--vm-frames`, and the shots show the same rings at the lock.
 
 ## 6. The spark `0x48e6c0` (list T)
 
@@ -273,7 +288,6 @@ renderer's lists 4 and 5 and the pending entry (images 44, 45, 46, 112: GLOWQ), 
 ## 10. Not ported
 
 - List V, and the pool's other users:
-  - the box locks' glow (`0x46d470`, `0x46d6a0`, `0x46d6c0`) and its forced light;
   - the wade's sparkles `0x490350`;
   - the dashboard's particles `0x494190` / `0x4943a0` (the take's burst starts them, §13.3);
   - the tools' particles (`0x48a2f0`);

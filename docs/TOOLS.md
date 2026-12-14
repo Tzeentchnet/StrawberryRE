@@ -464,10 +464,10 @@ tick `0x456920`, so nothing else moves its `+0x78`. On the dynamic list (`+8` bi
 Type 150 (ctor `0x46d470`, 0x24c bytes) is a **lock**, a place the box snaps to: the ctor lists it (`0x559858`, at
 most 16, "Trop de StrawberryBox Lock !!!") with the radius `+0x240` = 1000, which **365 [lock, n]** sets (`0x46d700`;
 the scripts give 150 to 800; Level_07's six 500). `0x46d5e0(p, out)` takes the nearest lock whose radius is more than its distance
-from p (from 1e20 down), copies its position to out and lights it for the frame (`+0x23c`, its particles `+0x16c` at
-1; its tick `0x46d6c0` puts them back to 0). Level_04..08 have 1, 4, 6, 6 and 9 locks, MG_02 one. The ctor inits
-that glow with `0x48dfc0(obj, 0, 0)` (`0x46d546`), which draws one rand() (the phase); the port counts the draw
-(step 137) but draws no glow ([PARTICLE.md](PARTICLE.md) §10).
+from p (from 1e20 down), copies its position to out and lights it for the frame (`0x46d6a0`: `+0x23c`, its glow
+`+0x16c`'s forced light at 1; its tick `0x46d6c0` puts it back to 0). Level_04..08 have 1, 4, 6, 6 and 9 locks, MG_02 one. The ctor inits
+that glow with `0x48dfc0(obj, 0, 0)` (`0x46d546`), which draws one rand() (the phase), and sets its height to 100
+(`0x48e680`). The glow wakes only while the lock is picked: [PARTICLE.md](PARTICLE.md) §5 (ported in step 150).
 
 ### 8.2 The use `0x483180`
 

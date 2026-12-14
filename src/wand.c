@@ -33,14 +33,22 @@ int wand_add(WandList *l, const WandHost *h, int32_t obj, int32_t a, int32_t oth
         const float s[3] = { 0.01f, 0.01f, 0.01f };
         h->scale(h->ctx, other, s);
     }
-    e->simple = (uint8_t)(simple != 0);   /* 0x456100 */
-    /* 0x48dfc0(obj, a, simple): the glow's state */
-    e->phase = (float)((double)h->rand(h->ctx) / 32767.0 * 512.0f);   /* 0x41fff0 x 512 */
-    e->pulse = 0.1f;
-    e->height = 30.0f;
+    wand_glow_init(e, h->rand(h->ctx), simple);   /* 0x456100's answer */
     e->posed_at = INT32_MIN / 2;
-    e->base = 150.0f;
     return l->n++;
+}
+
+void wand_glow_init(WandObj *e, int32_t r, int simple)
+{
+    e->simple = (uint8_t)(simple != 0);
+    e->phase = (float)((double)r / 32767.0 * 512.0f);   /* 0x41fff0 x 512 */
+    e->clk1 = e->clk2 = 0;
+    e->pulse = 0.1f;
+    e->glow = e->forced = 0;
+    e->forced_on = e->fading = 0;
+    e->height = 30.0f;
+    e->base = 150.0f;
+    e->timer = 0;
 }
 
 int wand_find(const WandList *l, int32_t obj)
@@ -91,10 +99,11 @@ void wand_convert(WandList *l, const WandHost *h, int i)
     }
 }
 
-/* a clock that wraps: fld dt, fadd, fcom, fst, then less the wrap past it */
-static float wrap(double v, double at)
+/* a clock that wraps: fld dt, fadd, fcom, fst, then less the wrap past it; the x87 at 24 bits rounds each fadd, fsub
+ * and fmul to a float, as float arithmetic here does */
+static float wrap(float v, float at)
 {
-    return (float)(v > at ? v - at : v);
+    return v > at ? v - at : v;
 }
 
 /* 0x48e080, the entry's sub-object: the glow behind the object while she is near, and the fade once converted. Not
@@ -102,25 +111,29 @@ static float wrap(double v, double at)
 static void sub_tick(WandList *l, const WandHost *h, WandObj *e, const Player *p, float dt)
 {
     int near = p->wand_near >= 0 && p->wand_near < l->n && l->e[p->wand_near].obj == e->obj;   /* +0xbe8 */
+    wand_glow_tick(e, h, near, wand_frozen(p), dt);
+}
+
+void wand_glow_tick(WandObj *e, const WandHost *h, int near, int frozen, float dt)
+{
     if (!near && !(e->glow > 0) && !(e->forced > 0) && !e->fading) return;
-    if (wand_frozen(p)) return;   /* 0x48e0f4 */
-    e->clk1 = wrap((double)dt + e->clk1, 1.0f);
-    e->clk2 = wrap((double)dt * 0.5f + e->clk2, 1.0f);
+    if (frozen) return;   /* 0x48e0f4 */
+    e->clk1 = wrap(dt + e->clk1, 1.0f);
+    e->clk2 = wrap(dt * 0.5f + e->clk2, 1.0f);
     float c[3] = { 0, 0, 0 };
     if (!h->pos(h->ctx, e->obj, c)) return;
-    c[1] = (float)((double)e->height + c[1]);
+    c[1] = e->height + c[1];
     float eye[3];
-    if (h->eye && h->eye(h->ctx, eye)) {   /* 50 back from the object, away from the eye */
-        double dx = (double)eye[0] - c[0];
-        float dy = (float)((double)eye[1] - c[1]), dz = (float)((double)eye[2] - c[2]);
-        double l2 = sqrt(((double)dz * dz + (double)dy * dy) + dx * dx);
+    if (h->eye && h->eye(h->ctx, eye)) {   /* 50 back from the object, away from the eye (each x87 step a float) */
+        float dx = eye[0] - c[0], dy = eye[1] - c[1], dz = eye[2] - c[2];
+        float l2 = sqrtf((dz * dz + dy * dy) + dx * dx);
         if (l2 > 0) {
-            double k = 1.0 / l2;
-            dx *= k, dy = (float)(dy * k), dz = (float)(dz * k);
+            float k = 1.0f / l2;
+            dx *= k, dy *= k, dz *= k;
         }
-        c[0] = (float)((double)c[0] - dx * 50.0f);
-        c[1] = (float)((double)c[1] - (double)dy * 50.0f);
-        c[2] = (float)((double)c[2] - (double)dz * 50.0f);
+        c[0] = c[0] - dx * 50.0f;
+        c[1] = c[1] - dy * 50.0f;
+        c[2] = c[2] - dz * 50.0f;
     }
     float tp = 0.1f, sp = 80.0f, ti = 0;   /* 0x48e1e7: dim; near (or the timer's frame) bright */
     if (near) tp = 0.4f, sp = 160.0f, ti = 0.6f;
@@ -133,7 +146,7 @@ static void sub_tick(WandList *l, const WandHost *h, WandObj *e, const Player *p
         if (!(e->fade_wait > 0)) {
             float *cl = h->clear(h->ctx, e->obj);
             if (cl) {
-                *cl = (float)((double)dt * 4.0f + *cl);   /* 0x48e29e */
+                *cl = dt * 4.0f + *cl;   /* 0x48e29e */
                 if (!(*cl < 1.0f)) {
                     h->detach(h->ctx, e->obj);
                     e->fading = 0;
@@ -141,22 +154,22 @@ static void sub_tick(WandList *l, const WandHost *h, WandObj *e, const Player *p
             }
         }
     }
-    e->phase = wrap((double)dt * sp + e->phase, 512.0f);
+    e->phase = wrap(dt * sp + e->phase, 512.0f);
     int32_t turn = (int32_t)lrintf(e->phase);
     if (tp > e->pulse) {   /* toward tp at 2 a second */
-        e->pulse = (float)((double)dt + dt + e->pulse);
+        e->pulse = dt + dt + e->pulse;
         if (e->pulse > tp) e->pulse = tp;
     } else if (tp < e->pulse) {
-        e->pulse = (float)((double)e->pulse - ((double)dt + dt));
+        e->pulse = e->pulse - (dt + dt);
         if (e->pulse < tp) e->pulse = tp;
     }
     if (e->forced_on) ti = e->forced;
     if (e->glow < ti) {   /* toward ti at 3 a second */
-        e->glow = (float)((double)dt * 3.0f + e->glow);
+        e->glow = dt * 3.0f + e->glow;
         if (e->glow > ti) e->glow = ti;
     }
     if (e->glow > ti) {
-        e->glow = (float)((double)e->glow - (double)dt * 3.0f);
+        e->glow = e->glow - dt * 3.0f;
         if (e->glow < ti) e->glow = ti;
     }
     if (!h->glow) return;

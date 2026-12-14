@@ -3442,3 +3442,23 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       draws, after which the faces' picks move).
     - **Not checked.** Her balance clips against the original under a set-pos on the Way (the set-pos at the
       volume's instance point leaves the Way and she falls through).
+150. ~~The StrawberryBox locks' glow (type 150's `+0x16c`).~~ Done 2026-12-14 ([docs/PARTICLE.md](PARTICLE.md) §5,
+    [docs/TOOLS.md](TOOLS.md) §8.1). The item step 148 left.
+    - **Found.** The ctor `0x46d470` inits the glow of tool 3's table (`0x48dfc0(obj, 0, 0)`, one rand()) and sets its
+      height to 100 (`0x48e680`). The lock's slot 6 `0x46d6c0` runs the base tick, forces the glow's light to 0
+      (`0x48e660(0)`) unless `0x46d5e0` picked the lock this frame (`0x46d6a0`: `+0x23c`, forced light 1), ticks the
+      glow `0x48e080` and clears `+0x23c`. Her target `+0xbe8` is never a lock, so the glow sleeps until the box's use
+      picks it: on the press, then each frame of the box's last 2 s, the rings and disc 100 above the lock, the light
+      rising to 1 at 3 a second and fading after. The glow's centre moves 50 away from the eye (PARTICLE.md §5 said
+      toward). Under the x87's 24 bits each product rounds before its sum (dt·3, dt·speed, dt·4).
+    - **Ported.** `wand_glow_init` and `wand_glow_tick` split from the wand table's (`src/wand.c`, now in float);
+      `lock_glow`, `lock_lit`, `lock_tick` from `pick_fx_tick`, and the light in `lock_find` (`src/view.c`);
+      `--anim-log` LOCKLIT and LOCKGLOW (raw words) lines.
+    - **Checked.** `out/b150/ltr.py` traces the original raw; Level_07, her set beside lock 0x266 at 20 s, NEXT NEXT
+      USE: the original and the port light it on the same frames (23.01 s, then 26.00 to 28.00 s); replayed with the
+      original's frames (`--vm-frames`), all 106 awake states equal bit for bit (`out/b150/cmp.py`; 60 before the
+      float change, the light then 1 ulp off). Shots at 26.4 and 27.5 s show the same rings at the lock.
+      wandpartcmp `--view-only` (bush, seq): summaries unchanged.
+    - The 60 s logs against step 149 byte-equal on all 15 levels (no box is used at a lock in them).
+    - **Not found.** A brown haze about the lock's pad in the original's shots while the box grows (at 26.4 s as at
+      27.5 s), absent in the port: not the glow; its source is not identified.

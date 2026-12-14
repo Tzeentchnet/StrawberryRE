@@ -93,6 +93,12 @@ void wand_reset(WandList *l);
  * rand() (h->rand). Returns the entry, -1 when the table is full */
 int wand_add(WandList *l, const WandHost *h, int32_t obj, int32_t a, int32_t other, int simple,
              const float other_scale[3]);
+/* 0x48dfc0(obj, a, simple): a glow's state, r the rand() of its phase; e->obj is the caller's to set (the height of
+ * 30 is 0x48e680's to change) */
+void wand_glow_init(WandObj *e, int32_t r, int simple);
+/* 0x48e080: a glow's tick (h->pos, h->eye, h->clear, h->glow, h->clock), near = she targets its object (+0xbe8),
+ * frozen = 0x455ab0. Also the StrawberryBox locks' (type 150's +0x16c, ticked by 0x46d6c0) */
+void wand_glow_tick(WandObj *e, const WandHost *h, int near, int frozen, float dt);
 /* 0x4560c0: obj's entry, -1 = none */
 int wand_find(const WandList *l, int32_t obj);
 /* 0x455de0: the conversion */
