@@ -600,7 +600,7 @@ sines one step off). Fixed in `src/hud.c` (step 124); the orbits of §13 move by
 `src/particle.c`; the camera's eye through the host's `eye`. **Checked**: `out/b124/ktr.py` traces the original's
 calls (clock, turn, dt, the object, the eye, the rand() values, the sparkles); `out/b124/chk.c` replays them through
 the port: on Level_03 (her feet on collector 164 at 17 s, 19 s) 78 calls, 56 sparkles and 40 timer steps with 8
-sparkles, all bit-exact. Not ported: the FX `0x494770` of the lock's fill and of its state 3 (HUD.md §7).
+sparkles, all bit-exact. The FX `0x494770` of the lock's fill and of its state 3 (HUD.md §7) is §27 (step 148).
 
 ## 17. The Town's glows (list B)
 
@@ -875,3 +875,42 @@ inputs and outputs as raw words) and `sh out/b147/run.sh TRACE` (`out/b147/chk.c
   port's own run lays its trail at the same cadence (17.01 s, 17.26, 17.37, … against 17.12, 17.38, 17.49, …).
 - Shots of the original at 14 s (Level_08), 18 s and 19 s (Level_03) against the port's: the same strips, the
   starburst about her, the bubbles rising behind her.
+
+## 27. The locks' sequence's FX (lists T and B)
+
+`0x494770(obj, pos, v, len)`, from the bonus collectors' lock (type 310, [HUD.md](HUD.md) §7): its fill `0x467140`
+with len 1 and its state 3, when the clock crosses 0.5 (≤ 0.5 now, above before), with 0.7; obj is the filled entry's
+placed object (the key in its keyhole), pos its `+0xc`, v its `+0x40` × −1. One timer of list T (`0x48dd80`): life
+len, the update `0x4947f0`, `+0xc` = pos + v × 100 with 30 more in y (nothing reads it), the clock `+0x1c` = 0, pos
+again at `+0x20`, the object at `+0x2c`.
+
+**The update** `0x4947f0`: the clock −= the game's dt `[0x55a110]`; while above 0 nothing. Else it gets 0.035 more
+(`0x4befcc`) and one billboard (`0x48ddc0`):
+
+- side (rand01 × 7 + 18) × 0.5 (`0x4bbe14`, `0x4beb04`), image 67 (`+ 0x51a8`) when `0x41ffc0(3)` > 0, else 16 (`+
+  0x1380`), uv 0, list 5, a turn of rand() % 512, life 1, grey 0x80, alpha 0xff, the update `0x494b30`;
+- the object's first two markers of bit 1 (`0x4372c0(1, out, 0)` = A, then `(1, out, 1)` = B, their first points
+  through the posed nodes); d = (A − B) × 0.75 (`0x4bc4f0`); with u = rand01, pos = d × u + B; then each axis
+  (rand01 × 60 + pos) − 30 (`0x4bd480`, `0x4bd470`);
+- `+0x58..+0x68` = the timer's `+0x1c..+0x2c`, then `+0x5c..+0x64` = d × ((pos − B) × d) normalized (the squares
+  summed (x² + y²) + z²): the way out from the axis, which nothing reads;
+- pos += (eye − pos) normalized × 100 (`[0x55a118]`; the squares summed (z² + y²) + x²).
+
+So 6 rand() a billboard, one every 0.035 s (one a frame when the frames are longer): about 29 glows and stars about
+the keyhole for 1 s at the fill, 20 more for 0.7 s at the end of the key's turn, pulled 100 toward the eye.
+
+**The billboards' update** `0x494b30`: f = t below 0.5, else 1 − t; grey fistp((f + f) × 128) (`0x4bb234`), alpha
+kept; side += dt × 40 (`0x4bd2c4`). They fade in over half their life and out over the other half, growing.
+
+**The port** (step 148): `part_lock_fx`, `lock_t` (`PART_T_LOCK`; the object in `target`, the clock in `kclock`) and
+`lock_upd` (`PART_LOCK`) in `src/particle.c`; `klock_fx` in `src/view.c`, called by `klock_fill` and state 3 of
+`klock_tick`. `--anim-log`: `LOCKFX t obj len A B` (the two markers' points then).
+
+**Checked** with `out/b148/ftr.py LEVEL S DIR --setpos T:X,Y,Z [--shot T]` (the original's FX calls, each timer
+update with its markers, billboard, eye and seed, each billboard update, as raw words) and `sh out/b148/run.sh TRACE`
+(`out/b148/chk.c` runs them through `src/particle.c`). Level_03, her set on collector 164 at 19 s (at 17 s the
+original's opening still held her in that run, and she fell): the fill at 20.03 s and state 3's FX at 23.14 s; 38
+billboards (point, side, image, turn, seed after) and 836 billboard updates bit-exact. The port's markers at its fill
+(17.84 s) and state 3 (20.87 s) equal the original's to the printed digits, and its billboards gather about the same
+point (−42330, −1310, −30990). Shots of the original at 20.33 s and of the port at 18.17 s show the glows and stars at
+the keyhole.

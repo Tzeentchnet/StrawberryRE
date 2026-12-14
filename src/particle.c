@@ -1236,6 +1236,65 @@ static void bounce_t(ParticlePool *pp, PartTimer *t)
     memcpy(t->last, p, sizeof p);
 }
 
+void part_lock_fx(ParticlePool *pp, int32_t obj, float len)
+{
+    PartTimer *t = take_t(pp);
+    if (!t) return;
+    t->life = len;     /* +0 */
+    t->fn = PART_T_LOCK;   /* +0x4c 0x4947f0 */
+    t->kclock = 0;     /* +0x1c */
+    t->target = obj;   /* +0x2c */
+}
+
+/* 0x4947f0 */
+static void lock_t(ParticlePool *pp, PartTimer *t, float dt)
+{
+    float c = t->kclock - dt;
+    t->kclock = c;
+    if (c > 0.0f) return;
+    t->kclock = c + 0.035f;   /* 0x4befcc */
+    Particle *p = part_take(pp);
+    if (!p) return;
+    p->size = (float)(rand01f() * 7.0f) + 18.0f;   /* 0x4bbe14, 0x4beb04 */
+    p->img = (int32_t)(crt_rand() % 3u) > 0 ? 67 : 16;   /* 0x41ffc0(3): the common bank's + 0x51a8, else + 0x1380 */
+    p->size = p->size * 0.5f;   /* 0x4bbd50 */
+    p->uv = 0;
+    p->kind = 5;
+    p->ang = (int32_t)(crt_rand() % 0x200u);   /* 0x41ffc0(0x200) */
+    p->life = 1.0f;
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+    p->fn = PART_LOCK;   /* +0x88 0x494b30 */
+    float a[3] = { 0, 0, 0 }, b[3] = { 0, 0, 0 }, q[3];
+    if (pp->host.marker1) {
+        pp->host.marker1(pp->host.ctx, t->target, 0, a, q);   /* 0x4372c0(1, out, 0) */
+        pp->host.marker1(pp->host.ctx, t->target, 1, b, q);   /* 0x4372c0(1, out, 1) */
+    }
+    float d[3];
+    for (int j = 0; j < 3; j++) d[j] = (float)(a[j] - b[j]) * 0.75f;   /* 0x4bc4f0 */
+    float u = rand01f();
+    for (int j = 0; j < 3; j++) p->pos[j] = (float)(d[j] * u) + b[j];
+    for (int j = 0; j < 3; j++) p->pos[j] = (float)((float)(rand01f() * 60.0f) + p->pos[j]) - 30.0f;   /* 0x4bd480, 0x4bd470 */
+    /* +0x58: the timer's +0x1c..+0x2c; +0x5c..+0x64: d x ((pos - b) x d) normalized, which the update does not read */
+    float eye[3] = { 0, 0, 0 };
+    if (pp->host.eye) pp->host.eye(pp->host.ctx, eye);   /* [0x55a118] */
+    float e[3] = { eye[0] - p->pos[0], eye[1] - p->pos[1], eye[2] - p->pos[2] };
+    float len = sqrtf((float)((float)(e[2] * e[2]) + (float)(e[1] * e[1])) + (float)(e[0] * e[0]));
+    if (len > 0.0f) {
+        float inv = 1.0f / len;
+        for (int j = 0; j < 3; j++) e[j] = e[j] * inv;
+    }
+    for (int j = 0; j < 3; j++) p->pos[j] = (float)(e[j] * 100.0f) + p->pos[j];   /* 0x4bb258 */
+}
+
+/* 0x494b30 */
+static void lock_upd(Particle *p, float dt)
+{
+    float f = p->t < 0.5f ? p->t : 1.0f - p->t;   /* 0x4bbd50 */
+    uint8_t g = (uint8_t)fistp_f((float)((float)(f + f) * 128.0f));   /* 0x4bb234 */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
+    p->size = (float)(dt * 40.0f) + p->size;   /* 0x4bd2c4 */
+}
+
 /* 0x49b1c0 */
 static void power_trail(Particle *p)
 {
@@ -1579,6 +1638,7 @@ void part_frame(ParticlePool *pp, float dt)
             else if (t->fn == PART_T_SHOE) shoe_t(pp, t, dt);
             else if (t->fn == PART_T_SHIELD) shield_t(pp, t, dt);
             else if (t->fn == PART_T_BOUNCE) bounce_t(pp, t);
+            else if (t->fn == PART_T_LOCK) lock_t(pp, t, dt);
             else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
                 GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
                 if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
@@ -1628,6 +1688,7 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_GIFT: gift_upd(p, dt); break;
             case PART_GIFT_TRAIL: gift_trail(p, dt); break;
             case PART_POWER_TRAIL: power_trail(p); break;
+            case PART_LOCK: lock_upd(p, dt); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);

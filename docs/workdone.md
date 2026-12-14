@@ -3402,3 +3402,19 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       original's cadence. Shots of the original (14 s, 18 s, 19 s) and the port's show the same strips, starburst and
       bubbles.
     - The 60 s logs against step 146 byte-equal on all 15 levels (no power-up is taken in them).
+148. ~~The FX `0x494770` of the bonus collectors' locks.~~ Done 2026-12-14 ([docs/PARTICLE.md](PARTICLE.md) §27,
+    [docs/HUD.md](HUD.md) §7). An item of Phase 5's list left since step 124.
+    - **Found.** The lock's fill (`0x467140`) and its state 3 (the clock crossing 0.5) call `0x494770(placed, pos, v,
+      len)` with len 1 and 0.7: a timer of list T whose update `0x4947f0` makes one billboard every 0.035 s (6 rand():
+      side, image 67 or 16, turn, the share u and three offsets) between the placed object's first two bit-1 markers
+      (B + (A − B) × 0.75 × u, each axis ± 30), pulled 100 toward the eye, list 5; their update `0x494b30` fades them in
+      and out over their 1 s life (grey 2 min(t, 1 − t) × 128) and grows them by 40 a second. pos and v only set a
+      field nothing reads, as does the way out the update computes at `+0x5c`.
+    - **Ported.** `part_lock_fx`, `lock_t`, `lock_upd` (`PART_T_LOCK`, `PART_LOCK`) in `src/particle.c`; `klock_fx`
+      from `klock_fill` and `klock_tick` in `src/view.c`; `--anim-log` LOCKFX lines with the markers' points.
+    - **Checked.** `out/b148/ftr.py` traces the original raw and `out/b148/run.sh` replays it through `out/b148/chk.c`:
+      Level_03, her set on collector 164 at 19 s: both FX, 38 billboards and 836 billboard updates bit-exact. The
+      port's markers equal the original's; its billboards gather at the same point; the shots show the glows at the
+      keyhole in both games.
+    - The 60 s logs against step 147 byte-equal on all 15 levels (no lock is filled in them).
+    - **Not ported.** The StrawberryBox locks' own glow (type 150's `+0x16c`).

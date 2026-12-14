@@ -18,12 +18,12 @@
  * sprite module's glow that follows an object, type 130), 0x492c80 (a shard of type 11's hit, src/crate.c), 0x49d760
  * (one of message 1510's 14), 0x49d060 / 0x49d1b0 / 0x49d400 (message 1511's head, spokes and followers), 0x491610 (a
  * sparkle of the gift's butterfly, type 111), 0x4918e0 (one of an opened gift box's, type 27), 0x49b1c0 (one of
- * type 26's trail) */
+ * type 26's trail), 0x494b30 (one of the locks' sequence's glows, 0x4947f0) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
        PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT,
-       PART_POWER_TRAIL };
+       PART_POWER_TRAIL, PART_LOCK };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -77,9 +77,10 @@ typedef struct {
  * 0x491060: a pinwheel's sparks (type 240); the update 0x492560: a flash of type 130's landing (0x492420); the update
  * 0x492e20: type 11's hit (0x492de0), its countdown +0x1c in kclock; the update 0x4916e0: an opened gift box's
  * sparkles (0x4916b0), the box +0x1c in target, its clock +0x20 in kclock; the updates 0x49b240, 0x49aa50 and
- * 0x49b060: the power-ups' FX while her clock runs (types 24, 25 and 26, docs/COLLECT.md §8) */
+ * 0x49b060: the power-ups' FX while her clock runs (types 24, 25 and 26, docs/COLLECT.md §8); the update 0x4947f0:
+ * the FX of a bonus collectors' lock (0x494770), the object +0x2c in target, its clock +0x1c in kclock */
 enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN,
-       PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT, PART_T_SHOE, PART_T_SHIELD, PART_T_BOUNCE };
+       PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT, PART_T_SHOE, PART_T_SHIELD, PART_T_BOUNCE, PART_T_LOCK };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -279,6 +280,15 @@ void part_gift_trail(ParticlePool *pp, float *clock, const float pos[3], float d
  *   from the last one, a billboard there (life 1, image 111, list 5, side 80, a turn of rand() % 512, grey 0x80 alpha
  *   0xff; 0x49b1c0: grey fistp((1 - t) x 128)) */
 void part_power_fx(ParticlePool *pp, int type, float len);
+/* 0x494770(obj, pos, v, len), the FX of a bonus collectors' lock on its placed object (type 310's fill 0x467140 with
+ * len 1, its state 3 with 0.7; docs/HUD.md §7, docs/PARTICLE.md §27): a timer of list T whose update 0x4947f0 counts
+ * its clock (0 at the start) down by dt and, when out (<= 0), adds 0.035 and makes one billboard (life 1, list 5,
+ * side (rand01 x 7 + 18) x 0.5, image 67 when rand() % 3 > 0 else 16, a turn of rand() % 512, grey 0x80 alpha 0xff)
+ * at u = rand01 of the way from the object's second marker of bit 1 to 0.75 of the way to its first (their first
+ * points, 0x4372c0(1, out, 1 / 0)), each axis + rand01 x 60 - 30, then 100 toward the eye [0x55a118]: 6 rand() a
+ * billboard. Their update 0x494b30: grey fistp(2 min(t, 1 - t) x 128), side += dt x 40. pos and v only set the
+ * timer's +0xc, which nothing reads */
+void part_lock_fx(ParticlePool *pp, int32_t obj, float len);
 
 /* 0x48e6c0(start, &target+0xc, ..): tool 3's spark from the wand's tip to an object, a timer of list T whose update
  * 0x48e760 spirals about the way and drops sparkles; its life (the distance x 0.00125) is returned, 0 with no room */

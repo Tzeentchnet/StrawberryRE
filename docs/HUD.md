@@ -233,7 +233,8 @@ the sequence are ported since step 124 (`klock_fill`, `klock_tick`, `klock_view`
 look-at` at each state change). Level_03, her feet on collector 164 at 17 s: the eye (−42699.7, −1000, −30991.6)
 and the look-at (−42329.7, −1350, −31072.2) equal to the original's to the printed digits, and the states'
 lengths equal (1, 0, 2.5, 1, 1 s: the original's at 17.93, 18.92, 18.93, 21.43, 22.44, 23.44 s, the port's 0.05 to
-0.09 s earlier, after her take at 17.09 s against 17.17 s). The FX `0x494770` is not ported (§9).
+0.09 s earlier, after her take at 17.09 s against 17.17 s). The FX `0x494770` is ported since step 148
+([PARTICLE.md](PARTICLE.md) §27).
 
 **The key.** `0x467cc0` returns the first active lock (logging "#%d Lock %d" for each). `0x467ba0(her, 17e6)` walks
 its entries: not done, the collector attached (`+0x18` ≠ −1) and its floor group seeing hers (the `.vis` table that
@@ -320,7 +321,8 @@ original's from tick 14, its frames 9 or 10 ticks apart at x 484..578); the firs
 
 ## 9. Not ported
 
-- The FX `0x494770` of the locks' sequence (§7). `+0xac` is not kept by the port.
+- `+0xac` of the locks' placed objects is not kept by the port (the FX `0x494770` of their sequence is ported since
+  step 148, [PARTICLE.md](PARTICLE.md) §27).
 - MG_02's counts (`0x45f650`, sprites 16 and 17) are ported since step 125: `hud_town_draw` (TOWN.md §3).
 - The dashboard pool's menu users (`0x49b710` and the menu pages' runs) and type 22's flights (§8).
 - The mini-games' HUD (`0x4908b0`, `0x458b30`), the bar their player draws (`0x47f9b0`) and the forks' overlay

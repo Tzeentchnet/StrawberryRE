@@ -5186,11 +5186,25 @@ static void klock_play(World *w, int32_t slot, float now)
     }
 }
 
+/* 0x494770(placed, its +0xc, its +0x40 x -1, len): only the object and the length matter (src/particle.c).
+ * --anim-log: LOCKFX t obj len A B (the object's first two markers of bit 1) */
+static void klock_fx(World *w, int32_t ps, float len)
+{
+    if (!w->part || ps < 0 || (uint32_t)ps >= w->ins.nslots) return;
+    part_lock_fx(w->part, ps, len);
+    if (w->animlog) {
+        float a[3] = { 0, 0, 0 }, b[3] = { 0, 0, 0 }, q[3];
+        ph_marker1(w, ps, 0, a, q), ph_marker1(w, ps, 1, b, q);
+        fprintf(w->animlog, "LOCKFX %d %d %.2f %.3f %.3f %.3f %.3f %.3f %.3f\n", w->vm ? w->vm->time : 0, ps, len, a[0],
+                a[1], a[2], b[0], b[1], b[2]);
+    }
+}
+
 /* 0x467100(collector), from type 22's take: each active lock's 0x467140. The entry with that collector is done
  * (+0x180) and the one filled (+0x208); none: "Bonus collector %x n'est pas dans l'instance lock active". State 1
  * for 1 s, the camera's glides cut (0x40cfa0, 0x40d1a0 in 0 s), holder 1 looking at +0x1f8 (0x40cd40) from +0x1ec
  * (0x40ca00, kind 2); the placed object plays clip 1 at speed 3 posed at its start and held there (+0xc4 = 0); the
- * FX 0x494770 (not ported); 2D sound 0x18. --anim-log: KLOCK t lock state idx eye look */
+ * FX 0x494770 (part_lock_fx, life 1); 2D sound 0x18. --anim-log: KLOCK t lock state idx eye look */
 static void klock_fill(World *w, uint32_t key, float now)
 {
     for (int k = 0; k < w->nklock; k++) {
@@ -5215,6 +5229,7 @@ static void klock_fill(World *w, uint32_t key, float now)
         klock_play(w, ps, now);
         if (ps >= 0 && (uint32_t)ps < w->ins.nslots && w->obj[ps].model >= 0 && w->astate)
             w->astate[w->obj[ps].model][w->obj[ps].inst].speed = 0;   /* +0xc4 */
+        klock_fx(w, ps, 1.0f);
         snd_event(0x18, NULL, NULL);
         if (w->animlog) {
             const float *E = w->klock[k].eye, *T = w->klock[k].tgt;
@@ -5228,7 +5243,7 @@ static void klock_fill(World *w, uint32_t key, float now)
  * here, before 0x487a70 sets it): 0x467300 while a state runs, then
  * 1: the VM held ([0x5349b4]+8 = 1); after 1 s the placed object's mask 0xffffffff, state 2 at 0;
  * 2: at 0 the clip again at speed 3 (+0x64 = 0), state 3 for 2.5 s;
- * 3: sound 0x19 crossing 2.2 (the FX 0x494770 crossing 0.5: not ported); at 0 sound 0x1a, state 4 for 1 s;
+ * 3: sound 0x19 crossing 2.2, the FX 0x494770 crossing 0.5 (life 0.7); at 0 sound 0x1a, state 4 for 1 s;
  * 4: the placed object's +0x78 = 1 - t; at 0 it is 1 and the object detached, state 5 for 1 s;
  * 5: at 0 holder 1 looks at her slot 16 vector and follows it (kind 10, 0x40c900 without its init), state 0, the
  *    VM let go */
@@ -5260,6 +5275,7 @@ static void klock_tick(World *w, Obj *o, uint32_t slot, int32_t tm)
         break;
     case 3:
         if (t < 2.2f && !(old < 2.2f)) snd_event(0x19, NULL, NULL);   /* 0x4bde28 */
+        if (!(t > 0.5f) && old > 0.5f) klock_fx(w, ps, 0.7f);   /* 0x4bbd50, 0x3f333333 */
         if (!(t > 0)) {
             w->klock[k].t = 1.0f, w->klock[k].state = 4;
             snd_event(0x1a, NULL, NULL);
