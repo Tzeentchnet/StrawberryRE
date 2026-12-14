@@ -399,6 +399,12 @@ the clock `0x4438a0`:
 - **Bit 0x20.** The original's object tables at the shots have it on every attached object of types 1, 100–102, 111,
   130 and 270, on the instances with a trajectory (`0x43fe40`, from the clock), on what the classes carry and on her
   tools (re-celled at her hand). Those are neither culled nor relinked.
+- **Her own draw.** Nothing re-cells the player as she moves, so her sector stays the one she was attached in, and
+  the list holds her only while that sector is in view. The list does not draw her: Game::Frame's `0x402d90`
+  (`0x403106`) calls slot 3 with 4 for each player's bodies (`0x452ee0`) every frame, and the render loop `0x402df0`
+  skips the listed objects whose slot 8 has kind 1. Slot 3 `0x434950` draws nothing for a detached object (`+0x1c` =
+  −1). The port drew her only when listed, so she vanished away from her start (a playtester's report on 0.3.1, step
+  138); `draw_models` now adds her whenever she is attached.
 
 Traced (`0x413ab0`, `0x4438a0` and the walk's slot 6 call `0x4029b6` with the callers, Level_01 at 46 s with her feet
 moved onto seed 2181): in the frame of the move her query poses seeds 2182, 2181, 1129 and 1095 through `0x464f80`,

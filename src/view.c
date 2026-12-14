@@ -10260,18 +10260,32 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
             float f;
             anim_clock(&w->astate[mi][ii], &w->ins.model[mi], now, w->fdt, &a, &f);
         }
-    int32_t *faded = malloc((w->nlisted ? w->nlisted : 1) * sizeof *faded);
+    /* Her body is not drawn through the list: Game::Frame's 0x402d90 (0x403106) calls slot 3 with 4 for each player's
+     * bodies (0x452ee0) whatever the list holds, and the render loop 0x402df0 skips the listed objects whose slot 8
+     * has kind 1. Nothing re-cells her as she moves (her bit 0x20 skips the clock's relink), so her sector is where she
+     * was attached, and the list holds her only while that sector is in view. The base slot 3 0x434950 draws nothing
+     * for a detached object (+0x1c = -1, 0x434960) */
+    int32_t me = -1;
+    if (w->player_slot >= 0 && (uint32_t)w->player_slot < w->ins.nslots) {
+        const Obj *p = &w->obj[w->player_slot];
+        if (p->stamp != w->stamp && p->sector >= 0) me = w->player_slot;   /* not listed this frame */
+    }
+    const uint32_t ndraw = w->nlisted + (me >= 0);
+    int32_t *faded = malloc((ndraw ? ndraw : 1) * sizeof *faded);
     uint32_t nfaded = 0;
-    for (uint32_t i = 0; i < w->nlisted; i++) {
-        Obj *o = &w->obj[w->listed[i]];
+#define DRAW_AT(i) ((i) < w->nlisted ? w->listed[i] : me)
+    for (uint32_t i = 0; i < ndraw; i++) {
+        const int32_t s = DRAW_AT(i);
+        Obj *o = &w->obj[s];
         o->drawn = (uint32_t)o->model < nm && obj_cull(w, o, vp, xs, ys, eye, now);
-        if (o->drawn && w->wand_hide && !wand_shown(w, w->listed[i])) o->drawn = 0;
+        if (s == w->player_slot && o->type == 1) o->drawn = (uint32_t)o->model < nm && o->sector >= 0;   /* 0x402d90 */
+        if (o->drawn && w->wand_hide && !wand_shown(w, s)) o->drawn = 0;
         int fmode;
-        if (o->drawn && faded && (obj_alpha(o, &fmode), fmode)) faded[nfaded++] = w->listed[i];
+        if (o->drawn && faded && (obj_alpha(o, &fmode), fmode)) faded[nfaded++] = s;
     }
     int32_t bound = -1;
-    for (uint32_t i = 0; i < w->nlisted; i++)
-        if (w->obj[w->listed[i]].drawn) draw_obj(dev, w, &w->obj[w->listed[i]], &cb, 0, &bound, t, now, dump);
+    for (uint32_t i = 0; i < ndraw; i++)
+        if (w->obj[DRAW_AT(i)].drawn) draw_obj(dev, w, &w->obj[DRAW_AT(i)], &cb, 0, &bound, t, now, dump);
     if (nfaded) {
         g_sort_world = w, g_sort_eye = eye;
         qsort(faded, nfaded, sizeof *faded, by_depth);
@@ -10279,8 +10293,9 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
             for (int pass = 2; pass < 4; pass++) draw_obj(dev, w, &w->obj[faded[i]], &cb, pass, &bound, t, now, dump);
     }
     free(faded);
-    for (uint32_t i = 0; i < w->nlisted; i++)
-        if (w->obj[w->listed[i]].drawn) draw_obj(dev, w, &w->obj[w->listed[i]], &cb, 1, &bound, t, now, dump);
+    for (uint32_t i = 0; i < ndraw; i++)
+        if (w->obj[DRAW_AT(i)].drawn) draw_obj(dev, w, &w->obj[DRAW_AT(i)], &cb, 1, &bound, t, now, dump);
+#undef DRAW_AT
 }
 
 /* ---- window ---- */
