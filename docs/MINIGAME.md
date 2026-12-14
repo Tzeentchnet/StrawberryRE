@@ -150,8 +150,8 @@ reads entry k (−1 when unset), and `0x45ef00(s, volume, pitch)` plays it in 2D
 
   Of MG_05's 1,470 instances, 18 have flag 2 first, 60 flag 4, 19 flag 8 (model 37), and 1,373 none.
 
-The Level_02 object type of `0x466130` / `0x4661a0` reads entries 5..9 (with the same test, w = 1, mask 2). It is
-not ported.
+The Level_02 object type of `0x466130` / `0x4661a0` (type 370, the sound emitters: [SOUND.md](SOUND.md) §12) reads
+entries 5..9; its slot 4 asks `0x4353f0` with the same test (w = 1, mask 2).
 
 ## 2. The HUD `0x4908b0`, `0x458b30`
 

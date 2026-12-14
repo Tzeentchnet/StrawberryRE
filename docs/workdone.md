@@ -3083,3 +3083,31 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Left.** `+0x164` bit 0x800 (her aim), messages 342..344 and 346 (no script sends them), and `0x46f7b0`, the
       hit and the break from the projectile pool, which never runs. A shot of the break: `--shot-at` without `--press`
       shows the start camera, not her.
+135. ~~The rand() user of Level_02, type 370's `0x466130` (the ROADMAP's census: 30 draws).~~ Done 2026-12-13
+    ([docs/SOUND.md](SOUND.md) §12).
+    - **Found.** Type 370 is a sound emitter: Level_02's 15 instances of model 23, whose mesh node 2 flies a loop in
+      its 15 s animation. Its init starts a sample of the 1130 table (rand() % 2 + 5) looping for good at the object.
+      Its slot 4 moves that loop onto the node and plays a one-shot (rand() % 3 + 7) every rand01 × 4 + 2 s. Slot 4
+      runs from the walk `0x402990`'s third loop, for the listed objects whose cull passed. The port dropped the
+      class, so the load's 2 draws an emitter were missing and Level_02 had none of these sounds.
+    - **Ported.**
+      - In `src/view.c`: slot 1 `0x466130` (`emit_make`) and slot 4 `0x4661a0` (`emit_tick`, with `0x4353f0(out, 2,
+        1)`'s point). `walk_slot4` is the walk's third loop, after `walk_pose`.
+      - In `src/sound.c`: `snd_set_pos`, the voice's `+0x64`.
+      - `--anim-log` gains EMIT (the make, each one-shot) and EMITF (each tick) lines.
+    - **Checked.**
+      - `out/b135/str.py` traces the original on Level_02, set at 3 s on box 0x285's place, 12 s:
+        - the 15 inits: the same samples, clocks and stream as the port's;
+        - 1,896 ticks of emitters 0x12a and 0x12c;
+        - `out/b135/ck.py` steps their clocks in float32: 1,894 of 1,894 steps and 5 fires.
+      - Under the original's frames (`--vm-frames`, `--set-pos 3:55803,2330,12546`), `out/b135/pair.py`:
+        - all 1,896 points of the flying node are bit-exact;
+        - the clocks are equal up to the first fire;
+        - the first one-shots fire in the original's frames (3.96 and 4.67 s); their samples then differ by the
+          stream alone.
+      - In a free run from her start no emitter is seen in 60 s, in both. The original's census at 30 s has the
+        inits' draws alone.
+      - The 60 s logs against step 134:
+        - 14 levels byte-equal;
+        - Level_02 gains the EMIT lines and 34 draws in 60 s (the 30 inits; the rest move with the stream).
+      - ab.py: no key number differs from step 134's.

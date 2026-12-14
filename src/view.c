@@ -202,6 +202,9 @@ typedef struct {
     Crate *crate;            /* type 11, an exploding box: +0x170.. (src/crate.c); NULL = none */
     int hv_snd;              /* +0x410: its sound's voice (sound event 0xb), -1 = none */
     float hv_vol;            /* +0x414: that sound's volume, 0..1 */
+    int em_snd;              /* type 370, a sound emitter: +0x16c, its looping sound's voice, -1 = none */
+    float em_pos[3];         /* +0x170: where it sounds (its node with N+8 bit 2) */
+    float em_clock;          /* +0x17c: the time to its next one-shot */
     float rows[3][4];        /* +0x34..+0x54 times +0x58..+0x60 as column vectors, +0xc in column 3 */
     float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c); type 325 the same; type 22
                               * +0x178, its take's clock (0.75 s) */
@@ -5367,6 +5370,70 @@ static void hive_unlisted(World *w)
     }
 }
 
+/* ---- type 370, the sound emitters (Level_02's 15, model 23: a node that flies a 15 s loop) ---- */
+
+/* rand() / 32767 (0x41fff0: fild, fdiv 0x4ca688) */
+static float emit_rand01(void) { return (float)crt_rand() / 32767.0f; }
+
+/* slot 1 0x466130, after the base init 0x456800: +0x170 = +0xc, +0x16c = 0x45efc0(the 1130 table's sample rand() % 2
+ * + 5 (0x4711e0), this, 500, 1, 1, -1, +0x170), a loop at the object that nothing stops (its slots 17 and 18 are the
+ * empty 0x42de10), then +0x17c = rand01 x 2. --anim-log: EMIT t slot make sample seed */
+static void emit_make(World *w, Obj *o)
+{
+    obj_at(w, o, o->em_pos);
+    int32_t s = mh_sample(w, (int32_t)crt_rand() % 2 + 5);
+    o->em_snd = s >= 0 ? snd_play((uint32_t)s, o->em_pos, 500.0f, 1.0f, 1.0f, -1.0f, 0) : -1;
+    o->em_clock = emit_rand01() * 2.0f;
+    if (w->animlog)
+        fprintf(w->animlog, "EMIT %d %u make %d seed=%u clock=%.9g\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj),
+                s, crt_rand_seed(), o->em_clock);
+}
+
+/* slot 4 0x4661a0, from the walk's third loop (0x402a5e: each listed object whose cull passed, after their slot 3):
+ * +0x170 = the posed point of the model's first mesh node, else marker node, whose N+8 holds bit 2 (0x4353f0(+0x170,
+ * 2, 1), kept when none), which its loop follows (+0x16c's +0x64); +0x17c -= the game's dt (the frame before's, as
+ * the walk runs before 0x487a70 sets it), and when that leaves it at 0 or below, +0x17c = rand01 x 4 + 2 and the
+ * sample rand() % 3 + 7 plays once there (0x45ef80(s, 0, 500, 1, 1, +0x170)). --anim-log: EMITF t slot seed clock
+ * pos; EMIT t slot play sample */
+static void emit_tick(World *w, Obj *o, float now)
+{
+    uint32_t slot = (uint32_t)(o - w->obj);
+    const InsModel *md = &w->ins.model[o->model];
+    int nd = -1;
+    for (uint32_t i = 0; i < md->nmesh && nd < 0; i++)
+        if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head1 & 2)) nd = (int)md->mesh[i];
+    for (uint32_t i = 0; i < md->nmarker && nd < 0; i++)
+        if (md->marker[i] >= 1 && md->marker[i] <= md->nnode && (md->node[md->marker[i] - 1].head1 & 2))
+            nd = (int)md->marker[i];
+    if (nd > 0 && w->pose && w->astate) {
+        int a;
+        float f;
+        obj_clock(w, (int32_t)slot, now);   /* posed by slot 3 first when not this frame */
+        obj_pose(w, o, now, &a, &f);
+        for (int k = 0; k < 3; k++) o->em_pos[k] = w->pose[nd].m[k][3];
+    }
+    if (o->em_snd >= 0) snd_set_pos(o->em_snd, o->em_pos);
+    o->em_clock = (float)(o->em_clock - w->vip_dt);
+    if (w->animlog)
+        fprintf(w->animlog, "EMITF %d %u seed=%u clock=%.9g pos=%.9g,%.9g,%.9g\n", w->vm ? w->vm->time : 0, slot,
+                crt_rand_seed(), o->em_clock, o->em_pos[0], o->em_pos[1], o->em_pos[2]);
+    if (o->em_clock > 0.0f) return;
+    o->em_clock = emit_rand01() * 4.0f + 2.0f;   /* 0x4bbe24, 0x4bbdc0 */
+    int32_t s = mh_sample(w, (int32_t)crt_rand() % 3 + 7);
+    if (s >= 0) snd_play((uint32_t)s, o->em_pos, 500.0f, 1.0f, 1.0f, 0, 0);
+    if (w->animlog) fprintf(w->animlog, "EMIT %d %u play %d\n", w->vm ? w->vm->time : 0, slot, s);
+}
+
+/* the walk 0x402990's third loop: slot 4 of each listed object whose cull passed, but the players', in the list's
+ * order. Only type 370's does anything */
+static void walk_slot4(World *w, float now)
+{
+    for (uint32_t i = 0; w->obj && i < w->nlisted; i++) {
+        Obj *o = &w->obj[w->listed[i]];
+        if (o->drawn && o->model >= 0 && o->type == 370) emit_tick(w, o, now);
+    }
+}
+
 /* ---- type 11, the exploding boxes (src/crate.c, docs/TOOLS.md §10.9) ---- */
 /* slot 2 0x46f490: +0x164 bit 0x800 by the kind (not ported: her aim reads it), the base reset 0x456840, the
  * message mask's bit 4 cleared, +8 &= ~0x60, +0x178 = +0x174, +0x150 = 1 (the whole box's packs), +0x170 = 0,
@@ -7950,6 +8017,7 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 302) area_make(w, o);
             if (o->type == 301) hive_make(w, o, vm_now(w, vm->time));
             if (o->type == 11) crate_make(w, o);
+            if (o->type == 370) emit_make(w, o);
             if (o->type == 360) bolt_make(w, o);
             if (o->type == 130) bag_make(w, o);
             if (is_cloud(o->type)) cloud_make(w, slot, o->type, vm_now(w, vm->time));
@@ -8687,6 +8755,7 @@ static void game_frame(World *w, Script *sc)
                         w->obj[i].mote.idx, w->nmote, w->obj[i].mote.phase, crt_rand_seed());
         }
     walk_pose(w, now);   /* 0x402990's second loop */
+    walk_slot4(w, now);  /* and its third */
     plant_tick_all(w, w->fdt, now);   /* slot 6 of type 60, before the fades it ends with */
     box_tick(w, now);   /* slot 6 of type 350, her box */
     clear_tick_all(w, w->fdt);

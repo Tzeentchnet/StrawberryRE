@@ -480,3 +480,56 @@ slots compared; NPC.md §7):
 - The director's other modes: the player's 1 / 2, `0x4646e1`, `0x464aab`.
 - The stream's thread, the device lost, the DirectSound 3D doppler and cones.
 - The listener's other three slots (split screen; never used).
+
+## 12. Type 370, the sound emitters
+
+Vtable `0x4bb298` (the base class's, but for slots 1, 4, 17 and 18), 0x188 bytes. Only Level_02's scripts make them:
+15 instances, all of model 23. Model 23 has four nodes; mesh node 2 (N+8 = 2) flies a loop through its 15 s animation,
+about 1,000 units a second. Each emitter is a looping sound that follows that node, plus a one-shot every 2 to 6 s.
+
+- **The init, slot 1 `0x466130`.** After the base init `0x456800`:
+  - `+0x16c` = 0, then the sample rand() % 2 + 5 of the 1130 table (`0x4711e0`);
+  - `+0x170` = the object's `+0xc`;
+  - `+0x16c` = `0x45efc0(sample, this, 500, 1, 1, -1, +0x170)`: the sample loops for good at `+0x170`, min distance
+    500;
+  - `+0x17c` = rand01 × 2 (`0x41fff0`, then `fadd st, st`).
+
+  Two draws an object: 30 on the load of Level_02.
+- **The tick, slot 4 `0x4661a0`.** The walk `0x402990`'s third loop (`0x402a5e`) runs slot 4 of each listed object
+  whose cull passed (`+8` bit 0x80), but the players', after the slot-3 loop. Here:
+  - `0x4353f0(+0x170, 2, 1)`: the object is posed by slot 3 when `+0x64` is not this frame's. Then `+0x170` = the
+    posed translation of the first mesh node (S+0x30), else marker node (S+0x50), whose N+8 holds bit 2. With none it
+    is kept (it answers −1).
+  - The loop's voice `+0x16c` takes that position (its `+0x64`).
+  - `+0x17c` −= the game's dt `[0x55a110]`. The walk runs before Game::Frame's `0x487a70` sets it, so this is the
+    frame before's.
+  - At 0 or below (`test ah, 0x41` against 0.0 `0x4bb23c`): `+0x17c` = rand01 × 4 (`0x4bbe24`) + 2 (`0x4bbdc0`), and
+    the sample rand() % 3 + 7 plays once at `+0x170` (`0x45ef80(s, 0, 500, 1, 1, +0x170)`).
+- **Slots 17 and 18** are the empty `0x42de10`. Nothing stops the loops: they play on when the object leaves the
+  frame's list, until the level ends.
+
+On Level_02 the samples are `0x01000007` and `0x01000008` for the loops, `0x01000009` .. `0x0100000b` for the
+one-shots.
+
+**The port.** `src/view.c`:
+
+- `emit_make` (slot 1), from SetTypeInstance's 1200;
+- `emit_tick` (slot 4), from `walk_slot4`, the walk's third loop, after `walk_pose`;
+- `snd_set_pos` in `src/sound.c`, the voice's `+0x64`.
+
+`--anim-log` gains these lines:
+
+- EMIT (the make, with its sample, seed and clock; each one-shot);
+- EMITF (each tick: seed, clock and position).
+
+**Checked (step 135).**
+
+- `out/b135/str.py` traces the original (the inits, the plays, the ticks and the node's point, the draws) on
+  Level_02, with her set at 3 s on box 0x285's place. The emitters 0x12a and 0x12c then tick (1,896 ticks in 12 s).
+  - The 15 inits: the same samples, clocks and stream as the port's.
+  - `out/b135/ck.py` steps the trace's clocks in float32: 1,894 of 1,894 steps and the 5 fires.
+- Under the original's frames (`--vm-frames`, the set-pos at 3.00), `out/b135/pair.py`: all 1,896 points are
+  bit-exact. The clocks are equal up to the first fire. Both first one-shots fire in the original's frames (3.96 and
+  4.67 s); their samples then differ only by the stream.
+- In a free run from her start no emitter is seen in 60 s, in both: the original's census at 30 s has the inits'
+  draws alone.

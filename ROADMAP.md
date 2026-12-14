@@ -254,7 +254,8 @@ graphics API directly.
       butterflies (its controller `+0xc78` and their sparkles, [docs/TOOLS.md](docs/TOOLS.md) §10.6), the
       lightning marks and bags of icons (types 360 and 130, [docs/TOWN.md](docs/TOWN.md) §4.4), the butterfly areas
       (type 302, [docs/TOOLS.md](docs/TOOLS.md) §10.7), the beehives (type 301 and their buzz, §10.8), the exploding
-      boxes (type 11, §10.9) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115, 116–134). Left:
+      boxes (type 11, §10.9), the sound emitters (type 370, [docs/SOUND.md](docs/SOUND.md) §12) are done; see
+      workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115, 116–135). Left:
       - the objects the original makes at run time
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
@@ -266,7 +267,7 @@ graphics API directly.
         (step 131)
       - the other rand() users not ported, which keep the stream off the original's. The census of step 129
         (`tools/randcount.py`, 30 s of each level): `0x4889d0` (Level_01 945, Level_08 792), type 303's `0x49d650`,
-        `0x496b60`, `0x496a60` (class `0x467d30`, message 483; Level_08 5,418), `0x466130` (Level_02 30),
+        `0x496b60`, `0x496a60` (class `0x467d30`, message 483; Level_08 5,418),
         `0x499cd0` and `0x46aca0` (MG_04 74); the sparkles `0x48b5a0` of kind 0's
         and kind 1's controllers ([docs/TOOLS.md](docs/TOOLS.md) §10.6)
       - type 11's `+0x164` bit 0x800 (her aim, `0x44e06a`, `0x473fc6`) and its messages 342..344 and 346, which no
@@ -359,7 +360,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–133 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–135 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. Next:
 

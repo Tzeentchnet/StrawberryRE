@@ -793,6 +793,11 @@ void snd_set_volume(int h, float vol)
     if (h >= 0 && h < NVOICE && S.v[h].used) S.v[h].vol = vol;
 }
 
+void snd_set_pos(int h, const float pos[3])
+{
+    if (h >= 0 && h < NVOICE && S.v[h].used) memcpy(S.v[h].pos, pos, sizeof S.v[h].pos);
+}
+
 void snd_stop(int h) { voice_stop(h); }
 
 static void voice_pause(int on)   /* 0x42d610(0) / 0x42d6b0(0) */
