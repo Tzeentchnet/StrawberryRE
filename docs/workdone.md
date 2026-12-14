@@ -3418,3 +3418,27 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       keyhole in both games.
     - The 60 s logs against step 147 byte-equal on all 15 levels (no lock is filled in them).
     - **Not ported.** The StrawberryBox locks' own glow (type 150's `+0x16c`).
+149. ~~A playtester's report: the jump pads were silent, she never balanced on narrow ground, a skipped cutscene's
+    dialogue went on, Level_01's water was very loud.~~ Done 2026-12-14 ([docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §8.1,
+    [docs/FORMAT_ANI.md](FORMAT_ANI.md) §9, [docs/VM.md](VM.md) §6, [docs/SOUND.md](SOUND.md) §7).
+    - **Found.** The pads send 338 [player, 0]: `0x4542c0` plays sound 7 after the jump, and every jump start
+      `0x44d0d0` draws `rand() % 6` for her voice 0x48 + r (and 0x64 under the bounce power-up); the port had neither,
+      so its `rand()` stream also lacked the census's draws at `0x44d108`. 339 [player] (balance, `+0x29e`) and 325
+      have one argument, and view.c's dispatcher drops one-argument messages it does not list: her balance clips (1,
+      5, 6, 18 and the half speed), already ported, never ran. A cutscene's skip (1175, global 1 = 99) first
+      sends SENDNOW 110 [itself], the base handler's `VM::CancelDelays` `0x449e40`, which the port ignored, so the
+      lines it had queued kept starting. 1717 placed a script voice at the object's placed rows, (0, 0, 0) for a plain
+      instance: Level_01's eight river loops (level sample 6) played in phase from one point.
+    - **Ported.** `Player.snd` / `nsnd` queued by `jump_start` and `player_jump_msg`, played by `her_sounds` after the
+      steering and message 338 (replaces `Player.bounced`); 325 and 339 through the dispatcher; 110 in `script_now`
+      (`eko_cancel_delays`); `snd_inst_pos` through `obj_at` (`src/player.c`, `src/player.h`, `src/view.c`).
+    - **Checked.** Level_03 (fresh soundcmp run of the original, 5 s): jump voices at 0.18, 0.84, 1.51 and 2.22 s in
+      the original, at 0.18, 0.85 and 1.52 s in the port (its run makes three jumps, §8.4); the voices differ by the
+      stream. Level_01 with `--press 15:enter:0.3`: before, seven more lines to 42.6 s after the skip; now the line on
+      show ends and none follow. Level_06 set in volume 23 at 40 s: 55 ticks of 339 reach her (none before). Level_01
+      live: the river loops' distances now 800 to 33,000 (one in range) instead of one shared distance, about 12 dB
+      quieter at the start.
+    - The 60 s logs against step 148 byte-equal on 14 levels; Level_03 from 0.18 s (the three jump voices and their
+      draws, after which the faces' picks move).
+    - **Not checked.** Her balance clips against the original under a set-pos on the Way (the set-pos at the
+      volume's instance point leaves the Way and she falls through).

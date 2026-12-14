@@ -98,7 +98,10 @@ typedef struct {
     float boost;        /* +0xd24 (type 24, the shoe): x 1.5 speed, always forward, the clips 12, 13, 14, 17 */
     float bounce;       /* +0xd28 (type 26): a big jump whenever she is on the ground; no long fall's hurt */
     float shield;       /* +0xd2c (type 25): what would hurt her is converted (the wand's table); no long fall's hurt */
-    uint8_t bounced;    /* the steering started a bounce this update (the caller's voice 0x64), cleared by it */
+    /* the sound events her jumps queue on [0x54515c] (0x456200(id, 0)): each start 0x44d0d0 its voice 0x48 + rand() % 6
+     * and 0x64 while +0xd28 runs; message 338 kind 0 then 7 (0x454325). The caller plays and clears them */
+    int32_t snd[4];
+    uint8_t nsnd;
     /* the hurt (her slot 36, 0x453c70, docs/PLAYER_MOVE.md §13) */
     float hurt_lock;    /* +0x2f8: no hurt (but kind 4) while > 0: the push's length + 0.1 from each hurt */
     /* her loss (0x453890, her vtable +0xc8; docs/PLAYER_MOVE.md §14) */

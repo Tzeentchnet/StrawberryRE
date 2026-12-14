@@ -363,7 +363,7 @@ The voices of the scripts (`0x42a750`; a voice is kept in a VM variable, in the 
 | 1709, 1710 [h, t] | `+0x54`, the delay `+0x58` |
 | 1712, 1713, 1714 [h, d] | min, max, heard to |
 | 1715 [h] | loops |
-| 1717 [h, inst] | 3D at the instance's `+0xc` (copied), `+0x4c` = 0xff ("Call Tridi on an already Played sound!") |
+| 1717 [h, inst] | 3D at the instance's `+0xc` (copied), `+0x4c` = 0xff ("Call Tridi on an already Played sound!"); the port reads the object's base (`obj_at`): before step 149 it read the placed rows, (0, 0, 0) for a plain instance, so Level_01's eight river loops (level sample 6 at instances 1813..1820, min 1000 or 800, max 2000, heard to 3000) played in phase from one point, about eight times as loud |
 | 1718 [h, g] | the group |
 | 1750 [h, sample] | played ("Problem during PlaySound! Impossible to validate sound.") |
 | 1751 [h] | stopped |

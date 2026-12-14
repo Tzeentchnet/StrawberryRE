@@ -304,14 +304,23 @@ void player_jump_drop(Player *p, int force)
     j->fall = 0, j->long_fall = 0, j->rise = 0;
 }
 
-/* 0x44d0d0: a jump starts now: one step of the frame's dt, the voice (0x48 + rand() % 6, not played) */
-static void jump_start(Jumper *j, int32_t set, float dt)
+static void her_sound(Player *p, int32_t id)
 {
+    if (p->nsnd < sizeof p->snd / sizeof p->snd[0]) p->snd[p->nsnd++] = id;
+}
+
+/* 0x44d0d0: a jump starts now: one step of the frame's dt, then her voice 0x48 + rand() % 6 (0x41ffc0(6)) and, while
+ * the bounce +0xd28 runs, 0x64 (0x44d130) */
+static void jump_start(Player *p, int32_t set, float dt)
+{
+    Jumper *j = &p->jump;
     jump_params(j, set);
     j->state = 0;
     jump_rise_start(j);
     jump_step(j, dt);
     j->ready = 0;
+    her_sound(p, 0x48 + (int32_t)(crt_rand() % 6u));
+    if (p->bounce > 0) her_sound(p, 0x64);
 }
 
 int player_jump_msg(Player *p, AnimCtl *c, uint32_t kind, float dt)
@@ -320,9 +329,9 @@ int player_jump_msg(Player *p, AnimCtl *c, uint32_t kind, float dt)
     if (kind > 1) return 0;
     if (kind == 0) p->land = 0;   /* 0x4541d0(0, forced) */
     p->jump.fall = 0, p->jump.long_fall = 0;   /* 0x44d150 */
-    jump_start(&p->jump, kind == 0 ? 1 : 0, dt);
+    jump_start(p, kind == 0 ? 1 : 0, dt);
     p->jump.forced = 1;
-    /* kind 0 also queues sound 7 */
+    if (kind == 0) her_sound(p, 7);   /* 0x454325 */
     return 1;
 }
 
@@ -345,7 +354,7 @@ static void jump_update(Player *p, int pressed, int allowed, float dt)
     switch (j->state) {
     case 2:
         if (pressed && p->on_ground && j->ready) {
-            jump_start(j, 0, dt);
+            jump_start(p, 0, dt);
             return;
         }
         if (p->on_ground) return;
@@ -378,7 +387,7 @@ static void jump_update(Player *p, int pressed, int allowed, float dt)
         if (j->fly) {   /* 0x44ce04: in the flight no fall counts, and the button flaps past t = 0.5 */
             j->fall = 0;
             j->long_fall = 0;
-            if (pressed && j->t > 0.5f) jump_start(j, 0, dt);   /* then on as below, a second step */
+            if (pressed && j->t > 0.5f) jump_start(p, 0, dt);   /* then on as below, a second step */
         }
         if (j->fall > JUMP_LONG) {
             j->long_fall = 1;
@@ -1013,9 +1022,8 @@ void player_steer(Player *p, const Ways *w, const PlayerIn *in, float dt)
     else {
         if (p->bounce > 0 && p->on_ground) {   /* 0x4534dd: type 26's bounce, 0x44d150(1): a big jump, forced */
             p->jump.fall = 0, p->jump.long_fall = 0;
-            jump_start(&p->jump, 1, dt);
+            jump_start(p, 1, dt);
             p->jump.forced = 1;
-            p->bounced = 1;   /* the caller plays the voice 0x64 (0x44d130) */
         }
         int allowed = jump_on || (p->ride == 2 && !p->catch_on && !(p->land > 0));
         jump_update(p, allowed && in && in->jump, allowed, dt);

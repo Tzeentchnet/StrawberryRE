@@ -427,6 +427,13 @@ The ids the scripts send, over all 16 levels (`ekodisasm.py --stats`; 608 SENDs 
 | 1000–1499 | SENDNOW | 1064, 1082, 1100, 1175, 1181 | 92 |
 | 1600–1800 | SENDNOW | 1701 | 266 |
 
+SENDNOW 110 [inst] is the base handler's case `0x43aa9b` (`0x43a7d0`, which the classes' handlers fall back to):
+`VM::CancelDelays` `0x449e40` on the instance's object. The cutscenes poll the button (1175); a press sets global 1 to 99,
+and the state-99 branch first sends 110 to its own object (Level_06's 1208, Level_01's 1096 and 1678, …), which drops
+the DELAYs of the lines it had queued (the next 1061 and 373), then ends the line on show by its variable. The port
+did not handle it until step 149, so a skipped cutscene's dialogue went on (Level_01 skipped at 15 s: seven more lines
+to 42.6 s; now none). 25 sends on 14 levels.
+
 Message ids are assigned per Strawberry, so WoodyRE's `MESSAGES.md` numbers do not carry over beyond the shape (an
 instance id first, then arguments). The per-id catalogue is Phase 6 work, as each class gets named.
 

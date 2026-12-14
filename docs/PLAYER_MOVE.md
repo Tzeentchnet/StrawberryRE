@@ -352,6 +352,12 @@ viewer's frame dt in the drain; it had 0.01 s); J`+0x4c` = 0; a voice 0x48 + `ra
 = 1: a scripted jump cannot be cut short. Live on Level_03 the first update after it shows t = −0.29912 =
 −0.30937 + one dt.
 
+The scripts' jump pads send kind 0 from their volumes: 201 sends on the Garden and Levels 01..08. Kind 1 has 8:
+Level_03's three mushroom volumes, one of Level_01's and four of MG_02's. So a pad plays her voice (`0x44d0d0`, events
+0x48..0x4d: level-independent common samples 0x44..0x49) and then sound 7 (common sample 0x0a, `0x454325`); a
+mushroom plays the voice alone. Every jump start draws that `rand()`, her own jumps and flaps too. Since step 149 the
+port queues them (`Player.snd`, played by `her_sounds` in `src/view.c`).
+
 ### 8.2 The jumper J = `+0x5f8` (`0x44cb40` … `0x44d170`)
 
 J`+0` = the player, J`+4` = her physics table `+0x184`: 32 floats copied by `0x47be80` from column 0 of `0x4d11d4` (her

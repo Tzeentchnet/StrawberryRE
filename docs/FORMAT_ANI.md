@@ -396,7 +396,12 @@ tick of a DURING (98–1,385 times a level in the references). With `+0x2a4`: re
 chooses the walk's start (3), walk (4) and run (10, from a pace of 0.6) by the pace `+0x298` and rescales their clips
 to it ([PLAYER_MOVE.md](PLAYER_MOVE.md) §12.4). Message 330 [player, speed] sets the speed alone
 (on the ground, not carrying); 325 and 339 set `+0x29d` and `+0x29e`; 368 [player, k] selects her tool:
-`+0xba8` = k + 1 for k ≤ 3, else 0.
+`+0xba8` = k + 1 for k ≤ 3, else 0. `+0x29e` (339 [player], unless she rides) is her balance on narrow ground: half
+speed and the clips of requests 1 (stand), 5 (start), 6 (walk) and 18 (half turn). The scripts send it every tick
+while she is in certain volumes of Level_01, Level_04, Level_06 and Level_08 (`VOL_HAS` / `VOL_FLAG5`; Level_06's 23, 105 and
+278 belong to model 15's instances).
+325 and 339 carry one argument, and until step 149 the viewer's dispatcher dropped both (its `m->nargs < 2` test): she
+never balanced. On Level_06, set in volume 23 at 40 s, 55 ticks of 339 now reach her.
 
 **Standing** (`0x47d080`). `+0x270` counts the seconds; it is reset (`0x47d310`) whenever she is not standing, by her
 start, and by the tools (`0x454150`). The frame that takes it past 3 s draws `rand() % 3` (0 queues voice 0x6f through

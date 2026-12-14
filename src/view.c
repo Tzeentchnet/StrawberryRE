@@ -6690,6 +6690,13 @@ static void town_game_tick_obj(World *w, Obj *o)
                 (uint32_t)(o - w->obj), g->state, g->n, g->done, g->bad, g->fade);
 }
 
+/* the sound events her jumps queued (Player.snd: 0x456200(id, 0), 2D) */
+static void her_sounds(Player *p)
+{
+    for (int i = 0; i < p->nsnd; i++) snd_event(p->snd[i], NULL, NULL);
+    p->nsnd = 0;
+}
+
 /* The classes' ticks in Game::Frame's order: the players' update first (0x4028b0), then the walk 0x402990 over the
  * frame's list in its order (slot 6: an NPC's step, a seed's flight, type 200's face, ...), then, in slot order, what
  * the viewer still ticks off the list (the controllers' clocks, the pickups' clocks). The walk's order is the list's,
@@ -7038,10 +7045,7 @@ static void class_tick(World *w, float now, int mode)
                 pin.ctl = o->ctl;
                 pin.cur_anim = st->slot[0];
                 player_steer(&w->player, &w->ways, &pin, w->fdt);
-                if (w->player.bounced) {   /* the bounce's jump 0x44d0d0 with +0xd28: sound 0x64 (0x44d130) */
-                    w->player.bounced = 0;
-                    snd_event(0x64, NULL, NULL);
-                }
+                her_sounds(&w->player);   /* her jumps' voices (0x44d0d0) */
                 player_move(w, now);
                 w->player.ax_own = 0;   /* 0x4523b5: 0x453650 builds her axes from her facing again */
                 /* 0x479645, the end of her physics: +0x298 = the distance moved / dt / +0x198 */
@@ -8016,12 +8020,16 @@ static int32_t snd_obj_slot(const void *obj)
     return (int32_t)(o - g_sndw->obj);
 }
 
-static const float *snd_inst_pos(void *user, uint32_t arg)   /* 1717: the instance's +0xc */
+/* 1717: the instance's +0xc. Its base's translation: the rows only once something placed it, else its .ins place.
+ * Level_01's eight river loops (level sample 6, at plain instances 1813..1820) all read (0, 0, 0) from the rows
+ * before, so they played in phase from one point, eight times as loud as one */
+static const float *snd_inst_pos(void *user, uint32_t arg)
 {
     static float p[3];
+    const World *w = user;
     const Obj *o = msg_obj(user, arg);
-    if (!o) return NULL;
-    obj_pos(o, p);
+    if (!o || (!o->placed && !o->soft && o->model < 0)) return NULL;
+    obj_at(w, o, p);
     return p;
 }
 
@@ -8278,7 +8286,7 @@ static void script_drain(World *w, Script *sc)
                    m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457 &&
                    m->id != 480 && m->id != 481 && m->id != 465 && m->id != 466 && m->id != 487 &&
                    m->id != 488 && m->id != 340 && m->id != 345 && m->id != 12 && m->id != 17 && m->id != 1510 &&
-                   m->id != 1511))
+                   m->id != 1511 && m->id != 325 && m->id != 339))
             continue;
         switch (m->id) {
         case 115:   /* [inst, on] (the base handler 0x43a7d0, 0x43a7fa): +8 bit 0x40 = on != 0, so the floor, wall
@@ -8377,9 +8385,11 @@ static void script_drain(World *w, Script *sc)
         case 338:   /* [player, kind] (0x4542c0, START_JUMPER): the scripts make her jump (src/player.c) */
             /* the start's step 0x44d0d0 takes her +0x3ec, the dt of her update in the frame this tick ends (w->fdt
              * in the drain; movecmp Level_03 under --frames: J+0x20 -0.30937 -> -0.30126 with the frame's 0.00811) */
-            if (o->type == 1 && (int32_t)slot == w->player_slot && o->ctl &&
-                !player_jump_msg(&w->player, o->ctl, m->args[1], w->fdt))
-                fprintf(stderr, "START_JUMPER : Type de saut inconnu !!!\n");
+            if (o->type == 1 && (int32_t)slot == w->player_slot && o->ctl) {
+                if (!player_jump_msg(&w->player, o->ctl, m->args[1], w->fdt))
+                    fprintf(stderr, "START_JUMPER : Type de saut inconnu !!!\n");
+                her_sounds(&w->player);   /* the voice, and kind 0's sound 7: the jump pads' */
+            }
             break;
         case 410:   /* [player, target, middle, cs] (0x45481b): the bumper. The target's first marker (0x4372c0, mask 1)
                      * gives the direction she walks on, flat and normalized ("pas de vecteur dans l'objet destination
@@ -8902,6 +8912,10 @@ static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
     }
     if (m->id == 1175 && m->nargs >= 1)
         eko_set_var(vm, m->args[0], sc->w ? input_active(&sc->w->in, ACT_JUMP) : 0);
+    /* 110 [inst] (the base handler 0x43a7d0's case 0x43aa9b, which the classes' handlers fall back to): VM::CancelDelays
+     * 0x449e40 on the instance's object. A cutscene skipped with the button (1175, global 1 = 99) sends it to itself
+     * first, so the DELAYs of the lines it had queued (the next 1061, 373) never run */
+    if (m->id == 110 && m->nargs >= 1 && sc->w && msg_obj(sc->w, m->args[0])) eko_cancel_delays(vm, m->args[0]);
     if (m->id == 1701) snd_script(m->id, m->args, m->nargs, NULL, vm, snd_set_var);   /* a voice into var */
     if (m->id == 1064 && m->nargs >= 2 && sc->w) {   /* [line, var] (0x44b252 -> 0x471bc0) */
         VoiceHost vh = voice_host(sc->w);
