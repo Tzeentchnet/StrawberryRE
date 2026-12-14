@@ -73,6 +73,9 @@ void text_quad_int(TextList *l, const TextBank *b, int img, int x, int y, int w,
 /* 0x422330: four corners v0..v3 in 640 x 480 units with their texel uvs, not clipped */
 void text_quad_free(TextList *l, const TextBank *b, int img, const float xy[4][2], const float st[4][2],
                     const uint32_t c[4], int flag);
+/* six vertices as they are (pixels of the render size, their own uvs) from image img of the bank: a list entry
+ * filled by its maker (0x495e00's splashes); flag 0x107 or 0x207 */
+void text_quad_raw(TextList *l, const TextBank *b, int img, const TextVtx v[6], int flag);
 
 /* ---- the font object (vtable 0x4bc3c8): mode 3, a 640 x 480 screen ---- */
 typedef struct {

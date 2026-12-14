@@ -341,9 +341,9 @@ slows her when she runs into it. Ported in `src/view.c` (`wade_reset`, `wade_tak
   scripts send it right after 1200 to 16 of the 20, all with n = 2 (Level_01's, Level_03's twelve, Level_05's 260 and
   263, Level_06's); Level_05's 261, 262, 710 and 711 keep 10. The reset puts 10 back.
 - **The take** `0x466b20`, from her contacts (§6.2) on the first contact whose press node has bit 8: once (`+0x178`),
-  her `+0xd30` = `+0x180` (`0x454ea0`); the sparkles `0x490350`(its position + (0, 75, 0), 1.5, 1: 20 particles of 6
-  rand() each and one of 1, from the pool `[0x5cd0cc]` of 1000) and the screen effect `0x495cf0`(10, `+0x180`: 10
-  elements of 5 rand() each, `0x5ce13c`), neither shown by the port (it draws their 171 rand()); `+0x17c` = `+0x180`,
+  her `+0xd30` = `+0x180` (`0x454ea0`); the splash `0x490350`(its position + (0, 75, 0), 1.5, 1: 20 drops of 6
+  rand() each and a purple flash of 1, list B) and the screen's splashes `0x495cf0`(10, `+0x180`: 10 elements of 5
+  rand() each, `0x5ce128`), both ported since step 154 ([PARTICLE.md](PARTICLE.md) §31); `+0x17c` = `+0x180`,
   `+0x150` = 4 (the other mesh), `+0x178` = 1, sound 10 (2D, `0x456200`), `+8` |= 0x40 (the queries skip it, so the
   contacts no longer see it).
 - **The tick**, slot 6 `0x466bd0`: the sphere tick `0x466390` (the fade, and `+0x174` = the camera `[0x4efea8]`
@@ -1106,6 +1106,6 @@ by the tree right of her start.
   (§9.5); tool 4's particles (§10.4). Tool 3's HUD timed by the frames' dt, as the original's (§9.6).
 - The hurt's other kinds: who sends kinds 1, 3, 4 (the slot-36 calls not ported: `0x45b2c0`, type 102's `0x463310`,
   the NPCs' `0x463ef0`, type 70's `0x46c210`; [GASJET.md](GASJET.md) §10); `+0xd2c`'s conversion (§6.2).
-- Type 325's sparkles and screen effect (`0x490350`, `0x495cf0`), and its return checked against the original (§6.4).
+- Type 325's return checked against the original (§6.4).
 - The rest of the dynamic list (§7.4).
 - Where her matrix's quaternion comes from (§4), and whether a slope tilts it.

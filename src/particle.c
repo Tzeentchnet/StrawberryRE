@@ -1115,16 +1115,17 @@ static double drip_acos(float x)
     return atan2((double)sqrtf(a * b), (double)x);
 }
 
-/* 0x48a840: alpha fistp((1 - t) x 255); its way's y less dt x 800, a step along it; then its turn on the screen: the
- * way of pos -> pos + 50 x way through camera 0's view matrix (columns x and y of the renderer's R+0x20c, the
- * frame's camera 0x423200), normalized, its angle 0x490770 (acos x in degrees, 360 less it for y < 0) less 360 past
- * 360, uvs 0 between 90 and 270 (else 1), the turn fistp(angle x 512 / 360) */
-static void drip(const ParticlePool *pp, Particle *p, float dt)
+/* 0x48a840 (fall 800, 0x4bb260) and 0x490580 (a splash's drop, fall 1000, 0x4bbe20): alpha fistp((1 - t) x 255);
+ * its way's y less dt x fall, a step along it; then its turn on the screen: the way of pos -> pos + 50 x way through
+ * camera 0's view matrix (columns x and y of the renderer's R+0x20c, the frame's camera 0x423200), normalized, its
+ * angle 0x490770 (acos x in degrees, 360 less it for y < 0) less 360 past 360, uvs 0 between 90 and 270 (else 1),
+ * the turn fistp(angle x 512 / 360) */
+static void drip(const ParticlePool *pp, Particle *p, float dt, float fall)
 {
     float g = (1.0f - p->t) * 255.0f;   /* 0x4bb250, 0x4bbf60: stored, then fistp */
     p->rgba[3] = (uint8_t)lrintf(g);
     float *v = p->org;
-    v[1] = v[1] - dt * 800.0f;   /* 0x4bb260 */
+    v[1] = v[1] - dt * fall;
     for (int j = 0; j < 3; j++) p->pos[j] = dt * v[j] + p->pos[j];
     float m[2][4];
     if (!pp->host.view2 || !pp->host.view2(pp->host.ctx, m)) return;
@@ -1147,6 +1148,132 @@ static void drip(const ParticlePool *pp, Particle *p, float dt)
     p->uv = ang > 90.0f && ang < 270.0f ? 0 : 1;   /* 0x4bd494, 0x4befc0 */
     float s = ang * 1.42222226f;   /* 0x4befbc: stored, then fistp */
     p->ang = (int32_t)lrintf(s);
+}
+
+void part_splash(ParticlePool *pp, const float at[3], float s, int flag)
+{
+    float s25 = s * 25.0f;   /* 0x4bead8 */
+    for (int k = 0; k < 20; k++) {
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        p->age = 0;
+        p->life = rand01f() * 0.25f + 0.75f;          /* 0x4bbf5c, 0x4bc4f0 */
+        p->fn = PART_SPLASH;                          /* +0x88 0x490580 */
+        p->kind = 4;
+        p->img = 77;                                  /* the common bank's + 0x5dd8 */
+        p->uv = 0;
+        p->ang = (int32_t)(crt_rand() % 0x200u);      /* 0x41ffc0(0x200) */
+        float r = rand01f();
+        p->size = (s * 40.0f - s25) * r + s25;        /* 0x4bd2c4 */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+        memcpy(p->pos, at, sizeof p->pos);
+        float *v = p->org;   /* +0x58: a way, x and z in -1..1, y in 0..1 */
+        r = rand01f();
+        v[0] = (r + r) - 1.0f;
+        v[1] = rand01f();
+        r = rand01f();
+        v[2] = (r + r) - 1.0f;
+        float len = sqrtf((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]);
+        if (len > 0) {
+            float inv = 1.0f / len;
+            for (int j = 0; j < 3; j++) v[j] = inv * v[j];
+        }
+        for (int j = 0; j < 3; j++) p->pos[j] = s25 * v[j] + p->pos[j];
+        float sp = s * 400.0f;   /* 0x4bd478 */
+        for (int j = 0; j < 3; j++) v[j] = sp * v[j];
+    }
+    Particle *p = part_take(pp);
+    if (!p) return;
+    p->age = 0;
+    p->life = 0.2f;                                         /* 0x3e4ccccd */
+    p->fn = flag == 1 ? PART_WADE_FLASH : PART_SPLASH_FLASH;   /* 0x490810, 0x4907a0 */
+    p->kind = 4;
+    p->img = 77;   /* + 0x5a30 (74) first, then + 0x5dd8; the update sets its own */
+    p->uv = 0;
+    p->ang = (int32_t)(crt_rand() % 0x200u);
+    p->size = s * 200.0f;                                   /* 0x4bbd90 */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+    memcpy(p->pos, at, sizeof p->pos);
+}
+
+/* 0x4907a0 / 0x490810: the picture of its third of the life (_ftol(t x -3), a table read backwards), side += dt x
+ * 100 */
+static void splash_flash(Particle *p, float dt, int wade)
+{
+    static const uint8_t img[2][3] = { { 74, 75, 76 }, { 108, 109, 76 } };   /* 0x1004a.., 0x1006c.. & 0xffff */
+    float f = p->t * -3.0f;   /* 0x4bf048 */
+    int k = -(int)f;
+    p->img = img[wade][k < 0 ? 0 : k > 2 ? 2 : k];
+    p->size = dt * 100.0f + p->size;   /* 0x4bb258 */
+}
+
+void part_splats(ParticlePool *pp, int32_t n, float len, int sw, int sh)
+{
+    PartScreen *s = &pp->scr;
+    s->on = 1, s->mode = 0;
+    float W = (float)sw, H = (float)sh;   /* [0x4ec378]+4, +8 */
+    s->n = n > PART_SPLAT_MAX ? PART_SPLAT_MAX : n;
+    if (n <= 0) return;
+    float a = H - 80.0f;           /* 0x4bd4b0 */
+    float b = (H - 120.0f) - a;    /* 0x4be42c: so y in H - 120 .. H - 80 */
+    for (int i = 0; i < s->n; i++) {
+        PartSplat *e = &s->e[i];
+        e->time = len;
+        e->v = rand01f() * 15.0f + 7.5f;   /* 0x4bbdf0, 0x4bf020 */
+        float d = W / (float)n;
+        float c = d * -0.25f;              /* 0x4bf0a4 */
+        float r = rand01f();
+        e->x = ((r * (d * 0.25f - c)) + (float)i * d) + c;   /* 0x4bbf5c: i's share of the width, jittered */
+        e->y = rand01f() * b + a;
+        e->z = 0;
+        e->w = e->h = rand01f() * 50.0f + 100.0f;   /* 0x4bbdac, 0x4bb258 */
+        e->idx = (int8_t)(crt_rand() % 3u);         /* 0x41ffc0(3) */
+    }
+}
+
+void part_splats_tick(ParticlePool *pp, float dt)
+{
+    PartScreen *s = &pp->scr;
+    s->nv = 0;
+    if (!s->on) return;
+    /* the list entry (0x495e16..): image 86 (+ 0x68d0), list 7, flag 0x107, FVF 0x144; first a triangle at (0, 0, 0,
+     * 1), colour 0, uv (0, 0) */
+    static const PartSVert z0 = { 0, 0, 0, 1.0f, 0, 0, 0 };
+    s->v[0] = s->v[1] = s->v[2] = z0;
+    s->nv = 3;
+    static const float uvt[3][4] = {   /* [ebp-0x4c..]: u0, v0, u1, v1 */
+        { 0, 1.0f, 0.5f, 0.5f }, { 0.5f, 1.0f, 1.0f, 0.5f }, { 0, 0.5f, 0.5f, 0 } };
+    int live = 0;
+    for (int i = 0; i < s->n; i++) {
+        PartSplat *e = &s->e[i];
+        if (!(e->time > 0)) continue;
+        uint8_t a = 0xcc;
+        if (!s->mode) {   /* mode 1 (h += (v += dt x 3) x dt, alpha fistp(time x 68) under 3) is never set */
+            if (e->v > 0) {
+                e->v = e->v - dt * 1.60000002f;   /* 0x4bedbc */
+                if (e->v < 0) e->v = 0;
+            }
+            e->h = dt * e->v + e->h;
+            if (e->time < 0.300000012f) {        /* 0x4bc314 */
+                float f = e->time * 680.0f;       /* 0x4bf03c: stored, then fistp */
+                a = (uint8_t)lrintf(f);
+            }
+        }
+        uint32_t c = ((uint32_t)a << 24) + 0x808080u;
+        const float *t = uvt[e->idx < 0 || e->idx > 2 ? 0 : e->idx];
+        PartSVert *v = &s->v[s->nv];
+        float x0 = e->w * -0.5f + e->x;   /* 0x4bc4ec */
+        v[0] = (PartSVert){ x0, 0.0f + e->y, 0.0f + e->z, 1.0f, c, t[0], t[1] };
+        v[1] = (PartSVert){ e->w + x0, 0.0f + v[0].y, 0.0f + v[0].z, 1.0f, c, t[2], t[1] };
+        v[2] = (PartSVert){ 0.0f + v[1].x, e->h + v[1].y, 0.0f + v[1].z, 1.0f, c, t[2], t[3] };
+        v[3] = v[0];
+        v[4] = v[2];
+        v[5] = (PartSVert){ 0.0f + v[0].x, e->h + v[0].y, 0.0f + v[0].z, 1.0f, c, t[0], t[3] };
+        s->nv += 6;
+        e->time = e->time - dt;
+        live = 1;
+    }
+    if (!live) s->on = 0;
 }
 
 /* 0x48b640 */
@@ -1964,6 +2091,7 @@ static void spr_follow(ParticlePool *pp, Particle *p)
 
 void part_frame(ParticlePool *pp, float dt)
 {
+    part_splats_tick(pp, dt);   /* 0x495e00, before the walk */
     for (int i = 0; i < pp->nt; i++) {   /* list T */
         PartTimer *t = &pp->tl[i];
         if (t->age < t->life) {
@@ -2020,7 +2148,10 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_SPIN_NEAR: spin_near(pp, p); break;
             case PART_SPIN_FAR: spin_far(pp, p); break;
             case PART_FLUTTER: flutter_spark(p, dt); break;
-            case PART_DRIP: drip(pp, p, dt); break;
+            case PART_DRIP: drip(pp, p, dt, 800.0f); break;
+            case PART_SPLASH: drip(pp, p, dt, 1000.0f); break;
+            case PART_SPLASH_FLASH: splash_flash(p, dt, 0); break;
+            case PART_WADE_FLASH: splash_flash(p, dt, 1); break;
             case PART_WAND_TRAIL: wand_trail(p); break;
             case PART_SPR_FOLLOW: spr_follow(pp, p); break;
             case PART_CRATE: crate_shard(p, dt, 60.0f); break;

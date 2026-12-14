@@ -2,8 +2,8 @@
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe keeps its particles, how it puts
 them into the renderer's lists, and how the hurt's stars (`0x48b690`), tool 3's glows, spark and bursts, the
-mini-games' wake and motes (§11), the pickups' sparkles and take's burst (§13) and the pinwheels' glitter (§19) use
-them. Ported in
+mini-games' wake and motes (§11), the pickups' sparkles and take's burst (§13), the pinwheels' glitter (§19) and the
+wade's splashes (§31) use them. Ported in
 `src/particle.c` (lists T, B and M, the stars, the spark, the bursts, the wake, the motes, the sparkles),
 `src/wand.c` (the glow) and `src/view.c` (the tick and the draw, `--view`). Checked against the original with
 `tools/partcmp.py`, `tools/wandpartcmp.py` (§9), `tools/wakecmp.py` (§11.4) and `tools/pickfxcmp.py` (§13.5).
@@ -288,7 +288,8 @@ renderer's lists 4 and 5 and the pending entry (images 44, 45, 46, 112: GLOWQ), 
 ## 10. Not ported
 
 - List V, and the pool's other users:
-  - the wade's sparkles `0x490350`;
+  - the splash `0x490350`'s other callers (§31): type 270's slot 6 `0x461df0`, type 321's `0x456fa0`, and the
+    player's animation event of type 6 (`0x48c180`, a timer of list T with the update `0x48ba90`);
   - the dashboard's particles `0x494190` / `0x4943a0` (the take's burst starts them, §13.3);
   - the menus' particles (`0x49b710`);
   - list M's other user `0x49c570`.
@@ -1068,3 +1069,72 @@ Level_07, "3:NEXT 3.5:NEXT 4:NEXT 5:USE", 17 s: the take-off at 5.00 s and the l
 sparkles made with their seeds, 946 spiral updates with their 9,174 vertex pairs and 2,639 sparkle updates,
 bit-exact; both calls at the original's frames, at her point within 0.015, and the climb and the point count equal
 in all 946 updates. Shots at 6.0 s: the ribbons and the sparkles about her middle in both.
+
+## 31. The splash and the screen's splashes: the wade's take (list B, list 7)
+
+The wade's take (type 325, `0x466b20`, [TOOLS.md](TOOLS.md) §6.4) calls, after her `+0xd30`, `0x490350(its +0xc +
+(0, 75, 0), 1.5, 1)` and `0x495cf0(10, +0x180)`.
+
+**The splash** `0x490350(at, s, flag)` takes 21 billboards of list B. The other callers pass s = 1 and flag 0
+(type 270's slot 6 `0x461df0` at a point 35 above, type 321's `0x456fa0` at its `+0x17c`'s `+0xc`) or s = 0.5
+(`0x48c180`, the player's animation event of type 6); none of them is ported (§10).
+
+- 20 drops (6 rand() each): life rand01 × 0.25 + 0.75 (`0x4bbf5c`, `0x4bc4f0`), the update `0x490580`, list 4,
+  image 77 (`+ 0x5dd8`), uv 0, a turn of rand() % 512, side (s × 40 − s × 25) × rand01 + s × 25 (`0x4bd2c4`,
+  `0x4bead8`), grey 0x80, alpha 0xff. A way `+0x58` = (r + r − 1, r, r + r − 1) (three rand01), normalized when its
+  length ((x² + y²) + z², square-rooted) is above 0; the centre = at + s × 25 × way, then way × s × 400
+  (`0x4bd478`).
+- a flash (1 rand()): life 0.2, list 4, image 77 (the call first writes 74, `+ 0x5a30`, then 77), uv 0, a turn of
+  rand() % 512, side s × 200 (`0x4bbd90`), grey 0x80, alpha 0xff, at at; the update `0x490810` with flag 1, else
+  `0x4907a0`.
+
+The drops' update `0x490580` is tool 1's drip's (`0x48a840`, §28) with a fall of 1000 (`0x4bbe20`) for 800: alpha
+fistp((1 − t) × 255), the way's y less dt × 1000, a step along the way, then the turn on the screen through camera 0's
+view matrix, uvs 0 between 90° and 270°. The flash's update picks its picture by its third of the life, _ftol(t ×
+−3) reading a table of three backwards: 74, 75, 76 (`0x4907a0`) or 108, 109, 76 (`0x490810`, the wade's: a purple
+splash), and grows its side by dt × 100.
+
+**The screen's splashes** `0x495cf0(n, len)` sets `[0x5cea0c]` = 1, the mode `[0x5cea14]` = 0 (nothing else writes
+it) and `[0x5cea10]` = n, and with W, H the render size (`[0x4ec378]` `+4`, `+8`) fills n elements of 0x20 bytes at
+`0x5ce128` (room for 71), 5 rand() each:
+
+| Offset | Set to |
+|---|---|
+| `+0`, `+4`, `+8` | x = (r × (W / n × 0.25 − c) + i × W / n) + c with c = W / n × −0.25; y = rand01 × (H − 120 − (H − 80)) + (H − 80); z = 0 |
+| `+0xc`, `+0x10` | w = h = rand01 × 50 + 100 |
+| `+0x14` | v, h's growth a second: rand01 × 15 + 7.5 |
+| `+0x18` | time: len |
+| `+0x1c` | its quarter of image 86: rand() % 3 |
+
+So one splash in each tenth of the width, 80 to 120 above the screen's bottom, 100 to 150 across.
+
+`0x495e00` runs in the pool's frame (`0x487a70`) before the walk, with the pool's dt, while `[0x5cea0c]` is set. It
+takes an entry of the renderer's list 7 (`R+0x450`: image 86, `+ 0x68d0`; `+8` the flag 0x107, blended; `+0x14` all
+cameras; `+0x30` 28 bytes a vertex) and first writes a triangle at (0, 0, 0, 1). Then for each element whose time is
+above 0: alpha 0xcc; v −= dt × 1.6 while above 0 (not below 0); h += dt × v; under 0.3 s the alpha fistp(time × 680)
+(`0x4bc314`, `0x4bf03c`); then the quad, x0 = x − w / 2 (`0x4bc4ec`): v0 (x0, y), v1 (x0 + w, y), v2 (x0 + w, y + h),
+v0, v2, v5 (x0, y + h), z 0, rhw 1, colour alpha << 24 | 0x808080, its uvs (u0, v0, u1, v1) from (0, 1, 0.5, 0.5),
+(0.5, 1, 1, 0.5), (0, 0.5, 0.5, 0) by its quarter: v0 (u0, v0), v1 (u1, v0), v2 (u1, v1), v5 (u0, v1); time −= dt.
+When no element was drawn the flag is cleared. List 7 is drawn at the frame's end (`0x40b6ef`, `0x423d00`: FVF
+0x144, z off, no culling), with the 2D. (The mode 1 branch, alpha fistp(time × 68) under 3 s and v += dt × 3, h +=
+v × dt, is never taken.) So the screen gets ten purple splashes along its bottom that run down, h growing by 7.5 to
+22.5 a second at first, and fade out over the last 0.3 s.
+
+**The port** (step 154): `part_splash` (`PART_SPLASH`, `PART_SPLASH_FLASH`, `PART_WADE_FLASH`; the drops share
+`drip`, the flash `splash_flash`), `part_splats` and `part_splats_tick` (`PartScreen`, `PartSplat`, `ParticlePool.scr`;
+`part_frame` runs the tick first) in `src/particle.c`; `wade_take` calls both (the render size from the frame's 2D
+list, 640 × 480 without one) and `draw_2d` adds the quads before the shoe's strips (`text_quad_raw` in `src/text.c`)
+(`src/view.c`). `--anim-log`: `WADEFX t seed=before,after at=x,y,z`, and `SPLAT t i on= xy= w= h= v= time= idx=` for
+each element in the frames the tick drew.
+
+**Checked** with `out/b154/wtr.py LEVEL S DIR [--setpos T:X,Y,Z] [--shot T]` (the splash's entry, each billboard made
+with the seed, the drops' and flash's updates' entries and exits as raw words with camera 0's view matrix, `0x495cf0`'s
+entry and elements, `0x495e00`'s elements before and after and its list entry's vertices) and `sh out/b154/run.sh
+TRACE` (`out/b154/chk.c` runs them through `src/particle.c`). Level_03, her set above 760 at 5 s, 9 s: the take at
+5.00 s in both; the 21 billboards with the seed after, the 10 splashes with theirs, 206 ticks of the screen (12,918
+vertices), 1,216 drop updates and 13 flash updates, bit-exact. On the original's frames (`--vm-frames`) the port's
+take comes one frame early with `--set-pos 5` and one late with 5.01: VM time 500 holds two of the original's frames,
+and the original's set-pos lands after the first one's physics. Shots at 5.4 s: the splashes along the bottom in
+both (at other places: the rand() stream on Level_03 was already off); the port's view of her at 5.1 s shows the
+purple flash. The 60 s logs against step 153 byte-equal on all 15 levels, and the take's own run equal but for the
+new lines (the same 171 rand(), the same seed at its end).

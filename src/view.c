@@ -3120,16 +3120,27 @@ static void wade_reset(Obj *o)
     o->wade_len = 10.0f;
 }
 
-/* 0x466b20, from her contacts: once (+0x178), her wade +0xd30 = +0x180 (0x454ea0); the sparkles 0x490350(its
- * position + (0, 75, 0), 1.5, 1: 20 particles of 6 rand() and one of 1) and the screen's 0x495cf0(10, +0x180: 10 of 5
- * rand()), drawn there and not shown here; +0x17c = +0x180, the mesh mask +0x150 = 4, +0x178 = 1, sound 10 (2D),
- * +8 bit 0x40 (the queries skip it) */
+/* 0x466b20, from her contacts: once (+0x178), her wade +0xd30 = +0x180 (0x454ea0); the splash 0x490350(its
+ * position + (0, 75, 0), 1.5, 1: 20 drops of 6 rand() and a flash of 1) and the screen's 0x495cf0(10, +0x180: 10
+ * splashes of 5 rand(), docs/PARTICLE.md §31); +0x17c = +0x180, the mesh mask +0x150 = 4, +0x178 = 1, sound 10 (2D),
+ * +8 bit 0x40 (the queries skip it). --anim-log: WADEFX t seed=before,after */
 static void wade_take(World *w, uint32_t slot)
 {
     Obj *o = &w->obj[slot];
     if (o->taken) return;
     w->player.wade = o->wade_len;
-    for (int k = 0; k < 20 * 6 + 1 + 10 * 5; k++) crt_rand();
+    uint32_t seed0 = crt_rand_seed();
+    float at[3];
+    obj_at(w, o, at);
+    at[1] = at[1] + 75.0f;   /* 0x4bdd00 */
+    if (w->part) {
+        part_splash(w->part, at, 1.5f, 1);
+        part_splats(w->part, 10, o->wade_len, w->q2d.sw > 0 ? (int)w->q2d.sw : 640, w->q2d.sh > 0 ? (int)w->q2d.sh : 480);
+    } else
+        for (int k = 0; k < 20 * 6 + 1 + 10 * 5; k++) crt_rand();
+    if (w->animlog)
+        fprintf(w->animlog, "WADEFX %d seed=%u,%u at=%.9g,%.9g,%.9g\n", w->vm ? w->vm->time : 0, seed0,
+                crt_rand_seed(), at[0], at[1], at[2]);
     o->pick_clock = o->wade_len;
     o->mask = 4;
     o->taken = 1;
@@ -4613,6 +4624,12 @@ static void part_log(World *w, int32_t t)
                     t, i, p->fn, p->pw_on, p->pw_a, p->pw_b, p->pw_c, p->pw_n, p->pw_u, p->pw_col, p->pw_s, p->last[0],
                     p->last[1], p->last[2]);
     }
+    if (pp->scr.nv)   /* 0x495e00's splashes (the screen's) */
+        for (int i = 0; i < pp->scr.n; i++) {
+            const PartSplat *e = &pp->scr.e[i];
+            fprintf(w->animlog, "SPLAT %d %d on=%d xy=%.9g,%.9g w=%.9g h=%.9g v=%.9g time=%.9g idx=%d\n", t, i, pp->scr.on,
+                    e->x, e->y, e->w, e->h, e->v, e->time, e->idx);
+        }
     for (int i = 0; i < pp->nb; i++) {
         const Particle *p = &pp->b[i];
         fprintf(w->animlog, "PART %d %d fn=%d t=%.4f pos=%.2f,%.2f,%.2f size=%.2f ang=%d rgba=%02x%02x%02x%02x kind=%d "
@@ -10879,6 +10896,13 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
             if (f->overlay || f->fade >= 0)
                 hud_fork_draw(&w->q2d, &w->font, &w->bank, w->lbank.data ? &w->lbank : NULL, f->overlay_y, f->blink,
                               f->right, f->img, f->overlay, f->fade);
+        }
+    if (w->part && !w->paused)   /* the splashes on the screen (0x495e00, the pool's frame before its walk): list 7 */
+        for (int i = 3; i + 6 <= w->part->scr.nv; i += 6) {
+            TextVtx v[6];
+            _Static_assert(sizeof(TextVtx) == sizeof(PartSVert), "FVF 0x144");
+            memcpy(v, &w->part->scr.v[i], sizeof v);
+            text_quad_raw(&w->q2d, &w->bank, 86, v, 0x107);   /* + 0x68d0 */
         }
     for (int i = 0; w->part && !w->paused && i < w->part->nt; i++) {   /* the shoe's strips (0x49b240, the pool's walk) */
         const PartTimer *t = &w->part->tl[i];

@@ -228,6 +228,16 @@ void text_quad_free(TextList *l, const TextBank *b, int img, const float xy[4][2
     q->v[0] = p[0], q->v[1] = p[1], q->v[2] = p[3], q->v[3] = p[1], q->v[4] = p[2], q->v[5] = p[3];
 }
 
+void text_quad_raw(TextList *l, const TextBank *b, int img, const TextVtx v[6], int flag)
+{
+    if (img < 0 || (uint32_t)img >= b->nimg || !b->img[img].w || !b->img[img].h) return;
+    TextQuad *q = push_quad(l);
+    if (!q) return;
+    q->tex = b->tex_base + img;
+    q->add = (flag >> 8) == 2;
+    memcpy(q->v, v, sizeof q->v);
+}
+
 /* ---- the font ---- */
 
 void text_font_init(TextFont *f, const TextBank *b, float out_w, float out_h)

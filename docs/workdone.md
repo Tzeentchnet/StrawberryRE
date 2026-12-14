@@ -3535,3 +3535,26 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       in the free run, since the rand() stream on Level_07 was already off. Shots at 6.0 s show the ribbons and the
       sparkles about her middle in both; the port's landing at 14.6 s shows them coming down.
     - The 60 s logs against step 152 byte-equal on all 15 levels (no ride in them).
+154. ~~The wade's take: its splash and the screen's splashes (`0x490350`, `0x495cf0`).~~ Done 2026-12-14
+    ([docs/PARTICLE.md](PARTICLE.md) §31, [docs/TOOLS.md](TOOLS.md) §6.4). From the ROADMAP's "the particle pool's
+    other users".
+    - **Found.** `0x490350(at, s, flag)` throws 20 drops of list B (image 77, blended, 6 rand() each) out 25 s from
+      at at 400 s, and a flash (side 200 s, one rand()) whose pictures follow its life in thirds: 108, 109, 76 with flag
+      1 (the wade's, a purple splash), else 74, 75, 76. The drops' update `0x490580` is tool 1's drip's with a fall of
+      1000. `0x495cf0(n, len)` lays n splashes on the screen, one in each n-th of the width, 80..120 above its bottom,
+      100..150 across, each a quarter of image 86 (5 rand() each); `0x495e00`, in the pool's frame before its walk,
+      grows their height (7.5..22.5 a second, slowing by 1.6), fades them over their last 0.3 s and writes their quads
+      straight into the renderer's list 7, drawn at the frame's end with the 2D. Its mode `[0x5cea14]` is only ever
+      set to 0. The splash's other callers (types 270 and 321, her animation event 6) are not ported.
+    - **Ported.** `part_splash`, `splash_flash`, `part_splats`, `part_splats_tick` (`src/particle.c`,
+      `src/particle.h`: `PART_SPLASH`, `PART_SPLASH_FLASH`, `PART_WADE_FLASH`, `PartScreen`, `ParticlePool.scr`; the
+      drip takes its fall); `text_quad_raw` (`src/text.c`); `wade_take` and the quads in `draw_2d` (`src/view.c`);
+      `--anim-log` WADEFX and SPLAT.
+    - **Checked.** `out/b154/wtr.py` traces the original raw, `out/b154/run.sh` replays it through `out/b154/chk.c`.
+      Level_03, her set above 760 at 5 s, 9 s: the take at 5.00 s in both; the 21 billboards and the 10 splashes made
+      with their seeds, 206 screen ticks (12,918 vertices), 1,216 drop updates and 13 flash updates, bit-exact. Shots
+      at 5.4 s show the splashes along the bottom in both.
+    - The 60 s logs against step 153 byte-equal on all 15 levels (no take in them); the take's run equal but for the
+      new lines, with the same 171 rand().
+    - **Seen.** VM time 500 holds two of the original's frames and its take came in the second, so the port's
+      `--set-pos` (5 or 5.01) puts the take a frame early or late on `--vm-frames`.

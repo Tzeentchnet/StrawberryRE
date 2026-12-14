@@ -19,13 +19,14 @@
  * (one of message 1510's 14), 0x49d060 / 0x49d1b0 / 0x49d400 (message 1511's head, spokes and followers), 0x491610 (a
  * sparkle of the gift's butterfly, type 111), 0x4918e0 (one of an opened gift box's, type 27), 0x49b1c0 (one of
  * type 26's trail), 0x494b30 (one of the locks' sequence's glows, 0x4947f0), 0x48a840 (a drop of tool 1's),
- * 0x48ad30 (a sparkle of tool 3's trail), 0x49c0b0 (one of tool 4's take-off's and landing's, 0x49ba20) */
+ * 0x48ad30 (a sparkle of tool 3's trail), 0x49c0b0 (one of tool 4's take-off's and landing's, 0x49ba20), 0x490580
+ * (a splash's drop, 0x490350), 0x4907a0 / 0x490810 (its flash) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
        PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT,
        PART_POWER_TRAIL, PART_LOCK, PART_DRIP, PART_WAND_TRAIL, PART_SEED_GLINT, PART_SEED_RING, PART_SEED_SPARK,
-       PART_RIDE_SPARK };
+       PART_RIDE_SPARK, PART_SPLASH, PART_SPLASH_FLASH, PART_WADE_FLASH };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -224,6 +225,27 @@ typedef struct {
     int (*view2)(void *ctx, float m[2][4]);
 } PartHost;
 
+/* the screen's splashes of 0x495cf0 / 0x495e00 (docs/PARTICLE.md §31): an element of 0x5ce128 (0x20 bytes) */
+typedef struct {
+    float x, y, z;   /* +0: its top middle, in the render size's pixels */
+    float w, h;      /* +0xc, +0x10: its size (h grows) */
+    float v;         /* +0x14: h's growth a second */
+    float time;      /* +0x18: what is left of it */
+    int8_t idx;      /* +0x1c: its quarter of image 86 (0..2) */
+} PartSplat;
+#define PART_SPLAT_MAX 71   /* 0x5ce128 .. 0x5cea0c */
+/* a vertex of FVF 0x144 (XYZRHW, DIFFUSE, TEX1; 28 bytes), as src/text.h's TextVtx */
+typedef struct { float x, y, z, rhw; uint32_t c; float u, v; } PartSVert;
+typedef struct {
+    uint8_t on;      /* [0x5cea0c] */
+    uint8_t mode;    /* [0x5cea14]: 0x495cf0 sets 0, nothing else writes it */
+    int32_t n;       /* [0x5cea10] */
+    PartSplat e[PART_SPLAT_MAX];
+    int nv;          /* this frame's vertices into the renderer's list 7: 3 (a degenerate first triangle), then 6 an
+                      * element drawn; 0 = no entry */
+    PartSVert v[3 + 6 * PART_SPLAT_MAX];
+} PartScreen;
+
 #define PART_MAX 1000
 #define PART_T_MAX 1000
 #define PART_M_MAX 500
@@ -238,6 +260,7 @@ typedef struct ParticlePool {
     float wake_pt[2][3];    /* 0x5ceb18, 0x5ceb24: the boat's two wake points of the last ride frame */
     float ride_dir[3];      /* [0x559aa0]: her facing of the last ride frame (0x47f29b) */
     float ride_pt[3];       /* [0x559ac0]: her point on the trajectory then */
+    PartScreen scr;         /* 0x495cf0's splashes on the screen */
 
 } ParticlePool;
 
@@ -438,5 +461,15 @@ int part_helix_points(const PartTimer *t, float pt[12][3], uint8_t alpha[12]);
 /* its strip (list 5, image 71, camera 0, sorted at pos): 6 (n - 1) vertices, each point 20 above (v 0) and below
  * (v 1), u = j / (n - 1), grey = alpha = the point's alpha. 0 = none */
 int part_helix_verts(const PartTimer *t, PartVert out[66]);
+/* 0x490350(at, s, flag) (docs/PARTICLE.md §31): 20 drops of list B at at (life 0.75..1, image 77, list 4, side 25 s ..
+ * 40 s, 6 rand() each) set off 25 s along a random way and flying at 400 s along it, then a flash (life 0.2, side
+ * 200 s, one rand()) whose pictures are 108, 109, 76 with flag 1 (the wade's take, 0x466b76), else 74, 75, 76. The
+ * drops' update 0x490580 is the drip's (0x48a840) with a fall of 1000; the flash's 0x490810 / 0x4907a0 grows it by
+ * dt x 100 */
+void part_splash(ParticlePool *pp, const float at[3], float s, int flag);
+/* 0x495cf0(n, len): n splashes on the screen (sw x sh, the render size), each len long, 5 rand() each */
+void part_splats(ParticlePool *pp, int32_t n, float len, int sw, int sh);
+/* 0x495e00, in the pool's frame before its walk: each splash's growth and fade, and its quad into scr.v */
+void part_splats_tick(ParticlePool *pp, float dt);
 
 #endif
