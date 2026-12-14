@@ -262,8 +262,9 @@ graphics API directly.
       [docs/FADE.md](docs/FADE.md) §3), the fireflies (type 303, [docs/TOOLS.md](docs/TOOLS.md) §10.10), a long fall's hurt
       ([docs/TOOLS.md](docs/TOOLS.md) §6.2), the platforms' motion along their paths and the soft presses with a path
       ([docs/FORMAT_INS.md](docs/FORMAT_INS.md) §4.1), messages 1510..1512's FX ([docs/PARTICLE.md](docs/PARTICLE.md)
-      §22..24) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115, 116–144). Left:
+      §22..24), the gift boxes and their butterfly (types 27 and 111, [docs/COLLECT.md](docs/COLLECT.md) §7) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115, 116–145). Left:
       - the objects the original makes at run time
+      - the power-ups, types 24..26 (`+0xd24`, `+0xd2c`, `+0xd28` for 10 s; [docs/COLLECT.md](docs/COLLECT.md) §7)
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done); message 1512's
         list-B mode (flag 0, update `0x49cb10`), which no script sends
@@ -367,12 +368,12 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–144 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–145 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
-from her start) step 138, that she kept her seeds after a long fall step 141, and that the leaf platforms still did
-not move step 142. Next:
+from her start) step 138, that she kept her seeds after a long fall step 141, that the leaf platforms still did
+not move step 142, and that collecting gift boxes did nothing step 145. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

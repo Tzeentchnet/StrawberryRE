@@ -66,7 +66,8 @@ sub-kind `0x40` (`& 0x7e0`). Type 200, the friends, passes.
 **Other callers.** The voice/subtitle controller `0x4718b0` .. `0x471ec0` (§5) talks and resets through the holder
 (`[0x558638]`). Types 321 (`0x456fa0`), 111 (`0x45e450`, which picks a friend with `0x45cc60`: the five indices
 shuffled once, then one in turn, skipping the player's character `+0xba4`) and the slots `0x4643b0`/`0x4649e0` start
-and stop cards directly. None of these is ported.
+and stop cards directly. Type 111's, the gift's butterfly, is ported since step 145 ([COLLECT.md](COLLECT.md) §7:
+`0x45c6c0(friend, the line's length + 0.5 s)`, `dialog_start`); the others are not.
 
 ## 2. Where the card goes (`0x45c920`)
 

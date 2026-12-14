@@ -203,6 +203,15 @@ typedef struct {
     Firefly *firefly;        /* type 303, the fireflies: its +0x17c (src/flutter.c); NULL = none */
     uint8_t ff_on;           /* type 303: +0x178, 1 from its ctor and slot 2; message 483 [obj, on] */
     Crate *crate;            /* type 11, an exploding box: +0x170.. (src/crate.c); NULL = none */
+    struct {                 /* type 27, a gift box (docs/COLLECT.md §7) */
+        int32_t state;       /* +0x178: 0 shut, 1 opening, 2 the butterfly flies, 3 its seeds given, 4 empty */
+        float clock;         /* +0x17c */
+        int32_t next;        /* +0x180: the next seed to give */
+        int32_t seed[10];    /* +0x184: its seeds (message 473) */
+        int32_t n;           /* +0x1ac */
+    } gift;
+    uint8_t in_gift;         /* type 20: +0x17c, set by 473 (a gift box's seed): its take neither bursts nor leaves its
+                              * volume */
     int hv_snd;              /* +0x410: its sound's voice (sound event 0xb), -1 = none */
     float hv_vol;            /* +0x414: that sound's volume, 0..1 */
     uint32_t tj_flags;       /* the trajectory +0x8c's T+0 (bits 17..21, TJ_*): its path follower (messages 10..12, 17) */
@@ -326,6 +335,7 @@ typedef struct {
      * (type 150, the list 0x559858) */
     int32_t sbox;            /* +0xc10: the box's slot, -1 = none */
     int32_t bfly;            /* +0xc00: tool 4's butterfly (message 334, docs/TOOLS.md §10), -1 = none */
+    GiftFly gbf;             /* the gift's butterfly, type 111 (src/collect.c, docs/COLLECT.md §7) */
     float box_vy, box_slide; /* the box's +0x170 (its fall's speed), +0x174 (message 330: along the Way) */
     uint8_t box_fall, box_ground; /* +0x178 (0x45fd50 at the use's end), +0x179 (0x4b7210 found the ground) */
     int32_t lock[16];        /* type 150 in the order messages 1200 made them ("Trop de StrawberryBox Lock !!!") */
@@ -1217,6 +1227,7 @@ static int obj_setup(World *w)
     w->col_contact = -1;
     w->sbox = -1;
     w->bfly = -1;
+    w->gbf.slot = -1;
     w->lf.self = -1;
     w->pose_gen = 1;   /* Obj.pgen 0: never posed */
     wand_reset(&w->wand);   /* 0x455b10 from LoadLevel (0x406aa8) */
@@ -5253,6 +5264,7 @@ static void key_tick(World *w, Obj *o, uint32_t slot, int32_t tm)
  * on turning, and comes back without new ones if it is still in view. Before the first list (tick_list) every
  * attached one, in slot order. --anim-log: PSEEN t slot on when the flag changes, PORB t slot energy seed for
  * each three sparkles */
+static void gift_tick(World *w, Obj *o, uint32_t slot, int32_t tm);
 static void pick_fx_tick(World *w, int32_t t)
 {
     g_npick = 0;
@@ -5263,6 +5275,10 @@ static void pick_fx_tick(World *w, int32_t t)
     for (uint32_t k = 0; k < n; k++) {
         uint32_t i = w->stamp ? (uint32_t)w->listed[k] : k;
         Obj *o = &w->obj[i];
+        if (o->type == 27 && o->model >= 0 && o->sector >= 0) {
+            gift_tick(w, o, i, t);
+            continue;
+        }
         if ((o->type == 22 || o->type == 310) && o->model >= 0 && o->sector >= 0) {
             if (o->type == 22) key_tick(w, o, i, t);
             else klock_tick(w, o, i, t);
@@ -7560,42 +7576,254 @@ static HudIn hud_in(World *w)
     return hi;
 }
 
+/* ---- the gift boxes (type 27) and the gift's butterfly (type 111), docs/COLLECT.md §7 ---- */
+
+/* 0x46dd50 on a gift box: its seeds are given from now (state 3, the first in 1 s) */
+static void gift_give(Obj *b)
+{
+    b->gift.state = 3;
+    b->gift.clock = 1.0f;
+    b->gift.next = 0;
+}
+
+/* its matrix in the object's rows: the axes times the .ins scale, +0xc in column 3 */
+static void gbf_rows(World *w, Obj *o)
+{
+    const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+    if (!o->placed) instance_rows(in, o->rows);
+    o->placed = 1;
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) o->rows[r][c] = w->gbf.ax[c][r] * in->scale[c];
+        o->rows[r][3] = w->gbf.pos[r];
+    }
+}
+
+/* 0x45ea70: where it flies, the eye (0x40c070(0)) and 150 up (0x4bbd8c) */
+static void gbf_target(World *w, float t[3])
+{
+    t[0] = t[1] = t[2] = 0;
+    wh_eye(w, t);
+    t[1] = t[1] + 150.0f;
+}
+
+/* type 111's ctor 0x45e2f0 ([0x558698] = it, +0x18c = 0, the trail's clock 0x4914a0) and init 0x45e3d0 (the base
+ * init, +8 |= 0x20, +0x128 |= 0x60 (class_start), App+0x48's file (MocapSbu, 0x435900), +0x16c = +0x184 = 0) */
+static void gbf_make(World *w, Obj *o)
+{
+    memset(&w->gbf, 0, sizeof w->gbf);
+    w->gbf.slot = (int32_t)(o - w->obj);
+    o->moves = 1;
+    const char *f = app_ani(w->level, 0x48);
+    if (f) obj_set_ani(w, o, ani_get(w, f));
+}
+
+/* 0x45e7a0(at, box), from a gift box's tick: the butterfly is put at at (re-celled, 0x413ab0(0)), plays MocapSbu's
+ * clip 1000 looped at speed 2 and faces away from its target; +0x170 and +0x174 start at 0 or 0.5 (rand() % 2 each).
+ * A flight still on ("attention, prise de gift bonus ...") gives the last box its seeds at once (0x46dd50).
+ * --anim-log: GBF t state pos */
+static void gbf_call(World *w, const float at[3], int32_t box, float now)
+{
+    if (w->gbf.slot < 0) return;
+    Obj *o = &w->obj[w->gbf.slot];
+    if (o->model < 0) return;
+    if (w->gbf.state != 0) {
+        fprintf(stderr, "attention, prise de gift bonus alors que fx de git bonus d'avant pas finie\n");
+        gift_give(&w->obj[w->gbf.box]);
+    }
+    memcpy(w->gbf.pos, at, sizeof w->gbf.pos);
+    obj_detach(w, (uint32_t)w->gbf.slot);
+    obj_attach_at(w, (uint32_t)w->gbf.slot, w->gbf.pos);
+    if (w->astate)
+        anim_play(&w->astate[o->model][o->inst], &w->ins.model[o->model], now, 2.0f, 1000, 1000, 1000, 1000);
+    float t[3];
+    gbf_target(w, t);
+    gift_fly_start(&w->gbf, t, box);
+    gbf_rows(w, o);
+    if (w->animlog)
+        fprintf(w->animlog, "GBF %d %d box=%d pos=%.3f,%.3f,%.3f wob=%.1f sway=%.1f\n", w->vm ? w->vm->time : 0,
+                w->gbf.slot, box, at[0], at[1], at[2], w->gbf.wob, w->gbf.sway);
+}
+
+/* 0x45e450, Game::Frame 0x403115 (after the frame's list and before the walk), with the game's dt [0x55a110] (the
+ * frame before's here). State 1: its trail (0x4914b0); the target (the eye, 150 up); half of the target's move since
+ * the last frame, 400 a second toward it, a bob in y (sin(6.28 +0x170) dt 70, +0x170 at 0.7 a second) and a sway
+ * along its +0x34 (sin(6.28 +0x174) dt 200, +0x174 at 0.5 a second); it faces away from the target less 0.4 sin
+ * of the sway in y. Within 50 of the target (before the step) or after 2.5 s: detached, a friend (0x45cc60) says
+ * her line of the six (0x471c80 with its two text ids), shown as her card for the line's length + 0.5 s
+ * (0x471bc0 - 1, 0x45c6c0), and the box gives its seeds (0x46dd50). State 2 waits for the line's length + 1.5 s and
+ * ends it (0x471e60). --anim-log: GBF t state pos dist time, GBFLINE t friend line len */
+static void gbf_tick(World *w, float now)
+{
+    if (w->gbf.slot < 0 || !w->obj) return;
+    float dt = w->vip_dt;
+    int32_t tm = w->vm ? w->vm->time : 0;
+    if (w->gbf.state == 2) {
+        float c = w->gbf.sway - dt;
+        w->gbf.sway = c;
+        if (c <= 0.0f) {
+            w->gbf.state = 0;
+            VoiceHost vh = voice_host(w);
+            voice_end(&w->voice, &vh);
+            if (w->animlog) fprintf(w->animlog, "GBF %d %d end\n", tm, w->gbf.slot);
+        }
+        return;
+    }
+    if (w->gbf.state != 1) return;
+    Obj *o = &w->obj[w->gbf.slot];
+    float *p = w->gbf.pos;
+    if (w->part) part_gift_trail(w->part, &w->gbf.trail, p, dt);
+    float t[3];
+    gbf_target(w, t);
+    float dist = gift_fly_step(&w->gbf, t, dt);
+    gbf_rows(w, o);
+    if (w->animlog)
+        fprintf(w->animlog, "GBF %d %d 1 pos=%.3f,%.3f,%.3f dist=%.3f time=%.4f\n", tm, w->gbf.slot, p[0], p[1], p[2],
+                dist, w->gbf.time);
+    if (dist < 50.0f || !(w->gbf.time < 2.5f)) {   /* 0x4bbdac, 0x4bd784 */
+        w->gbf.state = 0;
+        obj_detach(w, (uint32_t)w->gbf.slot);
+        int32_t fi = gift_friend(w->outfit);
+        static const uint32_t line[6] = { 0x2018a, 0x20190, 0x20193, 0x20196, 0x20199, 0x2018d };
+        uint32_t id = line[fi];
+        VoiceHost vh = voice_host(w);
+        voice_start(&w->voice, &vh, id, id + 1, id + 2, -1);
+        w->gbf.state = 2;
+        float len = voice_len(&w->voice, &vh, id, -1);
+        w->gbf.sway = len;
+        if (w->dial) {
+            DialogHost h = dial_host(w);
+            dialog_start(w->dial, &h, fi, len - 1.0f, now);
+        }
+        if (w->animlog) {
+            fprintf(w->animlog, "GBFLINE %d %d friend=%d line=0x%x len=%.4f\n", tm, w->gbf.slot, fi, id, len);
+            fprintf(w->animlog, "GIFT %d %d state=3\n", tm, w->gbf.box);
+        }
+        gift_give(&w->obj[w->gbf.box]);
+    }
+}
+
+/* type 27's take, slot 34 0x46db80 (message 300), shut boxes only: clip 1 at speed 1.8 (0x435d70(this, 1.8, 1, -1,
+ * -1, -1)), state 1 for one pass of it less 0.5 s (0x435e30), its sparkles (0x4916b0) and sound 0x12 (2D) */
+static int gift_take(World *w, Obj *o, uint32_t slot, float now)
+{
+    if (o->gift.state != 0) return 0;
+    float len = -1.0f;
+    if (w->astate && o->model >= 0) {
+        InsAnimState *st = &w->astate[o->model][o->inst];
+        const InsModel *md = &w->ins.model[o->model];
+        anim_play(st, md, now, 1.8f, 1, -1, -1, -1);   /* 0x3fe66666 */
+        len = anim_pass_len(st, md, 1);
+    }
+    o->gift.state = 1;
+    o->gift.clock = len - 0.5f;   /* 0x4bbd50 */
+    if (w->part) part_gift_fx(w->part, (int32_t)slot);
+    snd_event(0x12, NULL, NULL);
+    if (w->animlog)
+        fprintf(w->animlog, "GIFT %d %u open clock=%.9g seeds=%d\n", w->vm ? w->vm->time : 0, slot, o->gift.clock,
+                o->gift.n);
+    return 1;
+}
+
+static int seed_take(World *w, EkoVM *vm, Obj *o, uint32_t slot, int32_t tm, float now);
+/* type 27's tick, slot 6 0x46dbe0 (the frame's listed objects), with the game's dt [0x55a110] (the frame before's
+ * here). State 1: once its clock is out, state 2 and the butterfly called to 30 above it (0x45e7a0). State 3: each
+ * 0.2 s (the first after 1 s) its next seed is taken (the seed's slot 34, without the burst: 473 set its +0x17c) and
+ * flies to the HUD's count (0x494190(150, 350, 1000)); after the last, state 4. Then, but in state 4, the sphere tick
+ * (+0x174, radius 40) and, on the frame it comes into view, the three sparkles 0x495bf0 at 30 above it; in state 4
+ * +0x174 = +0x175 = 0. --anim-log: GIFT t slot state, TAKE for each seed */
+static void gift_tick(World *w, Obj *o, uint32_t slot, int32_t tm)
+{
+    float dt = w->vip_dt, now = vm_now(w, tm);
+    int32_t was_state = o->gift.state;
+    float at[3];
+    obj_at(w, o, at);
+    float up[3] = { at[0], (float)(at[1] + 30.0f), at[2] };   /* 0x4bd470 */
+    if (o->gift.state == 1) {
+        o->gift.clock = o->gift.clock - dt;
+        if (o->gift.clock <= 0.0f) {
+            o->gift.state = 2;
+            if (w->gbf.slot >= 0) gbf_call(w, up, (int32_t)slot, now);
+            else fprintf(stderr, "Pas de ButterflyGift dans le niveau, veuillez en inserer 1 (et 1 seul)\n");
+        }
+    } else if (o->gift.state == 3) {
+        o->gift.clock = o->gift.clock - dt;
+        if (o->gift.clock <= 0.0f) {
+            int32_t k = o->gift.next;
+            if (k >= 0 && k < o->gift.n) {
+                uint32_t s = (uint32_t)o->gift.seed[k];
+                if (s < w->ins.nslots && w->obj[s].type == 20 && seed_take(w, w->vm, &w->obj[s], s, tm, now) &&
+                    w->animlog)
+                    fprintf(w->animlog, "TAKE %d %u 20 %d %.3f\n", tm, s, w->coll.count,
+                            w->player_slot >= 0 ? w->player.gauge : 0.0f);
+            }
+            hud_dash_seed(&w->hud, 150.0f, 350.0f, 1000.0f, 70.0f, 150.0f, 0.0f);   /* 0x494190 */
+            o->gift.clock = o->gift.clock + 0.2f;   /* 0x4bbde4 */
+            if (++o->gift.next >= o->gift.n) o->gift.state = 4;
+        }
+    }
+    if (o->gift.state != was_state && w->animlog)
+        fprintf(w->animlog, "GIFT %d %u state=%d\n", tm, slot, o->gift.state);
+    if (o->gift.state == 4) {
+        if (o->seen && w->animlog) fprintf(w->animlog, "PSEEN %d %u 0\n", tm, slot);
+        o->seen = 0;
+        return;
+    }
+    uint8_t was = o->seen;
+    o->seen = (uint8_t)sphere_seen(w, at, 40.0f);
+    if (o->seen != was && w->animlog) fprintf(w->animlog, "PSEEN %d %u %d\n", tm, slot, o->seen);
+    if (o->seen && !was && w->part) {
+        if (w->animlog) fprintf(w->animlog, "PORB %d %u 2 seed=%u\n", tm, slot, crt_rand_seed());
+        part_orbit(w->part, up, (int32_t)slot, 1);   /* 0x495bf0 */
+    }
+}
+
+/* a seed's take, slot 34 0x465470 (from message 300, or a gift box's tick): listed and counted; slot 33 (0x466410)
+ * clears +0x174 and detaches it; with +0x17c clear (all but a gift box's, which 473 sets; the dropped seeds' throw
+ * clears it) the burst 0x4954f0(pos, 0x1000b) and her leave of its first volume at once (0x44cab0(0), 0x449b30), as
+ * the detached object is no longer tested. 1 = taken */
+static int seed_take(World *w, EkoVM *vm, Obj *o, uint32_t slot, int32_t tm, float now)
+{
+    if (!collect_take(&w->coll, (int32_t)slot, o->seed.left, now)) return 0;
+    snd_event(0x20 + w->coll.seq, NULL, NULL);   /* 0x4654cc: 2D */
+    reset_add(w, slot);   /* 0x4654dc */
+    obj_detach(w, slot);
+    if (o->seen && w->animlog) fprintf(w->animlog, "PSEEN %d %u 0\n", tm, slot);
+    o->seen = 0;   /* slot 33 0x466410 */
+    if (o->in_gift) return 1;
+    if (o->model >= 0 && w->part) {   /* 0x465501: the burst 0x4954f0(pos, 0x1000b) */
+        float at[3];
+        for (int r = 0; r < 3; r++)
+            at[r] = o->placed ? o->rows[r][3] : w->ins.model[o->model].inst[o->inst].pos[r];
+        if (w->animlog)
+            fprintf(w->animlog, "PBURST %d %u 11 %.3f %.3f %.3f seed=%u\n", tm, slot, at[0], at[1], at[2],
+                    crt_rand_seed());
+        part_pickburst(w->part, at, 11, 1);
+    }
+    if (o->model >= 0) {
+        const InsModel *md = &w->ins.model[o->model];
+        const InsInstance *in = &md->inst[o->inst];
+        if (md->nvol && in->vol && w->player_slot >= 0 && vm) {
+            if (w->animlog && eko_vol_has_actor_f1(vm, in->vol[0], w->player_id))
+                fprintf(w->animlog, "VOL %d leave %u\n", tm, in->vol[0]);
+            eko_vol_perso_leave(vm, in->vol[0], w->player_id);
+        }
+    }
+    return 1;
+}
+
 /* Message 300 [obj] (0x465210 -> slot 34) to what she picks up (src/collect.c, docs/COLLECT.md):
  * - a seed (type 20, 0x465470): listed and counted; slot 33 (0x466410) clears +0x174 and detaches it; with +0x17c
  *   clear (always, but for the dropped seeds' flight) she leaves its first volume at once (0x44cab0(0), 0x449b30), as
  *   the detached object is no longer tested;
- * - an energy pickup (types 21, 23, 0x466070): her gauge goes up, the object hides (+0x78 = 1) for 4 s.
+ * - an energy pickup (types 21, 23, 0x466070): her gauge goes up, the object hides (+0x78 = 1) for 4 s;
+ * - a gift box (type 27, 0x46db80): it opens (gift_take).
  * --anim-log: TAKE time slot type count gauge */
 static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
 {
     float now = vm_now(w, sc->vm->time);
     int taken = 0;
     if (o->type == 20) {
-        if ((taken = collect_take(&w->coll, (int32_t)slot, o->seed.left, now))) {
-            snd_event(0x20 + w->coll.seq, NULL, NULL);   /* 0x4654cc: 2D */
-            reset_add(w, slot);   /* 0x4654dc */
-            obj_detach(w, slot);
-            if (o->seen && w->animlog) fprintf(w->animlog, "PSEEN %d %u 0\n", sc->vm->time, slot);
-            o->seen = 0;   /* slot 33 0x466410 */
-            if (o->model >= 0 && w->part) {   /* 0x465501: the burst 0x4954f0(pos, 0x1000b) */
-                float at[3];
-                for (int r = 0; r < 3; r++)
-                    at[r] = o->placed ? o->rows[r][3] : w->ins.model[o->model].inst[o->inst].pos[r];
-                if (w->animlog)
-                    fprintf(w->animlog, "PBURST %d %u 11 %.3f %.3f %.3f seed=%u\n", sc->vm->time, slot, at[0], at[1],
-                            at[2], crt_rand_seed());
-                part_pickburst(w->part, at, 11, 1);
-            }
-            if (o->model >= 0) {
-                const InsModel *md = &w->ins.model[o->model];
-                const InsInstance *in = &md->inst[o->inst];
-                if (md->nvol && in->vol && w->player_slot >= 0) {
-                    if (w->animlog && eko_vol_has_actor_f1(sc->vm, in->vol[0], w->player_id))
-                        fprintf(w->animlog, "VOL %d leave %u\n", sc->vm->time, in->vol[0]);
-                    eko_vol_perso_leave(sc->vm, in->vol[0], w->player_id);
-                }
-            }
-        }
+        taken = seed_take(w, sc->vm, o, slot, sc->vm->time, now);
     } else if (o->type == 22) {   /* slot 34 0x464d20: on the current list only; the take's clock 0.75 s */
         int k = 0;
         while (k < w->nkey && w->key[k] != (int32_t)slot) k++;
@@ -7606,6 +7834,8 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
             reset_add(w, slot);
             taken = 1;
         }
+    } else if (o->type == 27) {
+        taken = gift_take(w, o, slot, now);
     } else if (o->type == 21 || o->type == 23) {
         float none = 0, *gauge = w->player_slot >= 0 ? &w->player.gauge : &none;
         if ((taken = energy_take(&o->pick_clock, gauge))) {
@@ -8274,7 +8504,12 @@ static void script_drain(World *w, Script *sc)
             break;
         case 473:   /* [owner, obj], type 27's handler 0x46dd70: obj joins the owner's list (+0x184) and its slot 33
                      * runs, which for the classes of 0x466430 is 0x466410: detach */
-            if (o->type == 27 && b && class_radius(b->type) > 0) obj_detach(w, m->args[1] & 0xffffff);
+            if (o->type == 27 && b) {
+                if (o->gift.n < 10) o->gift.seed[o->gift.n] = (int32_t)(m->args[1] & 0xffffff);   /* no bound there */
+                o->gift.n++;
+                if (class_radius(b->type) > 0) obj_detach(w, m->args[1] & 0xffffff);
+                if (b->type == 20) b->in_gift = 1;   /* +0x17c = 1 */
+            }
             break;
         case 93:
             if (b) o->floor2 = b->floor;
@@ -8389,6 +8624,8 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 301) hive_make(w, o, vm_now(w, vm->time));
             if (o->type == 303) firefly_make(w, o);
             if (o->type == 11) crate_make(w, o);
+            if (o->type == 27) o->gift.state = o->gift.n = o->gift.next = 0;   /* slot 1 0x46dde0 */
+            if (o->type == 111) gbf_make(w, o);
             if (o->type == 370) emit_make(w, o);
             if (o->type == 360) bolt_make(w, o);
             if (o->type == 130) bag_make(w, o);
@@ -9118,6 +9355,7 @@ static void game_frame(World *w, Script *sc)
     /* MG_02's HUD is made again by the walk */
     for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)
         if (w->obj[i].tgame) w->obj[i].tgame->hud.on = 0;
+    gbf_tick(w, now);   /* Game::Frame 0x403115: the gift's butterfly, before the walk */
     class_tick(w, now, CT_WALK);
     for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)   /* 0x402990 after her update: type 8's slot 6 */
         if (w->obj[i].type == 8) {   /* --anim-log: MOTE t slot idx n phase seed, on each spawn (tools/wakecmp.py) */

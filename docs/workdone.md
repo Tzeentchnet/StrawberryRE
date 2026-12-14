@@ -3329,3 +3329,27 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         (her fall into the volume after the set).
       - A shot at 4.0 s with the original's camera: the leaves in the same cluster in both.
       - The 60 s logs against step 143 byte-equal on all 15 levels.
+145. ~~The gift boxes (type 27) and the gift's butterfly (type 111).~~ Done 2026-12-14 ([docs/COLLECT.md](COLLECT.md)
+    §7, [docs/PARTICLE.md](PARTICLE.md) §25). A playtester's report: collecting gift boxes did nothing.
+    - **Found.** The 38 GiftBonus boxes are type 27; each script gives its box 10 seeds (473, which detaches them) and
+      its volume sends 300. The port detached the seeds and dropped the 300, so the seeds were lost. In the original
+      the take (`0x46db80`) opens the lid (clip 1 at 1.8, sound 0x12, sparkles from its marker); when the clip is
+      nearly done the box calls the level's butterfly (type 111, `[0x558698]`, `0x45e7a0`), which rises from it toward
+      the camera with a trail for at most 2.5 s (`0x45e450`, from Game::Frame before the walk). On arrival a friend
+      (`0x45cc60`'s shuffle, skipping her outfit's) says one of six lines with her card shown, and the box hands its
+      seeds to her count one every 0.2 s, each with a HUD flight. Level_01's boxes exist only at difficulties 1..4
+      (1180 mask 30).
+    - **Ported.** `Obj.gift` and `Obj.in_gift`, 473, the init, `gift_take`, `gift_tick` and `seed_take` (message 300's
+      seed take, shared) in `src/view.c`; the flight, its axes and the friend's pick in `src/collect.c` (`GiftFly`,
+      `gift_fly_start`, `gift_fly_step`, `gift_axes`, `gift_friend`), its call and update in `src/view.c` (`gbf_call`,
+      `gbf_tick`), the card through `dialog_start` (`src/dialog.c`), the line through the voice controller; the
+      sparkles in `src/particle.c` (`part_gift_fx`, `part_gift_trail`). `--anim-log` GIFT, GBF, GBFLINE lines.
+    - **Checked.** `out/b145/gtr.py` traces the original raw; `out/b145/run.sh` replays it through `out/b145/chk.c`.
+      Level_01, difficulty 1, her set beside box 0x946 at 70 s: the start, 130 flight steps, the friend's pick, 84
+      trail and 41 box sparkles bit-exact (the first replay found the up axis's squares summed (x² + y²) + z²). The
+      take's clock 1.4999187 in both; the arrival 2.51 s after the call in both; the same ten seeds 0.2 s apart from
+      1 s after it; the line's end its length + 1.5 s later. The port's shots show the butterfly rising with its trail,
+      then the friend's card and line with the count going up.
+    - The 60 s logs against step 144 byte-equal on all 15 levels (no box is opened in them).
+    - **Not ported.** The power-ups, types 24..26 (the Seed model, 40 instances): `+0xd24`, `+0xd2c`, `+0xd28` for 10
+      s, their sparkles and FX.

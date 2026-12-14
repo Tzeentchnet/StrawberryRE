@@ -82,4 +82,33 @@ int energy_take(float *clock, float *gauge);
  * object's own tick (0x466390, the fade 0x456920) is skipped */
 int energy_tick(float *clock, float dt, float dist2);
 
+/* The gift's butterfly (type 111, docs/COLLECT.md §7): the one a gift box (type 27) calls to fly from it to the
+ * camera, after which a friend says her line and the box gives its seeds. Its fields as the class keeps them */
+typedef struct {
+    int32_t slot;        /* [0x558698]: the last one made (its ctor 0x45e2f0), -1 = none */
+    int32_t state;       /* +0x16c: 0 idle, 1 flying to the camera, 2 the friend's line */
+    float wob, sway;     /* +0x170, +0x174 (0..1); in state 2 +0x174 is the line's time left */
+    float prev[3];       /* +0x178: its target of the frame before */
+    float time;          /* +0x184: how long it has flown */
+    float trail;         /* +0x188: its trail's clock (0x4914a0 clears it) */
+    int32_t box;         /* +0x18c: the box that called it */
+    float pos[3];        /* +0xc */
+    float ax[3][3];      /* +0x34, +0x40, +0x4c */
+} GiftFly;
+/* 0x45e8d0(d): +0x40 = -d normalized, +0x4c = (0, 1, 0), +0x34 = +0x40 x +0x4c normalized, then +0x4c = +0x34 x
+ * +0x40 normalized: it faces away from d */
+void gift_axes(float ax[3][3], const float d[3]);
+/* 0x45e7a0's flight from g->pos (the caller puts it there and re-cells it) toward target (the eye, 150 up): it faces
+ * away from it, state 1, +0x170 and +0x174 at 0 or 0.5 (rand() % 2 each), the target kept, box, the time 0 */
+void gift_fly_start(GiftFly *g, const float target[3], int32_t box);
+/* 0x45e450's step in state 1 after the trail (0x4914b0), with the game's dt: half the target's move since the last
+ * frame, 400 a second toward it, a bob in y (sin(6.28 +0x170) dt 70, +0x170 at 0.7 a second) and a sway along +0x34
+ * (sin(6.28 +0x174) dt 200, +0x174 at 0.5 a second); it faces away from the target less 0.4 sin(6.28 +0x174) in y;
+ * the time += dt. Returns the distance to the target before the step (it arrives within 50, or after 2.5 s) */
+float gift_fly_step(GiftFly *g, const float target[3], float dt);
+/* 0x45cc60: the friend it brings, from her outfit +0xba4. Five indices are shuffled (rand() % 5 each, 5 rand()) and
+ * taken from the last; the friends are (outfit -> friend) (-1, 0) (0, 1) (1, 5) (2, 2) (3, 3) (4, 4) less her own
+ * outfit's. The order and its count are the exe's statics ([0x558624], [0x4ce384] = -1), never reset */
+int32_t gift_friend(int32_t outfit);
+
 #endif

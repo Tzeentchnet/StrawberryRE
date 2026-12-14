@@ -1,7 +1,8 @@
 /* collect.c - what the player picks up (ROADMAP Phase 5, docs/COLLECT.md): the seeds (type 20) and the energy
  * pickups (types 21 and 23). The caller (src/view.c) detaches, hides and shows the objects.
  * The seeds she drops: their throw 0x465630 and flight 0x465830 (seed_throw, seed_fly), and on the mini-games
- * 0x465bd0 and 0x465dd0 (seed_mg_throw, seed_mg_fly).
+ * 0x465bd0 and 0x465dd0 (seed_mg_throw, seed_mg_fly). The gift's butterfly (type 111): its flight 0x45e7a0 / 0x45e450,
+ * its axes 0x45e8d0 and the friend it brings 0x45cc60 (gift_fly_start, gift_fly_step, gift_axes, gift_friend).
  * Not ported: the reset list (0x456790). The sparkles and the take's burst are src/particle.c's (docs/PARTICLE.md §13).
  * The x87 code keeps its sums at 53 bits between the stores; so do these, in double.
  * SPDX-License-Identifier: GPL-3.0-or-later */
@@ -177,4 +178,110 @@ int energy_tick(float *clock, float dt, float dist2)
     }
     *clock = 0;
     return 1;
+}
+
+/* ---- the gift's butterfly (type 111): in the x87's float order (each operation rounded to 24 bits; fsin extended
+ * until its product is) ---- */
+/* a vector's length with its squares summed in the order of the code: 0 (z^2 + x^2) + y^2 (0x45e450), 1 (y^2 + z^2) +
+ * x^2 (0x45e8d0's +0x40), 2 (x^2 + y^2) + z^2 (its +0x34 and +0x4c) */
+static float nrm3(const float v[3], int order)
+{
+    float x = v[0] * v[0], y = v[1] * v[1], z = v[2] * v[2];
+    return sqrtf(order == 0 ? (float)(z + x) + y : order == 1 ? (float)(y + z) + x : (float)(x + y) + z);
+}
+
+void gift_axes(float ax[3][3], const float d[3])
+{
+    float *r = ax[0], *f = ax[1], *u = ax[2];
+    memcpy(f, d, 3 * sizeof *f);
+    float len = nrm3(f, 1);
+    if (len > 0.0f) {
+        float inv = 1.0f / len;
+        f[0] = inv * f[0], f[1] = inv * f[1], f[2] = inv * f[2];
+    }
+    for (int k = 0; k < 3; k++) f[k] = f[k] * -1.0f;   /* 0x4bbd94 */
+    u[0] = 0, u[1] = 1.0f, u[2] = 0;
+    r[0] = (float)(f[1] * u[2]) - (float)(f[2] * u[1]);
+    r[1] = (float)(f[2] * u[0]) - (float)(u[2] * f[0]);
+    r[2] = (float)(u[1] * f[0]) - (float)(f[1] * u[0]);
+    len = nrm3(r, 2);
+    if (len > 0.0f) {
+        float inv = 1.0f / len;
+        r[0] = inv * r[0], r[1] = inv * r[1], r[2] = inv * r[2];
+    }
+    u[0] = (float)(f[2] * r[1]) - (float)(f[1] * r[2]);
+    u[1] = (float)(r[2] * f[0]) - (float)(f[2] * r[0]);
+    u[2] = (float)(f[1] * r[0]) - (float)(r[1] * f[0]);
+    len = nrm3(u, 2);
+    if (len > 0.0f) {
+        float inv = 1.0f / len;
+        u[0] = inv * u[0], u[1] = inv * u[1], u[2] = inv * u[2];
+    }
+}
+
+void gift_fly_start(GiftFly *g, const float target[3], int32_t box)
+{
+    float d[3];
+    for (int k = 0; k < 3; k++) d[k] = target[k] - g->pos[k];
+    gift_axes(g->ax, d);
+    g->state = 1;
+    g->wob = crt_rand() % 2u ? 0.5f : 0.0f;    /* 0x41ffc0(2) */
+    g->sway = crt_rand() % 2u ? 0.5f : 0.0f;
+    memcpy(g->prev, target, sizeof g->prev);
+    g->box = box;
+    g->time = 0;
+}
+
+float gift_fly_step(GiftFly *g, const float t[3], float dt)
+{
+    float *p = g->pos;
+    float d[3] = { t[0] - p[0], t[1] - p[1], t[2] - p[2] };
+    float dist = nrm3(d, 0);
+    if (dist > 0.0f) {
+        float inv = 1.0f / dist;
+        d[0] = inv * d[0], d[1] = d[1] * inv, d[2] = d[2] * inv;
+    }
+    float mv[3] = { t[0] - g->prev[0], t[1] - g->prev[1], t[2] - g->prev[2] };
+    for (int k = 0; k < 3; k++) p[k] = (float)(mv[k] * 0.5f) + p[k];   /* 0x4bbd50 */
+    memcpy(g->prev, t, sizeof g->prev);
+    float k4 = dt * 400.0f;   /* 0x4bd478 */
+    p[0] = (float)(k4 * d[0]) + p[0];
+    p[1] = (float)(k4 * d[1]) + p[1];
+    p[2] = (float)(d[2] * k4) + p[2];
+    float a = (float)(dt * 0.7f) + g->wob;   /* 0x4bc318 */
+    if (a > 1.0f) a = a - 1.0f;
+    g->wob = a;
+    p[1] = (float)((float)(sin((double)(float)(a * 6.28f)) * dt) * 70.0f) + p[1];   /* 0x4bd788, 0x4bd6f0 */
+    a = (float)(dt * 0.5f) + g->sway;
+    if (a > 1.0f) a = a - 1.0f;
+    g->sway = a;
+    float s = (float)((float)(sin((double)(float)(a * 6.28f)) * dt) * 200.0f);   /* 0x4bbd90 */
+    for (int k = 0; k < 3; k++) p[k] = (float)(s * g->ax[0][k]) + p[k];
+    float q = (float)(sin((double)(float)(a * 6.28f)) * 0.4f);   /* 0x4bd2bc */
+    d[1] = d[1] - q;
+    gift_axes(g->ax, d);
+    g->time = dt + g->time;
+    return dist;
+}
+
+static int32_t g_left = -1;   /* [0x4ce384] */
+static int32_t g_ord[5];      /* [0x558624] */
+int32_t gift_friend(int32_t outfit)
+{
+    if (--g_left < 0) {
+        for (int i = 0; i < 5; i++) g_ord[i] = i;
+        for (int i = 0; i < 5; i++) {
+            int j = (int)(crt_rand() % 5u);   /* 0x41ffc0(5) */
+            int32_t v = g_ord[i];
+            g_ord[i] = g_ord[j];
+            g_ord[j] = v;
+        }
+        g_left = 4;
+    }
+    static const int32_t of[6] = { -1, 0, 1, 2, 3, 4 }, fr[6] = { 0, 1, 5, 2, 3, 4 };
+    int32_t list[6];
+    int n = 0;
+    for (int k = 0; k < 6; k++)
+        if (outfit != of[k]) list[n++] = fr[k];
+    return list[g_ord[g_left]];
 }

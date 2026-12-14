@@ -1018,6 +1018,96 @@ static void crate_hit_t(ParticlePool *pp, PartTimer *t, float dt)
     }
 }
 
+void part_gift_fx(ParticlePool *pp, int32_t box)
+{
+    PartTimer *t = take_t(pp);
+    if (!t) return;
+    t->age = 0;
+    t->life = 3.0f;      /* 0x40400000 */
+    t->target = box;     /* +0x1c */
+    t->kclock = 1.0f;    /* +0x20 */
+    t->fn = PART_T_GIFT;
+}
+
+/* 0x4916e0 */
+static void gift_t(ParticlePool *pp, PartTimer *t, float dt)
+{
+    float c = t->kclock - dt;
+    t->kclock = c;
+    if (c > 0.0f) return;
+    t->kclock = c + 0.05f;   /* 0x4bbd98 */
+    float p0[3] = { 0, 0, 0 }, p1[3] = { 0, 0, 0 };
+    if (pp->host.marker1) pp->host.marker1(pp->host.ctx, t->target, 0, p0, p1);   /* 0x4372c0(1, out, 0) */
+    float v[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
+    float len = sqrtf((float)((float)(v[2] * v[2]) + (float)(v[1] * v[1])) + (float)(v[0] * v[0]));
+    if (len > 0.0f) {
+        float inv = 1.0f / len;
+        v[0] = v[0] * inv, v[1] = v[1] * inv, v[2] = v[2] * inv;
+    }
+    Particle *p = part_take(pp);
+    if (!p) return;
+    memcpy(p->pos, p0, sizeof p->pos);
+    p->size = 30.0f;   /* 0x41f00000 */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+    p->life = 0.7f;    /* 0x3f333333 */
+    p->img = 67;       /* the common bank's + 0x51a8 */
+    p->ang = (int32_t)(crt_rand() % 0x200u);   /* 0x41ffc0(0x200) */
+    p->uv = 0;
+    p->kind = 5;
+    p->fn = PART_GIFT;
+    float *s = p->org;   /* +0x58: its speed */
+    for (int j = 0; j < 3; j++) s[j] = (float)(rand01f() + v[j]) - 0.5f;   /* 0x4bbd50 */
+    len = sqrtf((float)((float)(s[2] * s[2]) + (float)(s[1] * s[1])) + (float)(s[0] * s[0]));
+    if (len > 0.0f) {
+        float inv = 1.0f / len;
+        s[0] = inv * s[0], s[1] = inv * s[1], s[2] = s[2] * inv;
+    }
+    for (int j = 0; j < 3; j++) s[j] = s[j] * 150.0f;   /* 0x4bbd8c */
+}
+
+/* 0x4918e0 */
+static void gift_upd(Particle *p, float dt)
+{
+    uint8_t g = (uint8_t)fistp_f((float)((float)(1.0f - p->t) * 128.0f));   /* 0x4bb234 */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
+    p->size = (float)(dt * 50.0f) + p->size;   /* 0x4bbdac */
+    p->ang += fistp_f((float)(dt * 256.0f));   /* 0x4bbf9c */
+    for (int j = 0; j < 3; j++) p->pos[j] = (float)(dt * p->org[j]) + p->pos[j];
+}
+
+void part_gift_trail(ParticlePool *pp, float *clock, const float pos[3], float dt)
+{
+    float c = *clock - dt;
+    *clock = c;
+    if (!(c < 0.0f)) return;
+    float eye[3] = { 0, 0, 0 };
+    if (pp->host.eye) pp->host.eye(pp->host.ctx, eye);   /* [0x55a118] */
+    float dx = pos[0] - eye[0], dy = pos[1] - eye[1], dz = pos[2] - eye[2];
+    float d2 = (float)((float)(dz * dz) + (float)(dy * dy)) + (float)(dx * dx);
+    *clock = c + (d2 < 9000000.0f ? 0.03f : 0.3f);   /* 0x4bf060; 0x4bf05c, 0x4bc314 */
+    Particle *p = part_take(pp);
+    if (!p) return;
+    p->age = 0;
+    p->life = 1.0f;
+    p->uv = 0;
+    p->fn = PART_GIFT_TRAIL;
+    p->ang = (int32_t)(crt_rand() % 0x200u);   /* 0x41ffc0(0x200) */
+    p->img = 16;     /* the common bank's + 0x1380 */
+    p->kind = 5;
+    p->size = 20.0f;   /* 0x41a00000 */
+    for (int j = 0; j < 3; j++) p->pos[j] = (float)((float)(rand01f() * 40.0f) + pos[j]) - 20.0f;   /* 0x4bd2c4, 0x4bbdf4 */
+    for (int j = 0; j < 3; j++) p->col[j] = (uint8_t)(crt_rand() % 88u + 40u);   /* 0x41ffd0(0x28, 0x80) */
+    p->rgba[3] = 0xff;
+}
+
+/* 0x491610 */
+static void gift_trail(Particle *p, float dt)
+{
+    float u = 1.0f - p->t;
+    for (int j = 0; j < 3; j++) p->rgba[j] = (uint8_t)fistp_f((float)(u * (float)p->col[j]));   /* fimul */
+    p->size = (float)(dt * 10.0f) + p->size;   /* 0x4bb238 */
+}
+
 /* 0x492c80 */
 /* 0x49d760, one of message 1510's: with a the age (life 1), (c, s) the tables' turn idx (+0x58) normalized and k
  * its speed (+0x5c): v = (a k c, 0, a k (s - a^2)), turned by the frame of its way (+0x6c, 0x489640), then by the
@@ -1320,6 +1410,7 @@ void part_frame(ParticlePool *pp, float dt)
             else if (t->fn == PART_T_SPIN) spin_t(pp, t, dt);
             else if (t->fn == PART_T_SPRFLASH) spr_flash_t(pp, t, dt);
             else if (t->fn == PART_T_CRATE) crate_hit_t(pp, t, dt);
+            else if (t->fn == PART_T_GIFT) gift_t(pp, t, dt);
             else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
                 GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
                 if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
@@ -1366,6 +1457,8 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_FX1511_HEAD: fx1511_head(pp, p, dt); break;
             case PART_FX1511_SPOKE: fx1511_spoke(pp, p, dt, 0); break;
             case PART_FX1511_TAIL: fx1511_spoke(pp, p, dt, 1); break;
+            case PART_GIFT: gift_upd(p, dt); break;
+            case PART_GIFT_TRAIL: gift_trail(p, dt); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);

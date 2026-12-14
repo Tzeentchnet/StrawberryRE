@@ -63,6 +63,11 @@ static void start(Dialog *d, const DialogHost *h, int32_t i, float hold, float n
     d->nqueue = 0;
 }
 
+void dialog_start(Dialog *d, const DialogHost *h, int32_t i, float hold, float now)
+{
+    start(d, h, i, hold, now);
+}
+
 /* 0x45c750: the outro, held for its length */
 static void outro(Dialog *d, const DialogHost *h, float now)
 {

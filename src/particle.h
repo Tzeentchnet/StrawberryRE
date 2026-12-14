@@ -16,11 +16,12 @@
  * bonus collector's sparkle), 0x495030 (its take's), 0x492250 (the sprite module's glow, src/sprite.c), 0x491400 /
  * 0x4912a0 (a pinwheel's spark near / far, type 240), 0x48b640 (a sparkle of tool 4's butterflies), 0x492360 (the
  * sprite module's glow that follows an object, type 130), 0x492c80 (a shard of type 11's hit, src/crate.c), 0x49d760
- * (one of message 1510's 14), 0x49d060 / 0x49d1b0 / 0x49d400 (message 1511's head, spokes and followers) */
+ * (one of message 1510's 14), 0x49d060 / 0x49d1b0 / 0x49d400 (message 1511's head, spokes and followers), 0x491610 (a
+ * sparkle of the gift's butterfly, type 111), 0x4918e0 (one of an opened gift box's, type 27) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
-       PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL };
+       PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -55,6 +56,7 @@ typedef struct {
     int fn;                 /* +0x88 */
     /* the streak 0x487330 a star's update adds to list 5 (from org to pos), kept for the frame */
     uint8_t streak;
+    uint8_t col[3];         /* +0x58..+0x5a in a sparkle of the gift's butterfly: its colour at the start */
 } Particle;
 
 /* a mark's state of the sprite module (src/sprite.c), 0x491de0 (0x18 bytes, 5 rand()): turn a, pulse phase b
@@ -71,9 +73,10 @@ typedef struct {
  * (the loss's fade) */
 /* the update 0x460f00: a gas jet's puff (src/gasjet.c); the update 0x494eb0: a bonus collector's take; the update
  * 0x491060: a pinwheel's sparks (type 240); the update 0x492560: a flash of type 130's landing (0x492420); the update
- * 0x492e20: type 11's hit (0x492de0), its countdown +0x1c in kclock */
+ * 0x492e20: type 11's hit (0x492de0), its countdown +0x1c in kclock; the update 0x4916e0: an opened gift box's
+ * sparkles (0x4916b0), the box +0x1c in target, its clock +0x20 in kclock */
 enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN,
-       PART_T_SPRFLASH, PART_T_CRATE };
+       PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -230,6 +233,17 @@ void part_spr_burst(ParticlePool *pp, const float pos[3], PartTimer *made[20]);
  * point. Their update 0x492c80: at start + t 200 along the way (+ sin(3.14 t) x the timer's t x 60 up), side +=
  * dt x 100, alpha fistp((1 - t) x 255) */
 void part_crate_hit(ParticlePool *pp, const float pos[3]);
+/* 0x4916b0(box), an opened gift box (type 27's take, docs/COLLECT.md §7): a timer of list T (life 3) whose update
+ * 0x4916e0 counts its clock (1 at the start) down by dt and, when out (<= 0), adds 0.05 and throws one billboard
+ * (life 0.7, image 67, list 5, side 30, grey 0x80, alpha 0xff, a turn of rand() % 512) from the box's first marker of
+ * bit 1 (0x4372c0(1, out, 0)) at 150 along its way, each axis + rand01 - 0.5, normalized (3 rand01). Their update
+ * 0x4918e0: grey fistp((1 - t) x 128), side += dt x 50, turn += fistp(dt x 256), a step of dt x the speed */
+void part_gift_fx(ParticlePool *pp, int32_t box);
+/* 0x4914b0(clock, pos), the gift's butterfly's trail (type 111, 0x45e450): the clock -= dt; once below 0 it gets 0.03
+ * more (within 3000 of the eye [0x55a118]) or 0.3, and one billboard (life 1, image 16, list 5, side 20, a turn of
+ * rand() % 512) starts at pos + 3 x (rand01 x 40 - 20), its colour 3 x 0x41ffd0(40, 128) (rand() % 88 + 40), alpha
+ * 0xff: 7 rand() a sparkle. Their update 0x491610: each channel fistp((1 - t) x its colour), side += dt x 10 */
+void part_gift_trail(ParticlePool *pp, float *clock, const float pos[3], float dt);
 
 /* 0x48e6c0(start, &target+0xc, ..): tool 3's spark from the wand's tip to an object, a timer of list T whose update
  * 0x48e760 spirals about the way and drops sparkles; its life (the distance x 0.00125) is returned, 0 with no room */

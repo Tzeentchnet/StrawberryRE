@@ -791,3 +791,27 @@ volume 532 (`7462.2,436.8,-110.7`): the 10 entries, sound 17 and 1,757 updates. 
 the port. The points equal the original's; the Garden's way is (1, 0, 0) in the port and (1, 0, −2.5e−8) in the
 original: its marker's second point one ulp off in z (the object's pose, not the FX). A shot at 4.0 s with the
 original's camera shows the leaves in the same cluster in both.
+
+## 25. The gift box's and its butterfly's sparkles (lists T and B)
+
+From the gift box (type 27) and its butterfly (type 111), [COLLECT.md](COLLECT.md) §7.
+
+**The box's** `0x4916b0(box)`, from its take: a timer of list T (`0x48dd80`): life 3, the box at `+0x1c`, a clock
+`+0x20` = 1, the update `0x4916e0`. The update: clock −= dt; at 0 or below, clock += 0.05 (`0x4bbd98`), the box's
+first marker of bit 1 (`0x4372c0(1, out, 0)`), its way normalized (the squares summed (z² + y²) + x²), and one
+billboard (`0x48ddc0`; none: nothing more): at the marker's first point, side 30, grey 0x80, alpha 0xff, life 0.7,
+image 67 (`+ 0x51a8`), a turn of rand() % 512, list 5, its speed `+0x58` = the way + (r − 0.5) on each axis (3 rand01,
+x first), normalized, × 150. Its update `0x4918e0`: grey fistp((1 − t) × 128), side += dt × 50, turn += fistp(dt ×
+256), `+0xc` += dt × the speed. So from 1 s after the take, for 2 s, 20 sparkles a second leave the box's lid along
+its marker.
+
+**The butterfly's trail** `0x4914b0(&clock, pos)`, from its update: clock −= dt; below 0, clock += 0.03 when pos is
+within 3000 of the eye `[0x55a118]` (d² < 9e6, `0x4bf060`), else 0.3, and one billboard: life 1, age 0, a turn of
+rand() % 512, list 5, image 16 (`+ 0x1380`), side 20, at pos + (rand01 × 40 − 20) on each axis, its colour `+0x58`..
+`+0x5a` three `0x41ffd0(0x28, 0x80)` (rand() % 88 + 40), `+0x5b` 0xff: 7 rand() a sparkle. Its update `0x491610`:
+each channel fistp((1 − t) × its colour) (`fimul`), side += dt × 10. Its alpha `+0x1f` is not set: what the slot's last
+user left (0xff in the traces); the port sets 0xff.
+
+**The port** (step 145): `part_gift_fx` / `gift_t` / `gift_upd` (`PART_T_GIFT`, `PART_GIFT`; the speed in `org`) and
+`part_gift_trail` / `gift_trail` (`PART_GIFT_TRAIL`; the colour in `Particle.col`) in `src/particle.c`. Checked bit
+for bit with `out/b145/run.sh` (COLLECT.md §7): 41 of the box's and 84 of the trail's on Level_01.

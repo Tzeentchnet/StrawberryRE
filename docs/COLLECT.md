@@ -1,7 +1,8 @@
 # What the player picks up: the seeds and the energy pickups
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe lets the player take the seeds
-(type 20), which the HUD counts, and the energy pickups (types 21 and 23), which fill her tools' gauge. It is ported in
+(type 20), which the HUD counts, and the energy pickups (types 21 and 23), which fill her tools' gauge; also the
+bonus collectors (type 22, §6) and the gift boxes with their butterfly (types 27 and 111, §7). It is ported in
 `src/collect.c` and `src/view.c` (`--view`) and checked against the original on Level_07 (§5). Written for ROADMAP
 Phase 5 (2026-12-05).
 
@@ -266,3 +267,97 @@ slot clock collected gone|got`. Checked with `out/b124/ktr.py` (the original's t
 lock's states, the FX's inputs and sparkles): on Level_03 with her feet set on collector 164 at 17 s, the take at
 17.17 / 17.09 s (her fall from the set point differs), the crossing (clock 0.5524 / 0.5600) and the fill 0.74 /
 0.75 s after the take; the sparkles bit-exact (PARTICLE.md §16).
+
+## 7. The gift boxes (type 27) and the gift's butterfly (type 111)
+
+Type 27 (38 instances: 9 on Level_01, 2 on Level_02, 4 on Level_03, 5 on Level_04, 4 on Level_05, 8 on Level_06,
+6 on Level_08; ctor `0x46db30`, 0x1b8 bytes, vtable `0x4be5f8`) is the **GiftBonus** model (nodes `GiftBonus`,
+`PivotBody`, `PivotTop`, two clips): a box holding 10 seeds. It derives from the class of §1 (`0x465160`), a sphere
+of radius 40 whose model, unlike the pickups', is drawn (slot 3 is the base `0x434950`). Each script makes one with
+1200 [box, 27], then 1180 [box, mask] (Level_01's: 30, so the boxes exist at difficulties 1 to 4 and not at the
+default 0) and, a tick later, ten 473 [box, seed]. Her entering its volume sends 300.
+
+- **Init** (slot 1, `0x46dde0`): `+0x178` (the state) = `+0x1ac` (the seed count) = 0. The reset (slot 2) is the
+  base reset `0x456840`: a loss does not shut an opened box, and the box is not on the reset list.
+- **Messages** (`0x46dd70`): **473 [box, seed]** puts seed at `+0x184 + 4 × +0x1ac` (no bound) and counts it, runs
+  the seed's slot 33 (`0x466410`: `+0x174` = 0, detached) and sets the seed's `+0x17c` = 1. Others go to `0x465210`
+  (300 to slot 34).
+- **Take** (slot 34, `0x46db80`), shut boxes only (state 0): clip 1 at speed 1.8 (`0x435d70(this, 1.8, 1, −1, −1,
+  −1)`: the lid opens), state 1 with `+0x17c` = one pass of clip 1 (`0x435e30`, the length over the speed) − 0.5 s,
+  the box's sparkles `0x4916b0(this)` ([PARTICLE.md](PARTICLE.md) §25) and sound 0x12 (2D).
+- **Tick** (slot 6, `0x46dbe0`, the frame's listed objects), with the game's dt `[0x55a110]`:
+  - state 1: `+0x17c` −= dt; at 0 or below, state 2 and the butterfly is called to 30 above the box
+    (`0x45e7a0(&(+0xc + (0, 30, 0)), this)` on `[0x558698]`; none: "Pas de ButterflyGift dans le niveau, veuillez en
+    inserer 1 (et 1 seul)");
+  - state 2: nothing (the butterfly flies);
+  - state 3 (`0x46dd50`: `+0x17c` = 1, `+0x180` = 0): `+0x17c` −= dt; at 0 or below, seed `+0x180` is taken (its
+    slot 34 `0x465470`: counted, sound `0x20` + step, the reset list; with `+0x17c` set, no burst and no leave) and
+    a seed flies to the HUD's count (`0x494190(150, 350, 1000)`, [HUD.md](HUD.md) §8); `+0x17c` += 0.2, the next
+    seed; after the last, state 4;
+  - then, but in state 4, the sphere tick `0x466390` (`+0x174`) and, on the frame the box comes into view, the three
+    sparkles `0x495bf0` 30 above it (§4's, [PARTICLE.md](PARTICLE.md) §13.1); in state 4 `+0x174` = `+0x175` = 0.
+
+**The butterfly** (type 111, ctor `0x45e2f0`, 0x198 bytes, vtable `0x4bd6f8`, one a story level). Its ctor makes it
+`[0x558698]` (the last made wins; the dtor `0x45e410` clears it), `+0x18c` = 0 and the trail's clock `+0x188` = 0
+(`0x4914a0`). Its init (slot 1, `0x45e3d0`): the base init, `+8` |= 0x20, `+0x128` |= 0x60, App+0x48's file
+(MocapSbu, `0x435900`), `+0x16c` = `+0x184` = 0. Its other slots are the base's. Game::Frame runs its update
+`0x45e450` at `0x403115`, after the frame's list and before the objects' walk.
+
+- **The call** `0x45e7a0(at, box)`: with a flight on, "attention, prise de gift bonus alors que fx de git bonus
+  d'avant pas finie" and the last box gives its seeds at once (`0x46dd50`). `+0xc` = at, re-celled (`0x413ab0(0)`),
+  MocapSbu's clip 1000 looped at speed 2 (`0x435d70(this, 2, 1000, 1000, 1000, 1000)`); its target T is the eye
+  (`0x40c070(0)`) 150 up (`0x45ea70`); it faces away from T (`0x45e8d0(T − +0xc)`: `+0x40` = −d normalized, `+0x4c` =
+  (0, 1, 0), `+0x34` = `+0x40` × `+0x4c` normalized, `+0x4c` = `+0x34` × `+0x40` normalized; the lengths sum their
+  squares as (y² + z²) + x² for `+0x40` and (x² + y²) + z² for the other two). State 1, `+0x170` and `+0x174` = 0 or
+  0.5 (rand() % 2 each), `+0x178` = T, `+0x18c` = box, `+0x184` = 0.
+- **The update**, state 1, with the game's dt: its trail `0x4914b0(&+0x188, +0xc)` (PARTICLE.md §25); T again; d =
+  T − `+0xc` and its length (summed (z² + x²) + y²) normalized; `+0xc` += (T − `+0x178`) × 0.5 (half the camera's
+  move), `+0x178` = T, `+0xc` += dt × 400 × d; `+0x170` += dt × 0.7 (less 1 past 1) and `+0xc`.y += sin(6.28
+  `+0x170`) × dt × 70; `+0x174` += dt × 0.5 (less 1 past 1) and `+0xc` += sin(6.28 `+0x174`) × dt × 200 × `+0x34`;
+  it faces away from (d.x, d.y − 0.4 sin(6.28 `+0x174`), d.z); `+0x184` += dt. When the distance (before the step)
+  is below 50 or `+0x184` is 2.5 or more, it arrives:
+  1. state 0, detached (`0x413b10`);
+  2. a friend f = `0x45cc60()`: five indices shuffled (rand() % 5 each, swapped in place) when its count `[0x4ce384]`
+     runs out, then taken from the last; the friends are (her outfit `+0xba4` → friend) (−1, 0) (0, 1) (1, 5) (2,
+     2) (3, 3) (4, 4) less her own outfit's. The order `[0x558624]` and the count are the exe's statics: never
+     reset, across the levels too;
+  3. her line L = (0x2018a, 0x20190, 0x20193, 0x20196, 0x20199, 0x2018d)[f] plays with its two text lines
+     (`0x471c80(L, L + 1, L + 2, −1)`, [VOICE.md](VOICE.md)), state 2 with `+0x174` = its length + 1.5 s
+     (`0x471bc0(L, −1)`), and her card is shown for that − 1 s (`0x45c6c0(f, len − 1)`, [DIALOG.md](DIALOG.md) §1);
+  4. the box gives its seeds (`0x46dd50`: state 3).
+  
+  State 2: `+0x174` −= dt; at 0 or below, state 0 and the line ends (`0x471e60`).
+
+So the lid opens, the butterfly rises from the box and flies at the camera for 2.5 s at most, a friend thanks her
+("This is wonderful! Thank you! I have something for you, too!"), and a second after she starts the ten seeds go
+into her count one every 0.2 s.
+
+**The port** (step 145, 2026-12-14; a playtester's report: collecting gift boxes did nothing): the box's fields in
+`Obj.gift`, the seeds' `+0x17c` in `Obj.in_gift`; 473 and 1200's init in the message switch, the take in `pickup`
+(`gift_take`), the tick in `gift_tick` (from `pick_fx_tick`'s walk over the frame's list, with the frame before's dt
+as the game's), a seed's take in `seed_take` (shared with message 300's). The butterfly's flight and the friend's
+pick are `src/collect.c`'s (`GiftFly`, `gift_fly_start`, `gift_fly_step`, `gift_axes`, `gift_friend`), its call and
+update `src/view.c`'s (`gbf_call`, `gbf_tick`, before the walk), the card's start `dialog_start` in `src/dialog.c`.
+`--anim-log`: `GIFT t slot open|state=`, `GBF t slot ...` (each step), `GBFLINE t slot friend line len`, and a TAKE
+line for each seed given.
+
+**Checked** with `out/b145/gtr.py LEVEL S DIR [--setpos T:X,Y,Z] [--diff N]` (the original's take, box ticks, call,
+each update's inputs and outputs, the friend, line, card and seeds, the trail's and the box's sparkles, as raw hex)
+and `sh out/b145/run.sh TRACE` (`mk.py`, `chk.c`: the port's `src/collect.c` and `src/particle.c` on those inputs).
+Level_01 at difficulty 1 with her set beside box 0x946 at 70 s (`12624,860,640`), 90 s:
+
+- the start, the 130 steps of the flight, the friend's pick (from the seed and order before it), the trail's 84 and
+  the box's 41 sparkles bit-exact. The first replay found the order of the up axis's squares;
+- the take at 70.12 s in the original, 70.01 in the port (her fall from the set point); the clock 1.4999187 in both;
+  the call 1.50 s of game time later; the arrival 2.51 / 2.51 s after the call (the 2.5 s limit, the camera too far
+  for 50); seeds 0x9b2..0x9bb taken from 1.00 s after it at 0.2 s apart in both, the HUD flights (150, 350, 1000);
+  the line's end its length + 1.5 s after the arrival in both. The friends differ (2 and 4) with the rand() stream,
+  which is not in step at 70 s;
+- before the set no box's sparkles in either (energy pickup 1583's at 0.10 / 0.11 and 12.13 / 12.14 s);
+- shots: the butterfly and its trail rising from the open box, then her friend's card with the line and the count
+  going up.
+
+**Not ported.** Types 24, 25 and 26 (21, 2 and 17 instances; the Seed model like the pickups): power-ups that fill
+her `+0xd24`, `+0xd2c` or `+0xd28` for `+0x17c` seconds (10, or message 305 [obj, n]'s n × 0.01), with their
+own sparkles (`0x49a600`, pictures `0x10069`..`0x1006b`), the take's FX (`0x49b370`, `0x49b000`, `0x49b200`), sound
+6, and a respawn after 4 s as the energy pickups'.

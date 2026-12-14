@@ -55,6 +55,9 @@ void dialog_reset(Dialog *d, int32_t self);   /* the ctor 0x45c4a0 and the reset
 /* the handler 0x45c7c0, messages 372 .. 376 (arg[0] the holder); 372's binding of the card (MocapCha, the blender,
  * +8 and +0x128 bit 0x20, the detach) is the host's. 1 = handled */
 int dialog_msg(Dialog *d, const DialogHost *h, uint32_t id, const uint32_t *arg, uint32_t nargs, float now);
+/* 0x45c6c0(i, hold), called directly by the gift's butterfly (type 111's 0x45e450, docs/COLLECT.md §7): card i,
+ * held hold s after its intro (no floor at 0, unlike 373's) */
+void dialog_start(Dialog *d, const DialogHost *h, int32_t i, float hold, float now);
 /* 0x45c5c0, from Game::Frame 0x40316d after the objects' ticks: dt = the frame's (0x55a110) */
 void dialog_tick(Dialog *d, const DialogHost *h, const DialogCam *cam, float dt, float now);
 /* 0x45cdb0 (talk) / 0x45cd60 (reset) on the current card's face; tag names the caller in the log (DTALK / DRESET for
