@@ -993,6 +993,113 @@ int part_wand_trail(ParticlePool *pp, const float at[3])
     return 1;
 }
 
+int part_seed_glint(ParticlePool *pp, const float at[3])
+{
+    Particle *p = part_take(pp);
+    if (!p) return 0;
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+    p->img = 44;                                  /* the common bank's + 0x35a0 */
+    memcpy(p->pos, at, sizeof p->pos);
+    p->life = 0.5f;
+    p->size = 20.0f;                              /* 0x41a00000 */
+    p->uv = 0, p->kind = 5;
+    p->ang = (int32_t)(crt_rand() % 0x200u);      /* 0x41ffc0(0x200) */
+    p->fn = PART_SEED_GLINT;
+    return 1;
+}
+
+int part_seed_ring(ParticlePool *pp, const float at[3])
+{
+    int made = 0;
+    for (int i = 0; i < 6; i++) {
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        p->age = 0;
+        p->life = 0.8f;                               /* 0x3f4ccccd */
+        p->kind = 4, p->uv = 0;
+        p->ang = (int32_t)(crt_rand() % 0x200u);      /* 0x41ffc0(0x200) */
+        p->fn = PART_SEED_RING;
+        p->size = 65.0f;                              /* 0x42820000 */
+        p->img = 18;                                  /* the common bank's + 0x15f0 */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+        float a = (float)i * 1.04666674f;             /* fild, 0x4bef9c */
+        float c = (float)cos((double)a), s = (float)sin((double)a);   /* fcos / fsin: their sum with 0 rounds them */
+        float y = 0.0f;
+        float len = sqrtf((float)((float)(s * s) + (float)(y * y)) + (float)(c * c));
+        p->org[0] = c, p->org[1] = y, p->org[2] = s;   /* +0x58: its way */
+        if (len > 0.0f) {
+            float inv = 1.0f / len;
+            p->org[0] = c * inv, p->org[1] = y * inv, p->org[2] = s * inv;
+        }
+        memcpy(p->pos, at, sizeof p->pos);
+        memcpy(p->dir, at, sizeof p->dir);            /* +0x64: its start */
+        p->lift = 1.0f;                               /* +0x70 */
+        made++;
+    }
+    return made;
+}
+
+int part_seed_spark(ParticlePool *pp, const float b[3], float t)
+{
+    int made = 0;
+    for (int i = 0; i < 2; i++) {
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        float r = rand01f();
+        p->size = (float)((float)(r + 1.0f) * 20.0f) * 3.0f;   /* 0x4bbdf4, then 0x4bb288 */
+        p->img = i & 1 ? 44 : 16;                     /* the common bank's + 0x35a0, + 0x1380 */
+        p->uv = 0, p->kind = 5;
+        p->ang = (int32_t)(crt_rand() % 0x200u);      /* 0x41ffc0(0x200) */
+        p->life = 1.0f;
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+        p->fn = PART_SEED_SPARK;
+        memcpy(p->pos, b, sizeof p->pos);
+        float d[3];
+        for (int j = 0; j < 3; j++) d[j] = (float)(rand01f() * 100.0f) - 50.0f;   /* 0x4bb258, 0x4bbdac */
+        float len = sqrtf((float)((float)(d[2] * d[2]) + (float)(d[1] * d[1])) + (float)(d[0] * d[0]));
+        if (len > 0.0f) {
+            float inv = 1.0f / len;
+            for (int j = 0; j < 3; j++) d[j] = inv * d[j];
+        }
+        float k = rand01f() * 50.0f;                  /* 0x4bbdac */
+        for (int j = 0; j < 3; j++) p->pos[j] = (float)(k * d[j]) + p->pos[j];
+        if (!(t < 3.0f)) p->pos[1] = p->pos[1] + 30.0f;   /* 0x4bb288, 0x4bd470 */
+        float eye[3] = { 0, 0, 0 };
+        if (pp->host.eye) pp->host.eye(pp->host.ctx, eye);   /* [0x55a118] */
+        float e[3] = { eye[0] - p->pos[0], eye[1] - p->pos[1], eye[2] - p->pos[2] };
+        float el = sqrtf((float)((float)(e[2] * e[2]) + (float)(e[1] * e[1])) + (float)(e[0] * e[0]));
+        if (el > 0.0f) {
+            float inv = 1.0f / el;
+            for (int j = 0; j < 3; j++) e[j] = inv * e[j];
+        }
+        if (t < 3.0f)
+            for (int j = 0; j < 3; j++) p->pos[j] = (float)(e[j] * 60.0f) + p->pos[j];   /* 0x4bd480 */
+        made++;
+    }
+    return made;
+}
+
+/* 0x48a0f0 */
+static void seed_glint(Particle *p, float dt)
+{
+    p->pos[1] = p->pos[1] - (float)(dt * 150.0f);   /* 0x4bbd8c */
+    p->size = (float)(dt * 40.0f) + p->size;        /* 0x4bd2c4 */
+    if (p->t > 0.5f) {                              /* 0x4bbd50 */
+        float f = 1.0f - p->t;
+        uint8_t g = (uint8_t)fistp_f((float)((float)(f + f) * 128.0f));   /* 0x4bb234 */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
+    }
+}
+
+/* 0x48a250 */
+static void seed_spark(Particle *p, float dt)
+{
+    float f = p->t < 0.5f ? p->t : 1.0f - p->t;   /* 0x4bbd50 */
+    uint8_t g = (uint8_t)fistp_f((float)((float)(f + f) * 90.0f));   /* 0x4bd494 */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
+    p->size = (float)(dt * 80.0f) + p->size;      /* 0x4bd4b0 */
+}
+
 /* 0x48ad30: grey fistp((1 - t) x 128) */
 static void wand_trail(Particle *p)
 {
@@ -1688,11 +1795,12 @@ static void fx1512_m(PartMat *p)
     memcpy(M + 3, r, sizeof r);
 }
 
-static void crate_shard(Particle *p, float dt)
+/* 0x492c80 (up 60), and 0x48a160 (up 30, lift 1: the seeds' ring) */
+static void crate_shard(Particle *p, float dt, float up)
 {
     float d = p->t * 200.0f;   /* 0x4bbd90 */
     for (int j = 0; j < 3; j++) p->pos[j] = (float)(d * p->org[j]) + p->dir[j];
-    float k = (float)((float)(sin((double)(float)(p->t * 3.14f)) * (double)p->lift) * 60.0f);   /* 0x4be38c, 0x4bd480 */
+    float k = (float)((float)(sin((double)(float)(p->t * 3.14f)) * (double)p->lift) * up);   /* 0x4be38c, 0x4bd480 / 0x4bd470 */
     p->pos[1] = k + p->pos[1];
     p->size = (float)(dt * 100.0f) + p->size;   /* 0x4bb258 */
     uint8_t c = (uint8_t)lrintf((float)((1.0f - p->t) * 255.0f));   /* 0x4bbf60, fistp */
@@ -1782,7 +1890,10 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_DRIP: drip(pp, p, dt); break;
             case PART_WAND_TRAIL: wand_trail(p); break;
             case PART_SPR_FOLLOW: spr_follow(pp, p); break;
-            case PART_CRATE: crate_shard(p, dt); break;
+            case PART_CRATE: crate_shard(p, dt, 60.0f); break;
+            case PART_SEED_RING: crate_shard(p, dt, 30.0f); break;
+            case PART_SEED_GLINT: seed_glint(p, dt); break;
+            case PART_SEED_SPARK: seed_spark(p, dt); break;
             case PART_FX1510: fx1510(pp, p); break;
             case PART_FX1511_HEAD: fx1511_head(pp, p, dt); break;
             case PART_FX1511_SPOKE: fx1511_spoke(pp, p, dt, 0); break;

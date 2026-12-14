@@ -1,9 +1,9 @@
 /* tool.c - the tools the player holds (ROADMAP Phase 5, docs/TOOLS.md): the fade and the shown state of the three
  * controllers her slot 4 0x451a60 runs (0x48a2f0, 0x48aa70, 0x489880), her switch between the tools (0x47dc90) and
  * tool 1's use, the dream plant (0x483a50). The placement at her hand and the plant itself are done by the caller
- * (src/view.c, src/plant.c), as are the particles of kinds 0 and 1 (src/particle.c). Not ported: kind 2's seed throw
- * (+0xcb8+0x28) and its particles. Tool 4's controller +0xc78 (0x48b450), which has no object, is src/flutter.c. Tool
- * 2's use, the StrawberryBox (0x483180), is tool_box; tool 3's (0x454fb0) is src/wand.c; tool 4's, the butterfly
+ * (src/view.c, src/plant.c), as are the particles of kinds 0 and 1 and of kind 2's throw (src/particle.c); kind 2's
+ * throw itself (+0xcb8+0x28, the seeds between the box and her bag) is tool_throw. Tool 4's controller +0xc78
+ * (0x48b450), which has no object, is src/flutter.c. Tool 2's use, the StrawberryBox (0x483180), is tool_box; tool 3's (0x454fb0) is src/wand.c; tool 4's, the butterfly
  * (0x47fd30), is tool_ride. The box and the butterfly themselves are the caller's (src/view.c).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "tool.h"
@@ -15,6 +15,7 @@ void tools_init(Tools *t)
 {
     for (int k = 0; k < TOOL_NCTL; k++) t->ctl[k].obj = -1, t->ctl[k].on = 0;
     t->extra = -1;
+    memset(&t->thr, 0, sizeof t->thr);   /* 0x489820 clears +0x24, +0x28, +0x2c, +0x34 */
 }
 
 void tools_set(Tools *t, uint32_t kind, int32_t slot)
@@ -83,6 +84,47 @@ int tool_step(Tools *t, int k, float *clear, int shown, int water, float dt)
         fading = 1;
     }
     if (fading || k == 2) r |= TOOL_PLACE;   /* 0x489880 always goes on to 0x489eff */
+    return r;
+}
+
+void tool_throw_start(Tools *t, const float a[3], int back)
+{
+    ToolThrow *h = &t->thr;
+    memcpy(h->a, a, sizeof h->a);   /* 0x48a210 */
+    h->on = 1, h->back = (uint8_t)(back != 0);   /* 0x48a0d0: +0x2c, +0x30 = 0; +0x34 goes on */
+    h->t = 0, h->ta = 0;
+}
+
+int tool_throw(Tools *t, float dt)
+{
+    ToolThrow *h = &t->thr;
+    if (!h->on) return 0;   /* 0x489952 */
+    int r = 0;
+    float x = dt + h->t;
+    h->t = x;
+    if (x > 5.5f) h->on = 0;                    /* 0x4befb8 */
+    if (!(x < 1.0f) && h->back) h->on = 0;      /* 0x48997b */
+    if (x > 0.97f && x <= 4.37f && !h->back) r |= THR_SEEDS;   /* 0x4befb4, 0x4befb0 */
+    if (x > 4.37f) r |= THR_HIDE;              /* 0x4899c2 */
+    /* 0x4899da: 0x4befac, 0x4bbdc0, 0x4befa8, 0x4befa4, 0x4bb288, 0x4befa0 */
+    if ((!(x < 1.57f) && x <= 2.0f) || (!(x < 2.44f) && x <= 2.75f) || (!(x < 3.0f) && x <= 3.4f)) {
+        float left = h->ta - dt;
+        h->ta = left;
+        if (left <= 0) {
+            h->ta = left + 0.08f;   /* 0x4bb24c */
+            r |= THR_GLINT;
+        }
+    }
+    /* 0x489b1e: 0x4bb288, 0x4bd3c4, 0x4bbd50 */
+    if ((!(x < 3.0f) && x <= 4.5f) || x <= 0.5f) {
+        float left = h->tb - dt;
+        h->tb = left;
+        if (left <= 0) {
+            h->tb = left + 0.2f;   /* 0x4bbde4 */
+            if (!(x < 3.0f)) r |= THR_RING;
+            r |= THR_SPARK;
+        }
+    }
     return r;
 }
 
@@ -180,9 +222,15 @@ void tool_box(Player *p, const ToolHost *h, const ToolIn *in, float dt)
              p->land <= 0 && !p->catch_on;
     if (p->tool == 2 && in->use && p->gauge < 0.25f && idle) {   /* 0x48327b */
         h->sound(h->ctx, 0x65);
-        /* 0x4832f9: the seeds from the box to her bag (+0xcb8: 0x48a210, 0x48a0d0(1); not ported), then the box's
-         * slot 2 */
-        if (h->box_have(h->ctx) && h->box_out(h->ctx)) h->box_take(h->ctx);
+        /* 0x4832f9: the seeds from the box back to her bag (+0xcb8: 0x48a210, 0x48a0d0(1)), then the box's slot 2 */
+        if (h->box_have(h->ctx) && h->box_out(h->ctx)) {
+            if (h->tools) {
+                float a[3];
+                h->box_at(h->ctx, a);
+                tool_throw_start(h->tools, a, 1);
+            }
+            h->box_take(h->ctx);
+        }
     }
     if (ok) {
         if (!h->box_room(h->ctx))
@@ -194,8 +242,13 @@ void tool_box(Player *p, const ToolHost *h, const ToolIn *in, float dt)
             h->post(h->ctx, 32);
             float len = (float)h->box_len(h->ctx);
             if (len > p->land) p->land = len;   /* 0x4541d0(len, 0) */
-            /* 0x4834a5: the seeds fly from the box to her bag (0x48a210, 0x48a0d0(0); not ported), and the box's
+            /* 0x4834a5: the seeds fly from the box where it is to her bag (0x48a210, 0x48a0d0(0)), and the box's
              * behaviour +0x98 restarts (+4 = 0) */
+            if (h->tools && h->box_have(h->ctx)) {
+                float a[3];
+                h->box_at(h->ctx, a);
+                tool_throw_start(h->tools, a, 0);
+            }
         }
     }
     if (!(p->box_t > 0)) return;   /* 0x4834d7 */
@@ -203,10 +256,13 @@ void tool_box(Player *p, const ToolHost *h, const ToolIn *in, float dt)
     if (p->box_t > 0) {
         if (!(p->box_t < 2.0f))
             h->box_fade(h->ctx, dt);   /* 0x483812 */
-        else
-            h->box_grow(h->ctx, p->box_t, p->tool == 2);   /* 0x483538 */
+        else {
+            float a[3];
+            h->box_grow(h->ctx, p->box_t, p->tool == 2, a);   /* 0x483538 */
+            if (h->tools) memcpy(h->tools->thr.a, a, sizeof a);   /* 0x4836f9: 0x48a210 */
+        }
     }
-    /* 0x48383f: the seeds' target, the box (+0xcb8 0x48a230; not ported) */
+    if (h->tools && h->box_have(h->ctx)) h->box_at(h->ctx, h->tools->thr.b);   /* 0x48383f: 0x48a230 */
     if (p->box_t <= 0) {
         if (!h->box_have(h->ctx)) {
             fprintf(stderr, "Pas d'objet StrawberryBox pour le reve Strawberry dans ce level.\n");

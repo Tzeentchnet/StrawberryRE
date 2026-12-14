@@ -18,8 +18,8 @@ goes to one of her controllers:
 |---|---|---|---|---|---|
 | 0 | `+0xc98` (0x20 bytes) | `0x48a2c0`: `+0xc` player, `+8` obj, the rest 0 | `0x48a2f0` | 1 | the particles of its use (`0x48ddc0`, the nozzle marker `0x4372c0(1)`) |
 | 1 | `+0xc7c` (0x1c bytes) | `0x48aa40`: `+8` player, `+4` obj | `0x48aa70` | 3 | |
-| 2 | `+0xcb8` (0x34 bytes) | `0x489840`: `+8` player, `+0` obj | `0x489880` | 2 | runs only once kind 3 is given too; the seed bag ("pas de vecteur dans le sac de graine") |
-| 3 | `+0xcb8` + 4 | `0x489860` | (with kind 2) | | the seeds, put at node `0x8000000` while the throw (`+0x28`) runs |
+| 2 | `+0xcb8` (0x38 bytes) | `0x489840`: `+8` player, `+0` obj | `0x489880` | 2 | runs only once kind 3 is given too; the seed bag ("pas de vecteur dans le sac de graine") |
+| 3 | `+0xcb8` + 4 | `0x489860` | (with kind 2) | | the seeds, put at node `0x8000000` while the throw (`+0x28`) runs (§2.2) |
 
 Tool 4 has its own controller `+0xc78` (`0x48b1a0`, `0x48b450`), with no object; it starts when tool 4 is picked.
 Tool 4's butterfly comes from message 334 instead (§10).
@@ -62,8 +62,7 @@ and position `+0xc` become that matrix's; it is detached and attached there (`0x
 `0x48a4b5`), `+0xac` = 0, and posed (slot 3 with 1). Kinds 0 and 2 then set their first texture entry to mode 7 with
 frame `+0xba4` + 1 (0 for −1).
 
-The uses are §7 (tool 1), §8 (tool 2), §9 (tool 3) and §10 (tool 4). Not ported: kind 2's throw `+0x28`..`+0x34`
-and its particles (`0x489a70`, `0x489b96`, `0x489cd9`: the seed bag's).
+The uses are §7 (tool 1), §8 (tool 2), §9 (tool 3) and §10 (tool 4). Kind 2's throw is §2.2.
 
 ### 2.1 The particles of kinds 0 and 1
 
@@ -85,6 +84,29 @@ registration `0x48a2c0` clears all three, `0x48aa40` none).
   quick ones and a pause; watering sprays three every 0.05 s.
 - **Kind 1 fires**: when a is more than 20 from `+0x10`, a sparkle of its trail at the wand's tip (§28 too).
 - `+0x10` becomes a whenever a particle is made.
+
+### 2.2 Kind 2's throw: the seeds between the box and her bag
+
+Kind 2's controller is 0x38 bytes: `+0` the bag (tool 2's object), `+4` the seeds (kind 3's object, message 495
+[player, 3, obj]: `0x489860` detaches it), `+8` the player, `+0xc` a, `+0x18` b, `+0x24` shown, `+0x28` the throw,
+`+0x29` back, `+0x2c` its time t, `+0x30` and `+0x34` two timers. The registration `0x489820` clears `+0`, `+4`, `+8`,
+`+0x24`, `+0x28`, `+0x2c` and `+0x34`. The controller runs only with both objects.
+
+Tool 2's use (§8.2) starts it: `0x48a210(box +0xc)` sets a, `0x48a0d0(back)` sets `+0x28` = 1, `+0x29` = back,
+`+0x2c` = `+0x30` = 0 (not `+0x34`). Back is 0 for a use (a = the box where it was, before it fades) and 1 when the
+gauge is short and the box is out (the box is then reset). While the box's 5 s run, each frame after the countdown
+(`0x48383f`) `0x48a230(box +0xc)` sets b; under 2 s, before the box goes 50 up, `0x4836f9` sets a to its point on the
+floor (or the lock's). Her use runs before her slot 4, so the throw reads that frame's points.
+
+Each frame with `+0x28` set (`0x48995e`), before the placement: t += dt (the game's); past 5.5 (`0x4befb8`), or at 1
+or more when back, `+0x28` = 0 (the rest still runs this frame). With 0.97 < t ≤ 4.37 and not back the seeds are
+placed after the bag (`0x48a00a`: her node `0x8000000`, `0x435360(0x8000000, m, 2)`, detached and attached, `+0xac`
+= 0); past 4.37 they are detached (`0x413b10`) each frame. The glints, the ring and the sparkles are
+[PARTICLE.md](PARTICLE.md) §29.
+
+Ported in step 152 (`tool_throw_start`, `tool_throw` in `src/tool.c`; `tool_throw_fx`, `tool_seeds_place` in
+`src/view.c`). Checked on Level_07 (PARTICLE.md §29): the events and times at the original's frames, the seeds placed
+in the same 260 frames within 0.0086. The back case was not run (a fifth use on Level_07 found no room).
 
 ## 3. The objects 415 and 416 give type 320
 
@@ -500,7 +522,7 @@ on the ground (slot `0xa4`), no half turn (`+0x780`), and `+0xd18`, `+0x800` cle
   25 up, meets nothing (`0x4ec1f0` = 0);
 - with room: the gauge −0.25, `+0xbd8` = 5, `+0xbb0` = 0, clip 32 asked for (5.3333 s on Level_07),
   the hold at least its length (`0x4541d0`); the seeds fly from the box to her bag (her kind 2 controller `+0xcb8`:
-  `0x48a210(box)`, `0x48a0d0(0)`; not ported) and the box's behaviour `+0x98` restarts;
+  `0x48a210(box)`, `0x48a0d0(0)`; §2.2) and the box's behaviour `+0x98` restarts;
 - without room: sound `0x66`.
 
 With the same conditions but the gauge short: sound `0x65`, and if the box is out (`+0x1c` ≠ −1) the seeds fly back
@@ -517,7 +539,7 @@ While `+0xbd8` > 0 it counts down by dt (not while `+0x800`), and then:
   (`0x4169e0`); the box goes back to its first height, or 1 above that floor if the floor is higher. Then, with u = 1 −
   `+0xbd8` / 2: y += 50 − 125 (1 − u²), the scale `+0x58..+0x60` = u + 0.2 sin(12.56 u), `+0x78` = 0, attached again
   (`0x413ab0(0)`), its pose stale (`+0x64` = −1) and her axes `+0x34..+0x4c`.
-- the seeds' target is the box (`0x48a230`; not ported);
+- the seeds' target is the box (`0x48a230`, §2.2), and under 2 s their start its point on the floor (`0x48a210`);
 - **at 0** (`0x483889`; "Pas d'objet StrawberryBox pour le rêve Strawberry dans ce level." without a box): her contact
   `+0x314` is reset if it is the box, the box is attached where it is with her axes at scale 1, and `0x45fd50` sets
   its `+0x178`: it falls from then on.
@@ -1080,8 +1102,7 @@ by the tree right of her start.
 
 ## 11. Open
 
-- The seeds' flight in kind 2's throw (`+0x28`) and its particles (§2); the
-  outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's glows
+- The outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's glows
   (§9.5); tool 4's particles (§10.4). Tool 3's HUD timed by the frames' dt, as the original's (§9.6).
 - The hurt's other kinds: who sends kinds 1, 3, 4 (the slot-36 calls not ported: `0x45b2c0`, type 102's `0x463310`,
   the NPCs' `0x463ef0`, type 70's `0x46c210`; [GASJET.md](GASJET.md) §10); `+0xd2c`'s conversion (§6.2).

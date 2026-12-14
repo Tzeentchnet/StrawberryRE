@@ -24,7 +24,7 @@ enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
        PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT,
-       PART_POWER_TRAIL, PART_LOCK, PART_DRIP, PART_WAND_TRAIL };
+       PART_POWER_TRAIL, PART_LOCK, PART_DRIP, PART_WAND_TRAIL, PART_SEED_GLINT, PART_SEED_RING, PART_SEED_SPARK };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -258,6 +258,20 @@ int part_drip(ParticlePool *pp, const float at[3], const float dir[3], int n, fl
 /* 0x48ac9d.. in tool 3's controller 0x48aa70: a sparkle of list B at at (life 1, image 67, list 5, a turn of rand()
  * % 512, side 40, grey 0x80, alpha 0xff). Its update 0x48ad30: grey fistp((1 - t) x 128). 1 = made */
 int part_wand_trail(ParticlePool *pp, const float at[3]);
+/* the seeds' throw of kind 2's controller 0x489880 (tool 2, the StrawberryBox; docs/TOOLS.md §2.2):
+ * - part_seed_glint (0x489a70..): a glint of list B at at, the seeds' first marker (life 0.5, image 44, list 5, side
+ *   20, a turn of rand() % 512, grey 0x80, alpha 0xff). Its update 0x48a0f0: y -= dt x 150, side += dt x 40, past
+ *   t 0.5 grey fistp((1 - t) x 2 x 128). 1 = made
+ * - part_seed_ring (0x489b96..): 6 billboards (life 0.8, image 18, list 4, side 65, a turn of rand() % 512) from at
+ *   along (cos 1.0466667 i, 0, sin 1.0466667 i). Their update 0x48a160: at + t 200 along the way, sin(3.14 t) x 30
+ *   up, side += dt x 100, alpha fistp((1 - t) x 255)
+ * - part_seed_spark (0x489cd9..): 2 sparkles (life 1, list 5, image 16 then 44, side (rand01 + 1) x 20 x 3, a turn of
+ *   rand() % 512) at b, moved rand01 x 50 along a way of three rand01 x 100 - 50 (normalized); 30 up when t is 3 or
+ *   more, else 60 toward the eye [0x55a118]: 6 rand() each. Their update 0x48a250: grey fistp(2 min(t, 1 - t) x 90),
+ *   side += dt x 80 */
+int part_seed_glint(ParticlePool *pp, const float at[3]);
+int part_seed_ring(ParticlePool *pp, const float at[3]);
+int part_seed_spark(ParticlePool *pp, const float b[3], float t);
 /* 0x492420(pos), type 130's landing: 20 timers of list T (life 1.5), each a mark (0x491de0, 5 rand()), a way of
  * three rand01 (2r - 1, 2r + 1, 2r - 1) normalized, moved rand01 x 70 + 30 along it and flying at 200 x it (9 rand()
  * each). Their update 0x492560: its way's y less dt x 200, a step along it, alpha 255 to t = 0.5 then 255 x 2(1 - t),

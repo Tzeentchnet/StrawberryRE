@@ -3489,3 +3489,26 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - **Not ported.** Kind 2's throw (`+0x28`..`+0x34`) and its three kinds of billboards (the seed bag).
     - **Seen, not looked into.** In the shots at 6.62 s the port draws the dream plant's leaves as one big green sheet
       about her where the original shows a small sprout with flowers (the previous build too).
+152. ~~Tool 2's seeds: kind 2's throw and its particles.~~ Done 2026-12-14 ([docs/TOOLS.md](TOOLS.md) §2.2,
+    [docs/PARTICLE.md](PARTICLE.md) §29). From the ROADMAP's "the tools' particles".
+    - **Found.** Kind 2's "seed bag" throw is the seeds flying between the StrawberryBox and her bag over the box's
+      5 s. Tool 2's use starts it (`0x48a210(box)`, `0x48a0d0(0)`; `0x48a0d0(1)`, back, when the gauge is short and
+      the box out); each frame of the 5 s sets b to the box (`0x48a230`), and under 2 s a to its point on the floor
+      (`0x4836f9`). The controller is 0x38 bytes, not 0x34: `+0x34` is the sparkles' timer, which a start does not
+      reset. In `0x489880`, before the placement: t += dt, over past 5.5 s (or 1 s back); the seeds at her node
+      `0x8000000` for 0.97 < t ≤ 4.37 (not back), detached after; glints (image 44, life 0.5, falling at 150) every
+      0.08 s from the seeds' marker in [1.57, 2], [2.44, 2.75], [3, 3.4]; every 0.2 s in [0, 0.5] and [3, 4.5] two
+      sparkles (images 16 and 44, 6 rand() each) about b, 60 toward the eye before 3 s and 30 up after, and from 3 s
+      a ring of 6 puffs (image 18) about a, whose update is type 11's shards' with 30 for 60.
+    - **Ported.** `tool_throw_start`, `tool_throw` and the points in `tool_box` (`src/tool.c`, `src/tool.h`:
+      `ToolThrow`, `THR_*`, `ToolHost.box_at` and `.tools`, `box_grow`'s floor point); `part_seed_glint`,
+      `part_seed_ring`, `part_seed_spark` and their updates (`src/particle.c`; `crate_shard` takes its height);
+      `tool_throw_fx`, `tool_seeds_place`, `tc_box_at` (`src/view.c`); `--anim-log` THROW and SEEDS.
+    - **Checked.** `out/b152/ktr.py` traces the original raw, `out/b152/run.sh` replays it through `out/b152/chk.c`,
+      `out/b152/cmp.py` pairs the events with the port's on the original's frames. Level_07, "3:NEXT 3.5:NEXT 5:USE",
+      12 s: 15 glints, 42 ring puffs and 20 sparkles made with their seeds, and 3,654 updates, bit-exact; all 24
+      events at the original's frames, the throw's time and timers equal in all 421 frames, a and b within 0.0086
+      (her place on Level_07); the seeds placed in the same 260 frames within 0.0086. Shots at 8.4 s: the ring and
+      sparkles about the new box in both.
+    - The 60 s logs against step 151 byte-equal on all 15 levels (no box use in them).
+    - **Not run.** The back throw (the gauge short): a fifth use on Level_07 found no room along her walk.

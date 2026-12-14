@@ -22,10 +22,26 @@ typedef struct {
 /* ctl[0]: kind 0, +0xc98 (0x48a2f0), shown while tool 1 is picked; ctl[1]: kind 1, +0xc7c (0x48aa70), tool 3;
  * ctl[2]: kind 2, +0xcb8 (0x489880), tool 2, which also needs kind 3 (+0xcb8+4, `extra`) to run */
 #define TOOL_NCTL 3
+/* kind 2's throw, the seeds between the box and her bag (+0xcb8+0xc..+0x34; docs/TOOLS.md §2.2) */
+typedef struct {
+    float a[3];              /* +0xc: the box where the use found it (0x48a210), then its point on the floor */
+    float b[3];              /* +0x18: the box each frame of its 5 s (0x48a230) */
+    uint8_t on, back;        /* +0x28, +0x29 (0x48a0d0): the seeds fly back to her (the gauge short) */
+    float t;                 /* +0x2c: the throw's time */
+    float ta, tb;            /* +0x30, +0x34: the times to the next glint, to the next sparkles */
+} ToolThrow;
 typedef struct {
     ToolCtl ctl[TOOL_NCTL];
-    int32_t extra;           /* kind 3's slot, -1 = none */
+    int32_t extra;           /* kind 3's slot, -1 = none: the seeds (+0xcb8+4) */
+    ToolThrow thr;
 } Tools;
+
+/* tool_throw's result */
+#define THR_SEEDS 1          /* the seeds at her node 0x8000000 this frame (0.97 < t <= 4.37, not back) */
+#define THR_HIDE 2           /* the seeds detached (t > 4.37) */
+#define THR_GLINT 4          /* a glint at the seeds' first marker (0x489a70) */
+#define THR_RING 8           /* the ring about a (t >= 3; 0x489b96) */
+#define THR_SPARK 16         /* the two sparkles about b (0x489cd9) */
 
 /* tool_step's result */
 #define TOOL_DETACH 1        /* faded out past 0.95: +0x78 = 1 and detached (0x413b10) */
@@ -45,6 +61,12 @@ int tool_pick(int k);
  * 0.035 (0x4befcc) when it runs out, kind 0 the table's next step, or 0.05 (0x4bbd98) while she waters (water,
  * 0x483f50) */
 int tool_step(Tools *t, int k, float *clear, int shown, int water, float dt);
+/* 0x48a210(a) and 0x48a0d0(back): a throw starts (t and the glints' time 0; the sparkles' time goes on) */
+void tool_throw_start(Tools *t, const float a[3], int back);
+/* kind 2's throw in 0x489880, between its fade and its placement: t += dt; over past 5.5 s, or 1 s back. Glints
+ * every 0.08 s in [1.57, 2], [2.44, 2.75] and [3, 3.4]; sparkles every 0.2 s in [0, 0.5] and [3, 4.5], with the
+ * ring from 3 s. THR_* flags; 0 when no throw runs */
+int tool_throw(Tools *t, float dt);
 /* 0x454eb0: her animation (+0xd4) is not 1029 and not 1035..1039 */
 int tool_anim_holds(int32_t anim);
 
@@ -80,10 +102,13 @@ typedef struct {
     int (*box_room)(void *ctx);
     void (*box_take)(void *ctx);            /* the box's slot 2 (0x45f930): detached, its fall over */
     void (*box_fade)(void *ctx, float dt);  /* 3..5 s: +0x78 += dt, detached at 1 */
-    /* under 2 s: put 100 ahead of her (or at a lock, tool 2 picked) on the floor, grown with u = 1 - t / 2 */
-    void (*box_grow)(void *ctx, float t, int tool2);
+    /* under 2 s: put 100 ahead of her (or at a lock, tool 2 picked) on the floor, grown with u = 1 - t / 2; floor =
+     * that point before the 50 up (the throw's a, 0x4836f9) */
+    void (*box_grow)(void *ctx, float t, int tool2, float floor[3]);
     void (*box_end)(void *ctx);             /* at 0: attached with her axes at scale 1, and it falls (0x45fd50) */
     double (*box_len)(void *ctx);           /* 0x435bf0(32, 0): clip 32's length */
+    void (*box_at)(void *ctx, float out[3]);   /* the box's +0xc */
+    Tools *tools;                           /* her controllers: kind 2's throw (+0xcb8); NULL = none */
     float *ctl0_t;                          /* kind 0's timer +0xc98 (0x483f32 sets it to 0); NULL = none */
 } ToolHost;
 

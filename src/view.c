@@ -3917,7 +3917,7 @@ static void tc_box_fade(void *c, float dt)   /* 0x483812 */
 /* 0x483538: at a lock (tool 2 picked), else 100 ahead of her, raised to the floor under the ceiling 50 above it
  * (0x415f20 up, then 0x4169e0) when that floor is higher; then 50 up, less 125 (1 - u^2), scale u + 0.2 sin(12.56
  * u), u = 1 - t / 2; +0x78 = 0, attached with her axes */
-static void tc_box_grow(void *c, float t, int tool2)
+static void tc_box_grow(void *c, float t, int tool2, float floor[3])
 {
     ToolCtx *x = c;
     World *w = x->w;
@@ -3941,6 +3941,7 @@ static void tc_box_grow(void *c, float t, int tool2)
         if (f.height > p[1]) p[1] = (float)((((double)f.height - y0) + y0) + 1.0f);
         o->gone = g;
     }
+    memcpy(floor, p, sizeof p);   /* 0x4836f9: the throw's a */
     p[1] = (float)((double)p[1] + 50.0f);
     double u = 1.0 - (double)t * 0.5f;
     float w1 = (float)(1.0 - u);
@@ -3964,6 +3965,12 @@ static void tc_box_end(void *c)   /* 0x483889 */
     box_set(w, o, p, 1.0f, 1);
     obj_attach(w, (uint32_t)w->sbox);
     w->box_fall = 1;   /* 0x45fd50 */
+}
+
+static void tc_box_at(void *c, float out[3])
+{
+    World *w = ((ToolCtx *)c)->w;
+    memcpy(out, box_pos(w, &w->obj[w->sbox]), 3 * sizeof *out);
 }
 
 static double tc_box_len(void *c)
@@ -6944,7 +6951,7 @@ static void class_tick(World *w, float now, int mode)
                     ToolCtx tc = { w, o, st, md, now };
                     ToolHost th = { &tc, tc_probe, tc_have, tc_plant, tc_len, tc_post, tc_sound, tc_box_have,
                                     tc_box_out, tc_box_room, tc_box_take, tc_box_fade, tc_box_grow, tc_box_end,
-                                    tc_box_len, &w->tools.ctl[0].fx_t };
+                                    tc_box_len, tc_box_at, &w->tools, &w->tools.ctl[0].fx_t };
                     tool_use(&w->player, &th, &ti, w->fdt);
                     {   /* 0x454fb0, tool 3 (src/wand.c): the sequence's keys are actions 3, 1, 0, 2 held past 0.9 */
                         static const int act[4] = { ACT_DOWN, ACT_RIGHT, ACT_LEFT, ACT_UP };
@@ -7291,6 +7298,55 @@ static void tool_fx(World *w, int k, const Obj *o, int r, int water, float now)
                 c->fx_t, c->fx_i, a[0], a[1], a[2], made);
 }
 
+/* kind 2's throw (0x489952..0x489efb, docs/TOOLS.md §2.2), before its placement: the seeds detached past 4.37 s;
+ * a glint at the seeds' first bit-1 marker (0x4372c0(1, out, 0), as their last placement left them; (0, 0, 0) and
+ * "pas de vecteur dans le sac de graine" without one), the ring about a and the two sparkles about b. --anim-log:
+ * THROW t on back time glint-time spark-time flags a b made */
+static void tool_throw_fx(World *w, int f, float now)
+{
+    const ToolThrow *h = &w->tools.thr;
+    int32_t ex = w->tools.extra;
+    int made = 0;
+    if ((f & THR_HIDE) && ex >= 0) obj_detach(w, (uint32_t)ex);
+    if (w->part && (f & THR_GLINT)) {
+        float a[3] = { 0, 0, 0 }, b[3];
+        if (ex < 0 || !obj_marker_mask_pts(w, &w->obj[ex], now, 1, 0, a, b)) {
+            memset(a, 0, sizeof a);
+            fprintf(stderr, "pas de vecteur dans le sac de graine\n");
+        }
+        made += part_seed_glint(w->part, a);
+    }
+    if (w->part && (f & THR_RING)) made += part_seed_ring(w->part, h->a);
+    if (w->part && (f & THR_SPARK)) made += part_seed_spark(w->part, h->b, h->t);
+    if (w->animlog)
+        fprintf(w->animlog, "THROW %d %d %d %.9g %.9g %.9g %d %.9g %.9g %.9g %.9g %.9g %.9g %d\n", (int)frame_t(w, now),
+                h->on, h->back, h->t, h->ta, h->tb, f, h->a[0], h->a[1], h->a[2], h->b[0], h->b[1], h->b[2], made);
+}
+
+/* the seeds (kind 3's object, +0xcb8+4) at her node 0x8000000 (0x48a00a): its world matrix, detached and attached */
+static void tool_seeds_place(World *w, const InsModel *md, float now)
+{
+    int32_t ex = w->tools.extra;
+    if (ex < 0 || (uint32_t)ex >= w->ins.nslots || w->obj[ex].model < 0 || !w->pose) return;
+    int node = -1;
+    for (uint32_t i = 0; i < md->nmesh && node < 0; i++)
+        if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head2 & 0x8000000))
+            node = (int)md->mesh[i];
+    if (node < 0) return;
+    Obj *o = &w->obj[ex];
+    const float (*m)[4] = w->pose[node].m;
+    const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+    for (int rr = 0; rr < 3; rr++) {
+        for (int c = 0; c < 3; c++) o->rows[rr][c] = m[rr][c] * in->scale[c];
+        o->rows[rr][3] = m[rr][3];
+    }
+    o->placed = 1;
+    float p[3] = { m[0][3], m[1][3], m[2][3] };
+    obj_detach(w, (uint32_t)ex);
+    obj_attach_at(w, (uint32_t)ex, p);
+    if (w->animlog) fprintf(w->animlog, "SEEDS %d %.9g %.9g %.9g\n", (int)frame_t(w, now), p[0], p[1], p[2]);
+}
+
 static void tool_tick_all(World *w, float dt, float now)
 {
     if (w->player_slot < 0) return;
@@ -7342,6 +7398,12 @@ static void tool_tick_all(World *w, float dt, float now)
         int shown = w->player.tool == tool_pick(k) && tool_anim_holds(anim);
         int r = tool_step(&w->tools, k, &o->clear, shown, water, dt);
         if (r & TOOL_DETACH) obj_detach(w, (uint32_t)slot);
+        int thr = 0;
+        if (k == 2 && r) {   /* 0x489952: the throw runs before the placement */
+            int on = w->tools.thr.on;
+            thr = tool_throw(&w->tools, dt);
+            if (on) tool_throw_fx(w, thr, now);
+        }
         if ((r & TOOL_PLACE) && hand > 0 && w->pose) {
             if (!posed) {
                 int a;
@@ -7362,6 +7424,7 @@ static void tool_tick_all(World *w, float dt, float now)
             obj_attach_at(w, (uint32_t)slot, p);
             if (k != 1 && o->tex.n) o->tex.e[0].mode = 7, o->tex.e[0].frame = 0;
             if (k < 2) tool_fx(w, k, o, r, water, now);
+            if (thr & THR_SEEDS) tool_seeds_place(w, md, now);   /* 0x489ffd */
         }
         if (w->animlog) {   /* the position +0xc and the axis +0x34 (unscaled) */
             const InsInstance *in = &w->ins.model[o->model].inst[o->inst];

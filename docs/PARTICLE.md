@@ -290,7 +290,6 @@ renderer's lists 4 and 5 and the pending entry (images 44, 45, 46, 112: GLOWQ), 
 - List V, and the pool's other users:
   - the wade's sparkles `0x490350`;
   - the dashboard's particles `0x494190` / `0x4943a0` (the take's burst starts them, §13.3);
-  - kind 2's (the seed bag's throw, `0x489880`: three kinds of billboards, `0x48a0f0`, `0x48a160`, `0x48a250`);
   - the menus' particles (`0x49b710`);
   - list M's other user `0x49c570`.
 - Cameras 1..3 (the viewer has one).
@@ -974,3 +973,49 @@ against the port's TOOLFX lines on the original's frames, `--vm-frames`):
   drops on those frames have the original's turn in all 1,059 updates (its view matrix from its camera holder).
 - Shots of the original and the port at 6.62 s of the Level_07 run with "6:USE": the drops spray from the can in
   both; none before.
+
+## 29. Tool 2's seeds: the throw of kind 2 (list B)
+
+Kind 2's controller `0x489880` (player `+0xcb8`, tool 2; [TOOLS.md](TOOLS.md) §2.2) runs a throw while `+0x28` is
+set, between its fade and its placement. Its time t (`+0x2c`) starts at 0 with the box's use; two timers count down
+by the game's dt while t is in their windows: `+0x30` (set to 0 by the start) and `+0x34` (never reset by a start).
+
+**The glints** (`0x489a44`..`0x489b1a`), t in [1.57, 2], [2.44, 2.75] or [3, 3.4], one each time `+0x30` runs out
+(refilled with 0.08, `0x4bb24c`): a billboard at the seeds' first bit-1 marker (`0x4372c0(1, out, 0)` on kind 2's
+`+4`; (0, 0, 0) and "pas de vecteur dans le sac de graine" without one): life 0.5, image 44 (`+ 0x35a0`), list 5,
+uv 0, side 20, a turn of rand() % 512, grey 0x80, alpha 0xff. Its update `0x48a0f0`: y −= dt × 150 (`0x4bbd8c`), side
++= dt × 40 (`0x4bd2c4`), and past t 0.5 grey fistp((1 − t) × 2 × 128) (`(1 − t) + (1 − t)`, then `0x4bb234`).
+
+**The sparkles** (`0x489b52`..), t in [0, 0.5] or [3, 4.5], each time `+0x34` runs out (refilled with 0.2,
+`0x4bbde4`):
+
+- from t = 3, first **the ring** (`0x489b90`): 6 billboards (i = 0..5) at a (`+0xc`): life 0.8, `+4` = 0, list 4, uv
+  0, a turn of rand() % 512, the update `0x48a160`, side 65, image 18 (`+ 0x15f0`), grey 0x80, alpha 0xff; the way
+  (cos α, 0, sin α) with α = i × 1.0466667 (`fild`, `0x4bef9c`; `fcos` and `fsin` rounded by their sum with 0),
+  normalized ((z² + y²) + x²), at `+0x58`; the start a at `+0x64`, `+0x70` = 1. Its update is the crate's
+  (`0x492c80`, type 11's shards, [TOOLS.md](TOOLS.md) §10.9) with 30 for 60: the start + t × 200 along the way, sin(3.14 t) ×
+  `+0x70` × 30 up, side += dt × 100, alpha fistp((1 − t) × 255) (list 5 would take grey (that) / 2);
+- then **two sparkles** (`0x489cd3`, i = 0, 1) at b (`+0x18`): side ((rand01 + 1) × 20) × 3, image 16 for i even,
+  44 for i odd, list 5, uv 0, a turn of rand() % 512, life 1, grey 0x80, alpha 0xff, the update `0x48a250`; moved
+  rand01 × 50 along a way of three rand01 × 100 − 50 (normalized, (z² + y²) + x²); then 30 up from t = 3, else 60
+  toward the eye `[0x55a118]` (the way to it normalized). 6 rand() each.
+
+Their update `0x48a250`: grey fistp((x + x) × 90) with x = t below 0.5, else 1 − t (`0x4bd494`), side += dt × 80
+(`0x4bd4b0`).
+
+So the old box gives off sparkles toward the eye as it starts to fade, the seeds in her hand glint and drop their
+glints in three bursts, and the new box rises in a ring of puffs with sparkles about it.
+
+**The port** (step 152): `part_seed_glint`, `seed_glint` (`PART_SEED_GLINT`), `part_seed_ring` (`PART_SEED_RING`,
+`crate_shard` with 30), `part_seed_spark`, `seed_spark` (`PART_SEED_SPARK`) in `src/particle.c`; the throw's state
+and windows in `tool_throw` (`src/tool.c`), its start and points in `tool_box`, the rest in `tool_throw_fx`
+(`src/view.c`). `--anim-log`: `THROW t on back time glint-time spark-time flags a b made` (flags: 1 the seeds shown,
+2 hidden, 4 a glint, 8 the ring, 16 the sparkles) and `SEEDS t x y z` (the seeds placed).
+
+**Checked** with `out/b152/ktr.py LEVEL S DIR [--keys ..] [--shot T]` (the controller's 14 words at its entry and
+after the throw, each seed before and particle made, each update in and out, as raw words), `sh out/b152/run.sh
+TRACE` (`out/b152/chk.c` runs them through `src/particle.c`) and `out/b152/cmp.py ORIG VIEW` (the events and the
+times against the port's THROW lines on the original's frames, `--vm-frames`). Level_07, "3:NEXT 3.5:NEXT 5:USE",
+12 s: 15 glints, 7 rings (42 billboards) and 20 sparkles made with their seeds, and 592 + 1,782 + 1,280 updates,
+bit-exact; the 24 events at the original's frames, and the throw's time and timers equal in all 421 frames; a and b
+within 0.0086 (her place on Level_07). Shots at 8.4 s: the ring and sparkles about the new box in both.
