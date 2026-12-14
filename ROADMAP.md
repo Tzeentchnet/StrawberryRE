@@ -259,8 +259,8 @@ graphics API directly.
       ([docs/COLLECT.md](docs/COLLECT.md) §1), the swaying quads (type 220 away from the Garden,
       [docs/SWAY.md](docs/SWAY.md)), her body drawn outside the list
       ([docs/FORMAT_INS.md](docs/FORMAT_INS.md) §9), the objects the queries skip (message 115,
-      [docs/FADE.md](docs/FADE.md) §3) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115,
-      116–139). Left:
+      [docs/FADE.md](docs/FADE.md) §3), the fireflies (type 303, [docs/TOOLS.md](docs/TOOLS.md) §10.10) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115,
+      116–140). Left:
       - the objects the original makes at run time
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
@@ -271,8 +271,9 @@ graphics API directly.
       - the fog: the original's shot of MG_02 at 24 s pales the far house and the bag's pieces, the port's does not
         (step 131)
       - the other rand() users not ported, which keep the stream off the original's. The census of step 129
-        (`tools/randcount.py`, 30 s of each level): type 303's `0x49d650`,
-        `0x496b60`, `0x496a60` (class `0x467d30`, message 483; Level_08 5,418),
+        (`tools/randcount.py`, 30 s of each level): the FX messages 1510..1512 (`0x487ba0`;
+        1510's `0x49d650`: Level_08 3,094; the scripts send them on Level_01, 02, 08, MG_05 and the Garden,
+        [docs/VM.md](docs/VM.md) §6),
         `0x499cd0` and `0x46aca0` (MG_04 74); the sparkles `0x48b5a0` of kind 0's
         and kind 1's controllers ([docs/TOOLS.md](docs/TOOLS.md) §10.6)
       - type 11's `+0x164` bit 0x800 (her aim, `0x44e06a`, `0x473fc6`) and its messages 342..344 and 346, which no
@@ -366,7 +367,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–139 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–140 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away

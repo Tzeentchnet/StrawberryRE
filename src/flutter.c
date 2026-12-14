@@ -496,3 +496,101 @@ int hive_tick(Hive *f, float dt, Particle *out, int max)
     }
     return n;
 }
+
+/* ---- type 303, the fireflies (docs/TOOLS.md §10.10) ---- */
+
+/* 0x496b60(i): about the owner's +0xc, (rand() x 400 - 200, rand() x 100, rand() x 400 - 200); its wait rand() x 0.7
+ * + 0.3; its rate 1 when fast (cleared), else 3 */
+static void firefly_target(Firefly *f, int i)
+{
+    FireflyBug *b = &f->b[i];
+    memcpy(b->target, f->pos, sizeof b->target);
+    b->target[0] = (rnd() * 400.0f + b->target[0]) - 200.0f;   /* 0x4bd478, 0x4bbd90 */
+    b->target[1] = rnd() * 100.0f + b->target[1];               /* 0x4bb258 */
+    b->target[2] = (rnd() * 400.0f + b->target[2]) - 200.0f;
+    b->timer = rnd() * 0.7f + 0.3f;   /* 0x4bc318, 0x4bc314 */
+    if (b->fast) {
+        b->rate = 1.0f;
+        b->fast = 0;
+    } else
+        b->rate = 3.0f;
+}
+
+void firefly_set(Firefly *f)
+{
+    f->anim = 0.1f;   /* 0x3dcccccd */
+    f->alt = 0;
+    f->img = 115;     /* [0x50ba1c] + 0x8c28 */
+    for (int i = 0; i < FIREFLY_N; i++) {
+        FireflyBug *b = &f->b[i];
+        memcpy(b->pos, f->pos, sizeof b->pos);
+        float x = rnd(), z;
+        b->dir[0] = (x + x) - 1.0f;   /* fadd st(0), st(0); fsub 0x4bb250 */
+        b->dir[1] = 0;
+        z = rnd();
+        b->dir[2] = (z + z) - 1.0f;
+        float l = sqrtf((b->dir[0] * b->dir[0] + b->dir[1] * b->dir[1]) + b->dir[2] * b->dir[2]);
+        if (l > 0) {
+            float r = 1.0f / l;
+            b->dir[0] = r * b->dir[0], b->dir[1] = r * b->dir[1], b->dir[2] = r * b->dir[2];
+        }
+        b->speed = rnd() * 200.0f + 50.0f;   /* 0x4bbd90, 0x4bbdac */
+        b->b28 = 0;
+        b->fast = 0;
+        firefly_target(f, i);
+        b->alpha = 0xff;
+        b->phase = rnd();
+    }
+}
+
+int firefly_tick(Firefly *f, float dt, float clock, Particle *out, int max)
+{
+    f->anim = f->anim - dt;
+    if (!(f->anim > 0)) {
+        f->anim = 0.03f;   /* 0x3cf5c28f */
+        if (f->alt) f->alt = 0, f->img = 115;   /* + 0x8c28 */
+        else f->alt = 1, f->img = 114;          /* + 0x8af0 */
+    }
+    int n = 0;
+    for (int i = 0; i < FIREFLY_N; i++) {
+        FireflyBug *b = &f->b[i];
+        if (!(b->timer > 0)) firefly_target(f, i);
+        float a1 = heading_wrap(atan2(b->dir[0], b->dir[2]));   /* 0x4474e0 */
+        float a2 = heading_wrap(atan2(b->target[0] - b->pos[0], b->target[2] - b->pos[2]));   /* 0x447450 */
+        float r = turn_toward(a1, a2, dt * 3.0f);   /* 0x4bb288 */
+        b->dir[0] = (float)cos((double)r);
+        b->dir[2] = (float)sin((double)r);
+        float s = dt * b->speed;
+        b->pos[0] = s * b->dir[0] + b->pos[0];
+        b->pos[1] = s * b->dir[1] + b->pos[1];
+        b->pos[2] = s * b->dir[2] + b->pos[2];
+        b->pos[1] = ((b->target[1] - b->pos[1]) * b->rate) * dt + b->pos[1];
+        /* the glow's pulse: fistp((phase + clock) x 200) % 100 as a triangle 0..100, halved */
+        float v = (b->phase + clock) * 200.0f;   /* 0x4bbd90, stored */
+        int32_t m = (int32_t)lrintf(v) % 100;
+        int32_t g = (m < 50 ? m + m : (100 - m) * 2) / 2;
+        for (int k = 0; k < 2 && n < max; k++) {   /* 0x486d90(s, 0, 0) twice */
+            Particle *q = &out[n++];
+            memset(q, 0, sizeof *q);
+            memcpy(q->pos, b->pos, sizeof q->pos);
+            q->ang = 0;
+            q->mask = -1;
+            q->rgba[3] = 0xff;
+            if (k == 0) {
+                q->rgba[0] = q->rgba[1] = q->rgba[2] = (uint8_t)g;
+                q->size = (float)g + 80.0f;   /* fild, 0x4bd4b0 */
+                q->uv = 0;
+                q->kind = 5;
+                q->img = 116;   /* + 0x8d60 */
+            } else {
+                q->rgba[0] = q->rgba[1] = q->rgba[2] = 0x80;
+                q->size = 45.0f;   /* 0x42340000 */
+                q->uv = b->dir[0] > 0 ? 3 : 1;
+                q->kind = 4;
+                q->img = f->img;
+            }
+        }
+        b->timer = b->timer - dt;
+    }
+    return n;
+}

@@ -200,6 +200,8 @@ typedef struct {
     uint8_t hv_on;           /* type 301: +0x178, 1 from its ctor and slot 2; 0, 1 or 2 from messages 485..488 */
     uint8_t hv_listed;       /* it ticked in the last list: slot 18 0x4681a0 stops its sound as it leaves */
     int32_t hv_mode;         /* +0x424: 1 from its ctor, message 485 [obj, on] */
+    Firefly *firefly;        /* type 303, the fireflies: its +0x17c (src/flutter.c); NULL = none */
+    uint8_t ff_on;           /* type 303: +0x178, 1 from its ctor and slot 2; message 483 [obj, on] */
     Crate *crate;            /* type 11, an exploding box: +0x170.. (src/crate.c); NULL = none */
     int hv_snd;              /* +0x410: its sound's voice (sound event 0xb), -1 = none */
     float hv_vol;            /* +0x414: that sound's volume, 0..1 */
@@ -629,6 +631,7 @@ static void world_free(RhiDevice *dev, World *w)
             if (w->obj[i].farea) free(w->obj[i].farea->b);
             free(w->obj[i].farea);
             free(w->obj[i].hive);
+            free(w->obj[i].firefly);
             if (w->obj[i].crate) crate_free(w->obj[i].crate);
             free(w->obj[i].crate);
         }
@@ -847,8 +850,9 @@ static SprFrame g_spr;
 #define AREAQ_MAX 512
 static FlutterQuad g_areaq[AREAQ_MAX];
 static int g_nareaq;
-/* type 301's billboards of the frame (0x4971d0 -> 0x486d90, list 4), made by the walk (hive_tick_obj) */
-#define HIVEQ_MAX 256
+/* types 301's and 303's billboards of the frame (0x4971d0, 0x496c00 -> 0x486d90; lists 4 and 5), made by the walk
+ * (hive_tick_obj, firefly_tick_obj). Level_08's 25 objects of type 303 make 8 each */
+#define HIVEQ_MAX 512
 static Particle g_hiveq[HIVEQ_MAX];
 static int g_nhive;
 
@@ -3153,6 +3157,8 @@ static void class_start(World *w, Obj *o)
     o->farea = NULL;
     free(o->hive);
     o->hive = NULL;
+    free(o->firefly);
+    o->firefly = NULL;
     if (o->crate) crate_free(o->crate);
     free(o->crate);
     o->crate = NULL;
@@ -5541,6 +5547,59 @@ static void hive_unlisted(World *w)
     }
 }
 
+/* ---- type 303, the fireflies (src/flutter.c, docs/TOOLS.md §10.10): the class 0x467d30 on the sphere base 0x466260. Its
+ * billboards of the frame go to lists 5 and 4 with the hives' (g_hiveq) ---- */
+/* SetTypeInstance: the ctor 0x467d30 (+0x178 = 1), slot 1 0x467e20 (+0x170 = 100, +0x164 &= ~0x1f, attached
+ * (0x413a50); +0x27c = its first bit-1 marker's second point less +0xc, normalized, which nothing reads; then
+ * 0x496a60(this): 8 rand() a billboard), slot 2 0x468680 (the base reset 0x456840, +0x178 = 1). Nothing moves it.
+ * --anim-log: FIREFLY t slot what seed */
+static void firefly_make(World *w, Obj *o)
+{
+    if (o->model < 0 || !(o->firefly = calloc(1, sizeof *o->firefly))) return;
+    obj_at(w, o, o->firefly->pos);
+    firefly_set(o->firefly);
+    o->ff_on = 1;
+    o->seen = 0;
+    if (w->animlog)
+        fprintf(w->animlog, "FIREFLY %d %u make seed=%u pos=%.9g,%.9g,%.9g\n", w->vm ? w->vm->time : 0,
+                (uint32_t)(o - w->obj), crt_rand_seed(), o->firefly->pos[0], o->firefly->pos[1],
+                o->firefly->pos[2]);
+}
+
+/* its handler 0x467f50: 483 [obj, on] on == 1: +0x178 = 1 and the set 0x496a60 again; else +0x178 = 0. Other
+ * messages go to the base handler 0x456a40 */
+static void firefly_msg(World *w, Obj *o, const EkoMsg *m, int32_t t)
+{
+    if (!o->firefly || m->nargs < 2) return;
+    if (m->args[1] == 1) {
+        o->ff_on = 1;
+        firefly_set(o->firefly);
+    } else
+        o->ff_on = 0;
+    if (w->animlog)
+        fprintf(w->animlog, "FIREFLY %d %u m483 on=%d seed=%u\n", t, (uint32_t)(o - w->obj), o->ff_on,
+                crt_rand_seed());
+}
+
+/* its tick, slot 6 0x467f10 (the frame's listed objects): +0x178 = 1, the sphere tick 0x466390 (radius 100) and, when
+ * seen, 0x496c00 with the game's dt of the frame before and the game clock; otherwise +0x174 = 0.
+ * --anim-log: FIREFLYF t slot seed dt and the first one's pos */
+static void firefly_tick_obj(World *w, Obj *o, float now)
+{
+    Firefly *f = o->firefly;
+    if (!f) return;
+    if (o->ff_on != 1) {
+        o->seen = 0;
+        return;
+    }
+    o->seen = (uint8_t)sphere_seen(w, f->pos, 100.0f);
+    if (!o->seen) return;
+    g_nhive += firefly_tick(f, w->vip_dt, now, g_hiveq + g_nhive, HIVEQ_MAX - g_nhive);
+    if (w->animlog)
+        fprintf(w->animlog, "FIREFLYF %d %u seed=%u dt=%.9g %.9g %.9g %.9g\n", w->vm ? w->vm->time : 0,
+                (uint32_t)(o - w->obj), crt_rand_seed(), w->vip_dt, f->b[0].pos[0], f->b[0].pos[1], f->b[0].pos[2]);
+}
+
 /* ---- type 370, the sound emitters (Level_02's 15, model 23: a node that flies a 15 s loop) ---- */
 
 /* rand() / 32767 (0x41fff0: fild, fdiv 0x4ca688) */
@@ -6546,6 +6605,8 @@ static void class_tick(World *w, float now, int mode)
             area_tick_obj(w, o, now);
         if (o->type == 301 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             hive_tick_obj(w, o);
+        if (o->type == 303 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            firefly_tick_obj(w, o, now);
         if (o->type == 11 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             crate_tick_obj(w, o);
         if ((o->type == 360 || o->type == 130) && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
@@ -8182,6 +8243,9 @@ static void script_drain(World *w, Script *sc)
         case 485: case 486: case 487: case 488:   /* type 301's handler 0x4682c0 */
             if (o->type == 301) hive_msg(w, o, m, vm->time);
             break;
+        case 483:   /* [obj, on], type 303's handler 0x467f50 */
+            if (o->type == 303) firefly_msg(w, o, m, vm->time);
+            break;
         case 490: case 491:   /* [obj, n] / [obj, on], type 302's handler 0x466ea0 */
             if (o->type == 302) area_msg(w, o, m, vm->time);
             break;
@@ -8264,6 +8328,7 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 240) spin_make(w, o, slot);
             if (o->type == 302) area_make(w, o);
             if (o->type == 301) hive_make(w, o, vm_now(w, vm->time));
+            if (o->type == 303) firefly_make(w, o);
             if (o->type == 11) crate_make(w, o);
             if (o->type == 370) emit_make(w, o);
             if (o->type == 360) bolt_make(w, o);
@@ -9202,6 +9267,10 @@ static void script_run(World *w, Script *sc, int32_t t)
                     w->clock = w->vf[w->vfi].clock;
                     w->fdt = w->vf[w->vfi++].dt;
                 }
+                /* what reads the frame before's game dt in it ([0x55a110]: the walk's classes, the particles, the
+                 * fades) reads the page's, 0 (0x487a70 under App+0x190 bit 8): Level_08's type 303 ticks there with
+                 * dt 0 in the original, where the page's skipped frames left the port's 0.01 */
+                if (w->page20) w->vip_dt = 0.0f;
                 w->frame_x = 1;
                 game_frame(w, sc);
                 w->frame_x = w->frame_p = 0;

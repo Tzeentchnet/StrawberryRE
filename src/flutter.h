@@ -107,4 +107,37 @@ int hive_active(const Hive *f);
  * uv 3 heading +x else 1); returns the billboards made (at most max) */
 int hive_tick(Hive *f, float dt, Particle *out, int max);
 
+/* Type 303, the fireflies (class 0x467d30, vtable 0x4bde30, 0x290 bytes, on the sphere base 0x466260; docs/TOOLS.md
+ * §10.10): its +0x17c (0x100 bytes) is four billboards (images 115 / 114 by turns) that fly about random points over
+ * the object, each over a pulsing glow (image 116, list 5). Level_08's 25, each set again by message 483 [obj, 1] */
+#define FIREFLY_N 4
+typedef struct {
+    float pos[3];       /* +0 */
+    float dir[3];       /* +0xc: its heading, y 0 */
+    float target[3];    /* +0x18 */
+    float speed;        /* +0x24: rand() x 200 + 50 */
+    uint8_t b28;        /* +0x28: 0 from the set; nothing reads it */
+    float timer;        /* +0x2c: the time to its next target */
+    float phase;        /* +0x30: rand(), its glow's pulse against the game clock */
+    float rate;         /* +0x34: how fast it closes on the target's height: 3 (1 after fast) */
+    uint8_t fast;       /* +0x38: 0 from the set; nothing sets it */
+    uint8_t alpha;      /* +0x39: 255 */
+} FireflyBug;
+
+typedef struct Firefly {
+    FireflyBug b[FIREFLY_N];  /* +0 (0x3c bytes each) */
+    float anim;         /* +0xf0: 0.03 s a picture (0.1 from the set) */
+    int img;            /* +0xf8: a texture record of the common bank, 115 or 114 */
+    uint8_t alt;        /* +0xfc: picture 114 (else 115) */
+    float pos[3];       /* the owner's +0xc (+0xf4: the owner) */
+} Firefly;
+
+/* 0x496a60(owner): each one at the owner, a heading of two rand() in xz, its speed (1 rand()), a target (0x496b60:
+ * 4 rand()), alpha 255 and its phase (1 rand()): 8 rand() a billboard */
+void firefly_set(Firefly *f);
+/* 0x496c00 with the game's dt of the frame before and the game clock: their targets, steps and two billboards each
+ * (0x486d90: the glow, list 5, side 80 + g, grey g, g of 0..50 from the pulse; then the picture, list 4, side 45,
+ * uv 3 heading +x else 1); returns the billboards made (at most max) */
+int firefly_tick(Firefly *f, float dt, float clock, Particle *out, int max);
+
 #endif

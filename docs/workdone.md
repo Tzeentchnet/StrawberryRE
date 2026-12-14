@@ -3213,3 +3213,33 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         pit's loss comes on the same frame.
       - The 60 s logs against step 138 byte-equal on all 15 levels but for the NOQUERY lines (Level_01 120, Level_03
         1, Level_08 63).
+140. ~~The rand() user of Level_08, type 303 (`0x496a60`, `0x496b60`; the ROADMAP's census).~~ Done 2026-12-13
+    ([docs/TOOLS.md](TOOLS.md) §10.10).
+    - **Found.**
+      - Type 303 (class `0x467d30`) is Level_08's 25 fireflies: four billboards an object that fly about random points
+        over it, each over a pulsing glow (list 5). The port made the objects but no FX, so nothing flew and the
+        load's 1,600 draws (32 a set, slot 1 and message 483 each) were missing.
+      - The census put `0x49d650` under type 303. It is message 1510's FX (`0x487ba0`, the 1500..1599 route), which no
+        class owns; messages 1510..1512 are not ported ([docs/VM.md](VM.md) §6).
+      - Under page 0x20 the frame that closes the page read a `vip_dt` of 0.01, left by no frame the port ran. The
+        original's `[0x55a110]` there is the page's, 0: type 303 ticks with dt 0 in that frame (the trace), so the
+        port's fireflies were one 0.01 step ahead from the start.
+    - **Ported.**
+      - In `src/flutter.c`: the set `0x496a60`, the target `0x496b60` and the tick `0x496c00`, in the original's float
+        order.
+      - In `src/view.c`: the class (slot 1 at message 1200, the handler `0x467f50`'s 483, the tick `0x467f10`). Its
+        billboards go with the hives' (`g_hiveq`, now 512). `--anim-log` gains FIREFLY and FIREFLYF lines.
+      - `vip_dt` = 0 for the frame that closes page 0x20 (`script_run`).
+    - **Checked.**
+      - `out/b140/gtr.py` traces the original; `out/b140/run.sh` replays through `src/flutter.c`. Level_08, 8 s: the 50
+        sets and the 718 ticks of object 2308 with their 5,744 billboards bit-exact. The seed after each set and 483
+        equals the original's.
+      - Under the original's frames (`--vm-frames`, `out/b140/pair.py`): the first 46 ticks equal the original's; then a
+        target takes a draw that unported callers have moved. Before the `vip_dt` fix none equalled.
+      - The original's shot at 6 s and the port's at 7 s: the fireflies glow by the tree right of her start.
+        (shotcmp's view of Level_08 at that frame is black in the step-139 build too.)
+      - The 60 s logs against step 139: the Garden, MG_01 and MG_06 byte-equal. Every page-0x20 level changes in that
+        one frame: the pickups' sparkles age 0 there (was 0.01), type 210's fade does not step. Level_08 gains the
+        FIREFLY lines and its stream moves.
+      - ab.py, with and without `--stalls`: only MG_02's anim changes, 2.77 → 2.13. The `--frames` summaries of
+        movecmp, mgcmp, camcmp and npccmp (25) are unchanged.

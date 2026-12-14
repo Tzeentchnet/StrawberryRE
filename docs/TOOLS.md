@@ -1008,6 +1008,45 @@ original's floor), state 2 at 6.26 s, 3 at 6.27 s and back at 9.28 s, as the ori
 **Not ported.** `+0x164` bit 0x800, read by her aim (`0x44e06a`, `0x473fc6`); messages 342, 343, 344 and 346 (no
 script sends them); `0x46f7b0`, the hit and the break from the projectile pool (`0x45b0a0`), which never runs.
 
+### 10.10 Type 303, the fireflies
+
+Not a tool either, but the same family of FX (`0x496a60` .. `0x496c00`): type 303 (class `0x467d30`, vtable
+`0x4bde30`, 0x290 bytes, on the sphere base `0x466260`) is four fireflies that fly about random points over the object,
+each a billboard over a pulsing glow. Ported in `src/flutter.c` (`firefly_*`) and `src/view.c` (`firefly_*`; step 140).
+Only Level_08 has them: the scripts make 25, each with 1200 then 483 [obj, 1].
+
+- **The class.** The ctor sets `+0x178` = 1. Slot 1 `0x467e20`: the sphere's radius 100 (`0x466380`), `+0x164 &=
+  ~0x1f`, attached (`0x413a50`); `+0x27c` = its first bit-1 marker's second point (`0x4372c0(1, out, 0)`) less `+0xc`,
+  normalized, which nothing reads; then the set `0x496a60(this)`. Slot 2 is type 301's `0x468680` (the base reset
+  `0x456840`, `+0x178` = 1).
+- **The handler** `0x467f50`: 483 [obj, on] with on = 1 sets `+0x178` = 1 and calls the set again; otherwise `+0x178`
+  = 0. Other messages go to the base handler `0x456a40`.
+- **The tick** `0x467f10` (slot 6, the frame's listed objects): with `+0x178` = 1, the sphere tick `0x466390` and, when
+  seen, `0x496c00` with the game's dt `[0x55a110]` of the frame before and the game clock `[0x50d174]+0x20`;
+  otherwise `+0x174` = 0.
+- **The FX** `+0x17c` (0x100 bytes): four of 0x3c bytes from `+0` (pos, heading (y 0), target, speed `+0x24`, a byte
+  `+0x28` nothing reads, wait `+0x2c`, phase `+0x30`, rate `+0x34`, a flag `+0x38` nothing sets, alpha `+0x39`), the
+  picture's timer `+0xf0`, the owner `+0xf4`, the picture `+0xf8` and its toggle `+0xfc`.
+  - The set `0x496a60(owner)`: the picture's timer 0.1, picture 115; each one at the owner's `+0xc`, a heading (2r − 1,
+    0, 2r − 1) normalized, a speed r × 200 + 50, a target, alpha 255 and a phase r. 8 rand() a firefly, 32 a set.
+  - The target `0x496b60(i)`: the owner's `+0xc` + (r × 400 − 200, r × 100, r × 400 − 200), a wait r × 0.7 + 0.3 and a
+    rate of 3 (1 with the flag, which it clears). 4 rand().
+  - The tick `0x496c00`: every 0.03 s the picture swaps between 115 and 114. For each one: a new target when its wait
+    is out; it turns toward the target as the bees do (`0x4474e0`, `0x447450`, `0x447560` with dt × 3), steps dt ×
+    speed along its heading and closes on the target's height by (target.y − pos.y) × rate × dt. Then two billboards
+    at its pos (`0x486d90(s, 0, 0)`, the struct on the stack): the glow, k = fistp((phase + clock) × 200) % 100, g =
+    (k < 50 ? 2k : 2 (100 − k)) / 2, grey g, alpha 255, side g + 80, image 116, list 5 (added); then the firefly,
+    grey 0x80, alpha 255, side 45, the picture, list 4, uv 3 when it heads to +x else 1. Then its wait down by dt.
+
+**Checked** (step 140). `out/b140/gtr.py LEVEL S DIR [--setpos T:X,Y,Z] [--shot T]` traces the original's sets,
+handler, FX ticks and billboards as raw words; `out/b140/run.sh TRACE` replays them through `src/flutter.c`
+(`out/b140/mk.py`, `out/b140/chk.c`). Level_08, 8 s: the 50 sets (slot 1 and 483 of the 25) and the 718 ticks of
+object 2308 (by her start) with their 5,744 billboards bit-exact. The seed after each set and 483 equals the
+original's. Under the original's frames (`--vm-frames`, `out/b140/pair.py`) the first 46 ticks equal the original's
+(time and the first one's pos); the 47th's target comes from a rand() stream that other callers not yet ported have
+moved (message 1510's `0x49d650`, [VM.md](VM.md) §6). The original's shot at 6 s and the port's at 7 s both show them glowing
+by the tree right of her start.
+
 ## 11. Open
 
 - The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the
