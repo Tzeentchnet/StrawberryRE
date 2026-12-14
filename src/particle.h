@@ -16,11 +16,11 @@
  * bonus collector's sparkle), 0x495030 (its take's), 0x492250 (the sprite module's glow, src/sprite.c), 0x491400 /
  * 0x4912a0 (a pinwheel's spark near / far, type 240), 0x48b640 (a sparkle of tool 4's butterflies), 0x492360 (the
  * sprite module's glow that follows an object, type 130), 0x492c80 (a shard of type 11's hit, src/crate.c), 0x49d760
- * (one of message 1510's 14) */
+ * (one of message 1510's 14), 0x49d060 / 0x49d1b0 / 0x49d400 (message 1511's head, spokes and followers) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
-       PART_CRATE, PART_FX1510 };
+       PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -102,7 +102,7 @@ typedef struct {
 } PartTimer;
 
 /* list M (0xa4 bytes, 500 at +0x5cc60, the count +0x70cbc; 0x48de20): quads turned by their own matrix */
-enum { PART_M_NONE, PART_M_PETAL };   /* the update +0x98: 0x48f2d0 */
+enum { PART_M_NONE, PART_M_PETAL, PART_M_FX1512 };   /* the update +0x98: 0x48f2d0, 0x49c7f0 */
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc */
@@ -115,8 +115,10 @@ typedef struct {
     float m[9];             /* +0x40: rows 0 and 1 are the quad's axes */
     uint8_t hidden;         /* +0x64 */
     float org[3];           /* +0x68 */
-    float r, phi, omega;    /* +0x74, +0x78, +0x7c */
+    float r, phi, omega;    /* +0x74, +0x78, +0x7c; message 1512's: its way */
     uint8_t flag;           /* +0x80: waits for its start */
+    float speed;            /* +0x80 in message 1512's: its speed */
+    uint8_t grey;           /* +0x84 there: the colour 0x80 with the alpha only (else grey and alpha) */
     int fn;                 /* +0x98 */
 } PartMat;
 
@@ -307,6 +309,17 @@ void part_spin(ParticlePool *pp, int32_t owner, float period, float life, float 
  * rand() % 512 each) in 7 pairs; pair j leaves at the turn 73 j of the tables, the first of a pair at 300 a second,
  * the second at 150 (docs/PARTICLE.md §22) */
 void part_fx1510(ParticlePool *pp, const float at[3], const float way[3]);
+/* 0x49cdc0(at, way), message 1511 [obj]'s FX (0x487ba0 case 4, at and way as 1510's): 29 billboards of list B (list
+ * 5, grey 0x80, a turn of rand() % 512 each): a head (image 43, side 200, life 0.5) that grows and fades one unit
+ * toward the eye, and 7 spokes (image 43, side 50, life 1.1, from age -0.1) at the turns 73 j, each with 4 followers
+ * (image 42, life 1.2 .. 1.5) further back on the same spoke: 36 (docs/PARTICLE.md §23) */
+void part_fx1511(ParticlePool *pp, const float at[3], const float way[3]);
+/* 0x49c570(at, way, a, b, n, img, flag), message 1512 [obj, a, b, n, img, flag]'s FX (0x487ba0 case 5, at and way as
+ * 1510's; b x 0.01): n quads of list M (flag 1; the list-B mode of flag 0, update 0x49cb10, is not ported: no script
+ * sends it) turned by a random matrix, life b + rand x 0.1, from age -0.07 i rand, that swing about the way at speed
+ * a + rand x 30 and fade past 0.8 of their life; then sound 14 + rand() % 4 (docs/PARTICLE.md §24). Returns the
+ * sound's id */
+int32_t part_fx1512(ParticlePool *pp, const float at[3], const float way[3], float a, float b, int n, int img);
 
 /* the quad of one (0x485450, 0x486c40) facing a camera: 6 vertices (two triangles), with the colour as D3DCOLOR */
 typedef struct { float x, y, z; uint32_t c; float u, v; } PartVert;

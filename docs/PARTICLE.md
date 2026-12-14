@@ -692,8 +692,7 @@ So each pair leaves the marker along its turn in the plane across the way, one a
 falls back along the way's frame by a², the whole turned to face the eye.
 
 **The port** (step 143): `part_fx1510` and `PART_FX1510` (`fx1510`) in `src/particle.c`; message 1510 in
-`src/view.c` (`obj_marker_mask_pts`, `--anim-log` FX1510 lines). 1511 (`0x49cdc0`) and 1512 (`0x49c570`) are not
-ported.
+`src/view.c` (`obj_marker_mask_pts`, `--anim-log` FX1510 lines). 1511 and 1512 are §23 and §24.
 
 **Checked.** `out/b142/fxtr.py LEVEL S DIR` traces the original raw (the handler's call, the rand() values, the 14
 made, each update's entry, eye and end); `sh out/b142/run.sh TRACE` replays them through `out/b142/chk.c`. Level_08,
@@ -701,3 +700,94 @@ made, each update's entry, eye and end); `sh out/b142/run.sh TRACE` replays them
 bit for bit. The original's first FX at 11.61 s and the port's at 11.60 s, the next 30 within a tick or two (one
 fresh run started the chain at 2.51 s: its opening went otherwise). Level_08's draws in 30 s: 21,234, the census's
 21,247 (step 142's build 18,134).
+
+## 23. Message 1511's FX (list B)
+
+The router's case 4, for 1511 [obj]: the object's marker and way as for 1510 (§22), then `0x49cdc0(p0, way)`. Only
+Level_02 sends it: the chain of object 228 (`0xbf9`), started when she enters volume 21 (`VOL_ACTOR_F2 21 0`), sends
+1510 and 1511 to objects 1547..1553 0.4 s apart (1511 to 1548 and 1551) and loops every 2.8 s.
+
+**The FX `0x49cdc0`** takes 36 list-B entries, each with one rand() (`0x41ffd0(0, 0x200)`, its turn `+0x20`), grey
+0x80 and alpha 255, list 5, uv 0, centre `+0xc` = start `+0x5c` = p0 and way `+0x68`. It does not test its takes
+for NULL.
+
+| entry | life, age | image `+0x30` | side | update `+0x88` | the rest |
+|---|---|---|---|---|---|
+| the head | 0.5, 0 | 43 (`+0x3468`) | 200 | `0x49d060` | |
+| 7 spokes, turn k = 0, 73, .., 438 | 1.1, −0.1 | 43 | 50 | `0x49d1b0` | `+0x58` = k |
+| 4 followers of each, j = 1..4 | j × 0.1 + 1.1, −0.1 | 42 (`+0x3330`) | 50 | `0x49d400` | `+0x58` = k; t = 200 − (200 − 55 j): `+0x74` = 200 − 55 j, `+0x78` = t × 0.0018181818, `+0x7c` = t × 0.018181818 × 3 |
+
+In order: the head, then each spoke followed by its four. The follower loop tests j < 4 before j steps, so it runs
+four times (j = 1..4).
+
+**The updates**, with a the age, u = 2a and dt the game's (`[0x55a110]`, the walk's own):
+
+- The head (`0x49d060`): d = the eye (`0x40c070(0)`) less the start, normalized when its length is above 0; m =
+  ((1 − u) u + 1) × −1/3 (`0x4bf118`); the centre = the start + d + m × the way (row 2 of `0x489640`'s frame). The
+  side grows by 750 / (0.5 / dt). Grey `_ftol`((1 − u) × 128), alpha `_ftol`((1 − u) × 255).
+- A spoke (`0x49d1b0`) and a follower (`0x49d400`) do nothing before age 0, so for 0.1 s they stand at p0 in their
+  first grey. Then G = `0x489640`'s frame of d (as the head's); v = cos(k) G₀ + sin(k) G₁ (the 512-step tables at
+  `+0x58`), normalized; plus m × the way, m = ((1 − u) u + 1) × −1/3 (a follower: −((1 − u) u + 1) / `+0x7c`); the
+  centre = the start + v × u × 200 (a follower: × u × `+0x74`). The side grows by 70 (a follower: 50) / (0.5 / dt).
+  Past age 0.5 (a follower: `+0x78` + 0.5) f = 1 − (a − that) × 1.6666666, grey `_ftol`(f × 128), alpha `_ftol`(f ×
+  255).
+
+So a ring of seven spokes opens across the line of sight, each with its four followers trailing back along the same
+spoke, and the whole drifts back along the way.
+
+**The port** (step 144): `part_fx1511`, `fx1511_head` and `fx1511_spoke` in `src/particle.c` (`PART_FX1511_HEAD`,
+`_SPOKE`, `_TAIL`); the start in `org`, the way in `dir`, k in `idx`, `+0x74..+0x7c` in `pr`, `phi`, `omega`.
+Message 1511 in `src/view.c` with 1510's marker and way (`--anim-log` FX1511 lines).
+
+**Checked.** `out/b144/fxtr2.py LEVEL S DIR [--setpos T:X,Y,Z]` traces the original (the router's calls with the seed,
+the particles made, each update's entry, eye, dt and end); `sh out/b144/run.sh TRACE` replays it through
+`out/b144/chk2.c` (MSVC's rand() from the traced seed). Level_02 with her set into volume 21 at 3 s
+(`142420.9,4093.3,77697.9`), 7 s: 3 FX (108 particles), the seed after each, and 4,604 updates bit-exact. The FX's
+points and ways equal the original's; the original's chain started 7 ticks later (her fall into the volume after the
+set), its spacing within the traced run's frames (122 and 159 ticks for 120 and 160).
+
+## 24. Message 1512's FX (list M)
+
+The router's case 5, for 1512 [obj, a, b, n, img, flag]: the marker and way as for 1510, then `0x49c570(p0, way,
+(float)a, (float)b × 0.01, n, img, flag == 1)`. The scripts send [obj, 100, 200, 10, `0x1000d`, 1] when she enters a
+volume (`VOL_FLAG4`): on the Garden to 614 (volume 63, again after 10 s) and 635 (volume 71), on Level_01 to 1752,
+1755, 1757, 1759, 1761, 1763 (volumes 532..) and 1829 (volume 552).
+
+**The FX `0x49c570`**: for i = 0 .. n − 1, with flag set (all the scripts' sends), an entry of list M (`0x48de20`, not
+tested for NULL):
+
+1. `+0x98` = `0x49c7f0`; three turns rand × π (`0x41fff0`, `0x4bbddc`), about y, x and z; its matrix `+0x40` = Rz
+   (Rx Ry) through `0x40fb40` twice (`0x49cd40`, `0x49cd80`): the blower's leaves' matrix (WindyLeaf's mode 0).
+2. List `+0x3c` 4 (blended), uv 0, side 50, turn 0, colour 0, image `img & 0xffff` (13: the leaf).
+3. Age = rand × i × −0.07 (`fimul`, `0x4bf100`), life = rand × 0.1 + b.
+4. `+0x68` = p0, `+0x74` = the way, `+0x80` = rand × 30 + a, `+0x84` = flag; then `+0x68..+0x70` each += rand × 40.
+
+That is 9 rand() an entry. Then, n or not, sound 14 + rand() % 4 (`0x41ffc0(4)`) through `0x456200(id, 0)` (2D).
+Without flag the entries are list B's (`0x48ddc0`, update `0x49cb10`, list 5, image `img`, the same fields from
+`+0x58`); no script sends that, and the port leaves it out.
+
+**The update `0x49c7f0`**, from age 0, with s = age / life:
+
+1. f = 1, or past s = 0.8, 1 − (s − 0.8) × 5. With `+0x84`: grey 0x80, alpha fistp(f × 255); else grey fistp(f ×
+   128) and that alpha.
+2. Between s = 0.33333 and 0.66666 (`0x4bf108`, `0x4bf104`): q = age / (life × 1/3) − 1, k = fistp((1 − q) × 512 +
+   256), the speed `+0x80`. Otherwise q = age / (life × 1/3) × 0.5, less 0.5 when above 1, k = fistp((1 − q) × 128 −
+   64 + 256), the speed × 10.
+3. v = (0, c × speed + speed, s × speed) for (c, s) the tables at k & 511; the centre = `0x489640`'s frame of the
+   way applied to v (w_r = (F[6+r] v_z + F[3+r] v_y) + F[r] v_x) + `+0x68`.
+4. Rows 1 and 2 of its matrix turned by θ = q × 0.16666667: row 1 = cos θ row 1 − sin θ row 2, row 2 = sin θ row 1 +
+   cos θ row 2 (each sum + 0; sin θ kept in the x87's precision where it multiplies, stored for the other row).
+
+So ten leaves tumble out in a burst along the way's frame, swing on a fast arc for the first and last thirds and a
+slower one in the middle, and fade over the last fifth of their two seconds.
+
+**The port** (step 144): `part_fx1512` and `fx1512_m` in `src/particle.c` (`PART_M_FX1512`; the way in `r`, `phi`,
+`omega`, `+0x80` in `speed`, `+0x84` in `grey`; the matrix in `mat_rand_turn`, shared with the blower's leaves);
+message 1512 in `src/view.c` plays its sound (`--anim-log` FX1512 lines).
+
+**Checked** (`out/b144/fxtr2.py`, `run.sh`, as §23): the Garden with her set into volume 63 at 3 s
+(`4484.8,518.4,-136.1`), 6.5 s: the 10 entries, the sound id (15) and 2,205 updates bit-exact; Level_01 with her in
+volume 532 (`7462.2,436.8,-110.7`): the 10 entries, sound 17 and 1,757 updates. Both FX at 3.28 s in the original and
+the port. The points equal the original's; the Garden's way is (1, 0, 0) in the port and (1, 0, −2.5e−8) in the
+original: its marker's second point one ulp off in z (the object's pose, not the FX). A shot at 4.0 s with the
+original's camera shows the leaves in the same cluster in both.

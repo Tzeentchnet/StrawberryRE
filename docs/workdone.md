@@ -3305,3 +3305,27 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         are its 3,094 draws.
       - The 60 s logs against step 142 byte-equal on 14 levels; Level_08 gains the FX1510 lines and its particles,
         and its rand() stream moves from 11.6 s.
+144. ~~Messages 1511 and 1512's FX (`0x49cdc0`, `0x49c570`; Level_01, Level_02 and the Garden).~~ Done 2026-12-14
+    ([docs/PARTICLE.md](PARTICLE.md) §23, §24).
+    - **Found.** The router `0x487ba0`'s cases 4 and 5 take the object's marker and way as 1510 does. 1511 makes 36
+      list-B billboards: a head that grows and fades, and a ring of 7 spokes, each with 4 followers, that opens
+      across the line of sight (`0x49d060`, `0x49d1b0`, `0x49d400`). 1512 [obj, 100, 200, 10, `0x1000d`, 1] makes
+      10 leaves of list M, each turned by a random matrix (WindyLeaf's), that swing about the way and fade
+      (`0x49c7f0`), then plays sound 14 + rand() % 4. The sends wait on her entering volumes: Level_02's volume 21
+      starts a chain of 1510 and 1511; the Garden's volumes 63 and 71 and Level_01's 532.. send 1512. None fires in
+      the first 60 s of a level, and the step-129 census saw no draws from them in its 30 s runs.
+    - **Ported.** `part_fx1511`, `part_fx1512` and their updates in `src/particle.c` (the random matrix as
+      `mat_rand_turn`, shared with the blower's leaves); messages 1511 and 1512 in `src/view.c` with 1510's marker
+      and way, the sound through `snd_event`; `--anim-log` FX1511 and FX1512 lines. 1512's list-B mode (flag 0) is
+      left out: no script sends it.
+    - **Checked.**
+      - `out/b144/fxtr2.py` traces the original with her set into the volumes at 3 s; `out/b144/run.sh` replays the
+        traces through `out/b144/chk2.c`. Garden (volume 63): 10 leaves, sound 15, 2,205 updates bit-exact. Level_01
+        (volume 532): 10 leaves, sound 17, 1,757 updates. Level_02 (volume 21): 3 FX of 36, the seed after each,
+        4,604 updates. The first replay found the follower loop's count: it tests j < 4 before j steps, so four.
+      - The FX's points equal the original's. The ways are equal except the Garden's: (1, 0, 0) in the port,
+        (1, 0, −2.5e−8) in the original, its marker's second point one ulp off in z (the object's pose).
+      - 1512 at 3.28 s in both on the Garden and Level_01. On Level_02 the original's chain started 7 ticks later
+        (her fall into the volume after the set).
+      - A shot at 4.0 s with the original's camera: the leaves in the same cluster in both.
+      - The 60 s logs against step 143 byte-equal on all 15 levels.

@@ -7916,7 +7916,8 @@ static void script_drain(World *w, Script *sc)
         if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
                    m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457 &&
                    m->id != 480 && m->id != 481 && m->id != 465 && m->id != 466 && m->id != 487 &&
-                   m->id != 488 && m->id != 340 && m->id != 345 && m->id != 12 && m->id != 17 && m->id != 1510))
+                   m->id != 488 && m->id != 340 && m->id != 345 && m->id != 12 && m->id != 17 && m->id != 1510 &&
+                   m->id != 1511))
             continue;
         switch (m->id) {
         case 115:   /* [inst, on] (the base handler 0x43a7d0, 0x43a7fa): +8 bit 0x40 = on != 0, so the floor, wall
@@ -7927,10 +7928,13 @@ static void script_drain(World *w, Script *sc)
             o->gone = m->args[1] != 0;
             if (w->animlog) fprintf(w->animlog, "NOQUERY %d %u %u\n", vm->time, slot, o->gone);
             break;
-        case 1510:   /* [obj] (0x487ba0 on [0x55a118], case 3): the object's first marker of bit 1 (0x4372c0(1, out,
-                      * 0)), its way normalized, and 0x49d650's 14 billboards there (src/particle.c part_fx1510;
-                      * docs/PARTICLE.md §22). The scripts chain them along 18 objects (Level_01, Level_08, MG_05).
-                      * --anim-log: FX1510 t slot at way */
+        case 1510: case 1511: case 1512:
+            /* 1510 [obj], 1511 [obj], 1512 [obj, a, b, n, img, flag] (0x487ba0 on [0x55a118], cases 3..5): the
+             * object's first marker of bit 1 (0x4372c0(1, out, 0)), its way normalized, and the FX there: 0x49d650's
+             * 14 billboards, 0x49cdc0's 29, 0x49c570's n quads of list M and its sound (src/particle.c part_fx1510,
+             * part_fx1511, part_fx1512; docs/PARTICLE.md §22..24). The scripts chain 1510 along 18 objects
+             * (Level_01, Level_08, MG_05) and send it with 1511 on Level_02; 1512 [obj, 100, 200, 10, 0x1000d, 1]
+             * on Level_01 and the Garden. --anim-log: FX151x t slot at way */
             if (o->model >= 0 && w->part) {
                 float p0[3], p1[3];
                 if (!obj_marker_mask_pts(w, o, vm_now(w, vm->time), 1, 0, p0, p1)) break;
@@ -7940,10 +7944,15 @@ static void script_drain(World *w, Script *sc)
                     float r = 1.0f / l;
                     d[0] = d[0] * r, d[1] = d[1] * r, d[2] = d[2] * r;
                 }
-                part_fx1510(w->part, p0, d);
+                if (m->id == 1510) part_fx1510(w->part, p0, d);
+                else if (m->id == 1511) part_fx1511(w->part, p0, d);
+                else if (m->nargs >= 6 && m->args[5] == 1)   /* +0x1c == 1: list M (list B's 0x49cb10: not ported) */
+                    snd_event(part_fx1512(w->part, p0, d, (float)(int32_t)m->args[1],
+                                          (float)(int32_t)m->args[2] * 0.01f, (int32_t)m->args[3],
+                                          (int32_t)m->args[4]), NULL, NULL);
                 if (w->animlog)
-                    fprintf(w->animlog, "FX1510 %d %u %.9g,%.9g,%.9g %.9g,%.9g,%.9g\n", vm->time, slot, p0[0], p0[1],
-                            p0[2], d[0], d[1], d[2]);
+                    fprintf(w->animlog, "FX%u %d %u %.9g,%.9g,%.9g %.9g,%.9g,%.9g\n", m->id, vm->time, slot, p0[0],
+                            p0[1], p0[2], d[0], d[1], d[2]);
             }
             break;
         case 10: case 11: case 12: case 17:   /* the base handler 0x43a7d0: an instance's path */

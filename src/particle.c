@@ -1078,6 +1078,202 @@ void part_fx1510(ParticlePool *pp, const float at[3], const float way[3])
     }
 }
 
+/* message 1511's: the eye less the start (+0x5c), normalized when its length is above 0 */
+static void to_eye(const ParticlePool *pp, const Particle *p, float d[3])
+{
+    float e[3] = { 0, 0, 0 };
+    if (pp->host.eye) pp->host.eye(pp->host.ctx, e);   /* 0x40c070(0) */
+    d[0] = e[0] - p->org[0], d[1] = e[1] - p->org[1], d[2] = e[2] - p->org[2];
+    float l = sqrtf((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]);
+    if (l > 0) {
+        float r = 1.0f / l;
+        d[0] = r * d[0], d[1] = d[1] * r, d[2] = d[2] * r;
+    }
+}
+
+/* 0x49d060, message 1511's head (life 0.5): u = 2a, m = ((1 - u) u + 1) x -1/3; at the start + the unit way to the
+ * eye + m x the way (row 2 of 0x489640's frame); the side grows by 750 a half second; grey _ftol((1 - u) x 128),
+ * alpha _ftol((1 - u) x 255) */
+static void fx1511_head(const ParticlePool *pp, Particle *p, float dt)
+{
+    float u = p->age + p->age;
+    float d[3], F[9];
+    to_eye(pp, p, d);
+    way_frame(p->dir, F);
+    float om = 1.0f - u;
+    float m = (om * u + 1.0f) * -0.33333334f;   /* 0x4bf118 */
+    d[0] = F[6] * m + d[0];
+    d[1] = F[7] * m + d[1];
+    float z = m * F[8] + d[2];
+    p->pos[0] = d[0] + p->org[0], p->pos[1] = d[1] + p->org[1], p->pos[2] = z + p->org[2];
+    p->size = 750.0f / (0.5f / dt) + p->size;   /* 0x4bf114, 0x4bbd50 over the frame's dt 0x55a110 */
+    uint8_t g = (uint8_t)ftol(om * 128.0f);
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
+    p->rgba[3] = (uint8_t)ftol(om * 255.0f);
+}
+
+/* 0x49d1b0 (a spoke) and 0x49d400 (a follower), from age 0: u = 2a; the way (c, s) of the turn +0x58 in the frame
+ * toward the eye (0x489640 of the unit way to the eye: c row 0 + s row 1), normalized; plus m x the way, m = ((1 - u)
+ * u + 1) x -1/3 (a follower: -((1 - u) u + 1) / +0x7c); all x u x 200 (a follower: u x +0x74) from the start. The side
+ * grows by 70 (50) a half second; past 0.5 (+0x78 + 0.5) the grey and alpha fall from 128 and 255 at 1 / 0.6 a
+ * second */
+static void fx1511_spoke(const ParticlePool *pp, Particle *p, float dt, int tail)
+{
+    if (p->age < 0) return;
+    float u = p->age + p->age;
+    float d[3], F[9], v[3];
+    to_eye(pp, p, d);
+    way_frame(d, F);
+    int32_t k = p->idx & 0x1ff;
+    float c = hud_cos_table()[k], s = hud_sin_table()[k];
+    v[0] = F[3] * s + F[0] * c;
+    v[1] = F[4] * s + F[1] * c;
+    v[2] = F[5] * s + F[2] * c;
+    float l = sqrtf((v[2] * v[2] + v[1] * v[1]) + v[0] * v[0]);
+    if (l > 0) {
+        float r = 1.0f / l;
+        v[0] = v[0] * r, v[1] = v[1] * r, v[2] = v[2] * r;
+    }
+    way_frame(p->dir, F);
+    float m = tail ? -(((1.0f - u) * u + 1.0f) / p->omega) : ((1.0f - u) * u + 1.0f) * -0.33333334f;
+    v[0] = F[6] * m + v[0];
+    v[1] = F[7] * m + v[1];
+    float z = m * F[8] + v[2];
+    float sc = tail ? u * p->pr : u * 200.0f;   /* 0x4bbd90 */
+    p->pos[0] = v[0] * sc + p->org[0];
+    p->pos[1] = v[1] * sc + p->org[1];
+    p->pos[2] = z * sc + p->org[2];
+    p->size = (tail ? 50.0f : 70.0f) / (0.5f / dt) + p->size;   /* 0x4bbdac, 0x4bd6f0 */
+    float f0 = tail ? p->phi + 0.5f : 0.5f;
+    if (f0 < p->age) {
+        float f = 1.0f - (p->age - f0) * 1.6666666f;   /* 0x4bd3c8 */
+        uint8_t g = (uint8_t)ftol(f * 128.0f);
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
+        p->rgba[3] = (uint8_t)ftol(f * 255.0f);
+    }
+}
+
+static void fx1511_base(Particle *p, const float at[3], const float way[3], int img, float size)
+{
+    p->size = size;
+    p->kind = 5, p->uv = 0, p->img = img;
+    p->ang = (int32_t)(crt_rand() % 0x200u);   /* 0x41ffd0(0, 0x200) */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+    memcpy(p->pos, at, sizeof p->pos);
+    memcpy(p->org, at, sizeof p->org);   /* +0x5c */
+    memcpy(p->dir, way, sizeof p->dir);  /* +0x68 */
+}
+
+void part_fx1511(ParticlePool *pp, const float at[3], const float way[3])
+{
+    Particle *p = part_take(pp);   /* the original writes the takes unchecked */
+    if (p) {
+        p->life = 0.5f, p->age = 0;
+        p->fn = PART_FX1511_HEAD;
+        fx1511_base(p, at, way, 43, 200.0f);   /* the common bank's + 0x3468 */
+    }
+    for (int32_t idx = 0; idx < 0x1ff; idx += 73) {
+        p = part_take(pp);
+        if (p) {
+            p->life = 1.1f, p->age = -0.1f;   /* 0x3f8ccccd, 0xbdcccccd */
+            p->fn = PART_FX1511_SPOKE;
+            fx1511_base(p, at, way, 43, 50.0f);
+            p->idx = idx;   /* +0x58 */
+        }
+        for (int j = 1; j <= 4; j++) {   /* the test j < 4 comes before j steps: 4 of them */
+            Particle *q = part_take(pp);
+            if (!q) continue;
+            float fj = (float)j;
+            q->life = fj * 0.1f + 1.1f;   /* 0x4bb240, 0x4bbe2c */
+            q->age = -0.1f;
+            q->fn = PART_FX1511_TAIL;
+            fx1511_base(q, at, way, 42, 50.0f);   /* + 0x3330 */
+            q->idx = idx;
+            q->pr = 200.0f - fj * 55.0f;   /* +0x74: 0x4bbd90, 0x4bd4a4 */
+            float t = 200.0f - q->pr;
+            q->phi = t * 0.0018181818f;            /* +0x78: 0x4bf110 */
+            q->omega = t * 0.018181818f * 3.0f;    /* +0x7c: 0x4bf10c, 0x4bb288 */
+        }
+    }
+}
+
+/* three turns, about y, x and z, by rand() x pi each: M = Rz Rx Ry (0x40fb40 twice; WindyLeaf's and 1512's) */
+static void mat_rand_turn(float out[9]);
+
+int32_t part_fx1512(ParticlePool *pp, const float at[3], const float way[3], float a, float b, int n, int img)
+{
+    for (int i = 0; i < n; i++) {
+        PartMat *m = take_m(pp);   /* 0x48de20, unchecked in the original */
+        if (!m) continue;
+        m->fn = PART_M_FX1512;
+        mat_rand_turn(m->m);
+        m->kind = 4, m->uv = 0;
+        m->size = 50.0f;
+        m->ang = 0;
+        m->rgba[0] = m->rgba[1] = m->rgba[2] = m->rgba[3] = 0;
+        m->img = img & 0xffff;
+        m->age = rand01f() * (float)i * -0.07f;   /* fimul i, 0x4bf100 */
+        m->life = rand01f() * 0.1f + b;           /* 0x4bb240 */
+        memcpy(m->org, at, sizeof m->org);        /* +0x68 */
+        m->r = way[0], m->phi = way[1], m->omega = way[2];   /* +0x74 */
+        m->speed = rand01f() * 30.0f + a;         /* 0x4bd470 */
+        m->grey = 1;                              /* the flag: 1 here */
+        for (int j = 0; j < 3; j++) m->org[j] = rand01f() * 40.0f + m->org[j];   /* 0x4bd2c4 */
+    }
+    return 14 + (int32_t)(crt_rand() % 4u);   /* 0x41ffc0(4), 0x456200(id, 0) */
+}
+
+/* 0x49c7f0, from age 0: s = age / life; f = 1, past 0.8 1 - (s - 0.8) x 5: alpha fistp(f x 255) on grey 0x80. With
+ * q = age / (life / 3): between 1/3 and 2/3 of its life q - 1 and k = fistp((1 - q) 512 + 256) at its speed, else
+ * q / 2 (less 0.5 above 1) and k = fistp((1 - q) 128 - 64 + 256) at 10 x its speed: at org + the way's frame (0x489640)
+ * of (0, (cos k + 1), sin k) x the speed; rows 1 and 2 of its matrix turned by q / 6 */
+static void fx1512_m(PartMat *p)
+{
+    if (p->age < 0) return;
+    float s = p->age / p->life;
+    float f = s > 0.8f ? 1.0f - (s - 0.8f) * 5.0f : 1.0f;   /* 0x4bd29c, 0x4bbdd4 */
+    if (p->grey) {
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80;
+        p->rgba[3] = (uint8_t)fistp_f(f * 255.0f);
+    } else {
+        uint8_t g = (uint8_t)fistp_f(f * 128.0f);
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
+        p->rgba[3] = (uint8_t)fistp_f(f * 255.0f);
+    }
+    float q, spd;
+    int32_t k;
+    if (!(s < 0.33333f) && !(s > 0.66666f)) {   /* 0x4bf108, 0x4bf104 */
+        q = p->age / (p->life * 0.33333334f) - 1.0f;   /* 0x4bf098 */
+        k = fistp_f((1.0f - q) * 512.0f + 256.0f);
+        spd = p->speed;
+    } else {
+        q = p->age / (p->life * 0.33333334f) * 0.5f;
+        if (q > 1.0f) q = q - 0.5f;
+        k = fistp_f(((1.0f - q) * 128.0f - 64.0f) + 256.0f);
+        spd = p->speed * 10.0f;
+    }
+    k &= 0x1ff;
+    float c = hud_cos_table()[k], sn = hud_sin_table()[k];
+    float v0 = 0, v2 = sn * spd, v1 = c * spd + spd;
+    float F[9];
+    const float way[3] = { p->r, p->phi, p->omega };
+    way_frame(way, F);
+    float w0 = (F[6] * v2 + F[3] * v1) + F[0] * v0;
+    float w1 = (F[7] * v2 + F[4] * v1) + F[1] * v0;
+    float w2 = (F[8] * v2 + F[5] * v1) + F[2] * v0;
+    p->pos[0] = w0 + p->org[0], p->pos[1] = w1 + p->org[1], p->pos[2] = w2 + p->org[2];
+    float th = q * 0.16666667f;   /* 0x4bedd0 */
+    float cq = (float)cos((double)th);
+    double sq = sin((double)th);   /* fsin: kept in the x87's precision */
+    float nsq = (float)-sq;
+    float *M = p->m;
+    float r[6] = {
+        (nsq * M[6] + cq * M[3]) + 0.0f, (nsq * M[7] + cq * M[4]) + 0.0f, (cq * M[5] + nsq * M[8]) + 0.0f,
+        ((float)(sq * M[3]) + cq * M[6]) + 0.0f, ((float)(sq * M[4]) + cq * M[7]) + 0.0f,
+        ((float)(sq * M[5]) + cq * M[8]) + 0.0f };
+    memcpy(M + 3, r, sizeof r);
+}
+
 static void crate_shard(Particle *p, float dt)
 {
     float d = p->t * 200.0f;   /* 0x4bbd90 */
@@ -1167,6 +1363,9 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_SPR_FOLLOW: spr_follow(pp, p); break;
             case PART_CRATE: crate_shard(p, dt); break;
             case PART_FX1510: fx1510(pp, p); break;
+            case PART_FX1511_HEAD: fx1511_head(pp, p, dt); break;
+            case PART_FX1511_SPOKE: fx1511_spoke(pp, p, dt, 0); break;
+            case PART_FX1511_TAIL: fx1511_spoke(pp, p, dt, 1); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);
@@ -1181,6 +1380,7 @@ void part_frame(ParticlePool *pp, float dt)
         if (m->age < m->life) {
             m->t = m->age / m->life;
             if (m->fn == PART_M_PETAL) petal_m(m, dt);
+            else if (m->fn == PART_M_FX1512) fx1512_m(m);
             m->age = (float)((double)dt + m->age);
         } else {
             if (i != pp->nm - 1) *m = pp->m[pp->nm - 1];
@@ -1421,6 +1621,18 @@ static void mat_mulf(float out[9], const float a[9], const float b[9])
     memcpy(out, r, sizeof r);
 }
 
+static void mat_rand_turn(float out[9])
+{
+    float ta = rand01f() * 3.1415927f, tb = rand01f() * 3.1415927f, tc = rand01f() * 3.1415927f;   /* 0x4bbddc */
+    float ca = (float)cos(ta), sa = (float)sin(ta), cb = (float)cos(tb), sb = (float)sin(tb);
+    float cc = (float)cos(tc), sc = (float)sin(tc);
+    const float A[9] = { ca, 0, -sa, 0, 1, 0, sa, 0, ca };
+    float B[9] = { 1, 0, 0, 0, cb, -sb, 0, sb, cb };
+    const float C[9] = { cc, -sc, 0, sc, cc, 0, 0, 0, 1 };
+    mat_mulf(B, A, B);
+    mat_mulf(out, B, C);
+}
+
 /* 0x41ffd0(0, n) on a float fistp'd (rounded to nearest) */
 static int32_t rand_len(float len)
 {
@@ -1466,15 +1678,7 @@ void part_wind_init(WindLeaves *e, float t, int mode, float len, float r0, float
         l->fresh = 1;
         l->r0 = r0, l->r1 = r1, l->len = len;
         if (!mode) {
-            /* three turns, about y, x and z, by rand() x pi each: M = Rz Rx Ry (0x40fb40 twice) */
-            float ta = rand01f() * 3.1415927f, tb = rand01f() * 3.1415927f, tc = rand01f() * 3.1415927f;
-            float ca = (float)cos(ta), sa = (float)sin(ta), cb = (float)cos(tb), sb = (float)sin(tb);
-            float cc = (float)cos(tc), sc = (float)sin(tc);
-            const float A[9] = { ca, 0, -sa, 0, 1, 0, sa, 0, ca };
-            float B[9] = { 1, 0, 0, 0, cb, -sb, 0, sb, cb };
-            const float C[9] = { cc, -sc, 0, sc, cc, 0, 0, 0, 1 };
-            mat_mulf(B, A, B);
-            mat_mulf(l->m, B, C);
+            mat_rand_turn(l->m);
             l->kind = 4, l->uv = 0;
             wind_pic(l, 0, len);
         } else {
