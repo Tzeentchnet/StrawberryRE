@@ -3111,3 +3111,34 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         - 14 levels byte-equal;
         - Level_02 gains the EMIT lines and 34 draws in 60 s (the 30 inits; the rest move with the stream).
       - ab.py: no key number differs from step 134's.
+136. ~~A playtester's report on 0.3.0: the moving cloud before Level_01's gate does not move, and the pickups that are
+    not seeds show the seed's picture over their own.~~ Done 2026-12-13 ([docs/FORMAT_INS.md](FORMAT_INS.md) §4.1,
+    [COLLECT.md](COLLECT.md) §1).
+    - **Found.**
+      - The cloud is a lift: its instance has a trajectory, and the script sends 11 [0x6e6, 0, 400, 1] at the load.
+        Messages 10, 11, 12 and 17 of the base handler `0x43a7d0` start, loop, pause and resume an instance's path. The
+        clock `0x4438a0` then moves it along the path each time it poses it (`0x43fe40`). The port dropped the
+        messages, so no path ran: the moving platforms of Level_01, 03, 04, 05, 07 and 08 stood still.
+      - The pickup classes' slot 3 is the stub `0x402ff0`, so the original never draws their model. The port drew it.
+        All of Level_01's 709 pickups share model 46, whose material is the seed.
+    - **Ported.**
+      - In `src/view.c`: `traj_msg` (10, 11, 12, 17, with the start point and the re-cell) and `traj_step` (`0x43fe40`
+        in `obj_clock`, in the original's float order). The bit 0x20 it sets is Obj.moves: the dynamic list.
+      - `traj_fresh`: the queries' slot-3 call on a stale pose (the floor, the walls, the ray) runs the clock for an
+        instance with a path, so she tests a platform where it is in this frame.
+      - `draw_obj` skips the pickup types (`slot3_stub`).
+      - `--anim-log` gains TRAJ and TRAJF lines.
+    - **Checked.**
+      - `out/b135/ttr.py` traces the original's follower and starts, and `out/b135/tpair.py` pairs them:
+        - under the original's frames, Level_01's lift 0x6e6 is bit-exact in 1,661 of 1,662 poses (20 s); the one
+          left is tick 10, the first frame's quarter tick;
+        - Level_05's key 153: the starts (reversed, 9,999.99 s at 0 and 6 s at 0.10 s) are the original's.
+      - Set on the lift at 60.5 s (`--set-pos 60.5:8050,1100,-90`), she rides it between y 326 and 605. Before, she
+        stood at 603.
+      - shotcmp of Level_02 at the original's shot: the pink cloud pickup now shows only its picture and glow, as in
+        the original; the step-135 build drew a seed over it.
+      - The 60 s logs against step 135:
+        - 10 levels byte-equal;
+        - Level_01, 03, 07 and 08 equal but for the new TRAJ and TRAJF lines;
+        - on Level_05 the key 153's place in the key list is its path's end, where message 10 puts it.
+      - ab.py: no key number differs from step 135's.

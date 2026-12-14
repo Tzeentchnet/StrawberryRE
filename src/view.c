@@ -202,6 +202,9 @@ typedef struct {
     Crate *crate;            /* type 11, an exploding box: +0x170.. (src/crate.c); NULL = none */
     int hv_snd;              /* +0x410: its sound's voice (sound event 0xb), -1 = none */
     float hv_vol;            /* +0x414: that sound's volume, 0..1 */
+    uint32_t tj_flags;       /* the trajectory +0x8c's T+0 (bits 17..21, TJ_*): its path follower (messages 10..12, 17) */
+    float tj_start, tj_dur;  /* T+4 the game clock at the start, T+8 the time to run the path once */
+    float tj_pause;          /* T+0xc: the time run when message 12 paused it */
     int em_snd;              /* type 370, a sound emitter: +0x16c, its looping sound's voice, -1 = none */
     float em_pos[3];         /* +0x170: where it sounds (its node with N+8 bit 2) */
     float em_clock;          /* +0x17c: the time to its next one-shot */
@@ -1561,6 +1564,7 @@ static void obj_base(const World *w, const Obj *o, Mat34 *base);
 static void obj_at(const World *w, const Obj *o, float p[3]);
 static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame);
 static void npc_volumes(World *w, Obj *o, float now);
+static void traj_fresh(World *w, Obj *o, float now);
 
 /* 0x4372c0 (mask 1, the first match), as the teleport 311 asks it of its target (0x4546b8): the first of the
  * model's marker nodes whose N+8 holds the mask, its points through the node's matrix; dir = the second minus the
@@ -1659,6 +1663,7 @@ static void inst_floor(World *w, Obj *o, const float p[3], uint32_t ref, float n
     if (!md->npress || !md->pt) return;
     int anim;
     float frame;
+    traj_fresh(w, o, now);   /* slot 3 (the clock) when the pose is stale: a path moves it first */
     obj_pose(w, o, now, &anim, &frame);
     float ph = anim >= 0 && anim < 1000 && (uint32_t)anim < md->nanim && md->anim[anim].nframes ?
                    frame / (float)md->anim[anim].nframes : 0;
@@ -1759,6 +1764,134 @@ static void dyn_list(World *w)
             if (w->ndyn == 1023) return;
         }
     }
+}
+
+/* ---- the instances' paths: messages 10, 11, 12 and 17 of the base handler 0x43a7d0, the follower 0x43fe40 ---- */
+#define TJ_ON 0x20000u      /* it runs */
+#define TJ_PAUSED 0x40000u  /* message 12 stopped it, 17 runs it on */
+#define TJ_REV 0x80000u     /* from the last point to the first */
+#define TJ_LOOP 0x100000u   /* message 11: again and again */
+#define TJ_PP 0x200000u     /* and there and back */
+
+/* T+0x10 (0x43fcf0, at the load): the path's length, its segments' in order */
+static float traj_len(const InsInstance *in)
+{
+    float tot = 0;
+    for (uint32_t i = 0; i + 1 < in->ntraj; i++) {
+        const float *a = in->traj[i], *b = in->traj[i + 1];
+        float dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+        tot = sqrtf((dy * dy + dz * dz) + dx * dx) + tot;
+    }
+    return tot;
+}
+
+/* Messages 10 [obj, dir, time] (0x43fd60: once) and 11 [obj, dir, time, pp] (0x43fda0: looping, there and back when
+ * pp is 1): dir 1 from the first point, else from the last; time in 1/100 s; the clock now; message 11 also sets T+0xc.
+ * The handler then puts +0xc at that end and re-cells it there (0x413ab0(0)). 12 [obj] (0x43fdf0): a running path
+ * pauses, T+0xc = the time it ran. 17 [obj] (0x43fe20): a paused path runs on from there. Only for an instance with a
+ * trajectory. --anim-log: TRAJ t slot id flags */
+static void traj_msg(World *w, Obj *o, const EkoMsg *m, float now)
+{
+    const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+    if (!in->traj || !in->ntraj) return;
+    uint32_t f = o->tj_flags;
+    if (m->id == 10 || m->id == 11) {
+        if ((int)m->nargs < (m->id == 10 ? 3 : 4)) return;
+        uint32_t rev = (int32_t)m->args[1] != 1;
+        o->tj_dur = (float)((double)(int32_t)m->args[2] * 0.01f);   /* fild, fmul 0x4bb248 */
+        if (m->id == 10)
+            f = (f & ~(TJ_REV | TJ_LOOP | TJ_PP)) | (rev ? TJ_REV : 0) | TJ_ON;
+        else
+            f = (f & ~(TJ_REV | TJ_PP)) | (rev ? TJ_REV : 0) | ((int32_t)m->args[3] == 1 ? TJ_PP : 0) | TJ_ON | TJ_LOOP;
+        o->tj_flags = f & ~TJ_PAUSED;
+        o->tj_start = now;
+        if (m->id == 11) o->tj_pause = now;
+        if (!o->placed) instance_rows(in, o->rows), o->placed = 1;
+        const float *e = in->traj[rev ? in->ntraj - 1 : 0];
+        for (int r = 0; r < 3; r++) o->rows[r][3] = e[r];
+        uint32_t slot = (uint32_t)(o - w->obj);
+        if (o->sector >= 0) {
+            obj_detach(w, slot);
+            obj_attach(w, slot);
+        }
+    } else if (m->id == 12) {
+        if (f & TJ_ON) f |= TJ_PAUSED;
+        o->tj_flags = f & ~TJ_ON;
+        o->tj_pause = (float)(now - o->tj_start);
+    } else if (m->id == 17) {
+        if (!(f & TJ_PAUSED)) return;
+        o->tj_flags = f | TJ_ON;
+        o->tj_start = (float)(now - o->tj_pause);
+    }
+    if (w->animlog)
+        fprintf(w->animlog, "TRAJ %d %u %u flags=%x dur=%.9g start=%.9g\n", w->vm ? w->vm->time : 0,
+                (uint32_t)(o - w->obj), m->id, o->tj_flags, o->tj_dur, o->tj_start);
+}
+
+/* 0x43fe40, from the clock 0x4438a0 when it poses an instance with a trajectory: +8 |= 0x20 (on the dynamic list from
+ * then on, Obj.moves), and while the path runs, the time since its start over its time: past it, not looping, the
+ * path stops at its end (frac 1); else frac is that ratio's fraction (from its floor, 1 - it below 0) and the floor's
+ * parity turns a there-and-back path round. +0xc is the point frac x the length along the path from its first point
+ * (from its last when reversed): the segment's start plus its unit vector times what is left, the sums in the
+ * original's order. A point past the sums' end leaves +0xc as it was. The facing of message 13 (0x4402a0, bits 22 and
+ * 23) is not ported: no script sends it. --anim-log: TRAJF t slot frac pos (each pose of a running path) */
+static void traj_step(World *w, Obj *o, float now)
+{
+    const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+    if (!in->traj || !in->ntraj) return;
+    o->moves = 1;
+    uint32_t f = o->tj_flags;
+    if (!(f & TJ_ON)) return;
+    float t = (float)(now - o->tj_start), frac;
+    double ip = 0;
+    if (!(f & TJ_LOOP) && !(t < o->tj_dur)) {
+        o->tj_flags = f & ~TJ_ON;
+        frac = 1.0f;
+    } else {
+        float q = t / o->tj_dur;
+        ip = floor(q);
+        frac = (float)(q - ip);
+        if (q < 0 && frac > 0) frac = 1.0f - frac, ip += 1.0;
+    }
+    f = o->tj_flags;
+    int fwd = !(f & TJ_REV);
+    if ((f & TJ_PP) && ((int32_t)ip & 1)) fwd = !fwd;
+    const float d = frac * traj_len(in);
+    float rem = d, acc = 0;
+    const int32_t n = (int32_t)in->ntraj;
+    for (int32_t s = 0; s < n - 1; s++) {
+        int32_t i = fwd ? s : n - 1 - s, j = fwd ? i + 1 : i - 1;
+        const float *a = in->traj[i], *b = in->traj[j];
+        float dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+        float len = sqrtf((dz * dz + dy * dy) + dx * dx);
+        acc = acc + len;
+        if (d > acc) {
+            rem = rem - len;
+            continue;
+        }
+        float l = sqrtf((dy * dy + dz * dz) + dx * dx);
+        if (l > 0) {
+            float inv = 1.0f / l;
+            dx = dx * inv, dy = dy * inv, dz = dz * inv;
+        }
+        if (!o->placed) instance_rows(in, o->rows), o->placed = 1;
+        o->rows[0][3] = dx * rem + a[0];
+        o->rows[1][3] = dy * rem + a[1];
+        o->rows[2][3] = rem * dz + a[2];
+        break;
+    }
+    if (w->animlog)
+        fprintf(w->animlog, "TRAJF %d %u %.9g %.9g,%.9g,%.9g\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj), frac,
+                o->rows[0][3], o->rows[1][3], o->rows[2][3]);
+}
+
+/* The queries of the base class (the floor 0x438bd0, the walls, the ray) call slot 3 when +0x64 is not this frame's,
+ * so the clock 0x4438a0 moves an instance along its path (0x43fe40) before they test it. The port's queries pose
+ * without the clock; for an instance with a path it runs here (its bit 0x20 keeps it from the relink) */
+static int obj_clock(World *w, int32_t slot, float now);
+static void traj_fresh(World *w, Obj *o, float now)
+{
+    if (o->pgen != w->pose_gen && w->ins.model[o->model].inst[o->inst].traj) obj_clock(w, (int32_t)(o - w->obj), now);
 }
 
 /* 0x4169e0: the floor under p. The world's (0x416ad0), then each instance named by the .col refs of the cells it
@@ -1863,6 +1996,7 @@ static int inst_wall(World *w, Obj *o, const float c[3], float r, float up, floa
     if (!md->npress || !md->pt) return 0;
     int anim;
     float frame;
+    traj_fresh(w, o, now);   /* slot 3 (the clock) when the pose is stale: a path moves it first */
     obj_pose(w, o, now, &anim, &frame);
     float ph = anim >= 0 && anim < 1000 && (uint32_t)anim < md->nanim && md->anim[anim].nframes ?
                    frame / (float)md->anim[anim].nframes : 0;
@@ -2090,6 +2224,7 @@ static void inst_ray(World *w, Obj *o, const float A[3], const float B[3], uint3
     if (!md->npress || !md->pt) return;
     int anim;
     float frame;
+    traj_fresh(w, o, now);   /* slot 3 (the clock) when the pose is stale: a path moves it first */
     obj_pose(w, o, now, &anim, &frame);
     float ph = anim >= 0 && anim < 1000 && (uint32_t)anim < md->nanim && md->anim[anim].nframes ?
                    frame / (float)md->anim[anim].nframes : 0;
@@ -7591,9 +7726,12 @@ static void script_drain(World *w, Script *sc)
         if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
                    m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457 &&
                    m->id != 480 && m->id != 481 && m->id != 465 && m->id != 466 && m->id != 487 &&
-                   m->id != 488 && m->id != 340 && m->id != 345))
+                   m->id != 488 && m->id != 340 && m->id != 345 && m->id != 12 && m->id != 17))
             continue;
         switch (m->id) {
+        case 10: case 11: case 12: case 17:   /* the base handler 0x43a7d0: an instance's path */
+            if (o->model >= 0) traj_msg(w, o, m, vm_now(w, vm->time));
+            break;
         case 30:
             if (m->args[1]) obj_attach(w, slot);
             else obj_detach(w, slot);
@@ -9402,6 +9540,7 @@ static int obj_clock(World *w, int32_t slot, float now)
     Obj *o = &w->obj[slot];
     if (o->model < 0 || o->sector == -1 || o->pgen == w->pose_gen || !w->pose || !w->astate) return 0;
     o->pgen = w->pose_gen;
+    traj_step(w, o, now);   /* 0x4438d8: 0x43fe40 when +0x8c is set */
     int a;
     float f;
     obj_pose(w, o, now, &a, &f);
@@ -9748,6 +9887,9 @@ static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int p
     /* a cloud's slot 3 (0x487f00) passes its argument to 0x434950 less bit 4: its model's blocks (0x443320) are never
      * made, only its puffs (clouds_render) */
     if (is_cloud(o->type)) return 0;
+    /* the pickups' slot 3 is the stub 0x402ff0: the render loop's call (4) makes no blocks, so their model (one for all
+     * of them, a seed: Level_01's model 46, material 97) is never drawn; only their quads are (pick_fx_tick) */
+    if (slot3_stub(o->type)) return 0;
     if ((pass >= 2) != (fmode != 0) && pass != 1) return 0;   /* opaque packs: pass 0, or 2 and 3 when faded */
     if (pass == 2 && (fmode == 1 || cartoon)) return 0;      /* one draw: the second half only */
     int any = 0;

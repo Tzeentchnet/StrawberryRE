@@ -184,6 +184,54 @@ trajectories, 2 to 29 points; a Way needs at least 8 for the query to find a seg
 (`InsInstance.traj`), along with the press nodes' polygons and points (the floor, PLAYER_MOVE.md §5.1) and the marker
 list.
 
+### 4.1 The path follower `0x43fe40`
+
+Any other instance with a trajectory can move along it: the moving platforms, such as Level_01's cloud lift before
+the first gate. The scripts start them (Level_01 30 messages, Level_03 14, Level_04 8, Level_05 8, Level_07 2,
+Level_08 57). The trajectory's runtime record (0x18 bytes, at `+0x8c`):
+
+| field | what |
+|---|---|
+| T+0 | low 16 bits the point count; 0x10000 closed (not read here); 0x20000 running, 0x40000 paused, 0x80000 from the last point, 0x100000 looping, 0x200000 there and back, 0x400000 / 0x800000 facing (message 13) |
+| T+4 | the game clock `[0x50d174]+0x20` at the start |
+| T+8 | the time to run the path once |
+| T+0xc | the time run at a pause |
+| T+0x10 | the length: the segments' sum, in order (`0x43fcf0`, at the load, which also clears bits 17, 18 and 21..23) |
+| T+0x14 | the points, 16 bytes each (unk, x, y, z) |
+
+**The messages**, in the base handler `0x43a7d0` (only for an instance with a trajectory):
+
+| message | function | what |
+|---|---|---|
+| 10 [obj, dir, time] | `0x43fd60` | runs it once: 0x80000 = dir ≠ 1, bits 0x80000..0x200000 cleared first; T+8 = time × 0.01 (`0x4bb248`), T+4 = now |
+| 11 [obj, dir, time, pp] | `0x43fda0` | the same, looping, there and back when pp = 1; T+0xc = now too |
+| 12 [obj] | `0x43fdf0` | a running path pauses: 0x40000, T+0xc = now − T+4 |
+| 13 [obj, a, b] | `0x4402a0` | the facing bits (no script sends it) |
+| 17 [obj] | `0x43fe20` | a paused one runs on: T+4 = now − T+0xc |
+
+After 10 and 11 the handler puts `+0xc` at the path's first point, or its last when reversed, and re-cells the
+object there (`0x413ab0(0)`).
+
+**The follower** `0x43fe40` runs from the clock `0x4438a0` (`0x4438d8`) whenever it poses an instance with a
+trajectory. It sets `+8` bit 0x20, so the object is on the dynamic list and the clock no longer relinks it. While the
+path runs:
+
+1. t = now − T+4. Not looping and t ≥ T+8: the path stops (0x20000 cleared) and frac = 1. Otherwise q = t / T+8,
+   frac = q − floor(q) (below 0: 1 − frac, the floor + 1); with 0x200000 an odd floor turns the way round.
+2. d = frac × T+0x10. From the first point (from the last when reversed) it sums the segments' lengths until d is not
+   beyond the sum; there `+0xc` = the segment's start + its unit vector × (d less the segments before). All in floats
+   (x87 at 24 bits). A d past the sum leaves `+0xc` as it was.
+3. With 0x400000 it turns the object to face along the segment (not ported).
+
+The floor, walls and ray queries call slot 3 when `+0x64` is not this frame's, so a platform is moved before she
+tests it.
+
+**The port** (`src/view.c`): `traj_msg` (10, 11, 12, 17) and `traj_step` in `obj_clock`. `traj_fresh` runs the clock
+for a stale instance with a path in `inst_floor`, `inst_wall` and `inst_ray`. `--anim-log` gains TRAJ (each message)
+and TRAJF (each pose of a running path) lines. Checked (step 136): `out/b135/ttr.py` traces the original's follower.
+Under its frames (`out/b135/tpair.py`) Level_01's lift 0x6e6 is bit-exact in 1,661 of 1,662 poses over 20 s; the one
+left is the first frame's quarter tick. On Level_05 the message starts (dir, time) equal the original's.
+
 ## 5. CAMERA (engine object 0x30 bytes, vtable `0x4bbeb8`)
 
 ```

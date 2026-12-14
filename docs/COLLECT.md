@@ -26,6 +26,11 @@ view (`0x423610`); `+0x175` keeps the last frame's value. The base ctor sets `+0
 or (5000 × 5)² when the level index (`App+0x3f0`, VM.md §9.1) is 1, 5, 10 or 12, that is MG_01, MG_03, MG_05 and
 MG_06.
 
+**Not drawn.** The pickup classes' slot 3 is the stub `0x402ff0` (types 20, 21 and 23..26). The render loop's
+call (4) makes no blocks, so their model is never drawn. On Level_01 it is one model for all 709 (model 46, the seed's
+material 97). Only their quads are drawn (§3, §4: pictures 47, 48 or 55 and their glow). Until step 136 the port drew
+the model too, so every pickup showed a seed over its own picture.
+
 ## 2. Who takes them
 
 The scripts. Each pickup has a volume, and its object's code sends **300 [obj]** when she is in it:

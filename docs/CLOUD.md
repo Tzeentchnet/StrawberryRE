@@ -121,3 +121,7 @@ quad, in floats in the original's order. `src/view.c`:
   picks move with it.
 
 Not traced: the puffs' points and quads against the original's memory, and her jump up through a cloud.
+
+The clouds with a trajectory move along it ([FORMAT_INS.md](FORMAT_INS.md) §4.1, step 136): Level_01's 27 of
+them, among them the lift before the first gate (0x6e6: 4 s down and up, there and back). Their puffs follow their
+press node. Set on the lift at 60.5 s, she rides it between y 326 and 605.
