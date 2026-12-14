@@ -7827,6 +7827,14 @@ static void script_drain(World *w, Script *sc)
                    m->id != 488 && m->id != 340 && m->id != 345 && m->id != 12 && m->id != 17))
             continue;
         switch (m->id) {
+        case 115:   /* [inst, on] (the base handler 0x43a7d0, 0x43a7fa): +8 bit 0x40 = on != 0, so the floor, wall
+                     * and ray queries skip it (docs/FADE.md §3). The scripts send [inst, 1] at the load to plain
+                     * instances (vtable 0x4bc270, no message 1200): Level_01's 120 and Level_08's 63 bramble bushes
+                     * (model 23 / 22, one press node each), which she falls through into the pit, and one of
+                     * Level_03's model 17. Nothing clears it there: they have no fade tick and no class reset */
+            o->gone = m->args[1] != 0;
+            if (w->animlog) fprintf(w->animlog, "NOQUERY %d %u %u\n", vm->time, slot, o->gone);
+            break;
         case 10: case 11: case 12: case 17:   /* the base handler 0x43a7d0: an instance's path */
             if (o->model >= 0) traj_msg(w, o, m, vm_now(w, vm->time));
             break;

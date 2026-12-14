@@ -58,7 +58,11 @@ type 60 (`0x46ca10`), types 24–26 (1 in their slot 34), the player's object `+
 The end of the tick compares the new `+0x78` with 0.9 (`0x4bbd40`) and the old one. Going above 0.9 sets bit `0x40`
 (`0x456a08`); going below clears it (`0x456a31`). Six queries of the base class skip an object with the bit, along
 with detached ones: the floor `0x438bd0`, the walls `0x439950`, and `0x438520`, `0x439210`, `0x43c180`, `0x43ca80`
-(each `and ecx, 0x40; cmp cl, 0x40`). An object faded out can no longer be stood on or bumped into. The draw does not
+(each `and ecx, 0x40; cmp cl, 0x40`). An object faded out can no longer be stood on or bumped into. Message
+**115 [obj, on]** of the base handler `0x43a7d0` (`0x43a7fa`) sets the bit to on ≠ 0 directly. The scripts send
+[obj, 1] at the load to 184 plain instances (no message 1200, so no fade tick clears it): Level_01's 120 and Level_08's
+63 bramble bushes (models 23 and 22, one press node each) and one of Level_03's model 17. So she falls through the
+brambles into the pit rather than standing on them (step 139; `--anim-log` NOQUERY). The draw does not
 test it: the render loop `0x402f4c` calls slot 3 with 4 for every listed object that passed its cull (`+8` bit
 `0x80`).
 
