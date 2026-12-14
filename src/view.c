@@ -937,20 +937,28 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
     int nq = nc + nw;
     int nf0 = w->paused ? 0 : w->nflutq;   /* tool 4's butterflies (0x48ad70, list 4): after the clouds */
     int nf = nf0 + (w->paused ? 0 : g_nareaq);   /* then type 302's (0x496250, list 4) */
-    int total = ns + nq + nf;
+    /* type 25's FX (0x49aa50): one entry of list 5 a timer, its two quads, sorted at her middle; made straight into
+     * the renderer's list (R+0x450), so drawn in tool 3's sequence too */
+    static int shq[PART_T_MAX];
+    int nh = 0;
+    for (int i = 0; i < pp->nt; i++)
+        if (pp->tl[i].fn == PART_T_SHIELD && pp->tl[i].pw_on) shq[nh++] = i;
+    int total = ns + nq + nf + nh;
     if (!total) return;
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
     static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + HIVEQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 +
-                     SWAYQ_MAX + FLUTTER_N + AREAQ_MAX];
+                     SWAYQ_MAX + FLUTTER_N + AREAQ_MAX + PART_T_MAX];
     static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + HIVEQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 +
-                       SWAYQ_MAX + FLUTTER_N + AREAQ_MAX];
+                       SWAYQ_MAX + FLUTTER_N + AREAQ_MAX + PART_T_MAX];
     int n = 0;
     for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets', the
                                          * sprite module's, the clouds' */
         const float *pos;
-        if (i >= ns + nq + nf0)
+        if (i >= ns + nq + nf)
+            pos = pp->tl[shq[i - ns - nq - nf]].pos;
+        else if (i >= ns + nq + nf0)
             pos = g_areaq[i - ns - nq - nf0].sort;
         else if (i >= ns + nq)
             pos = w->flutq[i - ns - nq].sort;
@@ -990,6 +998,21 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
             PartVert pv[6];
             StsVertex v[6];
             RhiTexture *t;
+            if (i >= ns + nq + nf) {   /* type 25's FX: list 5, common image 110 */
+                PartVert hv[12];
+                StsVertex sv[12];
+                if (!pass || !(t = text_texture(dev, w, 110)) ||
+                    !part_shield_quads(&pp->tl[shq[i - ns - nq - nf]], &cam, hv))
+                    continue;
+                for (int j = 0; j < 12; j++) {
+                    sv[j].x = hv[j].x, sv[j].y = hv[j].y, sv[j].z = hv[j].z;
+                    sv[j].color = hv[j].c;
+                    sv[j].u = hv[j].u, sv[j].v = hv[j].v;
+                }
+                rhi_set_texture(dev, 0, t);
+                rhi_draw_immediate(dev, RHI_TRIANGLES, sv, 12, sizeof sv[0]);
+                continue;
+            }
             if (i >= ns + nq) {   /* a butterfly of tool 4 or of an area: list 4 */
                 const FlutterQuad *q = i >= ns + nq + nf0 ? &g_areaq[i - ns - nq - nf0] : &w->flutq[i - ns - nq];
                 if (pass || !(t = text_texture(dev, w, q->img))) continue;
@@ -4531,6 +4554,10 @@ static void part_log(World *w, int32_t t)
         fprintf(w->animlog, "PARTT %d %d fn=%d t=%.4f life=%.4f age=%.4f pos=%.2f,%.2f,%.2f start=%.2f,%.2f,%.2f "
                 "target=%d na=%.4f ang=%.4f nb=%.4f\n", t, i, p->fn, p->t, p->life, p->age, p->pos[0], p->pos[1],
                 p->pos[2], p->start[0], p->start[1], p->start[2], p->target, p->next_a, p->ang, p->next_b);
+        if (p->fn == PART_T_SHOE || p->fn == PART_T_SHIELD || p->fn == PART_T_BOUNCE)   /* the power-ups' FX */
+            fprintf(w->animlog, "POWFX %d %d fn=%d on=%d pw=%.9g,%.9g,%.9g,%d u=%d col=%08x s=%.9g last=%.9g,%.9g,%.9g\n",
+                    t, i, p->fn, p->pw_on, p->pw_a, p->pw_b, p->pw_c, p->pw_n, p->pw_u, p->pw_col, p->pw_s, p->last[0],
+                    p->last[1], p->last[2]);
     }
     for (int i = 0; i < pp->nb; i++) {
         const Particle *p = &pp->b[i];
@@ -4598,6 +4625,38 @@ static int ph_marker1(void *c, int32_t slot, int32_t idx, float p0[3], float p1[
     if (!w->obj || slot < 0 || (uint32_t)slot >= w->ins.nslots) return 0;
     return obj_marker_mask_pts(w, &w->obj[slot], w->vm ? vm_now(w, w->vm->time) : 0, 1, idx, p0, p1);
 }
+static float ph_power(void *c, int k)
+{
+    const Player *p = &((World *)c)->player;
+    return ((World *)c)->player_slot < 0 ? 0.0f : k == 0 ? p->boost : k == 1 ? p->bounce : p->shield;
+}
+static int ph_her_pos(void *c, float out[3])
+{
+    World *w = c;
+    if (w->player_slot < 0) return 0;
+    memcpy(out, w->player.pos, 3 * sizeof *out);
+    return 1;
+}
+/* 0x452ee0(0), 0x435360(mask, out, 2): the world matrix of her first mesh node whose N+0xc holds the mask, posed now */
+static int ph_her_node(void *c, uint32_t mask, float m[3][4])
+{
+    World *w = c;
+    if (w->player_slot < 0 || !w->obj) return 0;
+    const Obj *me = &w->obj[w->player_slot];
+    if (me->model < 0) return 0;
+    const InsModel *md = &w->ins.model[me->model];
+    int node = -1;
+    for (uint32_t i = 0; i < md->nmesh && node < 0; i++)
+        if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head2 & mask) == mask)
+            node = (int)md->mesh[i];
+    if (node < 0) return 0;
+    int a;
+    float f;
+    obj_pose(w, me, w->vm ? vm_now(w, w->vm->time) : 0, &a, &f);
+    if (!w->pose) return 0;
+    memcpy(m, w->pose[node].m, 12 * sizeof(float));
+    return 1;
+}
 static GasJet *ph_jet(void *c, int32_t slot)
 {
     World *w = c;
@@ -4642,7 +4701,7 @@ static void cam0_axes(World *w, PartAxes *a)
 
 /* her slot 36, 0x453c70(hit {obj, ..., kind, index}): the swarm's {0, kind 0} (src/swarm.c) and her physics' contacts
  * {obj, kind 2} (player_contacts). Refused in state 2 (+0x25c), while a push runs (+0x75c), while the lock +0x2f8 runs
- * or tool 3's sequence is on. With an object and +0xd2c running (0x454e60, from type 26's 0x46e170; not ported, so 0)
+ * or tool 3's sequence is on. With an object and +0xd2c running (0x454e60, from type 25's take 0x46e170)
  * the object would be converted by the wand's table (0x4560c0, 0x455de0) in place of the hurt. Kinds 0 and 2: pushed
  * for clip 28's length (0x479d10), kind 0 back from her facing, kind 2 back along the Way she is on (+0x674 negated
  * unless +0x29f, that is the Way's tangent negated) or else from her facing; then request 28 after a reset; the
@@ -7888,10 +7947,11 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
         }
     } else if (o->type >= 24 && o->type <= 26) {
         /* the power-ups' slot 34 (0x46df80, 0x46e170, 0x46e380), while the respawn clock +0x178 is not above 0: the
-         * take's FX (0x49b370, 0x49b000, 0x49b200: list V, not ported), sound 6, her field = +0x17c through 0x454e40
+         * take's FX (0x49b370, 0x49b000, 0x49b200: list T, part_power_fx), sound 6, her field = +0x17c through 0x454e40
          * (24: +0xd24), 0x454e60 (25: +0xd2c) or 0x454e80 (26: +0xd28), each of which asks the music director for
          * mode 2 (Bonus); then +0x178 = 4, +0x78 = 1 (hidden), +0x174 = 0 */
         if (!(o->pick_clock > 0) && w->player_slot >= 0) {
+            if (w->part) part_power_fx(w->part, (int)o->type, o->pow_len);
             snd_event(6, NULL, NULL);
             snd_director(2);
             Player *p = &w->player;
@@ -10585,6 +10645,12 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
                 hud_fork_draw(&w->q2d, &w->font, &w->bank, w->lbank.data ? &w->lbank : NULL, f->overlay_y, f->blink,
                               f->right, f->img, f->overlay, f->fade);
         }
+    for (int i = 0; w->part && !w->paused && i < w->part->nt; i++) {   /* the shoe's strips (0x49b240, the pool's walk) */
+        const PartTimer *t = &w->part->tl[i];
+        if (t->fn != PART_T_SHOE || !t->pw_on) continue;
+        const uint32_t cc[4] = { t->pw_col, t->pw_col, t->pw_col, t->pw_col };
+        text_quad_int(&w->q2d, &w->bank, 113, 0, t->pw_n, 1524, 254, t->pw_u, 0, 381, 127, cc, 0x207);
+    }
     if (w->swarm.icon && w->have_vp && !w->paused) {   /* 0x45da10 from Game::Frame, before the HUD's quads */
         const float *c = w->swarm.icon_at;
         const Mat4 *vp = &w->frame_vp;
@@ -11340,7 +11406,8 @@ next_level:
         w.part = &g_part;   /* the pool's lists are emptied with the level (0x48d610 from 0x4879b0, in LoadLevel at 0x40679d) */
         part_clear(w.part);
         w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w, ph_shake, ph_obj_seen, ph_frozen, ph_launch,
-                                   ph_jet, wh_eye, ph_obj_d2, ph_marker1, ph_spr_flash };
+                                   ph_jet, wh_eye, ph_obj_d2, ph_marker1, ph_spr_flash, ph_power, ph_her_pos,
+                                   ph_her_node };
         g_nglow = g_npick = 0;
     }
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */

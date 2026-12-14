@@ -1116,6 +1116,163 @@ static void gift_trail(Particle *p, float dt)
     p->size = (float)(dt * 10.0f) + p->size;   /* 0x4bb238 */
 }
 
+/* 0x49b370 / 0x49b000 / 0x49b200 (the power-ups' takes 0x46df80, 0x46e170, 0x46e380 with their +0x17c) */
+void part_power_fx(ParticlePool *pp, int type, float len)
+{
+    if (type == 24) {
+        for (int i = 0; i < 2; i++)
+            for (int j = 0; j < 2; j++) {
+                PartTimer *t = take_t(pp);
+                if (!t) continue;
+                t->fn = PART_T_SHOE;   /* +0x4c 0x49b240 */
+                t->life = len;
+                t->pw_n = 127 * i + 300 * j;   /* +0x20: edi + esi */
+                t->pw_c = 0;                   /* +0x28 */
+                t->pw_a = (float)i * 64.0f;    /* +0x1c: 0x4bd4bc */
+                float x = (float)((float)(j * i) * 0.1f), y = (float)((float)j * 0.1f);   /* 0x4bb240 */
+                t->pw_b = (float)((float)((float)(x + y) + (float)((float)i * 0.1f)) + 0.5f);   /* +0x24, 0x4bbd50 */
+                t->pw_on = 0;
+            }
+    } else if (type == 25) {
+        PartTimer *t = take_t(pp);
+        if (!t) return;
+        t->life = len;
+        t->fn = PART_T_SHIELD;   /* +0x4c 0x49aa50 */
+        t->pw_n = (int32_t)(crt_rand() % 0x80u);   /* +0x1c: 0x41ffd0(0, 0x80) */
+        t->pw_b = 0.8f;   /* +0x24: 0x3f4ccccd */
+        t->pw_a = 4.0f;   /* +0x20: 0x40800000 */
+        t->pw_c = 0;      /* +0x28 */
+        t->pw_on = 0;
+    } else if (type == 26) {
+        PartTimer *t = take_t(pp);
+        if (!t) return;
+        t->fn = PART_T_BOUNCE;   /* +0x4c 0x49b060 */
+        t->life = len;
+        t->last[0] = t->last[1] = t->last[2] = 0;   /* +0x24..+0x2c; +0x1c the node's mask 0x4000000 */
+        t->pw_on = 0;
+    }
+}
+
+/* 0x49b240: the shoe's strip */
+static void shoe_t(ParticlePool *pp, PartTimer *t, float dt)
+{
+    t->pw_on = 0;
+    if (!pp->host.power || !(pp->host.power(pp->host.ctx, 0) > 0.0f)) {   /* +0xd24 */
+        t->life = 0;
+        return;
+    }
+    if (t->age < 0.3f)   /* 0x4bc314 */
+        t->pw_c = (float)(dt * 423.33331298828125f) + t->pw_c;   /* 0x4bf0dc */
+    else if ((float)(t->life - 0.7f) < t->age) {   /* 0x4bc318 */
+        t->pw_c = t->pw_c - (float)(dt * 181.42857360839844f);   /* 0x4bf0d8 */
+        if (t->pw_c < 0.0f) t->pw_c = 0;
+    }
+    uint32_t a = (uint32_t)fistp_f(t->pw_c);
+    t->pw_col = ((((a | 0xfffffe00u) << 8) | a) << 8) | a;
+    t->pw_a = (float)((float)(dt * t->pw_b) * 508.0f) + t->pw_a;   /* 0x4bf0d4 */
+    if (t->pw_a > 127.0f) t->pw_a = 0;   /* 0x4bc06c */
+    t->pw_u = fistp_f(t->pw_a);
+    t->pw_on = 1;
+}
+
+/* 0x49aa50: type 25's two quads about her middle */
+static void shield_t(ParticlePool *pp, PartTimer *t, float dt)
+{
+    t->pw_on = 0;
+    if (!pp->host.power || !(pp->host.power(pp->host.ctx, 2) > 0.0f)) {   /* +0xd2c */
+        t->life = 0;
+        return;
+    }
+    float her[3] = { 0, 0, 0 };
+    if (pp->host.her_pos) pp->host.her_pos(pp->host.ctx, her);   /* 0x44cab0(0)+0xc */
+    t->pos[0] = her[0], t->pos[1] = her[1] + 100.0f, t->pos[2] = her[2];   /* 0x4bb258 */
+    if (t->age <= 0.4f)   /* 0x4bd2bc */
+        t->pw_c = (float)(dt * 2.5f) + t->pw_c;   /* 0x4bf064 */
+    else if (t->age < 0.6f)   /* 0x4bd2c0 */
+        t->pw_c = t->pw_c - dt;
+    t->pw_s = (float)((float)(t->pw_c * t->pw_b) * 8.0f);   /* 0x4bb230 */
+    float r = (float)((float)(t->pw_a * t->t) * 512.0f);   /* 0x4bd4ac */
+    t->pw_u = fistp_f(r) + t->pw_n;
+    int32_t a;
+    float x = t->life - 0.5f;
+    if (x < t->age)
+        a = fistp_f((float)((float)(1.0f - (float)((float)(t->age - x) * 2.0f)) * 64.0f));
+    else {
+        int32_t n = fistp_f((float)(t->age * 100.0f)) % 80;
+        a = n <= 40 ? n + 64 : 128 - n;
+    }
+    uint32_t u = (uint32_t)a;
+    t->pw_col = ((((u | 0xffffff00u) << 8) | u) << 8) | u;
+    t->pw_on = 1;
+}
+
+/* 0x49b060: type 26's trail */
+static void bounce_t(ParticlePool *pp, PartTimer *t)
+{
+    if (!pp->host.power || !(pp->host.power(pp->host.ctx, 1) > 0.0f)) {   /* +0xd28 */
+        t->life = 0;
+        return;
+    }
+    float m[3][4] = { { 0 } };
+    if (pp->host.her_node) pp->host.her_node(pp->host.ctx, 0x4000000u, m);
+    float p[3];
+    for (int k = 0; k < 3; k++) p[k] = m[k][3] - (float)(m[k][2] * 20.0f);   /* 0x4bbdf4 */
+    float dx = t->last[0] - p[0], dy = t->last[1] - p[1], dz = t->last[2] - p[2];
+    float d2 = (float)((float)(dz * dz) + (float)(dy * dy)) + (float)(dx * dx);
+    if (!(d2 > 3600.0f)) return;   /* 0x4bd6e8 */
+    Particle *b = part_take(pp);
+    if (!b) return;
+    b->age = 0;
+    b->life = 1.0f;
+    b->fn = PART_POWER_TRAIL;   /* +0x88 0x49b1c0 */
+    b->img = 111;   /* the common bank's + 0x8748 */
+    b->kind = 5;
+    b->uv = 0;
+    b->ang = (int32_t)(crt_rand() % 0x200u);   /* 0x41ffc0(0x200) */
+    b->rgba[0] = b->rgba[1] = b->rgba[2] = 0x80;
+    b->size = 80.0f;   /* 0x42a00000 */
+    b->rgba[3] = 0xff;
+    memcpy(b->pos, p, sizeof p);
+    memcpy(t->last, p, sizeof p);
+}
+
+/* 0x49b1c0 */
+static void power_trail(Particle *p)
+{
+    uint8_t g = (uint8_t)fistp_f((float)((float)(1.0f - p->t) * 128.0f));   /* 0x4bb250, 0x4bb234 */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
+}
+
+int part_shield_quads(const PartTimer *t, const PartAxes *cam, PartVert out[12])
+{
+    if (t->fn != PART_T_SHIELD || !t->pw_on) return 0;
+    const float *ct = hud_cos_table(), *st = hud_sin_table();
+    const float *R = cam->r, *U = cam->u, *F = cam->f, *C = t->pos;
+    float fv[3];
+    for (int k = 0; k < 3; k++) fv[k] = F[k] * 20.0f;   /* 0x4bbdf4 */
+    for (int q = 0; q < 2; q++) {
+        int32_t a1 = q * 256 + (q ? -t->pw_u : t->pw_u), a = a1 & 511, b = (a1 - 128) & 511;
+        float ax = (float)((float)(ct[a] * t->pw_s) * 40.0f), ay = (float)((float)(st[a] * t->pw_s) * 40.0f);   /* 0x4bd2c4 */
+        float bx = (float)((float)(ct[b] * t->pw_s) * 40.0f), by = (float)((float)(st[b] * t->pw_s) * 40.0f);
+        const float cc[4] = { -ax - bx, bx - ax, bx + ax, ax - bx };
+        const float dd[4] = { by + ay, ay - by, -ay - by, by - ay };
+        float v[4][3];
+        for (int c = 0; c < 4; c++)
+            for (int k = 0; k < 3; k++)
+                v[c][k] = (float)((float)((float)(R[k] * cc[c]) + (float)(U[k] * dd[c])) + fv[k]) + C[k];
+        static const int idx[6] = { 0, 2, 3, 1, 2, 0 };
+        static const float uv[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+        for (int j = 0; j < 6; j++) {
+            PartVert *o = &out[q * 6 + j];
+            int c = idx[j];
+            o->x = v[c][0], o->y = v[c][1], o->z = v[c][2];
+            o->c = t->pw_col;
+            o->u = uv[c][0], o->v = uv[c][1];
+        }
+    }
+    return 1;
+}
+
 /* 0x492c80 */
 /* 0x49d760, one of message 1510's: with a the age (life 1), (c, s) the tables' turn idx (+0x58) normalized and k
  * its speed (+0x5c): v = (a k c, 0, a k (s - a^2)), turned by the frame of its way (+0x6c, 0x489640), then by the
@@ -1419,6 +1576,9 @@ void part_frame(ParticlePool *pp, float dt)
             else if (t->fn == PART_T_SPRFLASH) spr_flash_t(pp, t, dt);
             else if (t->fn == PART_T_CRATE) crate_hit_t(pp, t, dt);
             else if (t->fn == PART_T_GIFT) gift_t(pp, t, dt);
+            else if (t->fn == PART_T_SHOE) shoe_t(pp, t, dt);
+            else if (t->fn == PART_T_SHIELD) shield_t(pp, t, dt);
+            else if (t->fn == PART_T_BOUNCE) bounce_t(pp, t);
             else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
                 GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
                 if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
@@ -1467,6 +1627,7 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_FX1511_TAIL: fx1511_spoke(pp, p, dt, 1); break;
             case PART_GIFT: gift_upd(p, dt); break;
             case PART_GIFT_TRAIL: gift_trail(p, dt); break;
+            case PART_POWER_TRAIL: power_trail(p); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);

@@ -3380,3 +3380,25 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       into view and its sparkles take the 3 rand() draws the original's census has at `0x49a9df`.
     - **Not ported.** The power-ups' FX of list V (the takes' and hers while one runs); her jump's voice
       (0x48 + rand() % 6) as before.
+147. ~~The power-ups' FX (`0x49b370`, `0x49b000`, `0x49b200`).~~ Done 2026-12-14 ([docs/PARTICLE.md](PARTICLE.md) §26,
+    [docs/COLLECT.md](COLLECT.md) §8). The item step 146 left.
+    - **Found.** They are not list V: each take starts timers of list T that run for the take's length, or until her
+      clock runs out (then the update sets the life to 0 and draws nothing). The shoe's four timers (`0x49b240`) each
+      draw a band of speed lines across the screen through the integer screen quad `0x421a20` (common image 113,
+      1524 × 254 at y 0, 127, 300 or 427, the texels scrolled by speed × 508 a second and wrapped at 127, grey fading
+      in over 0.3 s and out over the last 0.7 s, added). Type 25's timer (`0x49aa50`, one rand() at the take) writes two
+      quads straight into the renderer's list 5: a starburst (image 110) about her middle, 20 toward the eye, turning
+      4 times over its life in opposite ways, its size easing in to 0.8 over 0.6 s and its grey pulsing 64..104.
+      Type 26's timer (`0x49b060`) takes the point 20 behind her node of mask `0x4000000` each frame and, once it is
+      60 from the last one, leaves a bubble there (list B, image 111, side 80, one rand(), fading over 1 s).
+    - **Ported.** `part_power_fx`, `shoe_t`, `shield_t`, `bounce_t`, `power_trail` and `part_shield_quads` in
+      `src/particle.c` (`PART_T_SHOE`, `PART_T_SHIELD`, `PART_T_BOUNCE`, `PART_POWER_TRAIL`); the host's `power`,
+      `her_pos` and `her_node`, the take's call, the strips in the frame's 2D list and the starburst in list 5 of
+      `draw_particles` in `src/view.c`; `--anim-log` POWFX lines.
+    - **Checked.** `out/b147/ptr.py` traces the original raw and `out/b147/run.sh` replays it through `out/b147/chk.c`:
+      Level_08's shoe (her set beside it at 13 s): 1,864 strip updates bit-exact; Level_03's type 25 (at 17 s): the
+      turn's rand() and 786 updates of 12 vertices bit-exact; Level_03's type 26 (at 17 s, three takes): 923 updates,
+      238 bubbles (point, turn, seed) and 9,464 bubble updates bit-exact. The port's own run lays the trail at the
+      original's cadence. Shots of the original (14 s, 18 s, 19 s) and the port's show the same strips, starburst and
+      bubbles.
+    - The 60 s logs against step 146 byte-equal on all 15 levels (no power-up is taken in them).

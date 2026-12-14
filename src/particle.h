@@ -17,11 +17,13 @@
  * 0x4912a0 (a pinwheel's spark near / far, type 240), 0x48b640 (a sparkle of tool 4's butterflies), 0x492360 (the
  * sprite module's glow that follows an object, type 130), 0x492c80 (a shard of type 11's hit, src/crate.c), 0x49d760
  * (one of message 1510's 14), 0x49d060 / 0x49d1b0 / 0x49d400 (message 1511's head, spokes and followers), 0x491610 (a
- * sparkle of the gift's butterfly, type 111), 0x4918e0 (one of an opened gift box's, type 27) */
+ * sparkle of the gift's butterfly, type 111), 0x4918e0 (one of an opened gift box's, type 27), 0x49b1c0 (one of
+ * type 26's trail) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
-       PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT };
+       PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT,
+       PART_POWER_TRAIL };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -74,9 +76,10 @@ typedef struct {
 /* the update 0x460f00: a gas jet's puff (src/gasjet.c); the update 0x494eb0: a bonus collector's take; the update
  * 0x491060: a pinwheel's sparks (type 240); the update 0x492560: a flash of type 130's landing (0x492420); the update
  * 0x492e20: type 11's hit (0x492de0), its countdown +0x1c in kclock; the update 0x4916e0: an opened gift box's
- * sparkles (0x4916b0), the box +0x1c in target, its clock +0x20 in kclock */
+ * sparkles (0x4916b0), the box +0x1c in target, its clock +0x20 in kclock; the updates 0x49b240, 0x49aa50 and
+ * 0x49b060: the power-ups' FX while her clock runs (types 24, 25 and 26, docs/COLLECT.md §8) */
 enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN,
-       PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT };
+       PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT, PART_T_SHOE, PART_T_SHIELD, PART_T_BOUNCE };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -101,6 +104,19 @@ typedef struct {
     /* a flash of type 130's landing (0x492420): its way +0x1c..+0x24 and its mark +0x28 (0x491de0) */
     float vel[3];
     SprMark mk;
+    /* the power-ups' (0x49b370, 0x49b000, 0x49b200; the player [0x4d554c]+0x9c at +0x30, +0x2c, +0x20 is the
+     * host's her): the shoe's strip: pw_a = +0x1c its scroll (0..127), pw_n = +0x20 its y, pw_b = +0x24 its speed,
+     * pw_c = +0x28 its grey; type 25's quads: pw_n = +0x1c their turn at the start, pw_a = +0x20 the turns (4),
+     * pw_b = +0x24 the size (0.8), pw_c = +0x28 the fade; type 26's: last = +0x24 the trail's last point */
+    float pw_a, pw_b, pw_c;
+    int32_t pw_n;
+    float last[3];
+    /* what the update gave the draw: the shoe's colour and scroll (fistp), type 25's colour, side and turn; pos is
+     * type 25's centre (her +0xc, 100 up); pw_on: drawn this frame */
+    uint32_t pw_col;
+    int32_t pw_u;
+    float pw_s;
+    uint8_t pw_on;
     int fn;                 /* PART_T_* */
 } PartTimer;
 
@@ -186,6 +202,13 @@ typedef struct {
     /* 0x492560's draw, a flash of type 130's landing: the sprite module's picture 8, side 100 pulsing, grey 0x80 at
      * alpha a, then 0x491e60(pos) with the mark m, into the frame's sprites */
     void (*spr_flash)(void *ctx, SprMark *m, const float pos[3], uint8_t a, float dt);
+    /* player 0's power-up clocks: 0 the shoe +0xd24, 1 type 26's +0xd28, 2 type 25's +0xd2c */
+    float (*power)(void *ctx, int k);
+    /* player 0's +0xc (0x44cab0(0)); 0 = none */
+    int (*her_pos)(void *ctx, float out[3]);
+    /* 0x452ee0(0) then 0x435360(mask, out, 2): the world matrix of her first mesh node whose N+0xc holds the mask,
+     * rows as the port's matrices (column 3 the point); 0 = none (the original reads its buffer as it is) */
+    int (*her_node)(void *ctx, uint32_t mask, float m[3][4]);
 } PartHost;
 
 #define PART_MAX 1000
@@ -244,6 +267,18 @@ void part_gift_fx(ParticlePool *pp, int32_t box);
  * rand() % 512) starts at pos + 3 x (rand01 x 40 - 20), its colour 3 x 0x41ffd0(40, 128) (rand() % 88 + 40), alpha
  * 0xff: 7 rand() a sparkle. Their update 0x491610: each channel fistp((1 - t) x its colour), side += dt x 10 */
 void part_gift_trail(ParticlePool *pp, float *clock, const float pos[3], float dt);
+/* a power-up's take FX (docs/COLLECT.md §8), list T for len s while her clock runs (the update ends the timer once
+ * it is not above 0):
+ * - type 24, 0x49b370: four strips (i, j in 0..1): their scroll i x 64, y 127 i + 300 j, speed (ij + j + i) x 0.1 +
+ *   0.5; each frame (0x49b240) the grey fades in over 0.3 s (x 423.33) and out over the last 0.7 (x 181.43, from 127),
+ *   the scroll += dt x speed x 508 (0 past 127), and a 0x421a20 quad at (0, y), 1524 x 254, texels (scroll, 0) +
+ *   (381, 127) of common image 113, grey with alpha 0xfe, added (0x207): part_shoe_quad;
+ * - type 25, 0x49b000: a turn of 0x41ffd0(0, 0x80) (1 rand()), 4 turns over its life, size 0.8; each frame
+ *   (0x49aa50) the fade += dt x 2.5 to 0.4 s, -= dt to 0.6 s, and two quads (part_shield_quads);
+ * - type 26, 0x49b200: each frame (0x49b060) the point 20 behind her node 0x4000000 (its third row); once it is 60
+ *   from the last one, a billboard there (life 1, image 111, list 5, side 80, a turn of rand() % 512, grey 0x80 alpha
+ *   0xff; 0x49b1c0: grey fistp((1 - t) x 128)) */
+void part_power_fx(ParticlePool *pp, int type, float len);
 
 /* 0x48e6c0(start, &target+0xc, ..): tool 3's spark from the wand's tip to an object, a timer of list T whose update
  * 0x48e760 spirals about the way and drops sparkles; its life (the distance x 0.00125) is returned, 0 with no room */
@@ -347,5 +382,7 @@ void part_quad(const Particle *p, const PartAxes *cam, PartVert out[6]);
 void part_streak(const Particle *p, const float eye[3], PartVert out[6]);
 /* the quad of one of list M (0x485d50): its matrix's rows 0 and 1 as its axes */
 void part_mquad(const PartMat *p, PartVert out[6]);
+/* type 25's two quads of 0x49aa50 (12 vertices, list 5, image 110, sorted at t->pos) in camera 0's axes; 0 = none */
+int part_shield_quads(const PartTimer *t, const PartAxes *cam, PartVert out[12]);
 
 #endif

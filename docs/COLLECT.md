@@ -365,14 +365,14 @@ scripts make 40 (21 of type 24, 2 of 25, 17 of 26; `out/b146/pw.py` lists them w
 gives her a clock for `+0x17c` seconds: 10 from the ctor, or message **305** [obj, n] (the handler `0x46e3f0`: n ×
 0.01, `0x4bb248`; Level_01's are 3 to 8 s).
 
-| type | ctor | vtable | slot 6 | slot 34 | her field | setter | picture | take's FX |
+| type | ctor | vtable | slot 6 | slot 34 | her field | setter | picture | take's FX ([PARTICLE.md](PARTICLE.md) §26) |
 |---|---|---|---|---|---|---|---|---|
 | 24, the shoe | `0x46de00` | `0x4be690` | `0x46de60` | `0x46df80` | `+0xd24` | `0x454e40` | `0x10069` | `0x49b370` |
 | 25 | `0x46dff0` | `0x4be728` | `0x46e050` | `0x46e170` | `+0xd2c` | `0x454e60` | `0x1006a` | `0x49b000` |
 | 26 | `0x46e1e0` | `0x4be7c0` | `0x46e260` | `0x46e380` | `+0xd28` | `0x454e80` | `0x1006b` | `0x49b200` |
 
-- **Take** (slot 34, message 300), while the respawn clock `+0x178` is not above 0: the take's FX (list V, not
-  ported), sound 6 (`0x456200(6, 0)`), her field = `+0x17c` through the setter, which first asks App's music
+- **Take** (slot 34, message 300), while the respawn clock `+0x178` is not above 0: the take's FX (timers of list T
+  that last `+0x17c` s or until her clock runs out), sound 6 (`0x456200(6, 0)`), her field = `+0x17c` through the setter, which first asks App's music
   director for mode 2, Bonus.wav ([SOUND.md](SOUND.md) §5); then `+0x178` = 4, `+0x78` = 1 (hidden), `+0x174` = 0.
 - **Tick** (slot 6): as the energy pickups' (§4). While `+0x178` runs it counts down by the game's dt; at 0 the
   object comes back (slot 2 `0x46e240`) once her feet + 70 up are 130 away, else it waits a frame. Otherwise the
@@ -390,21 +390,22 @@ gives her a clock for `+0x17c` seconds: 10 from the ctor, or message **305** [ob
   she faces when the stick is in its dead zone. The ground's clip choice `0x47c710` takes the pace as 1
   (`0x47c883`) and posts 13 for the start (`0x47cdfb`, 9 without), 14 for the run (`0x47caf5`, `0x47c9d8`: not
   rescaled) and 17 in the run's half turn (`0x47c8d4`, 16 without). The air's `0x47cf10` posts 12 for a landing
-  while she steers (`+0x658` = 2; 11 without the shoe, 23 when she does not steer). Her FX `0x49b240` (list V, a
-  screen quad of the common bank's + 0x89b8 while `+0xd24` > 0) is not ported.
+  while she steers (`+0x658` = 2; 11 without the shoe, 23 when she does not steer). Its FX `0x49b240`: four bands of speed lines
+  across the screen (common image 113, added).
 - **Type 26, `+0xd28`.** Each update of state 0 with the jumper free (`+0x280`) and her on the ground (vtable
   `+0xa4`) starts a big jump (`0x4534dd` → `0x44d150(1)`: set 1, forced); its start `0x44d0d0` plays sound 0x64 as
-  well as her voice. No long fall's hurt (the air's state 4, `0x47d014`). Its FX `0x49b060` is not ported.
+  well as her voice. No long fall's hurt (the air's state 4, `0x47d014`). Its FX `0x49b060`: a trail of bubbles (image 111) behind her.
 - **Type 25, `+0xd2c`.** Her hurt (slot 36, `0x453cf3`): with an object whose entry the wand's table has
   (`0x4560c0`), that object is converted (`0x455de0`, [TOOLS.md](TOOLS.md) §9) and she is not hurt. No long fall's
-  hurt either. Its FX `0x49aa50` is not ported.
+  hurt either. Its FX `0x49aa50`: two glows (image 110) turning about her middle.
 
 **Port.** `Obj.pow_len`, the take in `pickup`, message 305, the tick in `pick_fx_tick` (quads `part_power_glow`,
 sparkles `part_orbit(…, 2)`) and the respawn with the energy pickups' (`energy_tick`) in `src/view.c`; her fields
 `Player.boost`, `bounce`, `shield` in `src/player.h`, their effects in `src/player.c` (`player_params`,
 `player_steer`, `player_ground`, `player_air`) and `player_hurt`; the clocks and the music in her update.
 `--anim-log`: `POWER t slot type= len=` for a take, `POWEREND t k` (0 the shoe, 1 type 26, 2 type 25), `SHIELD t
-obj= entry=` for a conversion.
+obj= entry=` for a conversion. The takes' FX (step 147): `part_power_fx` in `src/particle.c`, checked bit for bit against the
+original's ([PARTICLE.md](PARTICLE.md) §26).
 
 **Checked** (2026-12-14) with `out/b130/wc.py Level_08 --seconds 24 --keys "199:USE" --set-pos 13:8989,1100,1832`
 (her feet each tick in the original) against the port's INFO lines: the shoe 0x78f (slot 1935, 305 [.., 700]) taken

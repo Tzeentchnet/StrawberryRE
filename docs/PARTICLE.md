@@ -19,7 +19,7 @@ replaced by the last one (`0x48de70(list, i)`, a copy):
 |---|---|---|---|---|---|---|
 | T (0) | 0x58 | `+0` | `+0x70cb0` | 1000 | `0x48dd80` (25 callers) | timers: an update `+0x4c`, one per camera `+0x50`, an end `+0x54`; nothing drawn (§6) |
 | B (1) | 0x94 | `+0x157c0` | `+0x70cb4` | 1000 | `0x48ddc0` (41 callers) | billboards (§2) |
-| V (2) | 0x90 | `+0x399e0` | `+0x70cb8` | — | — | quads drawn through `0x485880` (not read further) |
+| V (2) | 0x90 | `+0x399e0` | `+0x70cb8` | — | — | quads drawn through `0x485880` (not read further; the power-ups' FX are timers of T, §26) |
 | M (3) | 0xa4 | `+0x5cc60` | `+0x70cbc` | 500 | `0x48de20` (`0x48eb30`, `0x49c570`) | quads by their own matrix (§7) |
 
 **The frame.** Game::Frame calls `0x487a70` at `0x4032ef`, after the VM's tick and before the HUD's `0x402d10`. It
@@ -815,3 +815,63 @@ user left (0xff in the traces); the port sets 0xff.
 **The port** (step 145): `part_gift_fx` / `gift_t` / `gift_upd` (`PART_T_GIFT`, `PART_GIFT`; the speed in `org`) and
 `part_gift_trail` / `gift_trail` (`PART_GIFT_TRAIL`; the colour in `Particle.col`) in `src/particle.c`. Checked bit
 for bit with `out/b145/run.sh` (COLLECT.md §7): 41 of the box's and 84 of the trail's on Level_01.
+
+## 26. The power-ups' FX (lists T and B, a screen quad, a quad of list 5)
+
+From the power-ups' takes (types 24..26, [COLLECT.md](COLLECT.md) §8), each with the take's length (`+0x17c`). Not
+list V: all three are timers of list T (`0x48dd80`) whose update draws, or adds billboards, while her clock runs. Each
+keeps the player (`[0x4d554c]+0x9c`) and, when her clock is no longer above 0, sets its life to 0 and draws nothing
+(the walk takes it out at its next turn). A second take while one runs adds a second timer: both run.
+
+**The shoe** `0x49b370(at, len)`: four timers (i, j in 0..1, i the outer): life len, the update `0x49b240`, `+0x1c`
+(the scroll) = i × 64, `+0x20` (y) = 127 i + 300 j, `+0x24` (speed) = ((ij × 0.1 + j × 0.1) + i × 0.1) + 0.5, `+0x28`
+(grey) = 0. The update, with her `+0xd24`: while age < 0.3 grey += dt × 423.33 (`0x4bf0dc`, 127 / 0.3); else once
+life − 0.7 < age, grey −= dt × 181.43 (`0x4bf0d8`, 127 / 0.7), not below 0. scroll += dt × speed × 508 (`0x4bf0d4`), 0
+once above 127. Then `0x421a20` (the integer screen quad, [TEXT.md](TEXT.md) §2) at (0, y), 1524 × 254, texels
+(fistp(scroll), 0) + (381, 127) of common image 113 (`+ 0x89b8`), the four colours ((a | 0xfffffe00) << 16) | a << 8 |
+a with a = fistp(grey) (grey a, alpha 0xfe), flag `0x207` (added). So four bands of speed lines, two of them half
+hidden below the screen, sweep across it while the shoe runs, fading in over 0.3 s and out over its last 0.7 s.
+
+**Type 25** `0x49b000(at, len)`: one timer: life len, the update `0x49aa50`, `+0x1c` a turn `0x41ffd0(0, 0x80)` (rand()
+% 128), `+0x20` = 4, `+0x24` = 0.8, `+0x28` (fade) = 0. The update, with her `+0xd2c`:
+
+- C = her `+0xc` (`0x44cab0(0)`), 100 up; camera 0's rows R, U, F (`0x40c130(0)`: c0 the unmirrored right, c1 up, c2
+  forward, DIALOG.md §2);
+- while age ≤ 0.4 fade += dt × 2.5; else while age < 0.6 fade −= dt (so it settles at 0.8);
+- s = fade × 0.8 × 8; the turn r = fistp(4 × t × 512) + `+0x1c`;
+- a = fistp((1 − (age − (life − 0.5)) × 2) × 64) in the last 0.5 s, else with n = fistp(age × 100) % 80: n + 64 up to
+  40, 128 − n above (a pulse 64..104 over 0.8 s); the colour 0xff000000 | a × 0x10101;
+- straight into the renderer's list 5 (`R+0x450`, as the streak; 12 vertices of FVF `0x142`, sorted at C): for k =
+  0, 1 a quad of turn k × 256 + r (k = 0) or − r (k = 1): with A = (cos a, sin a) × s × 40 and B = (cos(a − 128),
+  sin(a − 128)) × s × 40 from the 512-step tables, its corners C + F × 20 + R × x + U × y with (x, y) = (−A.x − B.x,
+  A.y + B.y), (B.x − A.x, A.y − B.y), (B.x + A.x, −A.y − B.y), (A.x − B.x, B.y − A.y), uvs (0, 0), (1, 0), (1, 1),
+  (0, 1), as two triangles v0 v2 v3, v1 v2 v0, of common image 110 (`+ 0x8610`).
+
+So two glows (a starburst) turn about her middle in opposite ways, 20 toward the eye, for as long as the clock runs.
+Not the pool's draw, so not hidden in tool 3's sequence.
+
+**Type 26** `0x49b200(at, len)`: one timer: life len, the update `0x49b060`, `+0x1c` the mask `0x4000000`, `+0x24..`
+(the last point) = 0. The update, with her `+0xd28`: the world matrix of her first mesh node of that mask
+(`0x452ee0(0)`, `0x435360(mask, m, 2)`), and P = its point − its third row × 20; once P is more than 60 from the
+last point (d² > 3600, the squares summed (z² + y²) + x²), one billboard (`0x48ddc0`) at P: life 1, image 111 (`+
+0x8748`), list 5, uv 0, a turn of rand() % 512, grey 0x80, alpha 0xff, side 80, the update `0x49b1c0` (grey fistp((1 −
+t) × 128)); the last point = P. A trail of bubbles behind her as she bounces.
+
+**The port** (step 147): `part_power_fx` and the updates `shoe_t`, `shield_t`, `bounce_t` (`PART_T_SHOE`,
+`PART_T_SHIELD`, `PART_T_BOUNCE`; the fields `pw_*` and `last` of `PartTimer`), `power_trail` (`PART_POWER_TRAIL`),
+`part_shield_quads` in `src/particle.c`; the pool's host gives her clocks (`power`), her `+0xc` (`her_pos`) and the
+node's matrix (`her_node`). In `src/view.c` the take calls `part_power_fx`; the draw adds the strips to the frame's
+2D list before the swarm's icon and the HUD, and type 25's quads to list 5 of `draw_particles` (also in tool 3's
+sequence). `--anim-log`: a POWFX line after each such PARTT line.
+
+**Checked** with `out/b147/ptr.py LEVEL S DIR --setpos T:X,Y,Z [--shot T]` (the original's takes, each update's
+inputs and outputs as raw words) and `sh out/b147/run.sh TRACE` (`out/b147/chk.c` runs them through `src/particle.c`):
+
+- Level_08, her set beside the shoe 0x78f at 13 s: 1,864 strip updates bit-exact (y, scroll, colour, and the state
+  each leaves for the next).
+- Level_03, type 25 0x3b4 at 17 s: its rand() turn and 786 updates bit-exact (all 12 vertices, the fade).
+- Level_03, type 26 0x224 at 17 s (three takes, two timers at a time): 923 updates and 238 billboards bit-exact
+  (point, turn, seed after), 9,464 billboard updates. The original's node lookup found her node (answer 0). The
+  port's own run lays its trail at the same cadence (17.01 s, 17.26, 17.37, … against 17.12, 17.38, 17.49, …).
+- Shots of the original at 14 s (Level_08), 18 s and 19 s (Level_03) against the port's: the same strips, the
+  starburst about her, the bubbles rising behind her.
