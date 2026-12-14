@@ -3186,3 +3186,30 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         0.43 → 0.36, Level_06's anim 29.3 → 18.2; Level_07's anim 6.0 → 16.7 and sound 739 → 840. Those levels
         changed only by the stream, which now equals the original's at their load.
     - **Left.** The quads on screen against the original's picture, frame for frame.
+138. ~~A playtester's report on 0.3.1: she vanished away from her start.~~ Done 2026-12-13
+    ([docs/FORMAT_INS.md](FORMAT_INS.md) §9).
+    - **Found.**
+      - Nothing re-cells the player as she moves: her bit 0x20 skips the clock's relink, and none of her functions
+        call `0x413ab0`. Her sector stays the one she was attached in, so the frame's list holds her only while that
+        sector is in view.
+      - The original does not draw her through the list. Game::Frame's `0x402d90` (`0x403106`) calls slot 3 with 4
+        for each player's bodies (`0x452ee0`) every frame, and the render loop `0x402df0` skips the listed objects of
+        kind 1. Slot 3 `0x434950` draws nothing when she is detached (`+0x1c` = -1).
+    - **Ported.** In `src/view.c`, `draw_models` adds her whenever she is attached, listed or not.
+    - **Checked.**
+      - Level_01 at difficulty 2, set on the moving leaf 0x52e and on the ground by the pit: drawn now, missing before.
+      - The 30 s logs against step 137 byte-equal on Level_01, 03, 07, the Garden and MG_05; Level_03's opening shot
+        pixel-equal.
+139. ~~Message 115: the objects the floor, wall and ray queries skip.~~ Done 2026-12-13 ([docs/FADE.md](FADE.md) §3).
+    - **Found.**
+      - The base handler `0x43a7d0` (`0x43a7fa`) sets `+8` bit 0x40 to `on != 0` for [obj, on], and the floor, wall
+        and ray queries skip such objects. The port had no case for it.
+      - The scripts send [obj, 1] at the load to 184 plain instances (vtable `0x4bc270`, no message 1200, so no fade
+        tick or class reset clears it): Level_01's 120 and Level_08's 63 bramble bushes (models 23 and 22, one press
+        node each) and one of Level_03's model 17. The port let her stand on the brambles in the pits.
+    - **Ported.** Message 115 in `src/view.c`; `--anim-log` gains NOQUERY lines.
+    - **Checked.**
+      - Level_01, set-pos onto 0xb7 at 61 s: she falls through to -219.7 where step 138 stopped her at -132.8, and the
+        pit's loss comes on the same frame.
+      - The 60 s logs against step 138 byte-equal on all 15 levels but for the NOQUERY lines (Level_01 120, Level_03
+        1, Level_08 63).

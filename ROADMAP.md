@@ -257,8 +257,10 @@ graphics API directly.
       boxes (type 11, §10.9), the sound emitters (type 370, [docs/SOUND.md](docs/SOUND.md) §12), the instances' paths
       (messages 10–12 and 17, [docs/FORMAT_INS.md](docs/FORMAT_INS.md) §4.1), the pickups' models left undrawn
       ([docs/COLLECT.md](docs/COLLECT.md) §1), the swaying quads (type 220 away from the Garden,
-      [docs/SWAY.md](docs/SWAY.md)) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115,
-      116–137). Left:
+      [docs/SWAY.md](docs/SWAY.md)), her body drawn outside the list
+      ([docs/FORMAT_INS.md](docs/FORMAT_INS.md) §9), the objects the queries skip (message 115,
+      [docs/FADE.md](docs/FADE.md) §3) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115,
+      116–139). Left:
       - the objects the original makes at run time
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
@@ -364,10 +366,11 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–137 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–139 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
-before Level_01's gate did not move; the other pickups showed a seed) was step 136. Next:
+before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
+from her start) step 138. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
