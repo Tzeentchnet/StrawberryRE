@@ -1019,6 +1019,65 @@ static void crate_hit_t(ParticlePool *pp, PartTimer *t, float dt)
 }
 
 /* 0x492c80 */
+/* 0x49d760, one of message 1510's: with a the age (life 1), (c, s) the tables' turn idx (+0x58) normalized and k
+ * its speed (+0x5c): v = (a k c, 0, a k (s - a^2)), turned by the frame of its way (+0x6c, 0x489640), then by the
+ * frame of the way from its start (+0x60) to the eye (0x40c070(0), normalized), plus the start. Grey and alpha
+ * _ftol(cos[fistp(a x 128) & 511] x 255) (x +0x78..+0x80, 1): a quarter turn, 255 down to 0 over its life */
+static void fx1510(const ParticlePool *pp, Particle *p)
+{
+    const float *ct = hud_cos_table(), *st = hud_sin_table();
+    float a = p->age;
+    int32_t k = p->idx & 0x1ff;
+    float c = ct[k], s = st[k];
+    float L = sqrtf(s * s + c * c);
+    if (L > 0) {
+        float r = 1.0f / L;
+        c = c * r, s = s * r;
+    }
+    float z0 = -a * a + s;
+    float ak = a * p->phase;
+    float x0 = ak * c, y0 = ak * 0.0f;
+    z0 = ak * z0;
+    float F[9], w0, w1, w2;
+    way_frame(p->dir, F);   /* 0x489640 */
+    w0 = (F[6] * z0 + F[3] * y0) + F[0] * x0;
+    w1 = (F[7] * z0 + F[4] * y0) + F[1] * x0;
+    w2 = (F[8] * z0 + F[5] * y0) + F[2] * x0;
+    float e[3] = { 0, 0, 0 };
+    if (pp->host.eye) pp->host.eye(pp->host.ctx, e);
+    float d[3] = { e[0] - p->org[0], e[1] - p->org[1], e[2] - p->org[2] };
+    float dl = sqrtf((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]);
+    if (dl > 0) {
+        float r = 1.0f / dl;
+        d[0] = r * d[0], d[1] = d[1] * r, d[2] = d[2] * r;
+    }
+    way_frame(d, F);
+    float X = (w2 * F[6] + w1 * F[3]) + w0 * F[0];
+    float Y = (w2 * F[7] + F[4] * w1) + F[1] * w0;
+    float Z = (F[8] * w2 + F[5] * w1) + F[2] * w0;
+    p->pos[0] = X + p->org[0], p->pos[1] = Y + p->org[1], p->pos[2] = Z + p->org[2];
+    float g = ct[fistp_f(a * 128.0f) & 0x1ff] * 255.0f;   /* 0x4bb234, 0x4bbf60 */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = p->rgba[3] = (uint8_t)(int32_t)g;
+}
+
+void part_fx1510(ParticlePool *pp, const float at[3], const float way[3])
+{
+    for (int i = 0; i < 14; i++) {
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        p->life = 1.0f;
+        p->fn = PART_FX1510;
+        p->img = 51, p->kind = 5, p->uv = 0;   /* the common bank's + 0x3e28 */
+        p->ang = (int32_t)(crt_rand() % 0x200u);   /* 0x41ffc0(0x200) */
+        p->size = 250.0f;
+        memcpy(p->pos, at, sizeof p->pos);
+        p->idx = i / 2 * 73;                         /* +0x58 */
+        p->phase = 300.0f / (float)(i % 2 + 1);      /* +0x5c: 0x4bbe10 */
+        memcpy(p->org, at, sizeof p->org);           /* +0x60 */
+        memcpy(p->dir, way, sizeof p->dir);          /* +0x6c */
+    }
+}
+
 static void crate_shard(Particle *p, float dt)
 {
     float d = p->t * 200.0f;   /* 0x4bbd90 */
@@ -1107,6 +1166,7 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_FLUTTER: flutter_spark(p, dt); break;
             case PART_SPR_FOLLOW: spr_follow(pp, p); break;
             case PART_CRATE: crate_shard(p, dt); break;
+            case PART_FX1510: fx1510(pp, p); break;
             default: break;
             }
             p->age = (float)((double)dt + p->age);

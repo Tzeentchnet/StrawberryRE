@@ -650,3 +650,54 @@ Type 130 ([TOWN.md](TOWN.md) §4.4) uses two of the pool's lists.
   one rand() % 512 for the turn.
   - Its update `0x492360`: grey `fistp(f × 90)`, set at the object's `+0xc` plus a lift.
   - Ported as `spr_mark_glow_obj` (`src/sprite.c`) and `PART_SPR_FOLLOW`.
+
+## 22. Message 1510's FX (list B)
+
+The FX router `0x487ba0` (on `[0x55a118]`, [VM.md](VM.md) §6), case 3, for 1510 [obj]: the object's first marker
+of bit 1 (`0x4372c0(1, out, 0)`), its two points p0, p1; the way p1 − p0, normalized when its length is above 0;
+then `0x49d650(p0, way)`. The scripts send it to chains of 18 objects with delays (Level_01's 1734..1751 from
+`0x33ab`, Level_08's 2172..2189 from `0xba53`, MG_05's 1442..1459 from `0x6439`). On Level_08 the chain starts when
+the opening's state machine (global 1: 0, 1, 99, then 1 at `0x9f00`) jumps into it (`0x9f04`), at 11.5 s, and loops
+every 1.5 s.
+
+**The FX `0x49d650`** takes 14 list-B entries; for entry i (a NULL take is skipped):
+
+| field | value |
+|---|---|
+| life, age | 1, 0 |
+| update `+0x88` | `0x49d760` |
+| image `+0x30`, list `+0x38`, uv `+0x34` | 51 (the common bank's `+0x3e28`), 5 (added), 0 |
+| turn `+0x20` | rand() % 512 (`0x41ffc0(0x200)`, its one draw) |
+| side `+0x24` | 250 |
+| centre `+0xc`, start `+0x60` | p0 |
+| `+0x58` | (i / 2) × 73: its turn in the 512-step tables |
+| `+0x5c` | 300 / (i % 2 + 1) (`0x4bbe10`): 300 or 150 |
+| way `+0x6c` | the way |
+| `+0x78..+0x80` | 1, 1, 1: the colour's scale |
+
+The colour `+0x1c` is not set: the update writes it before the first quad.
+
+**The update `0x49d760`**, with a the age (the life is 1):
+
+1. (c, s) = the tables' cos and sin of `+0x58` & 511, normalized by sqrt(s² + c²) when above 0.
+2. v = (a k c, a k · 0, a k (s − a²)), with k = `+0x5c` (the products as the x87 rounds them: −a·a + s, then a k
+   times it).
+3. w = F v with F the frame of the way (`0x489640`, rows A, B, way): w_r = (F[6+r] v_z + F[3+r] v_y) + F[r] v_x.
+4. The eye (`0x40c070(0)`) less the start, normalized when its length is above 0, gives a second frame G; the
+   centre = G w + the start, in the same order.
+5. g = cos[fistp(a × 128) & 511] × 255 (`0x4bb234`, `0x4bbf60`); R, G, B = `_ftol`(g × `+0x78..+0x80`), A =
+   `_ftol`(g): a quarter turn, from 255 to 0 over its life.
+
+So each pair leaves the marker along its turn in the plane across the way, one at 300 a second and one at 150, and
+falls back along the way's frame by a², the whole turned to face the eye.
+
+**The port** (step 143): `part_fx1510` and `PART_FX1510` (`fx1510`) in `src/particle.c`; message 1510 in
+`src/view.c` (`obj_marker_mask_pts`, `--anim-log` FX1510 lines). 1511 (`0x49cdc0`) and 1512 (`0x49c570`) are not
+ported.
+
+**Checked.** `out/b142/fxtr.py LEVEL S DIR` traces the original raw (the handler's call, the rand() values, the 14
+made, each update's entry, eye and end); `sh out/b142/run.sh TRACE` replays them through `out/b142/chk.c`. Level_08,
+14 s: 132 FX (1,848 particles) and 19,936 updates bit-exact. The 18 objects' points and ways equal the original's
+bit for bit. The original's first FX at 11.61 s and the port's at 11.60 s, the next 30 within a tick or two (one
+fresh run started the chain at 2.51 s: its opening went otherwise). Level_08's draws in 30 s: 21,234, the census's
+21,247 (step 142's build 18,134).

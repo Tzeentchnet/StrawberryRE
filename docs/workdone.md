@@ -3286,3 +3286,22 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       - Level_01's lift (step 136's set-pos): the same heights 325..865, and now its small x/z drift carries her.
       - A shot at 66 s: she stands on 0x48 over the bramble pit (step 141's build: still at its start).
       - The 60 s logs against step 141 byte-equal on all 15 levels.
+143. ~~The rand() user of Level_08, message 1510's FX (`0x49d650`; the ROADMAP's census: 3,094).~~ Done 2026-12-13
+    ([docs/PARTICLE.md](PARTICLE.md) §22).
+    - **Found.** The FX router `0x487ba0`'s case 3 takes the object's first marker of bit 1 and its way, and
+      `0x49d650` makes 14 list-B billboards of image 51 (one rand() % 512 each) that leave the marker in pairs at 300
+      and 150 a second and fall back by a², turned to face the eye (`0x49d760`). The scripts chain them along 18
+      objects on Level_01, Level_08 and MG_05; the port dropped the message.
+    - **Ported.** `part_fx1510` and `fx1510` in `src/particle.c`; message 1510 in `src/view.c` (let through the
+      one-argument filter); `--anim-log` FX1510 lines.
+    - **Checked.**
+      - `out/b142/fxtr.py` traces the original raw and `out/b142/run.sh` replays it through `out/b142/chk.c`:
+        Level_08, 14 s: 132 FX, 1,848 particles and 19,936 updates bit-exact.
+      - The 18 objects' marker points and ways equal the original's bit for bit.
+      - `out/b142/g1tr.py` (the stores to global 1): the opening's state machine jumps into the chain at 11.50 s;
+        the original's first FX at 11.61 s, the port's at 11.60, the next 30 within a tick or two. One fresh run of
+        the original started it at 2.51 s.
+      - Level_08's rand() draws in 30 s: 21,234 against the census's 21,247 (step 142: 18,134); the port's 221 FX
+        are its 3,094 draws.
+      - The 60 s logs against step 142 byte-equal on 14 levels; Level_08 gains the FX1510 lines and its particles,
+        and its rand() stream moves from 11.6 s.

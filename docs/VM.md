@@ -411,7 +411,7 @@ A record the router returns true for is **deferred** (`0x401b20`) and retried ea
 | < 500 | `MessageHub` `0x421030` → the instance's vtable slot 15 (`+0x3c`) | the per-instance messages (`CactusMessageHub.cpp`); arg 0 is the instance |
 | 500..999 | `0x40d260` | 525 is rewritten to 526; 542 is special-cased |
 | 1000..1499 | `0x44aab0` on `[0x5349b4]` | the 198-key switch noted in ANALYSE.md §8 |
-| 1500..1599 | `0x487ba0` on `[0x55a118]` | the FX: 1500 `0x49d990`, 1501 `0x49c200`, 1502 `0x49c330`, 1510 `0x49d650` (14 particles along [obj]'s first marker), 1511 `0x49cdc0`, 1512 `0x49c570`; not ported |
+| 1500..1599 | `0x487ba0` on `[0x55a118]` | the FX: 1500 `0x49d990`, 1501 `0x49c200`, 1502 `0x49c330`, 1510 `0x49d650` (14 particles along [obj]'s first marker), 1511 `0x49cdc0`, 1512 `0x49c570`; 1510 ported ([PARTICLE.md](PARTICLE.md) §22), the others not |
 | 1600..1800 | `0x42a750` | |
 
 The ids the scripts send, over all 16 levels (`ekodisasm.py --stats`; 608 SENDs have an id that is not a constant):

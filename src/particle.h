@@ -15,11 +15,12 @@
  * 0x495350 / 0x495b20 (a pickup's sparkle), 0x495430 / 0x495a70 (its fade), 0x495620 (the take's burst), 0x494e20 (a
  * bonus collector's sparkle), 0x495030 (its take's), 0x492250 (the sprite module's glow, src/sprite.c), 0x491400 /
  * 0x4912a0 (a pinwheel's spark near / far, type 240), 0x48b640 (a sparkle of tool 4's butterflies), 0x492360 (the
- * sprite module's glow that follows an object, type 130), 0x492c80 (a shard of type 11's hit, src/crate.c) */
+ * sprite module's glow that follows an object, type 130), 0x492c80 (a shard of type 11's hit, src/crate.c), 0x49d760
+ * (one of message 1510's 14) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
-       PART_CRATE };
+       PART_CRATE, PART_FX1510 };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -301,6 +302,11 @@ void part_pick_glow(const float at[3], const float eye[3], float a, int kind, Pa
  * frame, turned by the way's slope in x, y; held while the object is far and seen. Type 240 passes 0.05, 0.3, 0, 100,
  * 1 */
 void part_spin(ParticlePool *pp, int32_t owner, float period, float life, float spread, float dist, int n);
+/* 0x49d650(at, way), message 1510 [obj]'s FX (0x487ba0 case 3: at = the object's first marker of bit 1, way = its
+ * second point less the first, normalized): 14 billboards of image 51 (list 5, side 250, life 1, a turn of
+ * rand() % 512 each) in 7 pairs; pair j leaves at the turn 73 j of the tables, the first of a pair at 300 a second,
+ * the second at 150 (docs/PARTICLE.md §22) */
+void part_fx1510(ParticlePool *pp, const float at[3], const float way[3]);
 
 /* the quad of one (0x485450, 0x486c40) facing a camera: 6 vertices (two triangles), with the colour as D3DCOLOR */
 typedef struct { float x, y, z; uint32_t c; float u, v; } PartVert;

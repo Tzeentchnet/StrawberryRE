@@ -7916,7 +7916,7 @@ static void script_drain(World *w, Script *sc)
         if (!o || (m->nargs < 2 && m->id != 24 && m->id != 451 && m->id != 452 && m->id != 374 && m->id != 376 && m->id != 300 &&
                    m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457 &&
                    m->id != 480 && m->id != 481 && m->id != 465 && m->id != 466 && m->id != 487 &&
-                   m->id != 488 && m->id != 340 && m->id != 345 && m->id != 12 && m->id != 17))
+                   m->id != 488 && m->id != 340 && m->id != 345 && m->id != 12 && m->id != 17 && m->id != 1510))
             continue;
         switch (m->id) {
         case 115:   /* [inst, on] (the base handler 0x43a7d0, 0x43a7fa): +8 bit 0x40 = on != 0, so the floor, wall
@@ -7926,6 +7926,25 @@ static void script_drain(World *w, Script *sc)
                      * Level_03's model 17. Nothing clears it there: they have no fade tick and no class reset */
             o->gone = m->args[1] != 0;
             if (w->animlog) fprintf(w->animlog, "NOQUERY %d %u %u\n", vm->time, slot, o->gone);
+            break;
+        case 1510:   /* [obj] (0x487ba0 on [0x55a118], case 3): the object's first marker of bit 1 (0x4372c0(1, out,
+                      * 0)), its way normalized, and 0x49d650's 14 billboards there (src/particle.c part_fx1510;
+                      * docs/PARTICLE.md §22). The scripts chain them along 18 objects (Level_01, Level_08, MG_05).
+                      * --anim-log: FX1510 t slot at way */
+            if (o->model >= 0 && w->part) {
+                float p0[3], p1[3];
+                if (!obj_marker_mask_pts(w, o, vm_now(w, vm->time), 1, 0, p0, p1)) break;
+                float d[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
+                float l = sqrtf((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]);
+                if (l > 0) {
+                    float r = 1.0f / l;
+                    d[0] = d[0] * r, d[1] = d[1] * r, d[2] = d[2] * r;
+                }
+                part_fx1510(w->part, p0, d);
+                if (w->animlog)
+                    fprintf(w->animlog, "FX1510 %d %u %.9g,%.9g,%.9g %.9g,%.9g,%.9g\n", vm->time, slot, p0[0], p0[1],
+                            p0[2], d[0], d[1], d[2]);
+            }
             break;
         case 10: case 11: case 12: case 17:   /* the base handler 0x43a7d0: an instance's path */
             if (o->model >= 0) traj_msg(w, o, m, vm_now(w, vm->time));
