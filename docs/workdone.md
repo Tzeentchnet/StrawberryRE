@@ -3353,3 +3353,30 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - The 60 s logs against step 144 byte-equal on all 15 levels (no box is opened in them).
     - **Not ported.** The power-ups, types 24..26 (the Seed model, 40 instances): `+0xd24`, `+0xd2c`, `+0xd28` for 10
       s, their sparkles and FX.
+146. ~~Her movement's jitter; the power-ups (types 24, 25 and 26).~~ Done 2026-12-14 ([docs/CAMERA.md](CAMERA.md) §8,
+    [docs/COLLECT.md](COLLECT.md) §8). A playtester's report: Strawberry's movement jitters, and the speed-up power-up
+    (the shoe) does not work.
+    - **The jitter.** The window's frame took camera 0's eye before running its ticks and drew the objects after them,
+      so she was drawn 1 or 2 ticks ahead of the camera that follows her, alternating at 60 Hz. Now the ticks run
+      first, then the eye; the ticks read the camera object as before, so no log changes. A temporary log of her head
+      on screen (Level_08, 16 s held right): her x reversed 919 times over 1,037 ticks (steps up to 10 px) with the old
+      order, once (at most 0.41 px) with the new.
+    - **Found.** The shoe is type 24 (21 instances), with types 25 (2) and 26 (17) beside it: never ported, so not
+      drawn (their model is not, §1) and their 300 did nothing. The take (`0x46df80`, `0x46e170`, `0x46e380`) gives
+      her `+0xd24`, `+0xd2c` or `+0xd28` for `+0x17c` s (10, or 305's n / 100), plays sound 6 and the Bonus music
+      (director mode 2, back to 1 when the clock runs out in her update `0x45211e`), and hides for 4 s as the energy
+      pickups. The shoe: full speed × 1.5, always forward, the clips 13, 14, 17 and 12. Type 26: a forced big jump
+      whenever she is on the ground (`0x4534dd`), sound 0x64. Type 25: what would hurt her is converted through the
+      wand's table. Both skip the long fall's hurt.
+    - **Ported.** `Obj.pow_len`, the take in `pickup`, 305, the quads (`part_power_glow`, `0x49a600`) and sparkles
+      (`part_orbit` kind 2, `0x49a960`) in `pick_fx_tick`, the respawn and fade skip as types 21 and 23's, her clocks
+      and the music in her update, the shield in `player_hurt` (`src/view.c`); `Player.boost`, `bounce`, `shield`
+      in `player_params`, `player_steer`, `player_ground`, `player_air`, cleared by `player_start` (`src/player.c`).
+      Also the landing's clip while she steers: 11 (12 with the shoe), where the port always posted 23.
+    - **Checked.** `out/b130/wc.py Level_08 --set-pos 13:8989,1100,1832`: the shoe taken at 13.01 s, she runs on at
+      600 a second in both games, is pushed back by the hazard 1946 four times in both, and stops 7 s after the take
+      (x 10760.1 in the original, 10752.0 in the port). Level_03's type 26: bounces of about 830 every 2 s for 10 s.
+    - The 60 s logs against step 145: byte-equal on 14 levels; Level_08 from 11.50 s, where the power-up 1935 comes
+      into view and its sparkles take the 3 rand() draws the original's census has at `0x49a9df`.
+    - **Not ported.** The power-ups' FX of list V (the takes' and hers while one runs); her jump's voice
+      (0x48 + rand() % 6) as before.

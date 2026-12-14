@@ -289,6 +289,8 @@ void part_mote_tick(ParticlePool *pp, PartMote *m, int32_t n, float dt);
  * in the xz plane, about the seed's +0xc of the frame / about at; black in tool 3's sequence. Once the pickup's
  * +0x174 is clear they fade out in 0.3 s (0x495430 / 0x495a70: grey _ftol((1 - age / 0.3) x 128)), still turning */
 void part_orbit(ParticlePool *pp, const float at[3], int32_t owner, int energy);
+/* energy 2: a power-up's (types 24..26), 0x49a960(at, obj, 0x10051): image 81, 60 out, about the object's +0xc of the
+ * frame (update 0x49a7f0, which leaves the grey at 0x80 in tool 3's sequence), the fade 0x49a8a0 as the others' */
 /* 0x4954f0(at, id), the take's burst (a seed 0x1000b, an energy pickup 0x10051 through 0x495cd0): ten sparkles of
  * list B (image id & 0xffff, list 5, side 100, black), three rand() each: the turn, the speed 1 + r x 0.5, the wait
  * r x 0.3 added to the life 0.4. Its update 0x495620 after the wait, u = (age - wait) x 2.5: grey _ftol((1 - u) x
@@ -308,6 +310,9 @@ int part_key_fx(ParticlePool *pp, PartKeyFx *k, const float at[3], const float e
 /* 0x494e70, at the take's crossing of 0.5625: a timer of 0.5 s at at that starts a sparkle every 0.07 s (0x494eb0) */
 void part_key_take(ParticlePool *pp, const float at[3]);
 void part_pick_glow(const float at[3], const float eye[3], float a, int kind, Particle out[2], float sort[3]);
+/* 0x49a600(at, pic, 0x10031, a): a power-up's two quads (types 24..26, pictures 105..107): the glow as an energy
+ * pickup's but not turned; the picture (list 4, side 110, uv 3, grey 0x80, alpha fistp(a x 255)), not turned */
+void part_power_glow(const float at[3], const float eye[3], float a, int pic, Particle out[2], float sort[3]);
 /* 0x490fc0(obj, &obj+0x174, period, life, spread, dist, n): n timers of list T (life 1, held at age 0 while the
  * object's +0x174 is set, ended at the first update where it is clear). Each update 0x491060 writes the object's
  * distance to the eye, squared, to its +0x17c and counts its clock down by dt; when out it is set to the period and,

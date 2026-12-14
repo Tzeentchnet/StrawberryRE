@@ -2,7 +2,8 @@
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe lets the player take the seeds
 (type 20), which the HUD counts, and the energy pickups (types 21 and 23), which fill her tools' gauge; also the
-bonus collectors (type 22, §6) and the gift boxes with their butterfly (types 27 and 111, §7). It is ported in
+bonus collectors (type 22, §6), the gift boxes with their butterfly (types 27 and 111, §7) and the power-ups (types
+24..26, §8). It is ported in
 `src/collect.c` and `src/view.c` (`--view`) and checked against the original on Level_07 (§5). Written for ROADMAP
 Phase 5 (2026-12-05).
 
@@ -357,7 +358,58 @@ Level_01 at difficulty 1 with her set beside box 0x946 at 70 s (`12624,860,640`)
 - shots: the butterfly and its trail rising from the open box, then her friend's card with the line and the count
   going up.
 
-**Not ported.** Types 24, 25 and 26 (21, 2 and 17 instances; the Seed model like the pickups): power-ups that fill
-her `+0xd24`, `+0xd2c` or `+0xd28` for `+0x17c` seconds (10, or message 305 [obj, n]'s n × 0.01), with their
-own sparkles (`0x49a600`, pictures `0x10069`..`0x1006b`), the take's FX (`0x49b370`, `0x49b000`, `0x49b200`), sound
-6, and a respawn after 4 s as the energy pickups'.
+## 8. The power-ups (types 24, 25 and 26)
+
+Three more classes of the pickups' base `0x4bd9f8`, with the Seed model (not drawn, §1) and their own quads. The
+scripts make 40 (21 of type 24, 2 of 25, 17 of 26; `out/b146/pw.py` lists them with their places and 305s). Each
+gives her a clock for `+0x17c` seconds: 10 from the ctor, or message **305** [obj, n] (the handler `0x46e3f0`: n ×
+0.01, `0x4bb248`; Level_01's are 3 to 8 s).
+
+| type | ctor | vtable | slot 6 | slot 34 | her field | setter | picture | take's FX |
+|---|---|---|---|---|---|---|---|---|
+| 24, the shoe | `0x46de00` | `0x4be690` | `0x46de60` | `0x46df80` | `+0xd24` | `0x454e40` | `0x10069` | `0x49b370` |
+| 25 | `0x46dff0` | `0x4be728` | `0x46e050` | `0x46e170` | `+0xd2c` | `0x454e60` | `0x1006a` | `0x49b000` |
+| 26 | `0x46e1e0` | `0x4be7c0` | `0x46e260` | `0x46e380` | `+0xd28` | `0x454e80` | `0x1006b` | `0x49b200` |
+
+- **Take** (slot 34, message 300), while the respawn clock `+0x178` is not above 0: the take's FX (list V, not
+  ported), sound 6 (`0x456200(6, 0)`), her field = `+0x17c` through the setter, which first asks App's music
+  director for mode 2, Bonus.wav ([SOUND.md](SOUND.md) §5); then `+0x178` = 4, `+0x78` = 1 (hidden), `+0x174` = 0.
+- **Tick** (slot 6): as the energy pickups' (§4). While `+0x178` runs it counts down by the game's dt; at 0 the
+  object comes back (slot 2 `0x46e240`) once her feet + 70 up are 130 away, else it waits a frame. Otherwise the
+  sphere tick, and while `+0x174` is set the two quads of `0x49a600(+0xc, picture, 0x10031, 1 − +0x78)`: the glow
+  as the energy pickups' (image 49, list 5, side 230, grey fistp(a × 255), sorted 200 farther from the eye) and the
+  picture (image 105, 106 or 107, list 4, side 110, uv 3, grey 0x80, alpha fistp(a × 255)), neither turned. On the
+  frame `+0x174` became set, three sparkles `0x49a960(+0xc, obj, 0x10051)`: image 81, one rand() % 512 each, 60
+  out, turning about the object's `+0xc` of the frame at 400 steps a second (`0x49a7f0`, which leaves their grey
+  at 0x80 in tool 3's sequence), and once `+0x174` is clear the 0.3 s fade `0x49a8a0`, as the others'.
+- **Her clocks.** Her update (`0x45211e`, after her catch `0x454d40` and before the wade's `0x4521e9`, unless
+  `+0x800`) counts each of the three down by her dt; one that runs out asks the director for mode 1, the level's
+  music. Her start `0x4513c0` clears them (`0x451634`).
+- **The shoe, `+0xd24`.** The steering's full speed S`+0x6c` = 400 × 1.5 (`0x47b8d9`, `0x4bbdec`), before the
+  halving of the catch mode, the wade and 339; S`+0x12f` is set (`0x453436`): she always runs forward, the way
+  she faces when the stick is in its dead zone. The ground's clip choice `0x47c710` takes the pace as 1
+  (`0x47c883`) and posts 13 for the start (`0x47cdfb`, 9 without), 14 for the run (`0x47caf5`, `0x47c9d8`: not
+  rescaled) and 17 in the run's half turn (`0x47c8d4`, 16 without). The air's `0x47cf10` posts 12 for a landing
+  while she steers (`+0x658` = 2; 11 without the shoe, 23 when she does not steer). Her FX `0x49b240` (list V, a
+  screen quad of the common bank's + 0x89b8 while `+0xd24` > 0) is not ported.
+- **Type 26, `+0xd28`.** Each update of state 0 with the jumper free (`+0x280`) and her on the ground (vtable
+  `+0xa4`) starts a big jump (`0x4534dd` → `0x44d150(1)`: set 1, forced); its start `0x44d0d0` plays sound 0x64 as
+  well as her voice. No long fall's hurt (the air's state 4, `0x47d014`). Its FX `0x49b060` is not ported.
+- **Type 25, `+0xd2c`.** Her hurt (slot 36, `0x453cf3`): with an object whose entry the wand's table has
+  (`0x4560c0`), that object is converted (`0x455de0`, [TOOLS.md](TOOLS.md) §9) and she is not hurt. No long fall's
+  hurt either. Its FX `0x49aa50` is not ported.
+
+**Port.** `Obj.pow_len`, the take in `pickup`, message 305, the tick in `pick_fx_tick` (quads `part_power_glow`,
+sparkles `part_orbit(…, 2)`) and the respawn with the energy pickups' (`energy_tick`) in `src/view.c`; her fields
+`Player.boost`, `bounce`, `shield` in `src/player.h`, their effects in `src/player.c` (`player_params`,
+`player_steer`, `player_ground`, `player_air`) and `player_hurt`; the clocks and the music in her update.
+`--anim-log`: `POWER t slot type= len=` for a take, `POWEREND t k` (0 the shoe, 1 type 26, 2 type 25), `SHIELD t
+obj= entry=` for a conversion.
+
+**Checked** (2026-12-14) with `out/b130/wc.py Level_08 --seconds 24 --keys "199:USE" --set-pos 13:8989,1100,1832`
+(her feet each tick in the original) against the port's INFO lines: the shoe 0x78f (slot 1935, 305 [.., 700]) taken
+at 13.01 s; with no input she runs on along +x at 600 a second in both (16.00 s: x 10684.3 in the original, 10688.0 in
+the port), meets the hazard 1946 at 16.4 s and is pushed back four times in both, and stops when the 7 s end
+(resting at x 10760.1 / 10752.0). Level_03's type 26 0x224 (305 [.., 1000]): she bounces about 830 high every 2 s
+for 10 s. The 60 s logs: byte-equal on 14 levels; Level_08's power-up 1935 comes into view at 11.50 s and throws its
+three sparkles, 3 rand() draws the original's census also has (`0x49a9df`, `out/b129/rc/Level_08.txt`).

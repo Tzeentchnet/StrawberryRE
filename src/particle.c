@@ -575,14 +575,15 @@ void part_orbit(ParticlePool *pp, const float at[3], int32_t owner, int energy)
         p->age = 0, p->life = 1.0f;
         p->fn = PART_ORBIT;
         p->img = energy ? 81 : 11, p->kind = 5, p->uv = 0;   /* the common bank's + 0x62b8 / + 0xd68 */
+        p->flag = energy == 2;   /* a power-up's (0x49a960): its update 0x49a7f0 leaves the grey alone */
         p->ang = crt_rand() % 0x200;                         /* 0x41ffc0(0x200) */
         p->size = 100.0f;
         p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
         memcpy(p->org, at, sizeof p->org);   /* +0x64 */
-        p->pr = energy ? 55.0f : 35.0f;      /* +0x60 */
+        p->pr = energy == 2 ? 60.0f : energy ? 55.0f : 35.0f;   /* +0x60 */
         p->phase = (float)k;                 /* +0x5c */
         p->owner = owner;                    /* +0x58 */
-        p->held = !energy;
+        p->held = energy != 1;   /* the seed's and the power-up's follow the object's +0xc */
     }
 }
 
@@ -602,7 +603,7 @@ static void orbit(const ParticlePool *pp, Particle *p, float dt, int fade)
         p->rgba[0] = p->rgba[1] = p->rgba[2] = (uint8_t)ftol((1.0 - f) * 128.0f);
         return;
     }
-    p->rgba[0] = p->rgba[1] = p->rgba[2] = h->frozen && h->frozen(h->ctx) ? 0 : 0x80;
+    if (!p->flag) p->rgba[0] = p->rgba[1] = p->rgba[2] = h->frozen && h->frozen(h->ctx) ? 0 : 0x80;
     if (!(h->obj_seen && h->obj_seen(h->ctx, p->owner))) p->life = 0.30000001192092896f, p->fn = PART_ORBIT_FADE;
 }
 
@@ -683,6 +684,13 @@ void part_pick_glow(const float at[3], const float eye[3], float a, int kind, Pa
     out[1].img = kind == 0 ? 47 : kind == 1 ? 48 : 55, out[1].kind = 4;  /* + 0x3948 / + 0x3a80 / + 0x4308 */
     out[1].size = kind ? 90.0f : 55.0f;
     out[1].rgba[0] = out[1].rgba[1] = out[1].rgba[2] = 0x80, out[1].rgba[3] = v;
+}
+
+void part_power_glow(const float at[3], const float eye[3], float a, int pic, Particle out[2], float sort[3])
+{
+    part_pick_glow(at, eye, a, 1, out, sort);   /* the same glow (image 49, side 230), sorted 200 farther */
+    out[0].ang = out[1].ang = 0;
+    out[1].img = pic, out[1].uv = 3, out[1].size = 110.0f;   /* 0x42dc0000 */
 }
 
 /* 0x41fff0 as a float: the quotient rounded under PC24 */

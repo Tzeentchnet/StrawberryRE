@@ -706,10 +706,10 @@ The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, M
   the soft press's world collision and sounds (§7 there).
 - The dynamic floor list, but for the dream plant (TOOLS.md §7.4).
 - The push S`+0xc0` (`0x479d10`, `0x47b350`, the timer S`+0x110`) in the steering velocity and in `0x47a260`.
-- The input's other modes (§12.5): S`+0x12d` (`0x479e40`), S`+0x12f` (`+0xd24`; `+0xbfc` = 2 is ported), S`+0x13c`, the
-  states 4..6 of `0x47b460` (S`+0x12c`), S`+0x180`/S`+0x188` (`0x47acf0`'s second half), `+0x3c4` in `0x47b590`, and
-  the requests of `+0xd24` in the clip choice (those of `+0xd18` and of the wade `+0xd30` are ported:
-  [TOOLS.md](TOOLS.md) §6.1, §6.4).
+- The input's other modes (§12.5): S`+0x12d` (`0x479e40`), S`+0x12f` (`+0xd24` and `+0xbfc` = 2 are ported), S`+0x13c`, the
+  states 4..6 of `0x47b460` (S`+0x12c`), S`+0x180`/S`+0x188` (`0x47acf0`'s second half), `+0x3c4` in `0x47b590` (the clip choice's
+  requests of `+0xd18`, the wade `+0xd30` and the shoe `+0xd24` are ported: [TOOLS.md](TOOLS.md) §6.1, §6.4,
+  [COLLECT.md](COLLECT.md) §8).
 - The objects the scripts move: the friends, the carts.
 - The bumper's camera, sounds and blend time (§7.1); the physics `0x478f50` during the flight (§7.2), where the
   original runs the whole steering `0x47b9a0`(0, 0, 0, 0) and the port only its facing turn.
@@ -727,7 +727,7 @@ hold `+0x278` (message 310, and 0.5 s at her start) is above 0 or a scripted wal
 S`+0x180` ≤ 0) the state S`+0xc` = 0. The jumper `0x44cc50` (§8.2) gets pressed = `0x4841d0(6)` on her table `+0x3e4`
 (App's table 0), but never on the levels of index 3 or 8 (MG_02 and MG_04), and allowed = the same gate, or in tool
 4's flight (`+0xbfc` = 2, `+0xd18` clear) the hold `+0x278` at 0 (`0x45350f`). Its second argument S`+0x12f` is
-`+0xbfc` = 2 or `+0xd24` > 0: always forward (the flight is ported, the boost `+0xd24` not).
+`+0xbfc` = 2 or `+0xd24` > 0: always forward (the flight and the shoe `+0xd24` are ported, [COLLECT.md](COLLECT.md) §8).
 
 The steering reads its parameters each frame (`0x47b8c0`, from her table `+0x184`): the input ramp S`+0x58`'s full
 speed S`+0x6c` = `+0x198` (400; × 1.5 with `+0xd24` > 0, × 0.5 with `+0xd18`, `+0xd30` > 0 or `+0x29e`), its rise

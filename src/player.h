@@ -93,6 +93,12 @@ typedef struct {
     float catch_lock;   /* +0x27c: 0.5 s with no jump after the catch mode ends */
     /* type 325's wade (src/view.c, docs/TOOLS.md §6.4): 0x454ea0 from its take 0x466b20 */
     float wade;         /* +0xd30: the seconds left: half speed, no jump, no fidget, the clips 7, 8, 19 */
+    /* the power-ups (types 24..26, src/view.c, docs/COLLECT.md §8): the seconds left, set by 0x454e40 / 0x454e80 /
+     * 0x454e60 from their takes, counted down by her update (0x45211e) */
+    float boost;        /* +0xd24 (type 24, the shoe): x 1.5 speed, always forward, the clips 12, 13, 14, 17 */
+    float bounce;       /* +0xd28 (type 26): a big jump whenever she is on the ground; no long fall's hurt */
+    float shield;       /* +0xd2c (type 25): what would hurt her is converted (the wand's table); no long fall's hurt */
+    uint8_t bounced;    /* the steering started a bounce this update (the caller's voice 0x64), cleared by it */
     /* the hurt (her slot 36, 0x453c70, docs/PLAYER_MOVE.md §13) */
     float hurt_lock;    /* +0x2f8: no hurt (but kind 4) while > 0: the push's length + 0.1 from each hurt */
     /* her loss (0x453890, her vtable +0xc8; docs/PLAYER_MOVE.md §14) */
@@ -206,7 +212,7 @@ struct Ways;
 void player_steer(Player *p, const struct Ways *w, const PlayerIn *in, float dt);
 /* 0x47b8c0, the steering's parameters, which her update also reads before the tools (0x4520ef) and 0x47b9a0 at its
  * start: the input ramp's full speed S+0x6c = +0x198 (400), halved by +0xd18, the wade +0xd30 > 0 or +0x29e (message
- * 339; x 1.5 by +0xd24 first, not ported); the push's ramp from the physics table */
+ * 339; x 1.5 by the shoe +0xd24 first); the push's ramp from the physics table */
 void player_params(Player *p);
 /* 0x44cb40: the jumper on the ground (state 2, set 0, ready); the ctor (0x4506d0) and the drop 0x479910 */
 void player_jump_reset(Player *p);

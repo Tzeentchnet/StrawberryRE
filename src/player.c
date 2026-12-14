@@ -469,6 +469,7 @@ void player_start(Player *p)
     p->jump_hold = 0;   /* 0x4514b7 */
     p->hurt_lock = 0;   /* 0x4514a1 */
     p->catch_on = 0, p->catch_t = p->chirp_t = p->catch_lock = 0;   /* 0x4515fd; sounds 1 and 0x5c stopped */
+    p->boost = p->bounce = p->shield = 0;   /* 0x451634: the power-ups' clocks */
     p->wade = 0;        /* 0x451646 */
     p->push_t = 0;      /* 0x479c77 (0x479b70, the steering's reset) */
     memset(&p->push, 0, sizeof p->push);
@@ -968,7 +969,9 @@ void player_catch(Player *p, const CatchHost *h, int pressed, float dt)
 
 void player_params(Player *p)
 {
-    p->move.full = p->catch_on || p->wade > 0 || p->hurry ? (float)((double)MOVE_FULL * 0.5f) : MOVE_FULL;
+    /* 0x47b8d9: x 1.5 (0x4bbdec) with the shoe first, else halved */
+    p->move.full = p->boost > 0 ? (float)((double)MOVE_FULL * 1.5f)
+                   : p->catch_on || p->wade > 0 || p->hurry ? (float)((double)MOVE_FULL * 0.5f) : MOVE_FULL;
     p->push.full = PUSH_FULL, p->push.t_up = PUSH_UP, p->push.t_down = PUSH_DOWN;
 }
 
@@ -979,7 +982,7 @@ void player_steer(Player *p, const Ways *w, const PlayerIn *in, float dt)
     p->in_on = in && !(p->push_t > 0) && !(p->land > 0) && !p->walk;
     if (p->catch_on && p->catch_t > 0) p->in_on = 0;
     int jump_on = p->in_on && !p->catch_on && !(p->wade > 0) && !(p->catch_lock > 0);   /* 0x4533e2 */
-    p->auto_run = p->ride == 2;   /* 0x45342b: S+0x12f, for 0x47b9a0; +0xd24 (the boost) is not ported */
+    p->auto_run = p->ride == 2 || p->boost > 0;   /* 0x45342b: S+0x12f, for 0x47b9a0 */
     player_params(p);   /* 0x47b9a0's 0x47b8c0 */
     if (!p->in_on) {   /* 0x479e20; S+0x180 is 0 here */
         p->moving = p->no_input = 0;
@@ -1008,6 +1011,12 @@ void player_steer(Player *p, const Ways *w, const PlayerIn *in, float dt)
     if (p->jump_hold > 0)
         p->jump_hold = (float)((double)p->jump_hold - dt);   /* 0x453573 */
     else {
+        if (p->bounce > 0 && p->on_ground) {   /* 0x4534dd: type 26's bounce, 0x44d150(1): a big jump, forced */
+            p->jump.fall = 0, p->jump.long_fall = 0;
+            jump_start(&p->jump, 1, dt);
+            p->jump.forced = 1;
+            p->bounced = 1;   /* the caller plays the voice 0x64 (0x44d130) */
+        }
         int allowed = jump_on || (p->ride == 2 && !p->catch_on && !(p->land > 0));
         jump_update(p, allowed && in && in->jump, allowed, dt);
         jdy = p->jump.dy;
@@ -1074,8 +1083,8 @@ static void ctl_reset(AnimCtl *c) { c->nreq = 0, c->hold = 0, c->cur = -1; }   /
  * not 1003), else 10 at the speed of p. During the half turn 15 (18) or 16 first. The catch mode +0xd18 (type 320's,
  * src/swarm.c) walks as a hurried walk with its own requests: the start 51, the walk 52 (its speed by p + 0.5), 53
  * in the half turn, 52 for a scripted walk. The wade +0xd30 > 0 (type 325's, after the catch mode, before +0x29e) as
- * well: the start 7, the walk 8 (its speed by p + 0.5, +0x7f0), 19 in the half turn, 8 for a scripted walk. +0xd24's
- * requests (13, 14, 17) are left out: nothing the port runs sets it */
+ * well: the start 7, the walk 8 (its speed by p + 0.5, +0x7f0), 19 in the half turn, 8 for a scripted walk. The shoe
+ * +0xd24 (type 24) sets the pace to 1 and has its own run: the start 13, the run 14 (not rescaled), 17 in its half turn */
 static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel *m, float now)
 {
     if (p->walk) {
@@ -1096,21 +1105,23 @@ static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel 
     float pace = p->speed == 0 ? p->pace : p->mag;
     if (pace < 0.1f) pace = 0.1f;
     else if (pace > 1.0f) pace = 1;
+    int boost = p->boost > 0;
+    if (boost) pace = 1;   /* 0x47c883 */
     int32_t cur = s->slot[0];
     if (p->half_turn > 0) {   /* 0x47c89e */
         if (p->gait == -1) anim_ctl_post(c, 15);
         if (p->gait == -1 || p->gait == 4) anim_ctl_post(c, p->catch_on ? REQ_D18_TURN : wade ? REQ_WADE_TURN : p->hurry ? 18 : 15);
-        else if (p->gait == 10) anim_ctl_post(c, 16);
+        else if (p->gait == 10) anim_ctl_post(c, boost ? 17 : 16);   /* 0x47c8d4 */
     }
     if (p->gait == -1) {   /* 0x47cdec */
-        if (!(pace < thr)) anim_ctl_post(c, 9), p->gait = 10;
+        if (!(pace < thr)) anim_ctl_post(c, boost ? 13 : 9), p->gait = 10;   /* 0x47cdfb */
         else anim_ctl_post(c, p->catch_on ? REQ_D18_START : wade ? REQ_WADE_START : p->hurry ? 5 : 3), p->gait = 4;
         return 0;
     }
     if (p->gait == 4) {   /* 0x47cabc */
         if (pace > thr && cur != 0x3e9) {
             ctl_reset(c);
-            anim_ctl_post(c, REQ_RUN);
+            anim_ctl_post(c, boost ? 14 : REQ_RUN);   /* 0x47caf5 */
             p->gait = 10;
             return 0;
         }
@@ -1133,6 +1144,10 @@ static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel 
             p->gait = 4;
             return 0;
         }
+        if (boost) {   /* 0x47c9d8: the boosted run, not rescaled */
+            anim_ctl_post(c, 14);
+            return 0;
+        }
         anim_ctl_post(c, REQ_RUN);
         anim_rescale(c, s, m, REQ_RUN, (float)(anim_ctl_len(c, s, m, REQ_RUN, 0) / pace), now);   /* +0x7e0 */
     }
@@ -1140,7 +1155,8 @@ static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel 
 }
 
 /* 0x47cf10, while the jumper is not on the ground or the slide's ramp (+0x6e4) runs, which on the ground counts as
- * falling: rising 20; falling 21, or 22 from a ledge (J+0x4d), and the frame she lands 23 (+0x658 = 0), unless she
+ * falling: rising 20; falling 21, or 22 from a ledge (J+0x4d), and the frame she lands 23 (11 while she steers,
+ * +0x658 = 2, or 12 with the shoe +0xd24), unless she
  * slides or the floor was steep (+0x28c; the carry +0x2a5 is not modelled); the long fall's landing 25 (it also sets
  * +0x2fc, the hurt in the next update: view.c fall_hurt); nothing once landed. It clears +0x28c. Never standing */
 static int player_air(Player *p, AnimCtl *c)
@@ -1155,11 +1171,14 @@ static int player_air(Player *p, AnimCtl *c)
         anim_ctl_post(c, 20);
         break;
     case 3:
-        anim_ctl_post(c, p->on_ground && p->slide.speed == 0 && !steep ? 23 : p->jump.ledge ? 22 : 21);
+        /* 0x47cfac: the landing is 23 standing, 11 while she steers (+0x658 = 2), 12 with the shoe (+0xd24) */
+        if (p->on_ground && p->slide.speed == 0 && !steep)
+            anim_ctl_post(c, p->sub != 2 ? 23 : p->boost > 0 ? 12 : 11);
+        else anim_ctl_post(c, p->jump.ledge ? 22 : 21);
         break;
     case 4:
-        /* 0x47d006: 25 and +0x2fc on the ground when +0xd28 and +0xd2c are 0 (their clocks are not ported, so 0) */
-        if (p->on_ground) anim_ctl_post(c, 25), p->fall_hurt = 1;
+        /* 0x47d006: 25 and +0x2fc on the ground when +0xd28 and +0xd2c are 0 */
+        if (p->on_ground && !(p->bounce > 0) && !(p->shield > 0)) anim_ctl_post(c, 25), p->fall_hurt = 1;
         else anim_ctl_post(c, 21);
         break;
     }

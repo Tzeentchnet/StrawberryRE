@@ -226,6 +226,7 @@ typedef struct {
     float pick_clock;        /* types 21 and 23: +0x17c, the respawn clock (src/collect.c); type 325 the same; type 22
                               * +0x178, its take's clock (0.75 s) */
     PartKeyFx kfx;           /* type 22: +0x17c, its sparkles (0x494b90, 0x494bb0) */
+    float pow_len;           /* types 24..26, the power-ups: +0x17c, what the take gives her (10 s, message 305) */
     uint8_t taken;           /* type 325: +0x178, taken (0x466b20) until its reset brings it back */
     uint8_t seen;            /* types 20, 21, 23 and 325: +0x174, within 5000 of the camera and in its view (0x466390,
                               * sphere_seen); a pickup's sparkles start when it becomes set (pick_fx_tick) */
@@ -3209,6 +3210,7 @@ static void class_start(World *w, Obj *o)
     if (o->type == 100 || o->type == 101 || o->type == 326)
         wand_register(w, (int32_t)(o - w->obj), o->type == 326 ? 2 : 0, -1);
     o->pick_clock = 0;   /* types 20, 21, 23: zeroed memory; type 20's reset 0x465350 and 21/23's 0x465f40 clear it */
+    if (o->type >= 24 && o->type <= 26) o->pow_len = 10.0f;   /* the ctors 0x46de00, 0x46dff0, 0x46e1e0 */
     memset(&o->kfx, 0, sizeof o->kfx);   /* type 22's init 0x464cb0: 0x494b90 */
     o->taken = o->seen = 0;
     if (o->type == 325) wade_reset(o);   /* its start, slot 2 0x466ae0 */
@@ -4654,6 +4656,15 @@ static void player_hurt(World *w, int kind, int32_t obj)
     if (w->player_slot < 0 || p->state == 2) return;
     if (p->push_t > 0 || p->hurt_lock > 0) return;   /* [0x534cfb] (a debug flag) is taken as 0 */
     if (p->tool == 3 && p->wand_state) return;
+    if (p->shield > 0 && obj >= 0) {   /* 0x453cf3: type 25's +0xd2c, the object converted in place of the hurt */
+        int i = wand_find(&w->wand, obj);
+        if (i >= 0) {
+            WandHost wh = wand_host(w);
+            wand_convert(&w->wand, &wh, i);
+            if (w->animlog) fprintf(w->animlog, "SHIELD %d obj=%d entry=%d\n", w->vm ? w->vm->time : 0, obj, i);
+            return;
+        }
+    }
     Obj *me = &w->obj[w->player_slot];
     if (!me->ctl || me->model < 0) return;
     InsAnimState *st = &w->astate[me->model][me->inst];
@@ -5284,7 +5295,8 @@ static void pick_fx_tick(World *w, int32_t t)
             else klock_tick(w, o, i, t);
             continue;
         }
-        if (o->type != 20 && o->type != 21 && o->type != 23) continue;
+        int pow = o->type >= 24 && o->type <= 26;   /* the power-ups' slot 6 0x46de60 / 0x46e050 / 0x46e260 */
+        if (o->type != 20 && o->type != 21 && o->type != 23 && !pow) continue;
         if (o->model < 0 || o->sector < 0) continue;
         if (o->type != 20 && o->pick_clock > 0) continue;   /* 0x465f77 */
         float at[3];
@@ -5294,13 +5306,16 @@ static void pick_fx_tick(World *w, int32_t t)
         if (o->seen != was && w->animlog) fprintf(w->animlog, "PSEEN %d %u %d\n", t, i, o->seen);
         if (!o->seen) continue;
         if (!w->wand_hide && have_eye && g_npick + 2 <= PICKQ_MAX) {
-            part_pick_glow(at, eye, 1.0f - o->clear, o->type == 20 ? 0 : 1, &g_pickq[g_npick], g_picksort[g_npick]);
+            if (pow)   /* 0x49a600(+0xc, 0x10069 + type - 24, 0x10031, 1 - +0x78) */
+                part_power_glow(at, eye, 1.0f - o->clear, 105 + (int)o->type - 24, &g_pickq[g_npick],
+                                g_picksort[g_npick]);
+            else part_pick_glow(at, eye, 1.0f - o->clear, o->type == 20 ? 0 : 1, &g_pickq[g_npick], g_picksort[g_npick]);
             memcpy(g_picksort[g_npick + 1], at, sizeof at);
             g_npick += 2;
         }
         if (!was) {
             if (w->animlog) fprintf(w->animlog, "PORB %d %u %d seed=%u\n", t, i, o->type != 20, crt_rand_seed());
-            part_orbit(w->part, at, (int32_t)i, o->type != 20);
+            part_orbit(w->part, at, (int32_t)i, pow ? 2 : o->type != 20);   /* 0x49a960 for a power-up */
         }
     }
 }
@@ -6665,8 +6680,10 @@ static void class_tick(World *w, float now, int mode)
             if (o->type == 70) town_bonus_tick_obj(w, o, now);
             else town_game_tick_obj(w, o);
         }
-        if ((o->type == 21 || o->type == 23) && o->pick_clock > 0 && o->sector >= 0 && w->player_slot >= 0) {
-            /* slot 6 0x465f60: the respawn clock; back (0x465f40 -> 0x456840) once she is 130 away */
+        if ((o->type == 21 || o->type == 23 || (o->type >= 24 && o->type <= 26)) && o->pick_clock > 0 && o->sector >= 0 &&
+            w->player_slot >= 0) {
+            /* slot 6 0x465f60 (the power-ups' 0x46de60, 0x46e050, 0x46e260 the same): the respawn clock; back (0x465f40
+             * -> 0x456840, 0x46e240) once she is 130 away */
             const float *p = md->inst[o->inst].pos, *f = w->player.pos;
             float dx = f[0] - p[0], dy = f[1] + 70.0f - p[1], dz = f[2] - p[2];
             if (energy_tick(&o->pick_clock, w->fdt, dx * dx + dy * dy + dz * dz)) {
@@ -6844,6 +6861,19 @@ static void class_tick(World *w, float now, int mode)
                             fprintf(w->animlog, "OB %d %u seen=%d clock=%.4f taken=%d\n", t, k, q->seen,
                                     q->pick_clock, q->taken);
                     }
+                {   /* 0x45211e: the power-ups' clocks (+0xd24, +0xd28, +0xd2c) down by her dt; one that runs out
+                     * asks the music director for the level's music again (0x456ce0(1)). Skipped with +0x800 (not
+                     * modelled) */
+                    float *pc[3] = { &w->player.boost, &w->player.bounce, &w->player.shield };
+                    for (int k = 0; k < 3; k++)
+                        if (*pc[k] > 0) {
+                            *pc[k] = (float)((double)*pc[k] - w->fdt);
+                            if (!(*pc[k] > 0)) {
+                                snd_director(1);
+                                if (w->animlog) fprintf(w->animlog, "POWEREND %d %d\n", t, k);
+                            }
+                        }
+                }
                 player_wade_tick(&w->player, w->fdt);   /* 0x4521e9, after her catch */
                 if (w->animlog && (w->player.tool == 3 || w->player.wand_state)) {   /* tools/wandcmp.py */
                     const Player *pl = &w->player;
@@ -6933,6 +6963,10 @@ static void class_tick(World *w, float now, int mode)
                 pin.ctl = o->ctl;
                 pin.cur_anim = st->slot[0];
                 player_steer(&w->player, &w->ways, &pin, w->fdt);
+                if (w->player.bounced) {   /* the bounce's jump 0x44d0d0 with +0xd28: sound 0x64 (0x44d130) */
+                    w->player.bounced = 0;
+                    snd_event(0x64, NULL, NULL);
+                }
                 player_move(w, now);
                 w->player.ax_own = 0;   /* 0x4523b5: 0x453650 builds her axes from her facing again */
                 /* 0x479645, the end of her physics: +0x298 = the distance moved / dt / +0x198 */
@@ -7017,7 +7051,8 @@ static void clear_tick_all(World *w, float dt)
         Obj *o = &w->obj[i];
         if (o->model < 0 || (o->sector < 0 && (int32_t)i != w->player_slot)) continue;
         if (o->type == 0xFFFFFFFFu) continue;
-        if ((o->type == 21 || o->type == 23) && o->pick_clock > 0) continue;   /* 0x465f60 skips 0x466390 */
+        if ((o->type == 21 || o->type == 23 || (o->type >= 24 && o->type <= 26)) && o->pick_clock > 0)
+            continue;   /* 0x465f60 (and the power-ups' slot 6) skips 0x466390 */
         if (o->type == 350) continue;   /* the box's slot 6 0x45f990 does not run the base tick */
         float old = o->clear;
         if (o->clear < o->clear_to) {
@@ -7851,6 +7886,26 @@ static void pickup(World *w, Script *sc, Obj *o, uint32_t slot)
             if (o->seen && w->animlog) fprintf(w->animlog, "PSEEN %d %u 0\n", sc->vm->time, slot);
             o->seen = 0;
         }
+    } else if (o->type >= 24 && o->type <= 26) {
+        /* the power-ups' slot 34 (0x46df80, 0x46e170, 0x46e380), while the respawn clock +0x178 is not above 0: the
+         * take's FX (0x49b370, 0x49b000, 0x49b200: list V, not ported), sound 6, her field = +0x17c through 0x454e40
+         * (24: +0xd24), 0x454e60 (25: +0xd2c) or 0x454e80 (26: +0xd28), each of which asks the music director for
+         * mode 2 (Bonus); then +0x178 = 4, +0x78 = 1 (hidden), +0x174 = 0 */
+        if (!(o->pick_clock > 0) && w->player_slot >= 0) {
+            snd_event(6, NULL, NULL);
+            snd_director(2);
+            Player *p = &w->player;
+            if (o->type == 24) p->boost = o->pow_len;
+            else if (o->type == 25) p->shield = o->pow_len;
+            else p->bounce = o->pow_len;
+            o->pick_clock = 4.0f;   /* 0x40800000 */
+            o->clear = o->clear_to = 1.0f;
+            if (o->seen && w->animlog) fprintf(w->animlog, "PSEEN %d %u 0\n", sc->vm->time, slot);
+            o->seen = 0;
+            taken = 1;
+            if (w->animlog)
+                fprintf(w->animlog, "POWER %d %u type=%u len=%.4f\n", sc->vm->time, slot, o->type, o->pow_len);
+        }
     }
     if (taken && w->animlog)
         fprintf(w->animlog, "TAKE %d %u %u %d %.3f\n", sc->vm->time, slot, o->type, w->coll.count,
@@ -8519,6 +8574,10 @@ static void script_drain(World *w, Script *sc)
             break;
         case 300:   /* [obj] (0x465210 -> slot 34): the scripts send it when she enters the object's volume */
             pickup(w, sc, o, slot);
+            break;
+        case 305:   /* [obj, n], the power-ups' handler 0x46e3f0: +0x17c = n x 0.01 (0x4bb248), what the take gives */
+            if (o->type >= 24 && o->type <= 26 && m->nargs >= 2)
+                o->pow_len = (float)((double)(int32_t)m->args[1] * 0.01f);
             break;
         case 320:   /* [obj, n], the base handler 0x456a40 -> slot 29 0x4568c0(n * 0.01, 0): fade toward n % (100 =
                      * gone), no snap; the tick moves +0x78 there */
@@ -11838,6 +11897,12 @@ next_level:
             ui.keys['G'] = 0;
             say(L"game camera %ls\n", w.game_cam ? L"on" : L"off");
         }
+        /* the frame's ticks, then the eye they left: the original's Game::Frame updates the cameras and the objects,
+         * then draws them from that camera. Taking the eye before the ticks drew her a tick or two ahead of the
+         * camera that follows her, and as 1 or 2 ticks of 0.01 s alternate at 60 Hz, she shook on screen (a
+         * playtester's report, step 146). The ticks still read the camera object as the last frame left it */
+        cam_object(&w.cam, eye, yaw, pitch, fov);
+        script_run(&w, &sc, tick0 + (int32_t)(gt * 100));
         if (w.game_cam && cam_live(&w.camera)) {   /* camera 0's holder (src/camera.c): no roll, its fov across */
             const CamHolder *ch = cam_cur(&w.camera);
             memcpy(eye, ch->eye, sizeof eye);
@@ -11879,8 +11944,7 @@ next_level:
             draw_parallax(dev, &w, px);
         }
         if (show_world) draw_world(dev, &w, gt, 1);
-        cam_object(&w.cam, eye, yaw, pitch, fov);
-        script_run(&w, &sc, tick0 + (int32_t)(gt * 100));
+        cam_object(&w.cam, eye, yaw, pitch, fov);   /* this frame's eye, for the draw below and the next ticks */
         {
             float lr[3], lu[3], lf[3];
             camera_axes(yaw, pitch, lr, lu, lf);

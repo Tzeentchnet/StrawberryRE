@@ -536,6 +536,18 @@ The follow turns once per frame, so its speed depends on the frame rate. The vie
 original under the debugger ran about 168 frames a second, and at 60 Hz it turns slower. The difference is the few
 units by which d lags as it settles.
 
+**The window's frame** (step 146, a playtester's report: her movement jittered). The viewer's window runs the
+game's ticks of 0.01 s up to the wall clock, then draws. Until step 146 it took camera 0's eye before those ticks
+and drew the objects after them, so she was drawn a tick or two ahead of the camera that follows her; at 60 Hz the
+frames alternate 1 and 2 ticks, so her offset from the camera changed every frame and she shook on screen. Now the
+ticks run first and the eye is the one they left, as the original's Game::Frame updates the cameras and objects and
+then draws. The ticks still read the camera object (`cam_object`) as the last frame left it, so `--time` runs and the
+logs do not change. Measured with a temporary log of her head projected each frame (Level_08, a right key held for
+16 s, about 7,000 frames a second): with the eye taken before the ticks her screen x reversed 919 times over 1,037
+ticks, with steps up to 10 px; with the eye after them, once, and at most 0.41 px. The uneven 1 and 2 ticks of a
+60 Hz frame still move the whole picture unevenly (no interpolation between ticks; ROADMAP's "uncapped frame rate
+with fixed game logic").
+
 These comparisons are unchanged or better: soundcmp Level_01 and Level_07, npccmp Level_07, voicecmp Level_01 and
 Level_02, facecmp Level_02, movecmp Level_01. The first tick at time 0 improved some of them: blendcmp Level_02 7 of
 8 (6 before), animcmp Level_02 14 of 15 (13 before), and toolcmp Level_02's worst axis error from 157.6° to 153.9°.
