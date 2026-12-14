@@ -228,10 +228,21 @@ path runs:
 3. With 0x400000 it turns the object to face along the segment (not ported).
 
 The floor, walls and ray queries call slot 3 when `+0x64` is not this frame's, so a platform is moved before she
-tests it.
+tests it. So does the platform motion `0x4b6ac0` (her contact carried by its press node's pose, through `0x438490`):
+she rides a platform that moves along its path sideways as well as up and down.
+
+**A soft press with a path** (message 122 [inst, 3] too: Level_01's leaf 0x48, which volume 426 starts when she
+lands on it, Level_03's 0x19, 0x9a, 0x188, 0x189). `+0xc` is one field that both write: the soft tick
+([SOFT_PRESS.md](SOFT_PRESS.md) §4, `0x4b32b6`) from its body, and the follower before each pose. The follower's
+comes last before every pose, so the object is posed, drawn, carried and tested at the path's point with the body's
+matrix; the body itself never reads `+0xc` (its step reads only the trajectory test `0x4b4ba5`) and stays at its
+home, so its sinking is lost from the translation and only its tilt shows. Once the path has stopped, the next soft
+tick puts the body's position back.
 
 **The port** (`src/view.c`): `traj_msg` (10, 11, 12, 17) and `traj_step` in `obj_clock`. `traj_fresh` runs the clock
-for a stale instance with a path in `inst_floor`, `inst_wall` and `inst_ray`. `--anim-log` gains TRAJ (each message)
+for a stale instance with a path in `inst_floor`, `inst_wall`, `inst_ray` and the platform motion (`plat_store`,
+`plat_motion`, `plat_normal`; since step 142). A soft press's follower position is `Obj.tj_own`: `obj_base` takes the
+body's matrix with the path's translation until a soft tick after the path stopped. `--anim-log` gains TRAJ (each message)
 and TRAJF (each pose of a running path) lines. Checked (step 136): `out/b135/ttr.py` traces the original's follower.
 Under its frames (`out/b135/tpair.py`) Level_01's lift 0x6e6 is bit-exact in 1,661 of 1,662 poses over 20 s; the one
 left is the first frame's quarter tick. On Level_05 the message starts (dir, time) equal the original's.

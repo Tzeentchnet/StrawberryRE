@@ -260,8 +260,9 @@ graphics API directly.
       [docs/SWAY.md](docs/SWAY.md)), her body drawn outside the list
       ([docs/FORMAT_INS.md](docs/FORMAT_INS.md) §9), the objects the queries skip (message 115,
       [docs/FADE.md](docs/FADE.md) §3), the fireflies (type 303, [docs/TOOLS.md](docs/TOOLS.md) §10.10), a long fall's hurt
-      ([docs/TOOLS.md](docs/TOOLS.md) §6.2) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115,
-      116–141). Left:
+      ([docs/TOOLS.md](docs/TOOLS.md) §6.2), the platforms' motion along their paths and the soft presses with a path
+      ([docs/FORMAT_INS.md](docs/FORMAT_INS.md) §4.1) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67,
+      70–95, 115, 116–142). Left:
       - the objects the original makes at run time
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
@@ -368,11 +369,12 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–141 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–142 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
-from her start) step 138, and that she kept her seeds after a long fall step 141. Next:
+from her start) step 138, that she kept her seeds after a long fall step 141, and that the leaf platforms still did
+not move step 142. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

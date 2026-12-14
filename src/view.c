@@ -208,6 +208,8 @@ typedef struct {
     uint32_t tj_flags;       /* the trajectory +0x8c's T+0 (bits 17..21, TJ_*): its path follower (messages 10..12, 17) */
     float tj_start, tj_dur;  /* T+4 the game clock at the start, T+8 the time to run the path once */
     float tj_pause;          /* T+0xc: the time run when message 12 paused it */
+    int tj_own;              /* a soft press's +0xc is the follower's (rows' translation) until its tick after the
+                              * path stopped (traj_step, obj_base) */
     int em_snd;              /* type 370, a sound emitter: +0x16c, its looping sound's voice, -1 = none */
     float em_pos[3];         /* +0x170: where it sounds (its node with N+8 bit 2) */
     float em_clock;          /* +0x17c: the time to its next one-shot */
@@ -1843,6 +1845,7 @@ static void traj_msg(World *w, Obj *o, const EkoMsg *m, float now)
         if (!o->placed) instance_rows(in, o->rows), o->placed = 1;
         const float *e = in->traj[rev ? in->ntraj - 1 : 0];
         for (int r = 0; r < 3; r++) o->rows[r][3] = e[r];
+        o->tj_own = 1;
         uint32_t slot = (uint32_t)(o - w->obj);
         if (o->sector >= 0) {
             obj_detach(w, slot);
@@ -1912,6 +1915,7 @@ static void traj_step(World *w, Obj *o, float now)
         o->rows[0][3] = dx * rem + a[0];
         o->rows[1][3] = dy * rem + a[1];
         o->rows[2][3] = rem * dz + a[2];
+        o->tj_own = 1;
         break;
     }
     if (w->animlog)
@@ -2562,6 +2566,7 @@ static void plat_store(World *w, int32_t slot, int32_t press, const float pt[3],
     if (o->model < 0 || press < 0 || (uint32_t)press >= w->ins.model[o->model].npress) return;
     int anim;
     float frame;
+    traj_fresh(w, o, now);   /* 0x438490 poses a stale object through its clock: the path's point now */
     obj_pose(w, o, now, &anim, &frame);
     uint32_t nd = w->ins.model[o->model].press[press];
     Mat34 inv;
@@ -2588,6 +2593,7 @@ static void plat_motion(World *w, float now, float mv[3])
     if (o->model < 0) return;
     int anim;
     float frame;
+    traj_fresh(w, o, now);   /* 0x438490 poses a stale object through its clock: the path's point now */
     obj_pose(w, o, now, &anim, &frame);
     const float (*m)[4] = w->pose[w->plat.nd].m;
     const float *l = w->plat.local;
@@ -2606,6 +2612,7 @@ static int plat_normal(World *w, float now, float n[3])
     if (o->model < 0) return 0;
     int anim;
     float frame;
+    traj_fresh(w, o, now);   /* 0x438490 poses a stale object through its clock: the path's point now */
     obj_pose(w, o, now, &anim, &frame);
     const float (*m)[4] = w->pose[w->plat.nd].m;
     const float *l = w->plat.local;
@@ -7160,6 +7167,7 @@ static void soft_tick_all(World *w, float dt)
             target = tp;
         }
         soft_tick(o->soft, dt, follow, target);
+        if (!(o->tj_flags & TJ_ON)) o->tj_own = 0;   /* its +0xc is the body's again (obj_base) */
     }
 }
 
@@ -9671,11 +9679,19 @@ static void player_axes(const float f0[3], float ax[9])
     memcpy(ax, a, sizeof a);
 }
 
-/* the object's world matrix (inst+0x34..+0x54, +0xc): the .ins placement, or what its soft press made of it */
+/* the object's world matrix (inst+0x34..+0x54, +0xc): the .ins placement, or what its soft press made of it. A soft
+ * press with a running path: +0xc is one field that the soft tick (0x4b32b6, from its body) and the path follower
+ * (0x43fe40, before each pose) both write, and the follower's comes last before every pose, the floor's, the walls',
+ * the platform motion's and the draw's (the queries pose a stale object first, 0x438490); so the body's matrix at the
+ * path's point (Level_01's leaf 0x48, Level_03's 0x19, 0x9a, 0x188, 0x189: 122 [inst, 3] and a path). The body never reads
+ * +0xc (0x4b3570: only the trajectory test 0x4b4ba5). Once the path has stopped its next tick has the body's again */
 static void obj_base(const World *w, const Obj *o, Mat34 *base)
 {
-    if (o->soft) memcpy(base->m, o->soft->rows, sizeof base->m);
-    else if (o->placed) memcpy(base->m, o->rows, sizeof base->m);
+    if (o->soft) {
+        memcpy(base->m, o->soft->rows, sizeof base->m);
+        if (o->tj_own)
+            for (int r = 0; r < 3; r++) base->m[r][3] = o->rows[r][3];
+    } else if (o->placed) memcpy(base->m, o->rows, sizeof base->m);
     else instance_rows(&w->ins.model[o->model].inst[o->inst], base->m);
     if (o->type == 1 && (int32_t)(o - w->obj) == w->player_slot) {   /* she stands on the floor (player_feet) */
         if (w->player_started) {   /* and turns with her facing (player_axes), or as her update's smoothing left

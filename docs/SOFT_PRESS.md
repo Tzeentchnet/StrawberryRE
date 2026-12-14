@@ -140,7 +140,8 @@ the presses in that frame (`frame_p`) and not in its tick 9 ([VM.md](VM.md) §5)
 3. **The matrix.** c = node 0's centroid, and q0, q1, q2 = its first three points minus c. The instance's matrix row r
    = Σk W[3r + k] q_k and its position = Σk W[9 + k] q_k + c, with W at B`+0x28`. Undeformed and at rest, that gives
    back the reset's matrix. So the model, its floor and its volumes follow the body: it sinks, tilts and squashes as a
-   whole.
+   whole. On an instance whose path runs, the path follower overwrites the position before each pose
+   ([FORMAT_INS.md](FORMAT_INS.md) §4.1): it moves along the path with the body's tilt.
 
 **The step**, for each node:
 

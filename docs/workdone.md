@@ -3258,3 +3258,31 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         apart, |v| 380 both, along the same line. With the original's speeds the five flights end within 0.01 s.
         Before the step the port dropped none.
       - The 60 s logs against step 140 byte-equal on all 15 levels (no long fall in them).
+142. ~~A playtester's report: the leaf platforms still don't move.~~ Done 2026-12-13
+    ([docs/FORMAT_INS.md](FORMAT_INS.md) §4.1).
+    - **Found.**
+      - Step 136's paths moved the leaves, but she did not ride them sideways. The platform motion `0x4b6ac0` poses
+        her contact's object through `0x438490`, which runs its clock (and so the path follower) when it is stale.
+        The port's `plat_motion` posed without the clock, so it read last frame's point, and the motion was 0 on
+        the frame's first pose. Up and down the floor snap hid this (step 136's lift); sideways the leaf slid out
+        from under her. Level_01's leaf 0x428: she fell to y 0.65 after a second.
+      - A soft press with a path (122 [inst, 3] and message 10/11) did not move at all: the follower wrote the
+        port's `Obj.rows`, and `obj_base` reads the soft body's rows. In the original both write `+0xc`; the
+        follower's comes last before each pose, and the body never reads it. Level_01's leaf 0x48 (difficulty 0,
+        started by volume 426 when she lands on it) and Level_03's 0x19, 0x9a, 0x188 and 0x189.
+    - **Ported.** In `src/view.c`: `traj_fresh` in `plat_store`, `plat_motion` and `plat_normal`; `Obj.tj_own`, set by
+      the follower and by messages 10 and 11, cleared by a soft tick once the path no longer runs; `obj_base` takes
+      a soft press's matrix with the path's translation while it is set.
+    - **Checked.** `out/b130/wc.py` (her feet every tick in the original, with its set-pos) against the port:
+      - Level_01's leaf 0x428 (`--set-pos 30:22678,260,2584`): she rides it there and back, within 0.3 of the
+        original (median; max 0.87) until it turns at 35 s, then a steady ~2.8 behind (two frames of its motion).
+        The step-141 build dropped her to the ground.
+      - Leaf 0x48 at difficulty 0 (`--set-pos 61:15262,260,2569`): the path starts at 61.51 s in both, she pops
+        from y 167.9 to 194.9 on the next frame in both (the path's y over the sunk body), and rides 1,100 there and
+        back with y within 0.01 of the original (the body's tilt, 194.25..195.09) and x within ~2.
+      - Level_03's 0x19 (`--set-pos 20:-45080,-1550,-44823`): she bounces on it, rides it ~520 and falls off at
+        ~27.5 s in both, within 0.5 along the ride; the step-141 build held her at its start. Her landing after
+        the fall is 12 off in x.
+      - Level_01's lift (step 136's set-pos): the same heights 325..865, and now its small x/z drift carries her.
+      - A shot at 66 s: she stands on 0x48 over the bramble pit (step 141's build: still at its start).
+      - The 60 s logs against step 141 byte-equal on all 15 levels.
