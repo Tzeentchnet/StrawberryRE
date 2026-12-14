@@ -3512,3 +3512,26 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       sparkles about the new box in both.
     - The 60 s logs against step 151 byte-equal on all 15 levels (no box use in them).
     - **Not run.** The back throw (the gauge short): a fifth use on Level_07 found no room along her walk.
+153. ~~Tool 4's take-off and landing: their spirals and sparkles (`0x49ba20`).~~ Done 2026-12-14
+    ([docs/PARTICLE.md](PARTICLE.md) §30, [docs/TOOLS.md](TOOLS.md) §10.4). From the ROADMAP's "the tools'
+    particles".
+    - **Found.** Tool 4's use calls `0x49ba20(her +0xc, 100, 250, up)` at the take-off (`0x47fe6d`, up) and at the
+      landing (`0x48004d`). It takes two timers of list T, whose update `0x49bc30` draws a spiral straight into the
+      renderer's list 5: its head climbs 150 a second (from her feet, or for the landing down from 200 above), and up
+      to 12 points 15 apart below it, turned half a turn apart, radii 100 and 80 widening by 1.2, each point two
+      vertices 20 above and below (image 71), fading in the spiral's top 30 %. Each timer draws one rand() and drops
+      it. Then 10 sparkles of list B (image 72, added, 5 rand() each) circle her 20..200 up at 70..120, either way,
+      for 1.5..2 s; their update `0x49c0b0` greys them in over the first 0.2 of their life and, past 0.8, steps down to
+      32 and fades (`(1 − (t − 0.2) × 1.25) × 128`). The spirals' update reads the game's dt with the pool's pause flag
+      `[0x55a11c]`, which comes to the pool's dt.
+    - **Ported.** `part_ride_fx`, `helix_t`, `part_helix_points`, `part_helix_verts`, `ride_spark` (`src/particle.c`,
+      `src/particle.h`: `PART_T_HELIX`, `PART_RIDE_SPARK`, `PartTimer.hx_*`); `RideHost.fx` (`src/tool.c`,
+      `src/tool.h`); `rh_fx` and the strips in `draw_particles` (`src/view.c`); `--anim-log` RIDEFX and HELIX.
+    - **Checked.** `out/b153/rtr.py` traces the original raw, `out/b153/run.sh` replays it through `out/b153/chk.c`,
+      `out/b153/cmp.py` pairs the spirals with the port's on the original's frames. Level_07, "3:NEXT 3.5:NEXT 4:NEXT
+      5:USE", 17 s: the take-off at 5.00 s and the landing at 14.09 s in both; 4 spirals and 20 sparkles made with
+      their seeds, 946 spiral updates (9,174 vertex pairs) and 2,639 sparkle updates bit-exact; the climb and the
+      point count equal in all 946 updates, the feet within 0.015 (her place on Level_07). The sparkles' lives differ
+      in the free run, since the rand() stream on Level_07 was already off. Shots at 6.0 s show the ribbons and the
+      sparkles about her middle in both; the port's landing at 14.6 s shows them coming down.
+    - The 60 s logs against step 152 byte-equal on all 15 levels (no ride in them).

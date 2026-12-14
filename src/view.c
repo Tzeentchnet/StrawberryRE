@@ -945,6 +945,10 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
     int nh = 0;
     for (int i = 0; i < pp->nt; i++)
         if (pp->tl[i].fn == PART_T_SHIELD && pp->tl[i].pw_on) shq[nh++] = i;
+    /* tool 4's spirals (0x49bc30, docs/PARTICLE.md §30): one entry of list 5 a timer, its strip, sorted at its foot;
+     * made straight into the renderer's list as the shield's */
+    for (int i = 0; i < pp->nt; i++)
+        if (pp->tl[i].fn == PART_T_HELIX && pp->tl[i].hx_n >= 2) shq[nh++] = i;
     int total = ns + nq + nf + nh;
     if (!total) return;
     PartAxes cam;
@@ -1000,6 +1004,21 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
             PartVert pv[6];
             StsVertex v[6];
             RhiTexture *t;
+            if (i >= ns + nq + nf && pp->tl[shq[i - ns - nq - nf]].fn == PART_T_HELIX) {   /* list 5, image 71 */
+                PartVert hv[66];
+                StsVertex sv[66];
+                int nv;
+                if (!pass || !(t = text_texture(dev, w, 71)) || !(nv = part_helix_verts(&pp->tl[shq[i - ns - nq - nf]], hv)))
+                    continue;
+                for (int j = 0; j < nv; j++) {
+                    sv[j].x = hv[j].x, sv[j].y = hv[j].y, sv[j].z = hv[j].z;
+                    sv[j].color = hv[j].c;
+                    sv[j].u = hv[j].u, sv[j].v = hv[j].v;
+                }
+                rhi_set_texture(dev, 0, t);
+                rhi_draw_immediate(dev, RHI_TRIANGLES, sv, nv, sizeof sv[0]);
+                continue;
+            }
             if (i >= ns + nq + nf) {   /* type 25's FX: list 5, common image 110 */
                 PartVert hv[12];
                 StsVertex sv[12];
@@ -4310,6 +4329,18 @@ static void rh_gone(void *c)   /* 0x47ff01 */
     World *w = ((ToolCtx *)c)->w;
     obj_detach(w, (uint32_t)w->bfly);
 }
+/* 0x49ba20(her +0xc, 100, 250, up) (docs/PARTICLE.md §30). --anim-log: RIDEFX t up x y z draws */
+static void rh_fx(void *c, int up)
+{
+    ToolCtx *t = c;
+    World *w = t->w;
+    if (!w->part) return;
+    uint32_t d0 = crt_rand_seed();
+    part_ride_fx(w->part, w->player.pos, 100.0f, 250.0f, up);
+    if (w->animlog)
+        fprintf(w->animlog, "RIDEFX %d %d %.9g %.9g %.9g seed=%u,%u\n", (int)frame_t(w, t->now), up, w->player.pos[0],
+                w->player.pos[1], w->player.pos[2], d0, crt_rand_seed());
+}
 static void rh_tex(void *c)   /* 0x47fe84: inst+0x120 > 0: entry 0 in mode 7 at frame +0xc0c (0 from the ctor) */
 {
     World *w = ((ToolCtx *)c)->w;
@@ -4573,6 +4604,10 @@ static void part_log(World *w, int32_t t)
         fprintf(w->animlog, "PARTT %d %d fn=%d t=%.4f life=%.4f age=%.4f pos=%.2f,%.2f,%.2f start=%.2f,%.2f,%.2f "
                 "target=%d na=%.4f ang=%.4f nb=%.4f\n", t, i, p->fn, p->t, p->life, p->age, p->pos[0], p->pos[1],
                 p->pos[2], p->start[0], p->start[1], p->start[2], p->target, p->next_a, p->ang, p->next_b);
+        if (p->fn == PART_T_HELIX)   /* tool 4's spirals (0x49bc30) */
+            fprintf(w->animlog, "HELIX %d %d h=%.9g n=%d ax=%g r=%.9g,%.9g ph=%.9g top=%g foot=%.9g,%.9g,%.9g\n", t, i,
+                    p->hx_h, p->hx_n, p->hx_ax[1], p->hx_r0, p->hx_r1, p->hx_ph, p->hx_top, p->pos[0], p->pos[1],
+                    p->pos[2]);
         if (p->fn == PART_T_SHOE || p->fn == PART_T_SHIELD || p->fn == PART_T_BOUNCE)   /* the power-ups' FX */
             fprintf(w->animlog, "POWFX %d %d fn=%d on=%d pw=%.9g,%.9g,%.9g,%d u=%d col=%08x s=%.9g last=%.9g,%.9g,%.9g\n",
                     t, i, p->fn, p->pw_on, p->pw_a, p->pw_b, p->pw_c, p->pw_n, p->pw_u, p->pw_col, p->pw_s, p->last[0],
@@ -4585,7 +4620,7 @@ static void part_log(World *w, int32_t t)
                 p->rgba[1], p->rgba[2], p->rgba[3], p->kind, p->img, p->age);
         if (p->fn == PART_STAR) fprintf(w->animlog, " org=%.2f,%.2f,%.2f dir=%.4f,%.4f,%.4f", p->org[0], p->org[1],
                                         p->org[2], p->dir[0], p->dir[1], p->dir[2]);
-        else if (p->fn == PART_PETAL)
+        else if (p->fn == PART_PETAL || p->fn == PART_RIDE_SPARK)
             fprintf(w->animlog, " org=%.2f,%.2f,%.2f pr=%.4f phi=%.4f om=%.4f", p->org[0], p->org[1], p->org[2],
                     p->pr, p->phi, p->omega);
         else if (p->fn == PART_SMOKE || p->fn == PART_SMOKE_ADD)
@@ -6967,7 +7002,7 @@ static void class_tick(World *w, float now, int mode)
                     }
                     {   /* 0x47de5b: tool 4, the butterfly (src/tool.c tool_ride) */
                         RideHost rh = { &tc, rh_have, rh_len, tc_post, tc_sound, rh_sound_stop, rh_mount, rh_leave,
-                                        rh_gone, rh_tex };
+                                        rh_gone, rh_tex, rh_fx };
                         tool_ride(&w->player, &rh, &ti, w->fdt);
                     }
                     tool_box(&w->player, &th, &ti, w->fdt);   /* 0x47de62, after 0x454fb0 and 0x47fd30 */

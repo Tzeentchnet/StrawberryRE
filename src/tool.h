@@ -126,6 +126,8 @@ typedef struct {
     void (*leave)(void *ctx);   /* 0x48009d: slot 28 (0.5 per s), slot 29 (1): it fades out */
     void (*gone)(void *ctx);    /* 0x47ff01: detached (0x413b10) */
     void (*tex)(void *ctx);     /* 0x47fe84: its first texture entry (inst+0x124) in mode 7 at frame +0xc0c (0) */
+    /* 0x49ba20(her +0xc, 100, 250, up): the take-off's (1) and the landing's (0) particles (docs/PARTICLE.md §30) */
+    void (*fx)(void *ctx, int up);
 } RideHost;
 
 /* 0x47dc90 to its call of 0x483a50: on MG_02 and MG_04 (3, 8) the tool is 3 and nothing else runs. Otherwise, with
@@ -148,13 +150,13 @@ void tool_use(Player *p, const ToolHost *h, const ToolIn *in, float dt);
 void tool_box(Player *p, const ToolHost *h, const ToolIn *in, float dt);
 
 /* 0x47fd30, tool 4 (the butterfly), from 0x47dc90 after tool 3's use. With tool 4 picked: on the ground she may take
- * off again (+0xc09). Action 4 with the gauge x 6 above 1 (else sound 0x65), no ride, +0xc09, no half turn and no
- * hold: the take-off, +0xbfc = 1, request 33, the hold +0x278, the jumper's +0x280 and +0xc04 its clip's length,
- * sound 2. At its end (state 2) the butterfly comes (mount), she hovers (0x44cb40, 0x44d080) and flies on as long as
- * +0xc04 = the gauge x 6, the gauge draining at 1/6 per s (not while [0x5349b4]+8 or the hold): request 46, sound 1.
- * Action 4 cuts it to a quarter of clip 34; below that the countdown runs (+0xc08), and at 0 the landing (state 3):
- * request 34 for its length, the butterfly fades out (leave), sound 1 stopped, sound 3. At the landing's end the
- * butterfly is detached and she drops from where she is (0x44cb40, 0x44d030(0)) */
+ * off again (+0xc09). Action 4 with the gauge x 6 above 1 (else sound 0x65), no ride, +0xc09, no half turn and no hold:
+ * the take-off, +0xbfc = 1, request 33, the hold +0x278, the jumper's +0x280 and +0xc04 its clip's length, sound 2 and
+ * its particles (fx). At its end (state 2) the butterfly comes (mount), she hovers (0x44cb40, 0x44d080) and flies on as
+ * long as +0xc04 = the gauge x 6, the gauge draining at 1/6 per s (not while [0x5349b4]+8 or the hold): request 46,
+ * sound 1. Action 4 cuts it to a quarter of clip 34; below that the countdown runs (+0xc08), and at 0 the landing
+ * (state 3): its particles (fx), request 34 for its length, the butterfly fades out (leave), sound 1 stopped, sound 3.
+ * At the landing's end the butterfly is detached and she drops from where she is (0x44cb40, 0x44d030(0)) */
 void tool_ride(Player *p, const RideHost *h, const ToolIn *in, float dt);
 
 #endif

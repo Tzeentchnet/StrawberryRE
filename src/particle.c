@@ -1539,6 +1539,138 @@ int part_shield_quads(const PartTimer *t, const PartAxes *cam, PartVert out[12])
     return 1;
 }
 
+/* 0x49ba20(at, r, h, up): tool 4's take-off (up) and landing */
+void part_ride_fx(ParticlePool *pp, const float at[3], float r, float h, int up)
+{
+    float sign = 1.0f;
+    for (int i = 0; i < 2; i++) {   /* the spirals (list T) */
+        PartTimer *t = take_t(pp);
+        if (!t) continue;
+        float f = (float)i * 0.5f;                            /* 0x4bbd50 */
+        t->hx_ax[0] = 0, t->hx_ax[1] = 1.0f, t->hx_ax[2] = 0;  /* +0x1c..+0x24 */
+        t->hx_ph = f * 6.28000021f;                           /* +0x38, 0x4bd788 */
+        memcpy(t->pos, at, sizeof t->pos);
+        if (!up) {
+            t->hx_ax[1] = -1.0f;
+            t->pos[1] = (float)(h - 50.0f) + t->pos[1];       /* 0x4bbdac */
+        }
+        t->hx_top = h, t->hx_h = 0;                           /* +0x28, +0x2c */
+        t->hx_r0 = (float)(1.0f - (float)(f * 0.400000006f)) * r;   /* +0x30, 0x4bd2bc */
+        t->hx_r1 = t->hx_r0 * 1.20000005f;                   /* +0x34, 0x4bb274 */
+        (void)crt_rand();                                     /* 0x41fff0, its value dropped (fstp st0) */
+        t->life = (float)(h * 0.00666666683f) + 1.20000005f; /* 0x4bf0ec */
+        t->fn = PART_T_HELIX;                                 /* +0x4c 0x49bc30 */
+        t->hx_sign = sign;                                    /* +0x40 */
+        t->hx_n = 0;
+        sign = -sign;
+    }
+    for (int i = 0; i < 10; i++) {   /* the sparkles (list B) */
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        p->pr = (float)i * 0.628000021f;                      /* +0x64: its turn, 0x4bf074 */
+        float y = (float)(rand01f() * 180.0f) + 20.0f;        /* 0x4bbda0, 0x4bbdf4 */
+        p->org[0] = 0.0f + at[0], p->org[1] = y + at[1], p->org[2] = 0.0f + at[2];   /* +0x58 */
+        p->phi = crt_rand() % 2u ? 1.0f : -1.0f;              /* +0x68: its way round, 0x41ffc0(2) */
+        float a = r * 1.20000005f;
+        p->omega = (float)((float)((float)(r * 0.699999988f) - a) * rand01f()) + a;   /* +0x6c, 0x4bc318 */
+        p->life = (float)(rand01f() * 0.5f) + 1.5f;           /* 0x4bbdec */
+        p->fn = PART_RIDE_SPARK;                              /* +0x88 0x49c0b0 */
+        p->img = 72;                                          /* the common bank's + 0x57c0 */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+        p->size = (float)(rand01f() * 15.0f) + 50.0f;         /* 0x4bbdf0, 0x4bbdac */
+        p->kind = 5, p->uv = 0;
+    }
+}
+
+/* 0x49c0b0: round her at 3 x 0x4bd7cc steps a second; grey up in the first 0.2 of its life, then 0x80, from 0.8 on
+ * (1 - (t - 0.2) x 1.25) x 128 (32 down to 0) */
+static void ride_spark(Particle *p, float dt)
+{
+    const float *ct = hud_cos_table(), *st = hud_sin_table();
+    p->pr = (float)((float)(dt * p->phi) * 3.0f) + p->pr;   /* 0x4bb288 */
+    int32_t k = fistp_f((float)(p->pr * 81.52865600585938f)) & 0x1ff;   /* 0x4bd7cc */
+    float s = st[k], c = ct[k];
+    p->pos[0] = (float)(c * p->omega) + p->org[0];
+    p->pos[1] = 0.0f + p->org[1];
+    p->pos[2] = 0.0f + p->org[2];
+    float sr = s * p->omega;
+    p->pos[0] = 0.0f + p->pos[0];
+    p->pos[1] = 0.0f + p->pos[1];
+    p->pos[2] = sr + p->pos[2];
+    int32_t v;
+    if (p->t < 0.200000003f) v = fistp_f((float)(p->t * 640.0f));   /* 0x4bbde4, 0x4bf0f8 */
+    else if (p->t > 0.800000012f)   /* 0x4bd29c */
+        v = fistp_f((float)((float)(1.0f - (float)((float)(p->t - 0.200000003f) * 1.25f)) * 128.0f));   /* 0x4bf0f4 */
+    else v = 0x80;
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = (uint8_t)v;
+}
+
+/* 0x49bc30: the head climbs 150 a second (the game's dt, not while paused [0x55a11c]); 12 points from 180 up, else
+ * fistp(h / 15), none under 2 */
+static void helix_t(PartTimer *t, float dt)
+{
+    t->hx_h = (float)(dt * 150.0f) + t->hx_h;   /* 0x4bbd8c */
+    int32_t n = 12;
+    if (t->hx_h < 180.0f) {   /* 0x4bbda0 */
+        n = fistp_f((float)(t->hx_h * 0.0666666701f));   /* 0x4bf0f0 */
+        if (n < 2) n = 0;
+    }
+    t->hx_n = n;
+}
+
+/* 0x49bfe0(out, foot, axis, h, Q, P): r = (r1 - r0) h / top + r0, turn k = fistp((h x 0.00667 x 10.44 + ph) x
+ * 0x4bd7cc) & 511, out = foot + ((cos k Q + sin k P) r + h axis); with a = the axis, Q = (az, -ax, ay) and P = (ay ay
+ * + ax az, az az - ay ax, -ax ax - az ay) (0x49bc3c..) */
+int part_helix_points(const PartTimer *t, float pt[12][3], uint8_t alpha[12])
+{
+    if (t->fn != PART_T_HELIX || t->hx_n < 2) return 0;
+    const float *ct = hud_cos_table(), *st = hud_sin_table();
+    const float *A = t->hx_ax, *C = t->pos;
+    float nx = -A[0];
+    const float Q[3] = { A[2], nx, A[1] };
+    const float P[3] = { (float)(A[1] * A[1]) - (float)(nx * A[2]), (float)(A[2] * A[2]) - (float)(A[1] * A[0]),
+                         (float)(nx * A[0]) - (float)(A[2] * A[1]) };
+    int n = t->hx_n;
+    for (int j = 0; j < n; j++) {
+        float h = t->hx_h - (float)j * 15.0f;   /* 0x4bbdf0 */
+        float r = (float)((float)((float)(t->hx_r1 - t->hx_r0) * h) / t->hx_top) + t->hx_r0;
+        float a = (float)((float)((float)(h * 0.00666666683f) * 10.4400005f) + t->hx_ph) * 81.52865600585938f;   /* 0x4bf090 */
+        int32_t k = fistp_f(a) & 0x1ff;
+        float c = ct[k], s = st[k];
+        for (int i = 0; i < 3; i++)
+            pt[j][i] = (float)((float)((float)((float)(c * Q[i]) + (float)(s * P[i])) * r) + (float)(h * A[i])) + C[i];
+        float f = h / t->hx_top;   /* 0x49bd4b.. */
+        if (f < 0.699999988f) alpha[j] = 0xff;   /* 0x4bc318 */
+        else if (f < 1.0f)
+            alpha[j] = (uint8_t)fistp_f((float)((float)(1.0f - (float)((float)(f - 0.699999988f) * 3.33333325f)) * 255.0f));   /* 0x4bd3cc */
+        else alpha[j] = 0;
+    }
+    return n;
+}
+
+/* 0x49bd49..0x49bfc8: the strip into the renderer's list 5 (R+0x450: image 71, camera bit 1, 6 (n - 1) vertices) */
+int part_helix_verts(const PartTimer *t, PartVert out[66])
+{
+    float pt[12][3];
+    uint8_t al[12];
+    int n = part_helix_points(t, pt, al);
+    if (!n) return 0;
+    PartVert v[12][2];
+    float last = (float)(n - 1);
+    for (int j = 0; j < n; j++) {
+        uint32_t c = al[j] * 0x01010101u;
+        float u = (float)j / last;
+        v[j][0] = (PartVert){ pt[j][0], pt[j][1] + 20.0f, pt[j][2], c, u, 0.0f };   /* 0x4bbdf4 */
+        v[j][1] = (PartVert){ pt[j][0], pt[j][1] - 20.0f, pt[j][2], c, u, 1.0f };
+    }
+    for (int k = 0; k < n - 1; k++) {
+        PartVert *o = &out[6 * k];
+        o[0] = v[k][0], o[1] = v[k][1], o[2] = v[k + 1][0];
+        o[3] = v[k][1], o[4] = v[k + 1][1], o[5] = v[k + 1][0];
+    }
+    return 6 * (n - 1);
+}
+
 /* 0x492c80 */
 /* 0x49d760, one of message 1510's: with a the age (life 1), (c, s) the tables' turn idx (+0x58) normalized and k
  * its speed (+0x5c): v = (a k c, 0, a k (s - a^2)), turned by the frame of its way (+0x6c, 0x489640), then by the
@@ -1847,6 +1979,7 @@ void part_frame(ParticlePool *pp, float dt)
             else if (t->fn == PART_T_SHIELD) shield_t(pp, t, dt);
             else if (t->fn == PART_T_BOUNCE) bounce_t(pp, t);
             else if (t->fn == PART_T_LOCK) lock_t(pp, t, dt);
+            else if (t->fn == PART_T_HELIX) helix_t(t, dt);
             else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
                 GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
                 if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
@@ -1894,6 +2027,7 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_SEED_RING: crate_shard(p, dt, 30.0f); break;
             case PART_SEED_GLINT: seed_glint(p, dt); break;
             case PART_SEED_SPARK: seed_spark(p, dt); break;
+            case PART_RIDE_SPARK: ride_spark(p, dt); break;
             case PART_FX1510: fx1510(pp, p); break;
             case PART_FX1511_HEAD: fx1511_head(pp, p, dt); break;
             case PART_FX1511_SPOKE: fx1511_spoke(pp, p, dt, 0); break;

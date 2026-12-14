@@ -19,12 +19,13 @@
  * (one of message 1510's 14), 0x49d060 / 0x49d1b0 / 0x49d400 (message 1511's head, spokes and followers), 0x491610 (a
  * sparkle of the gift's butterfly, type 111), 0x4918e0 (one of an opened gift box's, type 27), 0x49b1c0 (one of
  * type 26's trail), 0x494b30 (one of the locks' sequence's glows, 0x4947f0), 0x48a840 (a drop of tool 1's),
- * 0x48ad30 (a sparkle of tool 3's trail) */
+ * 0x48ad30 (a sparkle of tool 3's trail), 0x49c0b0 (one of tool 4's take-off's and landing's, 0x49ba20) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
        PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT,
-       PART_POWER_TRAIL, PART_LOCK, PART_DRIP, PART_WAND_TRAIL, PART_SEED_GLINT, PART_SEED_RING, PART_SEED_SPARK };
+       PART_POWER_TRAIL, PART_LOCK, PART_DRIP, PART_WAND_TRAIL, PART_SEED_GLINT, PART_SEED_RING, PART_SEED_SPARK,
+       PART_RIDE_SPARK };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -79,9 +80,11 @@ typedef struct {
  * 0x492e20: type 11's hit (0x492de0), its countdown +0x1c in kclock; the update 0x4916e0: an opened gift box's
  * sparkles (0x4916b0), the box +0x1c in target, its clock +0x20 in kclock; the updates 0x49b240, 0x49aa50 and
  * 0x49b060: the power-ups' FX while her clock runs (types 24, 25 and 26, docs/COLLECT.md §8); the update 0x4947f0:
- * the FX of a bonus collectors' lock (0x494770), the object +0x2c in target, its clock +0x1c in kclock */
+ * the FX of a bonus collectors' lock (0x494770), the object +0x2c in target, its clock +0x1c in kclock; the update
+ * 0x49bc30: a spiral of tool 4's take-off or landing (0x49ba20) */
 enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN,
-       PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT, PART_T_SHOE, PART_T_SHIELD, PART_T_BOUNCE, PART_T_LOCK };
+       PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT, PART_T_SHOE, PART_T_SHIELD, PART_T_BOUNCE, PART_T_LOCK,
+       PART_T_HELIX };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -119,6 +122,11 @@ typedef struct {
     int32_t pw_u;
     float pw_s;
     uint8_t pw_on;
+    /* a spiral of tool 4's (0x49ba20; pos = +0xc its foot): its axis +0x1c (0, 1, 0) up or (0, -1, 0) down, its
+     * height +0x28, its head's climb +0x2c (150 a second), its radius at the foot +0x30 and at the top +0x34, its turn
+     * +0x38 (0 or 3.14), +0x40 a sign nothing reads; hx_n: the points drawn this frame (0 under 2) */
+    float hx_ax[3], hx_top, hx_h, hx_r0, hx_r1, hx_ph, hx_sign;
+    int32_t hx_n;
     int fn;                 /* PART_T_* */
 } PartTimer;
 
@@ -420,5 +428,15 @@ void part_streak(const Particle *p, const float eye[3], PartVert out[6]);
 void part_mquad(const PartMat *p, PartVert out[6]);
 /* type 25's two quads of 0x49aa50 (12 vertices, list 5, image 110, sorted at t->pos) in camera 0's axes; 0 = none */
 int part_shield_quads(const PartTimer *t, const PartAxes *cam, PartVert out[12]);
+/* 0x49ba20(at, r, h, up), tool 4's take-off (up, 0x47fe6d) and landing (0x48004d) with her +0xc, 100 and 250
+ * (docs/PARTICLE.md §30): two spirals of list T (one rand() each, dropped), turned half a turn apart, their radius
+ * r and 0.8 r at the foot, x 1.2 at the top, rising (or, 200 higher, falling) h in h / 150 s, life h / 150 + 1.2;
+ * then 10 sparkles of list B (image 72, added, 5 rand() each) circling 20..200 above at 70..120 */
+void part_ride_fx(ParticlePool *pp, const float at[3], float r, float h, int up);
+/* 0x49bc30's points: n (2..12) points of the spiral 15 apart down from its head, and their alphas; 0 under 2 */
+int part_helix_points(const PartTimer *t, float pt[12][3], uint8_t alpha[12]);
+/* its strip (list 5, image 71, camera 0, sorted at pos): 6 (n - 1) vertices, each point 20 above (v 0) and below
+ * (v 1), u = j / (n - 1), grey = alpha = the point's alpha. 0 = none */
+int part_helix_verts(const PartTimer *t, PartVert out[66]);
 
 #endif

@@ -1019,3 +1019,52 @@ times against the port's THROW lines on the original's frames, `--vm-frames`). L
 12 s: 15 glints, 7 rings (42 billboards) and 20 sparkles made with their seeds, and 592 + 1,782 + 1,280 updates,
 bit-exact; the 24 events at the original's frames, and the throw's time and timers equal in all 421 frames; a and b
 within 0.0086 (her place on Level_07). Shots at 8.4 s: the ring and sparkles about the new box in both.
+
+## 30. Tool 4's take-off and landing: the spirals and their sparkles (lists T and B)
+
+`0x49ba20(at, r, h, up)` is called by tool 4's use (`0x47fd30`, [TOOLS.md](TOOLS.md) §10.2) with her `+0xc`, 100 and
+250: at the take-off (`0x47fe6d`, up = 1) and at the landing (`0x48004d`, up = 0). It takes 2 timers of list T and 10
+billboards of list B.
+
+**The spirals** (i = 0, 1; list T, update `0x49bc30`): life h × 0.0066667 + 1.2 (`0x4bf0ec`, `0x4bb274`: 2.87 s),
+the foot `+0xc` = at, the axis `+0x1c` (0, 1, 0), the height `+0x28` = h, the head's climb `+0x2c` = 0, the radius at
+the foot `+0x30` = (1 − i × 0.5 × 0.4) × r (100 and 80) and at the top `+0x34` = that × 1.2, the turn `+0x38` = i × 0.5
+× 6.28 (0 and 3.14), `+0x40` = +1 then −1 (nothing reads it). Each takes one rand01 and drops it. For the landing the
+axis is (0, −1, 0) and the foot h − 50 (200) higher, so the spirals come down to her.
+
+Their update `0x49bc30`, unless paused (`[0x55a11c]`, set by the pool's frame `0x487a70`): the climb += the game's dt
+× 150 (`0x4bbd8c`). It draws n = 12 points, or fistp(climb × 0.0666667) below 180 (`0x4bbda0`, `0x4bf0f0`), none
+under 2. With a the axis, Q = (az, −ax, ay) and P = (ay ay + ax az, az az − ay ax, −ax ax − az ay) (for (0, ±1, 0): Q =
+(0, 0, ±1), P = (1, 0, 0)), point j (`0x49bfe0`) at hj = climb − 15 j:
+
+- r = (r1 − r0) × hj / height + r0;
+- the turn k = fistp((hj × 0.0066667 × 10.44 + `+0x38`) × 81.528656) & 511 (`0x4bf090`, `0x4bd7cc`);
+- the point = foot + ((cos k Q + sin k P) r + hj a), each product and sum rounded to a float;
+- its alpha by f = hj / height: 255 below 0.7, fistp((1 − (f − 0.7) × 3.3333333) × 255) below 1 (`0x4bd3cc`), else 0.
+
+Each point gives two vertices (FVF 0x142) 20 above (v = 0) and 20 below (v = 1), u = j / (n − 1), grey and alpha the
+point's alpha, in the static buffer `0x5cebe0` (the points at `0x5ceb3c`). They go straight into the renderer's list 5
+(R`+0x450`: image 71, `+0x5688`; the camera bit 1; `+0x18` the foot) as a strip of n − 1 quads, the triangles (top j,
+bottom j, top j + 1) and (bottom j, bottom j + 1, top j + 1). So two ribbons 40 high wind up about her (or down onto
+her) in 1.67 s, about 2.6 turns over the 250, widening by 1.2, their top 30 % fading out, the last 165 drawn.
+
+**The sparkles** (i = 0..9; list B, update `0x49c0b0`): `+0x64` the turn = i × 0.628 (`0x4bf074`), the centre `+0x58` =
+at + (0, rand01 × 180 + 20, 0), `+0x68` its way round = rand() % 2 ? 1 : −1, `+0x6c` its radius = (0.7 r − 1.2 r) ×
+rand01 + 1.2 r (70..120), life rand01 × 0.5 + 1.5, image 72 (`+0x57c0`), grey 0x80, alpha 0xff, list 5, uv 0, side
+rand01 × 15 + 50. 5 rand() each. Its update `0x49c0b0`: the turn += dt × way × 3; k = fistp(turn × 81.528656) & 511;
+the centre + (cos k × radius, 0, sin k × radius); grey fistp(t × 640) while t < 0.2, fistp((1 − (t − 0.2) × 1.25) ×
+128) once t > 0.8 (32 down to 0: a step down from 0x80), else 0x80.
+
+**The port** (step 153): `part_ride_fx`, `helix_t` (`PART_T_HELIX`), `part_helix_points`, `part_helix_verts` and
+`ride_spark` (`PART_RIDE_SPARK`) in `src/particle.c`; `RideHost.fx` from `tool_ride` (`src/tool.c`); `rh_fx` and the
+strips drawn in `draw_particles` with type 25's quads (`src/view.c`). `--anim-log`: `RIDEFX t up x y z seed=before,after`,
+`HELIX t index h n ax r=r0,r1 ph top foot`, and the sparkles' PART lines with their centre, turn, way and radius.
+
+**Checked** with `out/b153/rtr.py LEVEL S DIR [--keys ..] [--shot T]` (`0x49ba20`'s entry and exit with the seed,
+each entry made, each update's entry and exit as raw words, the spirals' points and vertices from the static
+buffers), `sh out/b153/run.sh TRACE` (`out/b153/chk.c` runs them through `src/particle.c`) and `out/b153/cmp.py ORIG
+VIEW` (the spirals' climb and point count against the port's HELIX lines on the original's frames, `--vm-frames`).
+Level_07, "3:NEXT 3.5:NEXT 4:NEXT 5:USE", 17 s: the take-off at 5.00 s and the landing at 14.09 s, 4 spirals and 20
+sparkles made with their seeds, 946 spiral updates with their 9,174 vertex pairs and 2,639 sparkle updates,
+bit-exact; both calls at the original's frames, at her point within 0.015, and the climb and the point count equal
+in all 946 updates. Shots at 6.0 s: the ribbons and the sparkles about her middle in both.

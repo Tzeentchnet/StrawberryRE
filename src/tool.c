@@ -292,7 +292,7 @@ void tool_ride(Player *p, const RideHost *h, const ToolIn *in, float dt)
             float l = (float)h->len(h->ctx, 33);
             p->land = p->jump_hold = p->ride_t = l;
             ride_set(p, 1);
-            /* 0x47fe6d: the particles 0x49ba20(her +0xc, 100, 250, 1), not ported */
+            h->fx(h->ctx, 1);   /* 0x47fe6d: 0x49ba20(her +0xc, 100, 250, 1) */
             h->sound(h->ctx, 2);
         }
         if (h->have(h->ctx)) h->tex(h->ctx);   /* 0x47fe84, when it has texture entries */
@@ -327,7 +327,7 @@ void tool_ride(Player *p, const RideHost *h, const ToolIn *in, float dt)
         if (above && !(p->ride_t > lim) && !p->ride_last) p->ride_last = 1;   /* 0x480010 */
         if (p->ride_t > 0) return;
         ride_set(p, 3);   /* 0x48004d */
-        /* the particles 0x49ba20(her +0xc, 100, 250, 0), not ported */
+        h->fx(h->ctx, 0);   /* 0x49ba20(her +0xc, 100, 250, 0) */
         h->post(h->ctx, 34);
         float l = (float)h->len(h->ctx, 34);
         p->land = p->ride_t = p->jump_hold = l;

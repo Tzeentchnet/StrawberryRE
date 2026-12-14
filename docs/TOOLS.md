@@ -835,8 +835,8 @@ The jumper (PLAYER_MOVE.md §8.2) reads `+0xbfc` = 2 through J`+0`:
 
 ### 10.4 Not ported
 
-The particles of the take-off and the landing (`0x49ba20`) and `+0x800`. The hurt's end of the ride (`0x480210`)
-and `+0xd18` are §6. Tool 4's controller `+0xc78` is §10.6 (step 129).
+`+0x800`. The particles of the take-off and the landing (`0x49ba20`) are [PARTICLE.md](PARTICLE.md) §30 (step 153),
+the hurt's end of the ride (`0x480210`) and `+0xd18` are §6, and tool 4's controller `+0xc78` is §10.6 (step 129).
 
 ### 10.5 Checked
 
