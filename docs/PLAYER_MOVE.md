@@ -704,7 +704,6 @@ The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, M
   at the foot of the wall she ran against.
 - The behaviours of message 122 other than the soft press (kinds 1 and other, [SOFT_PRESS.md](SOFT_PRESS.md) §1), and
   the soft press's world collision and sounds (§7 there).
-- A long fall's hurt (`+0x2fc`, `0x4523c4`: request 25, `0x454b80`, sounds).
 - The dynamic floor list, but for the dream plant (TOOLS.md §7.4).
 - The push S`+0xc0` (`0x479d10`, `0x47b350`, the timer S`+0x110`) in the steering velocity and in `0x47a260`.
 - The input's other modes (§12.5): S`+0x12d` (`0x479e40`), S`+0x12f` (`+0xd24`; `+0xbfc` = 2 is ported), S`+0x13c`, the

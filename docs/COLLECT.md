@@ -113,7 +113,8 @@ left as it was when disc < 0. Then `+8` |= 0x20 (the dynamic list), `+0xac` = �
 
 The take (slot 34) needs `+0x18c` ≤ 4.5, so a dropped seed can be taken again from 0.5 s, and is gone after 5 s.
 Ported in `src/collect.c` (`seed_throw`, `seed_fly`, with the ray and the Way as the caller's queries) and
-`src/view.c` (`seeds_drop`, `seed_tick`): the hurt's drop ([TOOLS.md](TOOLS.md) §6.2); checked in §5.
+`src/view.c` (`seeds_drop`, `seed_tick`): the hurt's drop and a long fall's, 50 higher ([TOOLS.md](TOOLS.md) §6.2);
+checked in §5.
 
 ### 3.2 The seeds she drops in a mini-game crash
 

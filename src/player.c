@@ -1142,7 +1142,7 @@ static int player_ground(Player *p, AnimCtl *c, InsAnimState *s, const InsModel 
 /* 0x47cf10, while the jumper is not on the ground or the slide's ramp (+0x6e4) runs, which on the ground counts as
  * falling: rising 20; falling 21, or 22 from a ledge (J+0x4d), and the frame she lands 23 (+0x658 = 0), unless she
  * slides or the floor was steep (+0x28c; the carry +0x2a5 is not modelled); the long fall's landing 25 (it also sets
- * +0x2fc, whose hurt in the next update is not ported); nothing once landed. It clears +0x28c. Never standing */
+ * +0x2fc, the hurt in the next update: view.c fall_hurt); nothing once landed. It clears +0x28c. Never standing */
 static int player_air(Player *p, AnimCtl *c)
 {
     int32_t st = p->jump.state;
@@ -1158,7 +1158,9 @@ static int player_air(Player *p, AnimCtl *c)
         anim_ctl_post(c, p->on_ground && p->slide.speed == 0 && !steep ? 23 : p->jump.ledge ? 22 : 21);
         break;
     case 4:
-        anim_ctl_post(c, p->on_ground ? 25 : 21);   /* 25 when +0xd28 and +0xd2c are 0 */
+        /* 0x47d006: 25 and +0x2fc on the ground when +0xd28 and +0xd2c are 0 (their clocks are not ported, so 0) */
+        if (p->on_ground) anim_ctl_post(c, 25), p->fall_hurt = 1;
+        else anim_ctl_post(c, 21);
         break;
     }
     return 0;

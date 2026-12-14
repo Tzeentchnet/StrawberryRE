@@ -236,6 +236,16 @@ hurt. Kinds 0 (the swarm's, the NPCs' contact: [NPC.md](NPC.md) §5.2, and the g
 - the lock `+0x2f8` = max(`+0x2f8`, the push's length + 0.1) (`0x454200`), `+0x7f4` = −1, tool 1's use cut
   (`+0xbb0` = 0, the hold forced to 0), sound 0x5c stopped and 0x42 + rand % 6 played.
 
+**A long fall's landing** is a hurt of its own, not slot 36 (ported in step 141: `src/view.c` `fall_hurt`). The clip
+choice's air state 4 (a fall of more than 1,000, `0x47d006`) posts 25 on the ground when `+0xd28` and `+0xd2c` are 0
+and sets `+0x2fc`; the next update (`0x4523ba`, after her physics and `0x453650`, before the clip choice) then, with
+no test of her state, push or lock: the rumble `0x454b80` (nothing on the PC); the hold `+0x278` = max(`+0x278`, clip
+25's length) (`0x435bf0(25)`, `0x4541d0`); the controller reset (slot 6) and request 25 (slot 4); `0x454cc0(5, 50.0)`:
+5 seeds dropped from feet + (0, 85, 0) + (0, 50, 0); sound 0x14, then 0x42 + rand % 6. No push, stars, lock or ride's
+end. `+0x2fc` is cleared every update (`0x452443`). `--anim-log`: `FALLHURT t hold pos count`. Checked with
+`tools/seedcmp.py Level_02 --seconds 9 --set-pos 5:149240,4950,62197 --seeds 8` (she lands from 2,750 above): the
+original drops 737..741 at 6.79 with 3 left, the port the same seeds at 6.80, starts 0.000 apart, |v| 380 both.
+
 **The contacts** (ported in `src/view.c`: `contact_push`, `player_contacts`). An object's share of the wall test
 (`0x439950`, [PLAYER_MOVE.md](PLAYER_MOVE.md) §9.3) keeps a contact {object, press node index} in the ring
 `[0x4efd80]+4` (`0x4a9b80`: 16 entries {stamp, object, node}, the next one in its first word) for the first polygon of

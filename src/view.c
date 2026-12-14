@@ -4401,18 +4401,18 @@ static void seed_replay(World *w, int32_t slot, SeedFly *s)
     fseek(w->seedrep, at, SEEK_SET);
 }
 
-/* 0x454cc0(n, dy) -> 0x465540(n, her feet + (0, 85 + dy, 0)): the last n seeds taken (at most the count) go back out
+/* 0x454cc0(n, dy) -> 0x465540(n, her feet + (0, 85, 0) + (0, dy, 0), in that order; the hurt's dy 0, a long fall's 50): the last n seeds taken (at most the count) go back out
  * and the count drops by n. The Way nearest that point (0x46ec10, forward) gives where they start, at the point's
  * height, and their direction; with no Way the original reads its stack, the port starts them at the point with no
  * direction. The floor under the start (0x4169e0) gives their bounce. Each seed, the last taken first, is thrown
  * (0x465630, seed_throw) with its index % 5 as the steer's count, attached there (0x413ab0) and shown at once
  * (+0x78 = 0); +8 bit 0x20 puts it on the dynamic list; its sparkle 0x495270 draws 3 rand(). --anim-log: SEEDSDROP
  * time n count, then SEED time slot x y z vx vy vz bounce per seed (tools/seedcmp.py) */
-static void seeds_drop(World *w, int32_t n, float now)
+static void seeds_drop(World *w, int32_t n, float dy, float now)
 {
     if (n > w->coll.count) n = w->coll.count;
     Player *p = &w->player;
-    float at[3] = { p->pos[0], (float)((double)p->pos[1] + PLAYER_HALF), p->pos[2] };
+    float at[3] = { p->pos[0], (float)((double)(float)((double)p->pos[1] + PLAYER_HALF) + dy), p->pos[2] };
     float q[3] = { at[0], at[1], at[2] }, dir[3] = { 0, 0, 0 }, pt[3];
     if (!way_query(&w->ways, q, dir, 1, pt, NULL)) memcpy(pt, at, sizeof pt);
     pt[1] = at[1];
@@ -4659,7 +4659,7 @@ static void player_hurt(World *w, int kind, int32_t obj)
                     w->vm ? w->vm->time : 0, at[0], at[1], at[2], cam[0].r[0], cam[0].r[1], cam[0].r[2], cam[0].u[0],
                     cam[0].u[1], cam[0].u[2], cam[0].f[0], cam[0].f[1], cam[0].f[2]);
     }
-    seeds_drop(w, 5, w->vm ? vm_now(w, w->vm->time) : 0.0f);
+    seeds_drop(w, 5, 0.0f, w->vm ? vm_now(w, w->vm->time) : 0.0f);
     ride_end(w);
     player_hurt_lock(p, (float)((double)p->push_t + 0.1f), 0);
     p->gait = -1;
@@ -4670,6 +4670,28 @@ static void player_hurt(World *w, int kind, int32_t obj)
         fprintf(w->animlog, "HURT %d kind=%d obj=%d push=%.4f lock=%.4f pos=%.3f,%.3f,%.3f dir=%.4f,%.4f,%.4f\n",
                 w->vm ? w->vm->time : 0, kind, obj, p->push_t, p->hurt_lock, p->pos[0], p->pos[1], p->pos[2],
                 p->push.dir[0], p->push.dir[1], p->push.dir[2]);
+}
+/* 0x4523ba..0x452443, in her update after her physics and 0x453650, before the clip choice: the landing of a long
+ * fall (+0x2fc, set by the air choice's state 4 the update before) hurts her, whatever her state, push or lock: the
+ * pad's rumble 0x454b80 (nothing on the PC); the hold +0x278 = max(+0x278, clip 25's length) (0x435bf0(25), 0x4541d0);
+ * the controller reset (slot 6) and request 25 again (slot 4); 5 seeds dropped 50 higher than the hurt's
+ * (0x454cc0(5, 50.0)); sound 0x14, then 0x42 + rand() % 6. No push, stars, lock or ride's end. +0x2fc is cleared
+ * every update (0x452443) */
+static void fall_hurt(World *w, AnimCtl *c, InsAnimState *st, const InsModel *md)
+{
+    Player *p = &w->player;
+    if (!p->fall_hurt) return;
+    p->fall_hurt = 0;
+    float len = (float)anim_ctl_len(c, st, md, 25, 0);   /* fstp to the argument */
+    if (len > p->land) p->land = len;
+    c->nreq = 0, c->hold = 0, c->cur = -1;
+    anim_ctl_post(c, 25);
+    seeds_drop(w, 5, 50.0f, w->vm ? vm_now(w, w->vm->time) : 0.0f);
+    snd_event(0x14, NULL, NULL);
+    snd_event(0x42 + (int32_t)(crt_rand() % 6), NULL, NULL);
+    if (w->animlog)
+        fprintf(w->animlog, "FALLHURT %d hold=%.4f pos=%.3f,%.3f,%.3f count=%d\n", w->vm ? w->vm->time : 0, p->land,
+                p->pos[0], p->pos[1], p->pos[2], w->coll.count);
 }
 static void sw_hurt(void *c) { player_hurt(c, 0, -1); }
 
@@ -6896,6 +6918,7 @@ static void class_tick(World *w, float now, int mode)
                 w->player.pace = (float)(sqrt(dz * dz + dy * dy + dx * dx) / w->fdt / w->player.speed_ref);
             }
             player_moved(&w->player, y0);
+            fall_hurt(w, o->ctl, st, md);   /* 0x4523ba */
             player_update(&w->player, o->ctl, st, md, w->fdt, t, now);
             player_smooth(w, now);   /* 0x4524db */
             if (w->animlog && w->tool_logx) {   /* SMX t ax[9] frame[9] dt: her axes and frame at 0x452ded */

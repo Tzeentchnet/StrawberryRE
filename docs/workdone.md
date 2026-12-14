@@ -3243,3 +3243,18 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         FIREFLY lines and its stream moves.
       - ab.py, with and without `--stalls`: only MG_02's anim changes, 2.77 → 2.13. The `--frames` summaries of
         movecmp, mgcmp, camcmp and npccmp (25) are unchanged.
+141. ~~A playtester's report: she does not lose seeds from fall damage.~~ Done 2026-12-13 ([docs/TOOLS.md](TOOLS.md)
+    §6.2).
+    - **Found.** The landing of a fall of more than 1,000 (air state 4, `0x47d006`) sets `+0x2fc`, and the next update
+      hurts her at `0x4523ba`. The port posted request 25 but left the hurt out (PLAYER_MOVE.md §11's list), so she
+      kept her seeds.
+    - **Ported.** `src/player.c` sets `fall_hurt` (`+0x2fc`) with request 25; `src/view.c`'s `fall_hurt`, between
+      her physics and the clip choice: the hold = max(hold, clip 25's length), the controller reset and request 25,
+      5 seeds dropped from 50 above the hurt's point (`seeds_drop` gains the height, `0x454cc0`'s second argument),
+      sounds 0x14 and 0x42 + rand() % 6. `--anim-log` FALLHURT lines.
+    - **Checked.**
+      - `tools/seedcmp.py Level_02 --seconds 9 --set-pos 5:149240,4950,62197 --seeds 8`: the original drops seeds
+        737..741 at 6.79 s with 3 left, the port the same at 6.80 (the hurt's usual one-tick label offset); starts 0.000
+        apart, |v| 380 both, along the same line. With the original's speeds the five flights end within 0.01 s.
+        Before the step the port dropped none.
+      - The 60 s logs against step 140 byte-equal on all 15 levels (no long fall in them).

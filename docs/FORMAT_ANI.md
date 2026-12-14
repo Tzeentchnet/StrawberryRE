@@ -383,7 +383,7 @@ taken as 3 when `+0x6e4` is set and she is on the ground. `+0x7f4` = −1. State
 (falling) posts, the frame she is on the ground with `+0x6e4` = 0 and `+0x28c` (the slide) clear, 23, or 11/12 (by
 `+0xd24`) with the sub-state `+0x658` = 2; otherwise 26 with `+0x2a5` (carrying), else 21, or 22 for a fall that began
 at a ledge (`+0x645`). State 4 (a fall of more than 1,000) posts 25 on the ground when `+0xd28` and `+0xd2c` are 0
-(and sets `+0x2fc`: the next update hurts her, `0x4523c4`), else 21. State 5 posts nothing. It never says standing, so
+(and sets `+0x2fc`: the next update hurts her, `0x4523c4`, [TOOLS.md](TOOLS.md) §6.2), else 21. State 5 posts nothing. It never says standing, so
 the idle count starts over while she is in the air. A scripted walk (331) does not change these: the walk is read only
 by the ground function.
 
@@ -457,4 +457,4 @@ lacks shifts the rest instead of failing it. With 310 and 311, 60 s of six level
 Not ported: her landing at the start (the fall state resets the controller, `0x44ce59`, so the stand restarts at
 t = 0.2 s on Level_07); the first frame's request 1 (`+0x29e` is 173 before the first update clears it); everything she
 does when steered beyond the walk along the Ways, the bumper and the scripts' jumps (PLAYER_MOVE.md §9): her input,
-the slide, the hurt of a long fall.
+the slide.

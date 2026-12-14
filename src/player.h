@@ -140,6 +140,8 @@ typedef struct {
     float slope[3];     /* S+0xf4 (+0x740): the floor's normal after her physics (0x4798a0), (0, 1, 0) in the air */
     uint8_t sliding;    /* S+0x100: the slide started on the slope and has not been ended */
     uint8_t steep;      /* +0x28c: this frame's floor was steeper than +0x204; cleared by the air choice */
+    uint8_t fall_hurt;  /* +0x2fc: the landing of a long fall (state 4, request 25) hurts her in the next update
+                         * (0x4523ba; view.c fall_hurt); cleared at 0x452443 */
     int32_t slide_air;  /* S+0x124: frames without the steering's velocity after a slide ended in the air */
     /* her input (docs/PLAYER_MOVE.md §12): the steering's ramp S+0x58 rises to the target S+0x68 = full speed (her
      * table +0x198, 400) x the stick x (1 + the cosine of the turn) / 2, in 0.25 s, and falls in 0.1 s */
