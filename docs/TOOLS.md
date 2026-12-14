@@ -62,8 +62,29 @@ and position `+0xc` become that matrix's; it is detached and attached there (`0x
 `0x48a4b5`), `+0xac` = 0, and posed (slot 3 with 1). Kinds 0 and 2 then set their first texture entry to mode 7 with
 frame `+0xba4` + 1 (0 for −1).
 
-The uses are §7 (tool 1), §8 (tool 2), §9 (tool 3) and §10 (tool 4). Not ported: kind 0's timer (`+0`, a table of 4 waits at `0x4d21d4`, or 0.05 s while
-`0x483f50`) and its particles, kind 2's throw `+0x28`..`+0x30`, the sound `0x48b5a0` when one is shown.
+The uses are §7 (tool 1), §8 (tool 2), §9 (tool 3) and §10 (tool 4). Not ported: kind 2's throw `+0x28`..`+0x34`
+and its particles (`0x489a70`, `0x489b96`, `0x489cd9`: the seed bag's).
+
+### 2.1 The particles of kinds 0 and 1
+
+After the placement both controllers take the tool's first bit-1 marker (`0x4372c0(1, out, 0)`), a its first point
+and b its second. Each keeps a timer `+0` and the point of its last particles `+0x10` (kind 0 also a step `+4`; the
+registration `0x48a2c0` clears all three, `0x48aa40` none).
+
+- **Shown this frame** (hidden → shown, above): the sparkle `0x48b5a0(a)`, two billboards of list B
+  ([PARTICLE.md](PARTICLE.md) §20). This was once read as a sound.
+- **While shown**, from the second frame: the timer counts down by the game's dt. Run out (≤ 0), it is refilled and
+  the frame fires. Kind 1 (tool 3, the wand) adds 0.035 s (`0x4befcc`). Kind 0 (tool 1, the can) adds the next of
+  four steps at `0x4d21d4` (0.025, 0.035, 0.03, 0.35 s, the count `[0x4d21e4]` = 4), or 0.05 s (`0x4bbd98`) while she
+  waters: `0x483f50`, her use timer `+0xbb0` > 0 and within [len − 2.3, len − 0.3] of clip 29's length (`0x435bf0(29,
+  0)`). Tool 1's use sets the timer to 0 when the plant starts, 0.3 s into the use (`0x483f32`), so the spray starts
+  at once.
+- **Kind 0 fires**: when a is more than 20 from `+0x10` (squared, `0x4bd478`) and she is on the ground (slot 41,
+  `+0x26c`), or whenever she waters: 1 drop (life 0.8), or 3 (life 0.5) spread by ±0.6 on each axis while she waters,
+  along b − a normalized ([PARTICLE.md](PARTICLE.md) §28). Walking with the can drips one drop in a pattern of three
+  quick ones and a pause; watering sprays three every 0.05 s.
+- **Kind 1 fires**: when a is more than 20 from `+0x10`, a sparkle of its trail at the wand's tip (§28 too).
+- `+0x10` becomes a whenever a particle is made.
 
 ## 3. The objects 415 and 416 give type 320
 
@@ -846,7 +867,7 @@ fade.
 - **The sparkles** `0x48b5a0(at)`: two particles of list B (life 0.35, image 65, list 5, side 20, grey 0x80, alpha
   0xff, a turn of rand() % 512 each). Their update `0x48b640`: side += dt × 150, grey `fistp((1 − t) × 255)`
   (PARTICLE.md §20). `0x48b5a0` has two other callers, kind 0's controller (`0x48a5b9`) and kind 1's (`0x48ac4d`),
-  not ported (§11).
+  when their tool is shown (§2.1, step 151).
 
 **Checked** (step 129). `out/b129/btr.py LEVEL S DIR [--keys ..] [--shot T]` traces the original: the controller's
 frames (before and after), the ctor, resets and starts with her `+0xc` and the stream's count, the wings' vertices,
@@ -1059,10 +1080,9 @@ by the tree right of her start.
 
 ## 11. Open
 
-- The seeds' flight in kind 2's throw (`+0x28`), kind 0's particles; the
+- The seeds' flight in kind 2's throw (`+0x28`) and its particles (§2); the
   outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's glows
-  (§9.5); tool 4's particles (§10.4); the sparkles `0x48b5a0` from kind 0's and kind 1's controllers (`0x48a5b9`,
-  `0x48ac4d`; §10.6). Tool 3's HUD timed by the frames' dt, as the original's (§9.6).
+  (§9.5); tool 4's particles (§10.4). Tool 3's HUD timed by the frames' dt, as the original's (§9.6).
 - The hurt's other kinds: who sends kinds 1, 3, 4 (the slot-36 calls not ported: `0x45b2c0`, type 102's `0x463310`,
   the NPCs' `0x463ef0`, type 70's `0x46c210`; [GASJET.md](GASJET.md) §10); `+0xd2c`'s conversion (§6.2).
 - Type 325's sparkles and screen effect (`0x490350`, `0x495cf0`), and its return checked against the original (§6.4).

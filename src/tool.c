@@ -1,14 +1,15 @@
 /* tool.c - the tools the player holds (ROADMAP Phase 5, docs/TOOLS.md): the fade and the shown state of the three
  * controllers her slot 4 0x451a60 runs (0x48a2f0, 0x48aa70, 0x489880), her switch between the tools (0x47dc90) and
  * tool 1's use, the dream plant (0x483a50). The placement at her hand and the plant itself are done by the caller
- * (src/view.c, src/plant.c). Not ported: what the controllers do while she uses one (the particles 0x48ddc0, the seed
- * throw of +0xcb8+0x28, the sound 0x48b5a0) and tool 4's controller +0xc78 (0x48b450), which has no object. Tool
+ * (src/view.c, src/plant.c), as are the particles of kinds 0 and 1 (src/particle.c). Not ported: kind 2's seed throw
+ * (+0xcb8+0x28) and its particles. Tool 4's controller +0xc78 (0x48b450), which has no object, is src/flutter.c. Tool
  * 2's use, the StrawberryBox (0x483180), is tool_box; tool 3's (0x454fb0) is src/wand.c; tool 4's, the butterfly
  * (0x47fd30), is tool_ride. The box and the butterfly themselves are the caller's (src/view.c).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "tool.h"
 
 #include <stdio.h>
+#include <string.h>
 
 void tools_init(Tools *t)
 {
@@ -19,8 +20,12 @@ void tools_init(Tools *t)
 void tools_set(Tools *t, uint32_t kind, int32_t slot)
 {
     switch (kind) {
-    case 0: t->ctl[0].obj = slot, t->ctl[0].on = 0; break;   /* 0x48a2c0 also clears +0x1c */
-    case 1: t->ctl[1].obj = slot, t->ctl[1].on = 0; break;   /* 0x48aa40 also clears +0xc */
+    case 0:   /* 0x48a2c0: the rest 0 */
+        t->ctl[0].obj = slot, t->ctl[0].on = 0;
+        t->ctl[0].fx_t = 0, t->ctl[0].fx_i = 0;
+        memset(t->ctl[0].fx_last, 0, sizeof t->ctl[0].fx_last);
+        break;
+    case 1: t->ctl[1].obj = slot, t->ctl[1].on = 0; break;   /* 0x48aa40 clears +0xc only */
     case 2: t->ctl[2].obj = slot; break;                     /* 0x489840 */
     case 3: t->extra = slot; break;                          /* 0x489860 */
     }
@@ -37,7 +42,7 @@ int tool_anim_holds(int32_t anim)
     return anim != 0x405 && (anim <= 0x40a || anim > 0x40f);
 }
 
-int tool_step(Tools *t, int k, float *clear, int shown, float dt)
+int tool_step(Tools *t, int k, float *clear, int shown, int water, float dt)
 {
     ToolCtl *c = &t->ctl[k];
     if (c->obj < 0 || (k == 2 && t->extra < 0)) return 0;
@@ -55,11 +60,26 @@ int tool_step(Tools *t, int k, float *clear, int shown, float dt)
             c->on = 1;
             *clear = 0.95f;
             fading = 1;
+            if (k < 2) r |= TOOL_SHOWN;
         }
     } else {   /* 0x48a398 */
         *clear = *clear - dt * 3.0f;   /* 0x4bb288 */
         if (*clear < 0.0f) *clear = 0.0f;
-        if (!shown) c->on = 0;   /* 0x48a42a: the use timer runs only while shown (not ported) */
+        if (!shown) c->on = 0;   /* 0x48a42a */
+        else if (k < 2) {   /* 0x48a3dc, 0x48ab51 */
+            static const float step[4] = { 0.025f, 0.035f, 0.03f, 0.35f };   /* 0x4d21d4, the count [0x4d21e4] */
+            float left = c->fx_t - dt;
+            c->fx_t = left;
+            if (left <= 0) {
+                if (k == 1) c->fx_t = left + 0.035f;       /* 0x4befcc */
+                else if (water) c->fx_t = left + 0.05f;    /* 0x4bbd98 */
+                else {
+                    c->fx_t = left + step[c->fx_i];
+                    if (++c->fx_i >= 4) c->fx_i = 0;
+                }
+                r |= TOOL_FX;
+            }
+        }
         fading = 1;
     }
     if (fading || k == 2) r |= TOOL_PLACE;   /* 0x489880 always goes on to 0x489eff */
@@ -146,7 +166,7 @@ void tool_use(Player *p, const ToolHost *h, const ToolIn *in, float dt)
                            (float)((double)N[0] * 100.0f + P[2]) };
             float b[3] = { -N[0], -N[1], -N[2] };
             if (h->have_plant(h->ctx)) h->plant(h->ctx, a, b, p->plant_probe, p->reverse);
-            /* 0x483f32: the kind 0 controller's timer +0xc98 = 0 (its particles, not ported) */
+            if (h->ctl0_t) *h->ctl0_t = 0;   /* 0x483f32: kind 0's timer, so its drops start at once */
         }
         h->post(h->ctx, 29);
     }

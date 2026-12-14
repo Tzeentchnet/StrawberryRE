@@ -3462,3 +3462,30 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
     - The 60 s logs against step 149 byte-equal on all 15 levels (no box is used at a lock in them).
     - **Not found.** A brown haze about the lock's pad in the original's shots while the box grows (at 26.4 s as at
       27.5 s), absent in the port: not the glow; its source is not identified.
+151. ~~The particles of the tools in her hand (her controllers kinds 0 and 1).~~ Done 2026-12-14
+    ([docs/TOOLS.md](TOOLS.md) §2.1, [docs/PARTICLE.md](PARTICLE.md) §28, §20). From the ROADMAP's "the tools'
+    particles".
+    - **Found.** After the placement, kinds 0 (tool 1, the can, `0x48a2f0`) and 1 (tool 3, the wand, `0x48aa70`) take
+      the tool's first bit-1 marker. The frame a tool is shown, `0x48b5a0` throws two sparkles there (the docs had it
+      as a sound). While shown, a timer `+0` counts down: kind 1 refills it with 0.035 s, kind 0 with the next of four
+      steps (0.025, 0.035, 0.03, 0.35 s at `0x4d21d4`), or 0.05 s while she waters (`0x483f50`: her use timer within
+      [len − 2.3, len − 0.3] of clip 29's length); tool 1's use zeroes it as the plant starts. When it runs out, kind 0
+      drops 1 billboard (image 68, life 0.8, 2 rand()) if the nozzle moved more than 20 and she is on the ground, or
+      3 spread by ±0.6 (life 0.5, 5 rand() each) while she waters, flying at 300 along the nozzle's way; their update
+      `0x48a840` pulls them down at 800, fades them, and turns each along its fall on the screen through camera 0's
+      view matrix (the renderer's R`+0x20c`, `0x423200`). Kind 1 leaves one sparkle (image 67, list 5, side 40, life
+      1, 1 rand()) if the tip moved more than 20, greyed out by `0x48ad30`.
+    - **Ported.** `part_drip`, `drip`, `part_wand_trail`, `wand_trail` and `PartHost.view2` (`src/particle.c`,
+      `src/particle.h`); the timers and `TOOL_SHOWN` / `TOOL_FX` in `tool_step`, the zeroing in `tool_use`
+      (`src/tool.c`, `src/tool.h`); `tool_fx`, the watering test and `ph_view2` (`src/view.c`); `--anim-log` TOOLFX.
+    - **Checked.** `out/b151/ttr.py` traces the original raw, `out/b151/run.sh` replays it through `out/b151/chk.c`,
+      `out/b151/cmp.py` pairs its events with the port's on the original's frames. Level_07, "3:NEXT 4:PREV 4.5:NEXT
+      5:PREV 6:USE": 134 particles made with their seeds, 4,068 drop updates and 94 trail updates bit-exact; all 168
+      events at the same frames with the same flags and timers, the points 0.0125 off (her hand's matrix on Level_07).
+      Level_03, 8 s: 11 drops, 1,059 updates bit-exact, all 73 events equal, points included, and the port's own
+      drops turned as the original's in all 1,059 updates. Shots at 6.62 s of the watering: the drops in both.
+    - The 60 s logs against step 150 byte-equal on Level_01, Level_02 and the six mini-games (no tool in her hand);
+      on the other seven from 0.11 s, where tool 1 is first shown and its sparkles draw 2 rand() as in the original.
+    - **Not ported.** Kind 2's throw (`+0x28`..`+0x34`) and its three kinds of billboards (the seed bag).
+    - **Seen, not looked into.** In the shots at 6.62 s the port draws the dream plant's leaves as one big green sheet
+      about her where the original shows a small sprout with flowers (the previous build too).

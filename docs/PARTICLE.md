@@ -290,7 +290,7 @@ renderer's lists 4 and 5 and the pending entry (images 44, 45, 46, 112: GLOWQ), 
 - List V, and the pool's other users:
   - the wade's sparkles `0x490350`;
   - the dashboard's particles `0x494190` / `0x4943a0` (the take's burst starts them, §13.3);
-  - the tools' particles (`0x48a2f0`);
+  - kind 2's (the seed bag's throw, `0x489880`: three kinds of billboards, `0x48a0f0`, `0x48a160`, `0x48a250`);
   - the menus' particles (`0x49b710`);
   - list M's other user `0x49c570`.
 - Cameras 1..3 (the viewer has one).
@@ -647,7 +647,8 @@ When tool 4 is picked, its controller ([TOOLS.md](TOOLS.md) §10.6) throws two s
 butterflies (`0x48b5a0`): list B, life 0.35, image 65, kind 5 (added), side 20, grey 0x80, alpha 0xff, one rand() %
 512 each (the turn). Their update `0x48b640`: side += dt × 150, grey `fistp((1 − t) × 255)`. Ported in step 129:
 `part_flutter_spark` and `PART_FLUTTER` (`src/particle.c`); 623 of 623 updates traced on Level_07 equal. The same
-function's two other callers, kind 0's and kind 1's controllers (`0x48a5b9`, `0x48ac4d`), are not ported.
+function's two other callers, kind 0's and kind 1's controllers (`0x48a5b9`, `0x48ac4d`), throw them at the tool's
+marker when it is shown (step 151, §28).
 
 ## 21. The bags' flashes and glows (lists T and B)
 
@@ -928,3 +929,48 @@ billboards (point, side, image, turn, seed after) and 836 billboard updates bit-
 (17.84 s) and state 3 (20.87 s) equal the original's to the printed digits, and its billboards gather about the same
 point (−42330, −1310, −30990). Shots of the original at 20.33 s and of the port at 18.17 s show the glows and stars at
 the keyhole.
+
+## 28. Tools 1 and 3 in her hand: the drops and the trail (list B)
+
+Her controllers kinds 0 and 1 ([TOOLS.md](TOOLS.md) §2.1) decide when; a is the tool's first bit-1 marker's first
+point, d its way (second point − first, normalized: the squares summed (z² + y²) + x²).
+
+**Tool 1's drops** (`0x48a654`..`0x48a803`, kind 0, `0x48a2f0`): n of them (1, or 3 while she waters), each from
+`0x48ddc0`: life 0.8 (0.5 watering), age 0, the update `0x48a840`, image 68 (`+ 0x52e0`), list 4 (blended), uv 0, a turn
+of rand() % 512, side rand01 × 3 + 10 (`0x4bb288`, `0x4bb238`), grey 0x80, alpha 0xff, pos a, its way `+0x58` = d.
+Watering, each axis of the way becomes (r × (s − (−s)) + w) + (−s) with s = 0.6 and r a rand01 (3 rand01), and the
+way is normalized again (the squares summed (x² + y²) + z²). The way is then × 300 (`0x4bbe10`). So 2 rand() a walking
+drop, 5 a watering one.
+
+**The drop's update** `0x48a840`: alpha fistp((1 − t) × 255) (stored as a float first); the way's y −= dt × 800
+(`0x4bb260`); pos += dt × way, axis by axis. Then its turn on the screen: p = pos and q = way × 50 + pos (`0x4bbdac`)
+through the columns x and y of camera 0's view matrix (the renderer's R`+0x20c`, set by `0x423200` from Game::Frame's
+`0x4025d0`, before the pool's walk: the holder's right `+0xc` and up `+0x18` against its eye `+0x30`, column x scaled
+by s0 = 1 / tan(fov × π / 360) and column y by s0 × width / height; x = ((z m20 + y m10) + x m00) + m30); the
+difference q − p normalized in 2D (the squares summed y² + x²); its angle `0x490770`: acos x in degrees (× 57.2958,
+`0x4befc8`; `_CIacos`), 360 − that for y < 0, less 360 past 360; uv 0 when it is above 90 and below 270, else 1; the
+turn fistp(angle × 1.4222 (512 / 360, `0x4befbc`)). So each drop falls in an arc, fading over its life, its picture
+turned along its fall on the screen.
+
+**Tool 3's trail** (`0x48ac9d`..`0x48ad25`, kind 1, `0x48aa70`): one billboard at a: life 1, the update `0x48ad30`,
+image 67 (`+ 0x51a8`), list 5 (added), uv 0, a turn of rand() % 512, side 40, grey 0x80, alpha 0xff. Its update: grey
+fistp((1 − t) × 128) (`0x4bb234`). At most one every 0.035 s, and only when the wand's tip has moved more than 20.
+
+**The port** (step 151): `part_drip`, `drip` (`PART_DRIP`), `part_wand_trail`, `wand_trail` (`PART_WAND_TRAIL`) in
+`src/particle.c`; `PartHost.view2` (`ph_view2` in `src/view.c`: the port's camera holder at the game's 4:3); the
+timers in `tool_step` (`src/tool.c`), the rest in `tool_fx` (`src/view.c`). `--anim-log`: `TOOLFX t k flags water
+timer step a made` (flags 4 shown, 8 fired).
+
+**Checked** with `out/b151/ttr.py LEVEL S DIR [--keys ..] [--shot T]` (each controller's entry, its point and way,
+`0x483f50`'s answers, each particle made and each update, with the matrix, as raw words), `sh out/b151/run.sh TRACE`
+(`out/b151/chk.c` runs them through `src/particle.c`) and `out/b151/cmp.py ORIG VIEW` (the controllers' events
+against the port's TOOLFX lines on the original's frames, `--vm-frames`):
+
+- Level_07, "3:NEXT 4:PREV 4.5:NEXT 5:PREV 6:USE", 12 s: 133 drops (40 watering events) and 1 trail sparkle made,
+  their seeds after, 4,068 drop updates and 94 trail updates bit-exact. Paired with the port: the 123 events of kind
+  0 and 45 of kind 1 at the same frames with the same flags, timers and counts made (121 of 123 for kind 0); the
+  points 0.0125 off (her hand's matrix on Level_07 is not the original's to the bit: the way 4e‑5 off).
+- Level_03, 8 s (no keys): 11 drops and 1,059 updates bit-exact; all 73 events equal, points included; the port's own
+  drops on those frames have the original's turn in all 1,059 updates (its view matrix from its camera holder).
+- Shots of the original and the port at 6.62 s of the Level_07 run with "6:USE": the drops spray from the can in
+  both; none before.

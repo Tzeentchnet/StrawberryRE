@@ -942,6 +942,106 @@ void part_flutter_spark(ParticlePool *pp, const float at[3])
     }
 }
 
+int part_drip(ParticlePool *pp, const float at[3], const float dir[3], int n, float spread, float life)
+{
+    int made = 0;
+    for (int k = 0; k < n; k++) {
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        p->life = life;
+        p->age = 0;
+        p->fn = PART_DRIP;
+        p->img = 68;                                       /* the common bank's + 0x52e0 */
+        p->kind = 4, p->uv = 0;
+        p->ang = (int32_t)(crt_rand() % 0x200u);           /* 0x41ffc0(0x200) */
+        p->size = rand01f() * 3.0f + 10.0f;                /* 0x4bb288, 0x4bb238 */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+        memcpy(p->pos, at, sizeof p->pos);
+        float *v = p->org;
+        memcpy(v, dir, sizeof p->org);
+        if (spread != 0) {   /* 0x48a716: each axis + rand01 x 2s - s (3 rand()), then normalized */
+            float lo = -spread;
+            for (int j = 0; j < 3; j++) {
+                float r = rand01f();
+                v[j] = (r * (spread - lo) + v[j]) + lo;
+            }
+            float len = sqrtf((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]);
+            if (len > 0) {
+                float inv = 1.0f / len;
+                for (int j = 0; j < 3; j++) v[j] = inv * v[j];
+            }
+        }
+        for (int j = 0; j < 3; j++) v[j] = v[j] * 300.0f;   /* 0x4bbe10 */
+        made++;
+    }
+    return made;
+}
+
+int part_wand_trail(ParticlePool *pp, const float at[3])
+{
+    Particle *p = part_take(pp);
+    if (!p) return 0;
+    p->age = 0;
+    p->life = 1.0f;
+    p->fn = PART_WAND_TRAIL;
+    p->img = 67;                                  /* the common bank's + 0x51a8 */
+    p->kind = 5, p->uv = 0;
+    p->ang = (int32_t)(crt_rand() % 0x200u);      /* 0x41ffc0(0x200) */
+    p->size = 40.0f;                              /* 0x42200000 */
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+    memcpy(p->pos, at, sizeof p->pos);
+    return 1;
+}
+
+/* 0x48ad30: grey fistp((1 - t) x 128) */
+static void wand_trail(Particle *p)
+{
+    float g = (1.0f - p->t) * 128.0f;   /* 0x4bb250, 0x4bb234: stored, then fistp */
+    uint8_t c = (uint8_t)lrintf(g);
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = c;
+}
+
+/* _CIacos under the game's control word (player.c's x87_acos): only fpatan is wide */
+static double drip_acos(float x)
+{
+    float a = 1.0f + x, b = 1.0f - x;
+    return atan2((double)sqrtf(a * b), (double)x);
+}
+
+/* 0x48a840: alpha fistp((1 - t) x 255); its way's y less dt x 800, a step along it; then its turn on the screen: the
+ * way of pos -> pos + 50 x way through camera 0's view matrix (columns x and y of the renderer's R+0x20c, the
+ * frame's camera 0x423200), normalized, its angle 0x490770 (acos x in degrees, 360 less it for y < 0) less 360 past
+ * 360, uvs 0 between 90 and 270 (else 1), the turn fistp(angle x 512 / 360) */
+static void drip(const ParticlePool *pp, Particle *p, float dt)
+{
+    float g = (1.0f - p->t) * 255.0f;   /* 0x4bb250, 0x4bbf60: stored, then fistp */
+    p->rgba[3] = (uint8_t)lrintf(g);
+    float *v = p->org;
+    v[1] = v[1] - dt * 800.0f;   /* 0x4bb260 */
+    for (int j = 0; j < 3; j++) p->pos[j] = dt * v[j] + p->pos[j];
+    float m[2][4];
+    if (!pp->host.view2 || !pp->host.view2(pp->host.ctx, m)) return;
+    const float *a = p->pos;
+    float b[3];
+    for (int j = 0; j < 3; j++) b[j] = v[j] * 50.0f + a[j];   /* 0x4bbdac */
+    float ax = ((a[2] * m[0][2] + a[1] * m[0][1]) + a[0] * m[0][0]) + m[0][3];
+    float ay = ((a[2] * m[1][2] + a[1] * m[1][1]) + a[0] * m[1][0]) + m[1][3];
+    float bx = ((b[2] * m[0][2] + b[1] * m[0][1]) + b[0] * m[0][0]) + m[0][3];
+    float by = ((b[2] * m[1][2] + b[1] * m[1][1]) + b[0] * m[1][0]) + m[1][3];
+    float d[2] = { bx - ax, by - ay };
+    float len = sqrtf(d[1] * d[1] + d[0] * d[0]);
+    if (len > 0) {
+        float inv = 1.0f / len;
+        d[0] = inv * d[0], d[1] = inv * d[1];
+    }
+    float ang = (float)(drip_acos(d[0]) * (double)57.2957992553711f);   /* 0x4befc8 */
+    if (d[1] < 0) ang = 360.0f - ang;   /* 0x4befc4 */
+    if (!(ang < 360.0f)) ang = ang - 360.0f;
+    p->uv = ang > 90.0f && ang < 270.0f ? 0 : 1;   /* 0x4bd494, 0x4befc0 */
+    float s = ang * 1.42222226f;   /* 0x4befbc: stored, then fistp */
+    p->ang = (int32_t)lrintf(s);
+}
+
 /* 0x48b640 */
 static void flutter_spark(Particle *p, float dt)
 {
@@ -1679,6 +1779,8 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_SPIN_NEAR: spin_near(pp, p); break;
             case PART_SPIN_FAR: spin_far(pp, p); break;
             case PART_FLUTTER: flutter_spark(p, dt); break;
+            case PART_DRIP: drip(pp, p, dt); break;
+            case PART_WAND_TRAIL: wand_trail(p); break;
             case PART_SPR_FOLLOW: spr_follow(pp, p); break;
             case PART_CRATE: crate_shard(p, dt); break;
             case PART_FX1510: fx1510(pp, p); break;

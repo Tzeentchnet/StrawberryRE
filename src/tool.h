@@ -13,6 +13,10 @@ typedef struct {
     int on;                  /* shown: +0xc98+0x1c, +0xc7c+0xc, +0xcb8+0x24 */
     float at[3][4];          /* the tool's axes +0x34, +0x40, +0x4c (columns 0..2) and +0xc (column 3) as its last
                               * placement left them: her hand node's world matrix, unscaled (TOOLX lines) */
+    /* kinds 0 and 1, the particles of the tool in her hand (docs/TOOLS.md §2.1) */
+    float fx_t;              /* +0: the time to the next ones */
+    int32_t fx_i;            /* +4 in kind 0: its step in the table 0x4d21d4 (0.025, 0.035, 0.03, 0.35) */
+    float fx_last[3];        /* +0x10: where the last one was made */
 } ToolCtl;
 
 /* ctl[0]: kind 0, +0xc98 (0x48a2f0), shown while tool 1 is picked; ctl[1]: kind 1, +0xc7c (0x48aa70), tool 3;
@@ -26,6 +30,8 @@ typedef struct {
 /* tool_step's result */
 #define TOOL_DETACH 1        /* faded out past 0.95: +0x78 = 1 and detached (0x413b10) */
 #define TOOL_PLACE 2         /* put at her hand this frame (the node matrix, 0x413b10 then 0x413a50) */
+#define TOOL_SHOWN 4         /* shown this frame (kinds 0 and 1: the sparkle 0x48b5a0 at its marker) */
+#define TOOL_FX 8            /* kinds 0 and 1: its timer ran out this frame (the particles, if it moved) */
 
 void tools_init(Tools *t);
 /* message 495 [player, kind, obj] (0x454904): kind 0..3's object */
@@ -35,8 +41,10 @@ int tool_pick(int k);
 /* controller k's frame up to the placement: clear = the tool's +0x78, shown = the tool is picked and her animation
  * lets her hold it (0x454eb0). Shown, +0x78 drops at 3 per second to 0; hidden, it climbs at 5 per second, and past
  * 0.95 the tool is detached. Kinds 0 and 1 are put at her hand while shown or fading; kind 2 always (its object's
- * +0x78 does not hide it from the frame's list) */
-int tool_step(Tools *t, int k, float *clear, int shown, float dt);
+ * +0x78 does not hide it from the frame's list). Kinds 0 and 1 count their timer down while shown: kind 1 adds
+ * 0.035 (0x4befcc) when it runs out, kind 0 the table's next step, or 0.05 (0x4bbd98) while she waters (water,
+ * 0x483f50) */
+int tool_step(Tools *t, int k, float *clear, int shown, int water, float dt);
 /* 0x454eb0: her animation (+0xd4) is not 1029 and not 1035..1039 */
 int tool_anim_holds(int32_t anim);
 
@@ -76,6 +84,7 @@ typedef struct {
     void (*box_grow)(void *ctx, float t, int tool2);
     void (*box_end)(void *ctx);             /* at 0: attached with her axes at scale 1, and it falls (0x45fd50) */
     double (*box_len)(void *ctx);           /* 0x435bf0(32, 0): clip 32's length */
+    float *ctl0_t;                          /* kind 0's timer +0xc98 (0x483f32 sets it to 0); NULL = none */
 } ToolHost;
 
 /* tool 4, the butterfly (+0xc00, message 334; docs/TOOLS.md §10) */

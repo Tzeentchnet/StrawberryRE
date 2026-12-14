@@ -18,12 +18,13 @@
  * sprite module's glow that follows an object, type 130), 0x492c80 (a shard of type 11's hit, src/crate.c), 0x49d760
  * (one of message 1510's 14), 0x49d060 / 0x49d1b0 / 0x49d400 (message 1511's head, spokes and followers), 0x491610 (a
  * sparkle of the gift's butterfly, type 111), 0x4918e0 (one of an opened gift box's, type 27), 0x49b1c0 (one of
- * type 26's trail), 0x494b30 (one of the locks' sequence's glows, 0x4947f0) */
+ * type 26's trail), 0x494b30 (one of the locks' sequence's glows, 0x4947f0), 0x48a840 (a drop of tool 1's),
+ * 0x48ad30 (a sparkle of tool 3's trail) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
        PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT,
-       PART_POWER_TRAIL, PART_LOCK };
+       PART_POWER_TRAIL, PART_LOCK, PART_DRIP, PART_WAND_TRAIL };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -37,7 +38,7 @@ typedef struct {
     float uvr[4];           /* +0x40..+0x4c, with uv 6: v0 (uvr[0], uvr[1]), v1 (0, 3), v2 (2, 3), v3 (2, 1) */
     uint8_t hidden;         /* +0x50, no quad */
     int32_t mask;           /* +0x54, the cameras it is shown in */
-    float org[3];           /* +0x58, a star's start, a petal's centre; the smoke's way (normalized) */
+    float org[3];           /* +0x58, a star's start, a petal's centre; the smoke's way (normalized); a drop's way */
     float dir[3];           /* +0x64, a star's way out (normalized, in the camera's plane); +0x5c in the loss's fade:
                              * its way (0x489640 builds a frame from it) */
     float pr, phi, omega;   /* +0x64, +0x68, +0x6c in a petal: its radius, its turn at the start, its speed; in the
@@ -210,6 +211,9 @@ typedef struct {
     /* 0x452ee0(0) then 0x435360(mask, out, 2): the world matrix of her first mesh node whose N+0xc holds the mask,
      * rows as the port's matrices (column 3 the point); 0 = none (the original reads its buffer as it is) */
     int (*her_node)(void *ctx, uint32_t mask, float m[3][4]);
+    /* camera 0's view matrix as the frame set it (0x423200: R+0x20c), its columns x and y: x = ((p.z m[0][2] +
+     * p.y m[0][1]) + p.x m[0][0]) + m[0][3], y likewise with m[1]; 0 = none */
+    int (*view2)(void *ctx, float m[2][4]);
 } PartHost;
 
 #define PART_MAX 1000
@@ -246,6 +250,14 @@ void part_frame(ParticlePool *pp, float dt);
  * side 20, grey 0x80, alpha 0xff, one rand() % 512 each: the turn). Their update 0x48b640: side += dt x 150, grey
  * fistp((1 - t) x 255) */
 void part_flutter_spark(ParticlePool *pp, const float at[3]);
+/* 0x48a654.. in tool 1's controller 0x48a2f0: n drops of list B at at (life, image 68, list 4, a turn of rand() %
+ * 512, side rand01 x 3 + 10, grey 0x80, alpha 0xff), flying at 300 x dir, dir first spread by +- spread on each axis
+ * and normalized when spread is not 0 (3 rand01). Their update 0x48a840: alpha fistp((1 - t) x 255), the way's y
+ * less dt x 800, a step along it, then turned along its way on the screen (PartHost.view2). The number made */
+int part_drip(ParticlePool *pp, const float at[3], const float dir[3], int n, float spread, float life);
+/* 0x48ac9d.. in tool 3's controller 0x48aa70: a sparkle of list B at at (life 1, image 67, list 5, a turn of rand()
+ * % 512, side 40, grey 0x80, alpha 0xff). Its update 0x48ad30: grey fistp((1 - t) x 128). 1 = made */
+int part_wand_trail(ParticlePool *pp, const float at[3]);
 /* 0x492420(pos), type 130's landing: 20 timers of list T (life 1.5), each a mark (0x491de0, 5 rand()), a way of
  * three rand01 (2r - 1, 2r + 1, 2r - 1) normalized, moved rand01 x 70 + 30 along it and flying at 200 x it (9 rand()
  * each). Their update 0x492560: its way's y less dt x 200, a step along it, alpha 255 to t = 0.5 then 255 x 2(1 - t),

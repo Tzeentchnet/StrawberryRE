@@ -4669,6 +4669,23 @@ static int ph_her_node(void *c, uint32_t mask, float m[3][4])
     memcpy(m, w->pose[node].m, 12 * sizeof(float));
     return 1;
 }
+/* 0x423200 for camera 0, as 0x436060 (Game::Frame's 0x4025d0, before the pool's walk) gives it the holder's right
+ * +0xc and up +0x18, its eye +0x30 and the scale (1 / tan(fov x pi / 360), that x the screen's width / height): the
+ * view matrix's columns x and y. The port takes the game's 4:3 */
+static int ph_view2(void *c, float m[2][4])
+{
+    World *w = c;
+    if (!cam_live(&w->camera)) return 0;
+    const CamHolder *ch = cam_cur(&w->camera);
+    const float *e = ch->eye, *r = ch->r, *u = ch->u;
+    float s0 = (float)(1.0 / tan((double)(ch->fov * 0.00872664619f)));   /* 0x4bbd9c, fptan, fdivr 1 */
+    float s1 = 1.33333337f * s0;   /* fild / fidiv: 640 / 480 */
+    float tx = -((r[1] * e[1] + r[0] * e[0]) + e[2] * r[2]);
+    float ty = -((u[0] * e[0] + u[2] * e[2]) + u[1] * e[1]);
+    for (int k = 0; k < 3; k++) m[0][k] = r[k] * s0, m[1][k] = u[k] * s1;
+    m[0][3] = s0 * tx, m[1][3] = s1 * ty;
+    return 1;
+}
 static GasJet *ph_jet(void *c, int32_t slot)
 {
     World *w = c;
@@ -6927,7 +6944,7 @@ static void class_tick(World *w, float now, int mode)
                     ToolCtx tc = { w, o, st, md, now };
                     ToolHost th = { &tc, tc_probe, tc_have, tc_plant, tc_len, tc_post, tc_sound, tc_box_have,
                                     tc_box_out, tc_box_room, tc_box_take, tc_box_fade, tc_box_grow, tc_box_end,
-                                    tc_box_len };
+                                    tc_box_len, &w->tools.ctl[0].fx_t };
                     tool_use(&w->player, &th, &ti, w->fdt);
                     {   /* 0x454fb0, tool 3 (src/wand.c): the sequence's keys are actions 3, 1, 0, 2 held past 0.9 */
                         static const int act[4] = { ACT_DOWN, ACT_RIGHT, ACT_LEFT, ACT_UP };
@@ -7237,6 +7254,43 @@ static int player_cam_target(World *w, float now, int set)
     return mark > 0 && w->pose;
 }
 
+/* the particles of kinds 0 and 1 after the placement (0x48a52c, 0x48ac30): the tool's first bit-1 marker
+ * (0x4372c0(1, out, 0)), a its first point; shown this frame, the sparkle 0x48b5a0 at a. Kind 0 (tool 1): when its
+ * timer ran out and a is more than 20 from the last drops with her on the ground (slot 41, +0x26c), or while she
+ * waters, drops along the marker's way (b - a, normalized): 1 (life 0.8), or 3 spread by 0.6 (life 0.5) while she
+ * waters. Kind 1 (tool 3): when its timer ran out and a is more than 20 from the last, a sparkle of its trail.
+ * --anim-log: TOOLFX t k flags water timer step a made */
+static void tool_fx(World *w, int k, const Obj *o, int r, int water, float now)
+{
+    ToolCtl *c = &w->tools.ctl[k];
+    float a[3], b[3];
+    if (!w->part || !obj_marker_mask_pts(w, o, now, 1, 0, a, b)) return;
+    float d[3];
+    if (k == 0) {
+        for (int j = 0; j < 3; j++) d[j] = b[j] - a[j];
+        float len = sqrtf((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]);
+        if (len > 0) {
+            float inv = 1.0f / len;
+            for (int j = 0; j < 3; j++) d[j] = d[j] * inv;
+        }
+    }
+    if (r & TOOL_SHOWN) part_flutter_spark(w->part, a);
+    int made = 0;
+    if (r & TOOL_FX) {
+        float e[3];
+        for (int j = 0; j < 3; j++) e[j] = c->fx_last[j] - a[j];
+        float d2 = (e[2] * e[2] + e[1] * e[1]) + e[0] * e[0];
+        if (k == 0 && ((d2 > 400.0f && w->player.on_ground) || water))   /* 0x4bd478 */
+            made = part_drip(w->part, a, d, water ? 3 : 1, water ? 0.6f : 0.0f, water ? 0.5f : 0.8f);
+        else if (k == 1 && d2 > 400.0f)
+            made = part_wand_trail(w->part, a);
+        if (made) memcpy(c->fx_last, a, sizeof c->fx_last);
+    }
+    if (w->animlog && (r & (TOOL_SHOWN | TOOL_FX)))
+        fprintf(w->animlog, "TOOLFX %d %d %d %d %.9g %d %.9g %.9g %.9g %d\n", (int)frame_t(w, now), k, r, water,
+                c->fx_t, c->fx_i, a[0], a[1], a[2], made);
+}
+
 static void tool_tick_all(World *w, float dt, float now)
 {
     if (w->player_slot < 0) return;
@@ -7249,6 +7303,12 @@ static void tool_tick_all(World *w, float dt, float now)
         if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head2 & 0x10000000))
             hand = (int)md->mesh[i];
     posed = player_cam_target(w, now, 0);
+    int water = 0;   /* 0x483f50: she waters, +0xbb0 within [len - 2.3, len - 0.3] of clip 29's length */
+    if (w->player.use_t > 0 && w->astate && me->ctl) {
+        double len = anim_ctl_len(me->ctl, &w->astate[me->model][me->inst], md, 29, 0);
+        float lo = (float)(len - 2.299999952316284), hi = (float)(len - 0.30000001192092896);   /* 0x4bee40, 0x4bc314 */
+        water = !(w->player.use_t < lo) && !(hi < w->player.use_t);
+    }
     if (w->animlog && w->tool_logx && w->astate) {   /* her clock after the frame's pose, the clock, her blender */
         const InsAnimState *st = &w->astate[me->model][me->inst];
         const AniBlend *b = st->blend;
@@ -7280,7 +7340,7 @@ static void tool_tick_all(World *w, float dt, float now)
                     dt);
         }
         int shown = w->player.tool == tool_pick(k) && tool_anim_holds(anim);
-        int r = tool_step(&w->tools, k, &o->clear, shown, dt);
+        int r = tool_step(&w->tools, k, &o->clear, shown, water, dt);
         if (r & TOOL_DETACH) obj_detach(w, (uint32_t)slot);
         if ((r & TOOL_PLACE) && hand > 0 && w->pose) {
             if (!posed) {
@@ -7301,6 +7361,7 @@ static void tool_tick_all(World *w, float dt, float now)
             obj_detach(w, (uint32_t)slot);
             obj_attach_at(w, (uint32_t)slot, p);
             if (k != 1 && o->tex.n) o->tex.e[0].mode = 7, o->tex.e[0].frame = 0;
+            if (k < 2) tool_fx(w, k, o, r, water, now);
         }
         if (w->animlog) {   /* the position +0xc and the axis +0x34 (unscaled) */
             const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
@@ -11483,7 +11544,7 @@ next_level:
         part_clear(w.part);
         w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w, ph_shake, ph_obj_seen, ph_frozen, ph_launch,
                                    ph_jet, wh_eye, ph_obj_d2, ph_marker1, ph_spr_flash, ph_power, ph_her_pos,
-                                   ph_her_node };
+                                   ph_her_node, ph_view2 };
         g_nglow = g_npick = 0;
     }
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */
