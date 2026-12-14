@@ -256,8 +256,9 @@ graphics API directly.
       (type 302, [docs/TOOLS.md](docs/TOOLS.md) §10.7), the beehives (type 301 and their buzz, §10.8), the exploding
       boxes (type 11, §10.9), the sound emitters (type 370, [docs/SOUND.md](docs/SOUND.md) §12), the instances' paths
       (messages 10–12 and 17, [docs/FORMAT_INS.md](docs/FORMAT_INS.md) §4.1), the pickups' models left undrawn
-      ([docs/COLLECT.md](docs/COLLECT.md) §1) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95,
-      115, 116–136). Left:
+      ([docs/COLLECT.md](docs/COLLECT.md) §1), the swaying quads (type 220 away from the Garden,
+      [docs/SWAY.md](docs/SWAY.md)) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115,
+      116–137). Left:
       - the objects the original makes at run time
       - tool 3's glows, the tools' particles ([docs/TOOLS.md](docs/TOOLS.md) §9.5, §10.4): the particle pool's
         lists T, V, M ([docs/PARTICLE.md](docs/PARTICLE.md); list B and the hurt's stars are done)
@@ -268,14 +269,15 @@ graphics API directly.
       - the fog: the original's shot of MG_02 at 24 s pales the far house and the bag's pieces, the port's does not
         (step 131)
       - the other rand() users not ported, which keep the stream off the original's. The census of step 129
-        (`tools/randcount.py`, 30 s of each level): `0x4889d0` (Level_01 945, Level_08 792), type 303's `0x49d650`,
+        (`tools/randcount.py`, 30 s of each level): type 303's `0x49d650`,
         `0x496b60`, `0x496a60` (class `0x467d30`, message 483; Level_08 5,418),
         `0x499cd0` and `0x46aca0` (MG_04 74); the sparkles `0x48b5a0` of kind 0's
         and kind 1's controllers ([docs/TOOLS.md](docs/TOOLS.md) §10.6)
       - type 11's `+0x164` bit 0x800 (her aim, `0x44e06a`, `0x473fc6`) and its messages 342..344 and 346, which no
         script sends ([docs/TOOLS.md](docs/TOOLS.md) §10.9)
       - the camera's motions no script uses (kinds 1, 4, 7, 8 and 9; [docs/CAMERA.md](docs/CAMERA.md) §9)
-      - the FX `0x494770` of the locks' sequence ([docs/HUD.md](docs/HUD.md) §7)
+      - the FX `0x494770` of the locks' sequence ([docs/HUD.md](docs/HUD.md) §7), and the locks' own glow (type 150's
+        `+0x16c`, `0x48dfc0`: only its rand() is counted, step 137)
       - cartoon outlines, the shader-less paths of the non-skinned meshes (`0x444870`, `0x445a40`), particles; the
         shadows of objects attached to another (their root's `+0x13c`, `+0x138`) and of a player's second body
         (`0x452ee0(1)`)
@@ -362,7 +364,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–136 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–137 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136. Next:

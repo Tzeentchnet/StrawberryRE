@@ -90,6 +90,9 @@ void ins_free(Ins *s)
             free(s->model[i].node);
             free(s->model[i].anim);
             free(s->model[i].matref);
+            for (uint32_t g = 0; s->model[i].group && g < s->model[i].ngroup; g++) free(s->model[i].group[g].tri);
+            free(s->model[i].group);
+            free(s->model[i].vpt);
             for (uint32_t k = 0; s->model[i].inst && k < s->model[i].ninst; k++) {
                 free(s->model[i].inst[k].vol);
                 free(s->model[i].inst[k].traj);
@@ -265,6 +268,7 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
         if (m->hull[i] < 1 || m->hull[i] > m->nnode) return "bad hull node";
         else m->node[m->hull[i] - 1].is_hull = 1;
     uint32_t npt = u32(r), first = 0;         /* points: positions, then normals and colours */
+    size_t pt_at = r->o;                      /* the kept UV groups' points are read back from here */
     if (m->bbox >= 1 && m->bbox <= m->nnode) {   /* the bbox node's: 0x435590 averages 8 of them */
         const InsNode *b = &m->node[m->bbox - 1];
         for (uint32_t k = 0; k + 1 < m->bbox; k++) first += m->node[k].npoints;
@@ -354,14 +358,40 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     skip(r, 12);
     if (ngroups > (r->n - r->o) / 16 || !(m->matref = malloc(4 * (size_t)(ngroups ? ngroups : 1))))
         return "bad group count";
+    if (!(m->group = calloc(ngroups ? ngroups : 1, sizeof *m->group))) return "out of memory";
     for (uint32_t g = 0; g < ngroups && !r->bad; g++) {
         uint32_t mat = u32(r), k = 0;         /* material (bit 31: none), then field4, keep */
-        skip(r, 8);
-        skip(r, 36 * (uint64_t)u32(r));
+        uint32_t f4 = u32(r), keep = u32(r), nt = u32(r);
+        if (keep && nt && need(r, 36 * (uint64_t)nt)) {   /* the .hsm option keeps it (0x41eab0): u16 corners */
+            InsGroup *q = &m->group[m->ngroup];
+            if (!(q->tri = malloc(sizeof *q->tri * (size_t)nt))) return "out of memory";
+            for (uint32_t t = 0; t < nt; t++)
+                for (int c = 0; c < 3; c++) {
+                    uint32_t ix;
+                    memcpy(&ix, r->p + r->o + 36 * (size_t)t + 4 * c, 4);
+                    q->tri[t][c] = (uint16_t)ix;
+                }
+            q->material = mat, q->mask = f4, q->ntri = nt;
+            m->ngroup++;
+        }
+        skip(r, 36 * (uint64_t)nt);
         while (k < m->nmatref && m->matref[k] != mat) k++;   /* first appearance (the stamp material+0x134) */
         if (!(mat & 0x80000000u) && k == m->nmatref) m->matref[m->nmatref++] = mat;
     }
     if (r->bad) return "truncated geometry";
+    if (m->ngroup) {   /* the points a kept group reads (0x4891d0): position less the pivot, colour */
+        if (!(m->vpt = malloc(sizeof *m->vpt * ((size_t)npt + 1)))) return "out of memory";
+        m->nvpt = npt;
+        for (uint32_t k = 0, o = 0; k < m->nnode; o += m->node[k].npoints, k++)
+            for (uint32_t q = o; q < o + m->node[k].npoints && q < npt; q++)
+                for (int c = 0; c < 3; c++) {
+                    float f, col;
+                    memcpy(&f, r->p + pt_at + 12 * (size_t)q + 4 * c, 4);
+                    memcpy(&col, r->p + pt_at + 24 * (size_t)npt + 12 * (size_t)q + 4 * c, 4);
+                    m->vpt[q][c] = f - m->node[k].pivot[c];
+                    m->vpt[q][3 + c] = col;
+                }
+    }
 
     m->ninst = u32(r);
     if (r->bad || m->ninst > (r->n - r->o) / 48) return "bad instance count";

@@ -455,7 +455,9 @@ Type 150 (ctor `0x46d470`, 0x24c bytes) is a **lock**, a place the box snaps to:
 most 16, "Trop de StrawberryBox Lock !!!") with the radius `+0x240` = 1000, which **365 [lock, n]** sets (`0x46d700`;
 the scripts give 150 to 800; Level_07's six 500). `0x46d5e0(p, out)` takes the nearest lock whose radius is more than its distance
 from p (from 1e20 down), copies its position to out and lights it for the frame (`+0x23c`, its particles `+0x16c` at
-1; its tick `0x46d6c0` puts them back to 0). Level_04..08 have 1, 4, 6, 6 and 9 locks, MG_02 one.
+1; its tick `0x46d6c0` puts them back to 0). Level_04..08 have 1, 4, 6, 6 and 9 locks, MG_02 one. The ctor inits
+that glow with `0x48dfc0(obj, 0, 0)` (`0x46d546`), which draws one rand() (the phase); the port counts the draw
+(step 137) but draws no glow ([PARTICLE.md](PARTICLE.md) §10).
 
 ### 8.2 The use `0x483180`
 

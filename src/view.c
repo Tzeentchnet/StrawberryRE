@@ -44,6 +44,7 @@
 #include "lossfade.h"
 #include "gasjet.h"
 #include "cloud.h"
+#include "sway.h"
 #include "sprite.h"
 #include "town.h"
 #include "wind.h"
@@ -528,6 +529,9 @@ typedef struct {
     int njet;
     Cloud *cloud;        /* types 230..232, the clouds, in the order of their messages 1200 (src/cloud.c) */
     int ncloud, ccap;
+    Sway *sway;          /* type 220 but on the Garden, the swaying quads, in the order of their messages 1200
+                          * (src/sway.c) */
+    int nsway, swcap;
     int32_t nocol[128];  /* player 0's no-collide list (+0x860, +0x864: 0x4799d0), the slots her sweep skips */
     int nnocol;
     Wind *wind;          /* type 170, the blowers, in the order of their list 0x5594b8 (src/wind.c); WIND_MAX */
@@ -565,6 +569,8 @@ static void world_free(RhiDevice *dev, World *w)
 {
     free(w->cloud);
     w->cloud = NULL, w->ncloud = w->ccap = 0;
+    free(w->sway);
+    w->sway = NULL, w->nsway = w->swcap = 0;
     free(w->wind);
     w->wind = NULL, w->nwind = 0;
     free(w->gap);
@@ -852,6 +858,7 @@ static int g_nhive;
  * matrix (0x485d50); a star's streak faces its eye (0x487330). The pool's quads are not drawn in tool 3's sequence
  * (0x486600 and 0x4862f0 test App+0x190 bit 0x40) */
 static GasJet *ph_jet(void *c, int32_t slot);
+#define SWAYQ_MAX 1024   /* type 220's batches a frame: Level_01 has 315 objects */
 /* a cloud's texture (0x487f53): its texture list's first entry through 0x4a9bc0 (mode 7: the cloud's frame), else the
  * white 32 x 32 [0x50c570] */
 static RhiTexture *cloud_texture(RhiDevice *dev, World *w, const Cloud *c)
@@ -905,25 +912,33 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
     int nc = 0;
     for (int k = 0; k < w->ncloud && nc < 256; k++)
         if (w->cloud[k].built) cl[nc++] = k;
+    /* type 220's batches (0x488e80, list 4, but on the Garden): one entry an object, sorted by its +0xc */
+    static int swq[SWAYQ_MAX];
+    int nw = 0;
+    for (int k = 0; k < w->nsway && nw < SWAYQ_MAX; k++)
+        if (w->sway[k].drawn) swq[nw++] = k;
+    int nq = nc + nw;
     int nf0 = w->paused ? 0 : w->nflutq;   /* tool 4's butterflies (0x48ad70, list 4): after the clouds */
     int nf = nf0 + (w->paused ? 0 : g_nareaq);   /* then type 302's (0x496250, list 4) */
-    int total = ns + nc + nf;
+    int total = ns + nq + nf;
     if (!total) return;
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
     static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + HIVEQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 +
-                     FLUTTER_N + AREAQ_MAX];
+                     SWAYQ_MAX + FLUTTER_N + AREAQ_MAX];
     static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + HIVEQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 +
-                       FLUTTER_N + AREAQ_MAX];
+                       SWAYQ_MAX + FLUTTER_N + AREAQ_MAX];
     int n = 0;
     for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets', the
                                          * sprite module's, the clouds' */
         const float *pos;
-        if (i >= ns + nc + nf0)
-            pos = g_areaq[i - ns - nc - nf0].sort;
+        if (i >= ns + nq + nf0)
+            pos = g_areaq[i - ns - nq - nf0].sort;
+        else if (i >= ns + nq)
+            pos = w->flutq[i - ns - nq].sort;
         else if (i >= ns + nc)
-            pos = w->flutq[i - ns - nc].sort;
+            pos = w->sway[swq[i - ns - nc]].sort;
         else if (i >= ns)
             pos = w->cloud[cl[i - ns]].sort;
         else if (i >= nt + sq)
@@ -958,8 +973,8 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
             PartVert pv[6];
             StsVertex v[6];
             RhiTexture *t;
-            if (i >= ns + nc) {   /* a butterfly of tool 4 or of an area: list 4 */
-                const FlutterQuad *q = i >= ns + nc + nf0 ? &g_areaq[i - ns - nc - nf0] : &w->flutq[i - ns - nc];
+            if (i >= ns + nq) {   /* a butterfly of tool 4 or of an area: list 4 */
+                const FlutterQuad *q = i >= ns + nq + nf0 ? &g_areaq[i - ns - nq - nf0] : &w->flutq[i - ns - nq];
                 if (pass || !(t = text_texture(dev, w, q->img))) continue;
                 StsVertex fv[12];
                 for (int j = 0; j < 12; j++) {
@@ -969,6 +984,21 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
                 }
                 rhi_set_texture(dev, 0, t);
                 rhi_draw_immediate(dev, RHI_TRIANGLES, fv, 12, sizeof fv[0]);
+                continue;
+            }
+            if (i >= ns + nc) {   /* type 220's quad: list 4, its material's texture ([0x50c584]+8) */
+                Sway *sw = &w->sway[swq[i - ns - nc]];
+                if (pass) continue;
+                if (sw->material < w->mat.nmat && w->tex) {
+                    uint32_t fi = w->mat.mat[sw->material].first;
+                    t = fi < w->mat.nframe ? w->tex[fi] : NULL;
+                } else
+                    t = text_texture(dev, w, TEXT_TEX_WHITE);
+                if (!t) continue;
+                StsVertex sv[6];
+                sway_quad(sw, cam.r, sv);
+                rhi_set_texture(dev, 0, t);
+                rhi_draw_immediate(dev, RHI_TRIANGLES, sv, 6, sizeof sv[0]);
                 continue;
             }
             if (i >= ns) {   /* a cloud: list 4 */
@@ -3147,6 +3177,9 @@ static void class_start(World *w, Obj *o)
             fprintf(w->animlog, "NPCINIT %d %u %.3f %.3f %.3f %.4f\n", g_facetime, (uint32_t)(o - w->obj),
                     o->npc->pos[0], o->npc->pos[1], o->npc->pos[2], o->npc->turn.b);
     }
+    /* type 102's init 0x4631a0 runs 0x463690 too, so its one rand() (0x420010); no glow, no 0x41fff0. The rest of
+     * the class is not ported (Level_01 makes 2 at the load, before its type 220s) */
+    if (o->type == 102) crt_rand();
     /* the dream convertible objects (src/wand.c): types 100 and 101 list themselves in their init (0x46227e, a = 0),
      * type 326 in its (0x46068a, a = 2) */
     if (o->type == 100 || o->type == 101 || o->type == 326)
@@ -3165,6 +3198,9 @@ static void class_start(World *w, Obj *o)
             else fprintf(stderr, "Trop de StrawberryBox Lock !!!\n");
         }
         if (k < 16) w->lock_r[k] = 1000.0f;
+        /* 0x46d546: its glow at +0x16c, 0x48dfc0(obj, 0, 0), takes one rand() (0x41fff0, the phase); the glow itself
+         * is not ported */
+        crt_rand();
     }
     if (o->type == 310) {   /* the bonus collectors' lock: listed by its ctor 0x466f50, emptied by its init 0x4670a0 */
         int k = 0;
@@ -5900,6 +5936,68 @@ static void cloud_make(World *w, uint32_t slot, uint32_t type, float now)
                 c->p[4].pt[1], c->p[4].pt[2], c->p[14].pt[0], c->p[14].pt[1], c->p[14].pt[2], crt_rand_seed());
 }
 
+/* ---- type 220 but on the Garden, the swaying quads (src/sway.c, docs/SWAY.md) ---- */
+/* SetTypeInstance's case 0x4058eb: the base object when App+0xe4 is 14 (the Garden), else this class */
+static int is_sway(const World *w, uint32_t type) { return type == 220 && w->level_index != 14; }
+
+static Sway *sway_of(World *w, uint32_t slot)
+{
+    for (int k = 0; k < w->nsway; k++)
+        if (w->sway[k].slot == (int32_t)slot) return &w->sway[k];
+    return NULL;
+}
+
+/* message 1200 with 220: slot 1 0x488f20, the record's init 0x4889d0 (3 rand()) and +0x214 = 0; no base init */
+static void sway_make(World *w, uint32_t slot)
+{
+    Sway *s = sway_of(w, slot);
+    if (!s) {
+        if (w->nsway >= w->swcap) {
+            int cap = w->swcap ? w->swcap * 2 : 64;
+            Sway *n = realloc(w->sway, (size_t)cap * sizeof *n);
+            if (!n) return;
+            w->sway = n, w->swcap = cap;
+        }
+        s = &w->sway[w->nsway++];
+    }
+    sway_init(s, (int32_t)slot);
+    if (w->animlog)   /* --anim-log: SWAY t slot phase0 phase1 flip, the rand() seed after */
+        fprintf(w->animlog, "SWAY %d %u ph=%.9g,%.9g flip=%d seed=%u\n", w->vm ? w->vm->time : 0, slot, s->c[0].phase,
+                s->c[1].phase, s->flip, crt_rand_seed());
+}
+
+/* The render loop's slot 3 (4) of type 220 (0x488e80): the base pose 0x434950 less bit 4 (so no blocks: its mesh is
+ * never drawn); the first time, the corners of its model's kept groups (sway_build, +0x214 = 1); then 0x488a90: the
+ * phases by the pool's dt [0x55a110] (0x488c60) and a batch in list 4 (0x488ab0) sorted by the object's +0xc. The
+ * move along the camera's right is made at the draw, with the frame's camera, as the clouds' quads */
+static void sways_render(World *w, float now)
+{
+    for (int k = 0; k < w->nsway; k++) w->sway[k].drawn = 0;
+    for (uint32_t i = 0; w->obj && i < w->nlisted; i++) {
+        uint32_t sl = w->listed[i];
+        Obj *o = &w->obj[sl];
+        if (!o->drawn || o->model < 0 || !is_sway(w, o->type) || (int32_t)sl == w->player_slot) continue;
+        Sway *s = sway_of(w, sl);
+        if (!s) continue;
+        obj_clock(w, (int32_t)sl, now);
+        if (!s->built) {
+            int anim;
+            float frame;
+            obj_pose(w, o, now, &anim, &frame);
+            int n = sway_build(s, &w->ins.model[o->model], w->pose, o->mask);
+            if (w->animlog)   /* --anim-log: SWAYB t slot corners c0 c1 c2 c3 width material colour0 */
+                fprintf(w->animlog, "SWAYB %d %u n=%d c0=%.9g,%.9g,%.9g c1=%.9g,%.9g,%.9g c2=%.9g,%.9g,%.9g "
+                        "c3=%.9g,%.9g,%.9g w=%.9g mat=%d col=%08x\n", w->vm ? w->vm->time : 0, sl, n,
+                        s->c[0].rest[0], s->c[0].rest[1], s->c[0].rest[2], s->c[1].rest[0], s->c[1].rest[1],
+                        s->c[1].rest[2], s->c[2].rest[0], s->c[2].rest[1], s->c[2].rest[2], s->c[3].rest[0],
+                        s->c[3].rest[1], s->c[3].rest[2], s->width, (int)s->material, s->c[0].color);
+        }
+        sway_step(s, w->vip_dt);
+        obj_at(w, o, s->sort);
+        s->drawn = 1;
+    }
+}
+
 /* The render loop 0x402df0 (Game::Frame 0x40314a, after the walk 0x402990): slot 3 with 4 for each listed object
  * whose cull passed, in the list's order, but hers. A cloud's (0x487f00) counts, poses (0x434950 without bit 4) and
  * makes its batch for the renderer's list 4: the wobble by the pool's dt [0x55a110] (0x488580), then each puff's
@@ -8066,6 +8164,10 @@ static void script_drain(World *w, Script *sc)
         case 321:   /* [obj, n], 0x456a40 -> slot 28 0x4065d0: the fade's rate +0x15c = n * 0.01 per second */
             if (m->nargs >= 2) o->clear_rate = (float)m->args[1] * 0.01f;
             break;
+        case 460:   /* [obj, a, b, flag], type 220's handler 0x4894c0 (but on the Garden); no script sends it */
+            if (is_sway(w, o->type) && m->nargs >= 4 && sway_of(w, slot))
+                sway_msg460(sway_of(w, slot), (int32_t)m->args[1], (int32_t)m->args[2], (int32_t)m->args[3]);
+            break;
         case 340: case 345:   /* [obj], type 11's handler 0x46fff0: 340 the break 0x46f8f0(0), 345 the hit 0x46f890 */
             if (o->type == 11) crate_msg(w, o, m->id, vm_now(w, vm->time));
             break;
@@ -8159,6 +8261,7 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 360) bolt_make(w, o);
             if (o->type == 130) bag_make(w, o);
             if (is_cloud(o->type)) cloud_make(w, slot, o->type, vm_now(w, vm->time));
+            if (is_sway(w, o->type)) sway_make(w, slot);
             if (o->type == 70 && o->model >= 0) town_make(w, o, vm_now(w, vm->time));
             if (o->type == 8) {   /* the ctor 0x46e420: +0x174 = [0x559acc]++; slots 1 and 2 clear +0x16c, +0x170 */
                 o->mote.idx = w->nmote++;
@@ -8898,6 +9001,7 @@ static void game_frame(World *w, Script *sc)
     box_tick(w, now);   /* slot 6 of type 350, her box */
     clear_tick_all(w, w->fdt);
     clouds_render(w, now);   /* 0x402df0 after the walk: the clouds' slot 3 (4) */
+    sways_render(w, now);    /* and type 220's */
     bags_render(w, now);     /* and the bags' (type 130) */
     pick_fx_tick(w, sc->vm->time);
     /* her slot 4 runs in the players' update 0x4028b0, before Game::Frame's 0x487a70 sets the game's dt [0x55a110] to
@@ -9887,6 +9991,8 @@ static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int p
     /* a cloud's slot 3 (0x487f00) passes its argument to 0x434950 less bit 4: its model's blocks (0x443320) are never
      * made, only its puffs (clouds_render) */
     if (is_cloud(o->type)) return 0;
+    /* type 220's slot 3 (0x488e80, but on the Garden) does the same: only its quad (sways_render) */
+    if (is_sway(w, o->type)) return 0;
     /* the pickups' slot 3 is the stub 0x402ff0: the render loop's call (4) makes no blocks, so their model (one for all
      * of them, a seed: Level_01's model 46, material 97) is never drawn; only their quads are (pick_fx_tick) */
     if (slot3_stub(o->type)) return 0;

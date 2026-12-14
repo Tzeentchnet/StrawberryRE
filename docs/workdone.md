@@ -3142,3 +3142,47 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
         - Level_01, 03, 07 and 08 equal but for the new TRAJ and TRAJF lines;
         - on Level_05 the key 153's place in the key list is its path's end, where message 10 puts it.
       - ab.py: no key number differs from step 135's.
+137. ~~The rand() user of Level_01 and Level_08, `0x4889d0` (the ROADMAP's census: 945 and 792 draws).~~ Done
+    2026-12-13 ([docs/SWAY.md](SWAY.md)).
+    - **Found.**
+      - `0x4889d0` is the init of type 220's other class. SetTypeInstance makes the base object for type 220 on the
+        Garden alone (`App+0xe4` = 14); on any other level a 0x220-byte object of vtable `0x4bb93c`. Level_01 has
+        315 (model 14) and Level_08 264 (model 8): the tufts of grass.
+      - The class never draws its model. The first time the render loop poses it, it takes the 4 corners of its
+        model's kept UV group (one of the 7 of the data with `keep` set) through the pose. Each frame its top two
+        corners then sway along the camera's right, each by sin(phase × 6.28) × 13 % of the width, the phases at
+        0.4 a second, and the quad goes to the blended list 4 with the group's material.
+      - The port made the base object everywhere, so the tufts stood still, drawn from the `.hsm`, and the load's
+        3 draws an object were missing.
+    - **Ported.**
+      - In `src/level/ins.c`: the kept UV groups (`InsModel.group`) and, for their models, the points with their
+        colours (`InsModel.vpt`).
+      - In `src/sway.c`: the init `0x4889d0`, message 460 (`0x4894c0`, which no script sends), the corners
+        `0x488f40` (with `0x4891d0`, `0x488dc0`, `0x488e40`), the step `0x488c60` and the batch `0x488ab0`, in the
+        original's float order.
+      - In `src/view.c`: `sway_make` at message 1200, `sways_render` after the clouds', the quads among the blended
+        list's entries, and `draw_obj` skips the class's model.
+      - Two draws the port was missing at the load, hidden from step 129's census because their helpers were ported
+        for other callers: type 102's init (`0x4631a0` → `0x463690` → `0x420010`, one draw) and type 150's glow
+        (`0x46d546` → `0x48dfc0`, one draw). Only the draws are ported.
+      - `--anim-log` gains SWAY (the init) and SWAYB (the corners) lines.
+    - **Checked.**
+      - `out/b137/wtr.py` traces the original's inits, builds and steps as raw words; `out/b137/cmpib.py` compares
+        the inits and builds with the port's log; `out/b137/chk.c` replays each traced step through `src/sway.c`:
+        - Level_01, 4 s: the 315 inits (phases, flips, seeds) equal; the 27 builds' corners, widths and colours
+          bit-exact; 2,944 of 2,944 steps bit-exact (phases, sines, drawn points);
+        - Level_08, 4 s: 264 inits, 7 builds and 2,071 of 2,071 steps, the same;
+        - the same objects build in the first and second frames as in the original.
+      - Without type 102's and type 150's draws, Level_01's inits were 2 draws behind from object 0x726 and
+        Level_08's 9 behind from 0x796. With them the blowers' inits of Level_05, 06 and 07 take the original's seeds
+        too: 6 of 6, 20 of 20 and 6 of 6 (step 136's build: 3, 16 and 0).
+      - Shots: Level_01's tufts stand upright and lean; Vulkan equals D3D11 pixel for pixel; shotcmp of Level_01
+        shows the grass in both.
+      - The 60 s logs against step 136:
+        - 10 levels byte-equal;
+        - Level_01 and 08 gain the SWAY and SWAYB lines;
+        - on Level_05, 06 and 07 the rand() stream moves (blinks, her idle picks).
+      - ab.py against step 136's build: Level_01's sound |d| 192 → 131, Level_07's blend |d| 15.75 → 0.03 and tool
+        0.43 → 0.36, Level_06's anim 29.3 → 18.2; Level_07's anim 6.0 → 16.7 and sound 739 → 840. Those levels
+        changed only by the stream, which now equals the original's at their load.
+    - **Left.** The quads on screen against the original's picture, frame for frame.

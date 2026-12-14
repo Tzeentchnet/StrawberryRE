@@ -10,7 +10,7 @@ against the original with `tools/npccmp.py` (§7). Written for ROADMAP Phase 5 (
 | | vtable | ctor | size | notes |
 |---|---|---|---|---|
 | types 100, 101 | `0x4bd7dc` (65 slots, base `0x4bd8e0`, the characters' `0x44a…` class) | `0x462100` | 0x404 | the tick `0x463a90` (slot 6), the step `0x462470` (slot 30), the handler `0x4626e0` (slot 15) |
-| type 102 | `0x4bb830` (64 slots) | `0x462100` | 0x438 | its own init `0x4631a0`, step `0x4634c0` and handler `0x463600`: not ported |
+| type 102 | `0x4bb830` (64 slots) | `0x462100` | 0x438 | its own init `0x4631a0`, step `0x4634c0` and handler `0x463600`: not ported, but for the init's one rand() (its `0x463690` draws `0x420010`; no glow, no `0x41fff0`; step 137) |
 | type 50, NpcPath | `0x4be568` (base `0x4bc270`) | `0x46d740` | 0x174 | listed in a table of 128 (`0x5598a0`, "Too many NpcPath in this level"); init `0x46d8e0`, handler `0x46d9a0` |
 | the follower | `0x4bedd4` (base `0x4bee1c`) | `0x4803e0` | 0x28 | at NPC `+0x2e8`; slot 1 `0x4805a0` its step, slot 4 `0x480570` the path |
 

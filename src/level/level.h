@@ -74,7 +74,8 @@ void mat_free(Mat *m);
 
 /* ---- .ins: models (node tree) and their instances (FORMAT_INS.md; loader 0x41c700, tools/insparse.py) ----
  * Kept: the nodes' tree, bind joints and animation tracks, the animation table and the instances' placement. The
- * points, polygons and UV groups (the CPU path, replaced by the .hsm) are read past. */
+ * points, polygons and UV groups (the CPU path, replaced by the .hsm) are read past, but for the press, hull, volume
+ * and marker nodes' and the kept UV groups (InsGroup). */
 typedef struct {
     uint32_t off, count;    /* frames, from the start of the node's position or rotation keys */
 } InsTrack;
@@ -114,6 +115,15 @@ typedef struct InsPoly {
     float plane[4];         /* +8: 0x41d553 in the node's frame */
     uint32_t *idx;          /* +0x18: into the model's points (InsModel.pt) */
 } InsPoly;
+
+/* a UV group the engine keeps with the .hsm option (keep != 0; 0xa4-byte object S+0x6c, 0x41eab0): 20-byte header,
+ * 32-byte triangles. Only type 220's quads read them (src/sway.c) */
+typedef struct {
+    uint32_t material;      /* +0: the level's material table index, 0xFFFFFFFF = none */
+    uint32_t mask;          /* +4: field4, tested against the object's +0x150 */
+    uint32_t ntri;          /* +0xc */
+    uint16_t (*tri)[3];     /* +0x10: the corners, into the points of the mesh nodes in their list's order */
+} InsGroup;
 
 typedef struct {
     float pos[3];
@@ -156,6 +166,11 @@ typedef struct {
     InsNode *node;
     uint32_t nmatref;       /* the UV groups' materials, each once, in file order (bit 31 ones left out): the loader */
     uint32_t *matref;       /* 0x41db3a keeps those with more than one frame as each instance's inst+0x120/0x124 */
+    uint32_t ngroup;        /* the kept UV groups (S+0x6c with the .hsm option); 7 in all the data */
+    InsGroup *group;
+    uint32_t nvpt;
+    float (*vpt)[6];        /* kept with a group: every point (N+0x4c, 0x24 bytes) less its node's pivot, then its
+                             * colour 0..255 (the normal is not kept) */
     uint32_t ninst;
     InsInstance *inst;
 } InsModel;

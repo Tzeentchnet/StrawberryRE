@@ -554,6 +554,8 @@ In the table, "uses" counts the messages 1200 with that type. The case is the ad
 Notes:
 
 - Types 230–232 share one case. Types 21 and 23 share a class but not a case.
+- Type 220's case `0x4058eb` makes the base object only when `App+0xe4` is 14 (the Garden); on any other level it
+  makes a 0x220-byte object of vtable `0x4bb93c`, the swaying quads ([SWAY.md](SWAY.md)).
 - Types 100, 101 and 102 share constructor `0x462100`. Type 102 is larger (0x438 bytes) and has its own vtable.
 - In Woody the player was any instance that received types 1/2/3/18/19. In Strawberry only type 1 builds it.
 

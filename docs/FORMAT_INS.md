@@ -137,6 +137,10 @@ triangles (3 × u16 index, pad, 24 bytes of UVs). Which groups it keeps depends 
   when `nkept_groups = 0`.
 
 The file size does not depend on the branch. In the data, `keep` is 0 or 2, and only 7 of 2,208 groups have it set.
+Each is a 2-triangle quad: the Garden's models 7 and 8, Level_01's 14, 31, 32 and 45, Level_08's 8. Type 220's
+class reads those of Level_01's model 14 and Level_08's model 8 on the CPU ([SWAY.md](SWAY.md) §3; on the Garden
+type 220 is the base object, and Level_01's 31, 32 and 45 are not type 220). `src/level/ins.c` keeps the kept
+groups (`InsModel.group`) with their model's points and colours (`InsModel.vpt`).
 
 Each material used by a group whose texture has more than one frame is added once to a per-instance list of
 animated materials (`inst+0x120/0x124`, 16 bytes each; the stamp at `material+0x134` against `0x50c56c`). Polygons do
