@@ -61,6 +61,7 @@
 #include "particle.h"
 #include "swarm.h"
 #include "splatbird.h"
+#include "dreamtank.h"
 #include "input.h"
 #include "text.h"
 #include "hud.h"
@@ -348,6 +349,12 @@ typedef struct {
     SplatBird sbird;         /* type 321, [0x545184] (src/splatbird.c, docs/SPLATBIRD.md): slot -1 = none */
     float sb_now;            /* the clock its tick runs with (its bird's clip, the presses' +0x1b0) */
     int sb_prompt;           /* its prompt is drawn this frame (0x457a40) */
+    DreamTank dtank;         /* type 120, MG_04's game, [0x5595e0] (src/dreamtank.c, docs/DREAMTANK.md): slot -1 = none */
+    float tk_now;            /* the clock its tick runs with */
+    FILE *tk_seeds;          /* --tank-seeds FILE, a test: the original's "TK t .. seed=S" lines (out/b158/ttr.py);
+                              * each tick of type 120 at VM time t starts from the next one's seed (the page's frames
+                              * are the machine's, so the stream, and what it drew before, is not the port's) */
+    int32_t tk_target;       /* --tank-target N, a test: message 383's target replaced by N (0: kept) */
     float box_vy, box_slide; /* the box's +0x170 (its fall's speed), +0x174 (message 330: along the Way) */
     uint8_t box_fall, box_ground; /* +0x178 (0x45fd50 at the use's end), +0x179 (0x4b7210 found the ground) */
     int32_t lock[16];        /* type 150 in the order messages 1200 made them ("Trop de StrawberryBox Lock !!!") */
@@ -1308,6 +1315,7 @@ static int obj_setup(World *w)
     w->bfly = -1;
     w->gbf.slot = -1;
     sbird_init(&w->sbird, -1);
+    dtank_init(&w->dtank, -1);
     w->lf.self = -1;
     w->pose_gen = 1;   /* Obj.pgen 0: never posed */
     wand_reset(&w->wand);   /* 0x455b10 from LoadLevel (0x406aa8) */
@@ -7066,6 +7074,8 @@ static void her_sounds(Player *p)
  * 0x481411 from 1113 down to 605, as in the original). mode: CT_ALL, CT_NPC (the NPCs only), CT_HER (her update
  * alone), CT_WALK (all but her) */
 enum { CT_ALL, CT_NPC, CT_HER, CT_WALK };
+static void dtank_frame(World *w, float now);   /* type 120's tick (below, with the splat bird) */
+static void dtank_her(World *w);                /* the end of her update: 0x451ce0's tank (below) */
 static void class_tick(World *w, float now, int mode)
 {
     if (!w->obj) return;
@@ -7121,6 +7131,9 @@ static void class_tick(World *w, float now, int mode)
             if (o->type == 360) bolt_tick_obj(w, o);
             else bag_tick_obj(w, o, now);
         }
+        /* MG_04's game, type 120, the same */
+        if (o->type == 120 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            dtank_frame(w, now);
         /* MG_02's game: the bonuses and the game tick as the jets, the frame's listed ones */
         if ((o->type == 70 || o->type == 71) && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
             !(w->first_frame && w->page20)) {
@@ -7167,6 +7180,7 @@ static void class_tick(World *w, float now, int mode)
                                                                          * original's ride frames are 0 (0.1 s), then
                                                                          * the first after the page (MG_03, MG_05) */
                 ride_tick(w, t, now, w->fdt);
+            dtank_her(w);   /* 0x451e79: 0x451ce0 after the ride's frame */
         } else if (me) {
             /* the load's frame is one frame of 0.1 s in the original, the viewer's ticks 1..9: her update runs once,
              * over all of it, as the ride's above (Garden: her feet's y 2.71350098 -> 2.71348572 on the floor's
@@ -7420,7 +7434,10 @@ static void class_tick(World *w, float now, int mode)
             }
             player_moved(&w->player, y0);
             fall_hurt(w, o->ctl, st, md);   /* 0x4523ba */
-            player_update(&w->player, o->ctl, st, md, w->fdt, t, now);
+            if (!dtank_free(&w->dtank)) {   /* in MG_04's tank 0x47c6c0 does nothing; 0x452ded's clears stay */
+                w->player.speed = 0;
+                w->player.walk = w->player.hurry = w->player.f29d = 0;
+            } else player_update(&w->player, o->ctl, st, md, w->fdt, t, now);
             player_smooth(w, now);   /* 0x4524db */
             if (w->animlog && w->tool_logx) {   /* SMX t ax[9] frame[9] dt: her axes and frame at 0x452ded */
                 fprintf(w->animlog, "SMX %d", t);
@@ -7428,6 +7445,7 @@ static void class_tick(World *w, float now, int mode)
                 for (int k = 0; k < 9; k++) fprintf(w->animlog, " %.9g", w->player.frame[k]);
                 fprintf(w->animlog, " %.9g\n", w->fdt);
             }
+            dtank_her(w);    /* 0x452e0e: 0x451ce0, its tank */
             ride_place(w);   /* 0x452e13 */
             if (w->wallrep && w->animlog) wall_replay(w, t, now);
             if (w->rayrep && w->animlog) ray_replay(w, t, now);
@@ -7445,6 +7463,9 @@ static void class_tick(World *w, float now, int mode)
                 continue;
             anim_ctl_post(o->ctl, o->npc ? o->npc->req : 0);
         }
+        /* in MG_04's tank her controller does not run (0x47c6c0), nor her clock: 0x452ee0 gives 0x402d90 no body, and
+         * the walk skips her slot 3 (kind 1) */
+        if (me && !dtank_free(&w->dtank)) continue;
         if (!(w->wand_hide && !wand_shown(w, (int32_t)i)))   /* 0x4029ec: slot 3, which runs the clock, skipped */
             anim_ctl_tick(o->ctl, st, md, w->fdt, now);
         {   /* then the object's tick (slot 3, 0x434950) runs the clock 0x4438a0, which sets +0xe4 for the next
@@ -8484,6 +8505,262 @@ static void sbird_frame(World *w, float now)
     if (was || w->sbird.state) sbird_log(w, "out");
 }
 
+/* ---- type 120, MG_04's game (src/dreamtank.c, docs/DREAMTANK.md) ---- */
+
+static void tk_eye(void *c, float e[3]) { wh_eye(c, e); }
+static void tk_her(void *c, float p[3]) { memcpy(p, ((World *)c)->player.pos, 12); }
+static float tk_her_hold(void *c) { return ((World *)c)->player.land; }
+static void tk_her_hold_set(void *c, float t)   /* 0x454b30 -> 0x4541d0(t, 1) */
+{
+    World *w = c;
+    w->player.land = t;
+    union { float f; uint32_t u; } x = { t };
+    if (w->animlog) fprintf(w->animlog, "DTHB %d %08x\n", w->vm ? w->vm->time : 0, x.u);
+}
+static int tk_down(void *c, int code) { return input_active(&((World *)c)->in, code); }   /* her +0x3e4: table 0 */
+static int tk_marker(void *c, int32_t slot, float p[3])
+{
+    World *w = c;
+    Obj *o = sb_obj(w, slot);
+    float q[3];
+    return o && obj_marker_mask_pts(w, o, w->tk_now, 1, 0, p, q);
+}
+/* the axes +0x34.. of an object, as the class copies them */
+static void tk_axes(World *w, const Obj *o, float ax[3][3])
+{
+    const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+    float R[3][3];
+    if (o->placed) {
+        for (int k = 0; k < 3; k++)
+            for (int r = 0; r < 3; r++) ax[k][r] = in->scale[k] != 0 ? o->rows[r][k] / in->scale[k] : 0;
+        return;
+    }
+    instance_rot(in, R);
+    for (int k = 0; k < 3; k++)
+        for (int r = 0; r < 3; r++) ax[k][r] = R[r][k];
+}
+static void tk_place(void *c, int32_t slot, int32_t from)
+{
+    World *w = c;
+    Obj *o = sb_obj(w, slot), *f = sb_obj(w, from);
+    if (!o || !f || o->model < 0 || f->model < 0) return;
+    float pos[3], ax[3][3];
+    obj_at(w, f, pos);
+    tk_axes(w, f, ax);
+    sb_place(w, slot, pos, ax);   /* +0xc and the axes, re-celled (0x413ab0(0)) */
+}
+static void tk_detach(void *c, int32_t slot) { if (sb_obj(c, slot)) obj_detach(c, (uint32_t)slot); }
+static void tk_attach_at(void *c, int32_t slot, const float p[3])
+{
+    World *w = c;
+    if (!sb_obj(w, slot)) return;
+    if (p) obj_attach_at(w, (uint32_t)slot, p);
+    else obj_attach(w, (uint32_t)slot);
+}
+static void tk_set_pos(void *c, int32_t slot, const float p[3])
+{
+    World *w = c;
+    Obj *o = sb_obj(w, slot);
+    if (!o || o->model < 0) return;
+    if (!o->placed) instance_rows(&w->ins.model[o->model].inst[o->inst], o->rows);
+    o->placed = 1;
+    for (int r = 0; r < 3; r++) o->rows[r][3] = p[r];
+}
+static void tk_pos(void *c, int32_t slot, float p[3])
+{
+    if (!wh_pos(c, slot, p)) p[0] = p[1] = p[2] = 0;
+}
+static void tk_play(void *c, int32_t slot, float speed, int32_t a, int32_t b, int32_t cc, int32_t d, int blend)
+{
+    World *w = c;
+    Obj *o = sb_obj(w, slot);
+    if (!o || o->model < 0 || !w->astate) return;
+    InsAnimState *st = &w->astate[o->model][o->inst];
+    anim_play(st, &w->ins.model[o->model], w->tk_now, speed, a, b, cc, d);
+    if (blend && st->blend) ani_blend_start(st->blend, 0.3f, w->tk_now);   /* 0x442390(0.3) on +0x90 */
+    if (w->animlog) {
+        union { float f; uint32_t u; } x = { speed };
+        fprintf(w->animlog, "DTAP %d %d %08x %d %d %d %d\n", w->vm ? w->vm->time : 0, slot, x.u, a, b, cc, d);
+    }
+}
+static float tk_pass_len(void *c, int32_t slot, int32_t clip)
+{
+    World *w = c;
+    Obj *o = sb_obj(w, slot);
+    if (!o || o->model < 0 || !w->astate) return -1.0f;
+    return anim_pass_len(&w->astate[o->model][o->inst], &w->ins.model[o->model], clip);
+}
+static void tk_lane(void *c, int32_t slot, uint32_t id, int32_t a, int32_t b, int32_t cc)
+{
+    World *w = c;
+    Obj *o = sb_obj(w, slot);
+    if (!o || o->model < 0) return;
+    const uint32_t arg[4] = { (uint32_t)slot, (uint32_t)a, (uint32_t)b, (uint32_t)cc };
+    if (id == 4 || id == 5) {   /* the base handler 0x43a7d0, at once */
+        if (w->astate) anim_msg(&w->astate[o->model][o->inst], &w->ins.model[o->model], id, arg, 4, w->tk_now);
+    } else tex_msg(&o->tex, id, arg, 4, w->tk_now);
+}
+static void tk_tank_make(void *c, int32_t slot)
+{
+    World *w = c;
+    Obj *o = sb_obj(w, slot);
+    if (!o || o->model < 0) return;
+    if (w->astate) {
+        const char *f = app_ani(w->level, 0x4c);   /* App+0x4c: Mocaptan (0x435900) */
+        if (f) obj_set_ani(w, o, ani_get(w, f));
+    }
+    o->moves = 1;   /* +8 |= 0x20 */
+    o->look |= 0x61;
+    o->shadow_n = 1, o->shadow_a = 0, o->shadow_b = 1;
+    if (w->astate) {   /* its blender (0x4348d0) */
+        InsAnimState *st = &w->astate[o->model][o->inst];
+        if (!st->blend) st->blend = ani_blend_new(w->ins.model[o->model].nnode);
+    }
+    obj_detach(w, (uint32_t)slot);
+    tk_play(w, slot, 2.5f, 1000, 1000, 1000, 1000, 0);   /* 0x40200000 */
+}
+static void tk_sound(void *c, int32_t id)
+{
+    World *w = c;
+    snd_event(id, NULL, NULL);
+    if (w->animlog) fprintf(w->animlog, "DTSND %d %x\n", w->vm ? w->vm->time : 0, id);
+}
+static void tk_set_var(void *c, int32_t var, int32_t v)
+{
+    World *w = c;
+    if (w->vm) eko_set_var(w->vm, (uint32_t)var, v);
+}
+static void tk_camera(void *c, float *eye, float *look, float fov)
+{
+    World *w = c;
+    CamHost ch = cam_host(w);
+    cam_look_ptr(&w->camera, look, 0);   /* 0x40cd40(0, look, 0) */
+    cam_at_ptr(&w->camera, &ch, eye);    /* 0x40ca00(0, eye) */
+    cam_set_fov(&w->camera, fov);        /* 0x40bf80(0, 85) */
+}
+static void tk_trail(void *c, float *clock, const float at[3])
+{
+    World *w = c;
+    float e[3];
+    wh_eye(w, e);
+    if (w->part) part_tank_trail(w->part, clock, at, e, w->vip_dt);
+}
+static void tk_burst(void *c, const float at[3], int bad)
+{
+    World *w = c;
+    if (w->part) part_tank_burst(w->part, at, bad);
+}
+static void tk_flash(void *c, SprMark *m, const float pos[3])
+{
+    World *w = c;
+    SprHost h = spr_host(w);
+    if (w->animlog) {   /* DTFL t at mark: 0x491e60's input */
+        union { float f; uint32_t u; } x;
+#define TKW(v) (x.f = (v), x.u)
+        fprintf(w->animlog, "DTFL %d seed=%u at=%08x %08x %08x m=%08x %08x %08x %08x %08x %02x\n", w->vm ? w->vm->time : 0,
+                crt_rand_seed(), TKW(pos[0]), TKW(pos[1]), TKW(pos[2]), (uint32_t)m->a, (uint32_t)m->b, TKW(m->clock),
+                TKW(m->period), TKW(m->emit), m->flip);
+#undef TKW
+    }
+    spr_mark_flash(m, &g_spr, &h, pos, w->town_y, w->vip_dt);
+}
+static void tk_log(void *c, const char *s)
+{
+    World *w = c;
+    if (w->animlog) fprintf(w->animlog, "DTSAY %d %s\n", w->vm ? w->vm->time : 0, s);
+}
+
+/* --tank-seeds: the seed of the original's next TK line at this VM time (those before it skipped) */
+static void tank_seed(World *w)
+{
+    if (!w->tk_seeds || !w->vm) return;
+    char ln[256];
+    for (;;) {
+        long at = ftell(w->tk_seeds);
+        if (!fgets(ln, sizeof ln, w->tk_seeds)) return;
+        int32_t t;
+        uint32_t sd;
+        if (strncmp(ln, "TK ", 3) || sscanf(ln + 3, "%d", &t) != 1) continue;
+        const char *p = strstr(ln, "seed=");
+        if (!p || sscanf(p + 5, "%u", &sd) != 1) continue;
+        if (t < w->vm->time) continue;
+        if (t > w->vm->time) {
+            fseek(w->tk_seeds, at, SEEK_SET);
+            return;
+        }
+        crt_srand(sd);
+        if (w->animlog) fprintf(w->animlog, "DTSEED %d %u\n", t, sd);
+        return;
+    }
+}
+
+static TankHost tank_host(World *w)
+{
+    TankHost h = { w, tk_eye, tk_her, tk_her_hold, tk_her_hold_set, tk_down, tk_marker, tk_place, tk_detach,
+                   tk_attach_at, tk_set_pos, tk_pos, tk_play, tk_pass_len, tk_lane, tk_tank_make, tk_sound, tk_set_var,
+                   tk_camera, tk_trail, tk_burst, tk_flash, tk_log };
+    return h;
+}
+
+/* --anim-log DT t tag seed=S c=<+0xd04..+0xd54 as the original's words, its bytes as words> it=[obj:fx_t,mark(6),
+ * life,good ...] tk=<the tank> tank=x,y,z */
+static void dtank_log(World *w, const char *tag)
+{
+    if (!w->animlog) return;
+    const DreamTank *g = &w->dtank;
+    union { float f; uint32_t u; } x;
+#define TKW(v) (x.f = (v), x.u)
+    fprintf(w->animlog, "DT %d %s seed=%u c=%08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x "
+            "%08x %08x n=%d it=[", w->vm ? w->vm->time : 0, tag, crt_rand_seed(), (uint32_t)g->lanes_on, TKW(g->p_good),
+            (uint32_t)g->target, TKW(g->speed), TKW(g->period), (uint32_t)g->penalty, (uint32_t)g->score,
+            TKW(g->clock), TKW(g->fade), TKW(g->pulse), (uint32_t)g->last_good, (uint32_t)g->state,
+            (uint32_t)g->move, (uint32_t)g->free, (uint32_t)g->var, (uint32_t)g->ntank, g->n);
+    for (int i = 0; i < g->n; i++) {
+        const TankItem *it = &g->it[i];
+        fprintf(w->animlog, "%s%d:%08x,%08x,%08x,%08x,%08x,%08x,%02x,%08x,%d", i ? " " : "", it->obj, TKW(it->fx_t),
+                (uint32_t)it->mark.a, (uint32_t)it->mark.b, TKW(it->mark.clock), TKW(it->mark.period),
+                TKW(it->mark.emit), it->mark.flip, TKW(it->life), it->good);
+    }
+    fprintf(w->animlog, "] tk=%d", g->tank);
+    const Obj *t = sb_obj(w, g->tank);
+    if (t && t->placed) fprintf(w->animlog, " tank=%08x,%08x,%08x", TKW(t->rows[0][3]), TKW(t->rows[1][3]), TKW(t->rows[2][3]));
+    fprintf(w->animlog, "\n");
+#undef TKW
+}
+
+/* slot 6 0x46aca0 from the walk (the frame's listed objects), with the game's dt */
+/* 0x451ce0's last call: with [0x5595e0] set, 0x46be10(+0xba4) puts her outfit's tank in place of the current one */
+static void dtank_her(World *w)
+{
+    if (w->dtank.slot < 0) return;
+    TankHost h = tank_host(w);
+    dtank_outfit(&w->dtank, &h, w->outfit);
+}
+
+static void dtank_frame(World *w, float now)
+{
+    if (w->dtank.slot < 0) return;
+    w->tk_now = now;
+    tank_seed(w);
+    TankHost h = tank_host(w);
+    dtank_log(w, "in");
+    dtank_tick(&w->dtank, &h, w->vip_dt);
+    dtank_log(w, "out");
+    const TankHud *u = &w->dtank.hud;
+    uint16_t s[16];
+    float xy[4];
+    if (w->animlog && u->on && hud_tank_layout(&w->font, &w->bank, u->left, u->size, s, xy)) {
+        /* DTHUD t the sprite's colour, then the shadow's and the count's x y colour and the digits' codes */
+        union { float f; uint32_t u; } x;
+#define TKW(v) (x.f = (v), x.u)
+        fprintf(w->animlog, "DTHUD %d %08x %08x %08x %08x %08x %08x %08x", w->vm ? w->vm->time : 0, u->alpha + 0x808080u,
+                TKW(xy[0]), TKW(xy[1]), u->alpha + 0x330033u, TKW(xy[2]), TKW(xy[3]), u->alpha + u->col);
+#undef TKW
+        for (int k = 0; s[k]; k++) fprintf(w->animlog, " %04x", s[k]);
+        fprintf(w->animlog, "\n");
+    }
+}
+
 /* type 27's take, slot 34 0x46db80 (message 300), shut boxes only: clip 1 at speed 1.8 (0x435d70(this, 1.8, 1, -1,
  * -1, -1)), state 1 for one pass of it less 0.5 s (0x435e30), its sparkles (0x4916b0) and sound 0x12 (2D) */
 static int gift_take(World *w, Obj *o, uint32_t slot, float now)
@@ -9311,6 +9588,21 @@ static void script_drain(World *w, Script *sc)
             if (m->nargs >= 4)
                 o->color = ((uint32_t)m->args[1] << 16 | (uint32_t)m->args[2] << 8 | (uint32_t)m->args[3]) & 0xFFFFFFu;
             break;
+        case 380: case 381: case 382: case 383: case 384: case 385: case 386: case 387:   /* type 120's handler
+                                                                                       * 0x46b060 (src/dreamtank.c) */
+            if (o->type == 120 && (int32_t)slot == w->dtank.slot) {
+                w->tk_now = vm_now(w, vm->time);
+                TankHost h = tank_host(w);
+                dtank_msg(&w->dtank, &h, m->id, m->args, (uint32_t)m->nargs);
+                if (m->id == 383 && w->tk_target > 0) w->dtank.target = w->tk_target;
+                if (w->animlog) {
+                    fprintf(w->animlog, "DTMSG %d %u", vm->time, m->id);
+                    for (uint32_t k = 1; k < m->nargs; k++) fprintf(w->animlog, " %d", (int32_t)m->args[k]);
+                    fprintf(w->animlog, "\n");
+                    dtank_log(w, "msg");
+                }
+            }
+            break;
         case 426:   /* [owner, obj], type 321's handler 0x456ef0: obj goes to +0x180 with +8 bit 0x20, detached */
             if (o->type == 321 && b) {
                 obj_detach(w, m->args[1] & 0xffffff);
@@ -9467,6 +9759,7 @@ static void script_drain(World *w, Script *sc)
             }
             if (o->type == 111) gbf_make(w, o);
             if (o->type == 321) sbird_init(&w->sbird, (int32_t)slot);   /* the ctor 0x456d20 sets [0x545184] */
+            if (o->type == 120) dtank_init(&w->dtank, (int32_t)slot);   /* the ctor 0x46aa70 sets [0x5595e0] */
             if (o->type == 370) emit_make(w, o);
             if (o->type == 360) bolt_make(w, o);
             if (o->type == 130) bag_make(w, o);
@@ -11367,6 +11660,10 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         const int32_t n[2] = { g->hud.left, g->hud.lives };
         hud_town_draw(&w->q2d, &w->font, &w->bank, g->hud.alpha, n, g->hud.size, g->hud.col);
     }
+    if (!w->paused && w->dtank.slot >= 0 && w->dtank.hud.on)   /* MG_04's count (0x46ba40), from the walk */
+        hud_tank_draw(&w->q2d, &w->font, &w->bank, w->dtank.hud.alpha, w->dtank.hud.left, w->dtank.hud.size,
+                      w->dtank.hud.col);
+    w->dtank.hud.on = 0;   /* queued by this frame's tick only */
     if (!w->paused && w->ride.on && w->ride.drawn) {   /* her frame's bar (0x47f9b0), then the forks' (0x45de60) */
         HudIn hi = hud_in(w);
         hud_ride_draw(&w->q2d, &w->font, &w->bank, &hi);
@@ -11538,7 +11835,8 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
         const int32_t s = DRAW_AT(i);
         Obj *o = &w->obj[s];
         o->drawn = (uint32_t)o->model < nm && obj_cull(w, o, vp, xs, ys, eye, now);
-        if (s == w->player_slot && o->type == 1) o->drawn = (uint32_t)o->model < nm && o->sector >= 0;   /* 0x402d90 */
+        if (s == w->player_slot && o->type == 1)   /* 0x402d90: her bodies (0x452ee0), none in MG_04's tank */
+            o->drawn = (uint32_t)o->model < nm && o->sector >= 0 && dtank_free(&w->dtank);
         if (o->drawn && w->wand_hide && !wand_shown(w, s)) o->drawn = 0;
         int fmode;
         if (o->drawn && faded && (obj_alpha(o, &fmode), fmode)) faded[nfaded++] = s;
@@ -11921,6 +12219,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int npc_logx = 0;   /* --npc-log */
     int tool_logx = 0;   /* --tool-log */
     int give_n = 0;          /* --give-seeds */
+    const wchar_t *tank_seeds = NULL;   /* --tank-seeds */
+    int32_t tank_target = 0;            /* --tank-target */
     const wchar_t *seedrep = NULL;   /* --seed-replay */
     const wchar_t *whrep = NULL;     /* --wand-hud-replay */
     const wchar_t *vmgaps = NULL;    /* --vm-gaps */
@@ -12006,6 +12306,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--vm-frames") && i + 1 < argc) vmframes = argv[++i];   /* the original's frames */
         else if (!wcscmp(a, L"--vm-frames-label")) vmframes_label = 1;   /* a test: the tick before at the frame's own */
         else if (!wcscmp(a, L"--give-seeds") && i + 1 < argc) give_n = _wtoi(argv[++i]);   /* a test, with --set-pos */
+        else if (!wcscmp(a, L"--tank-seeds") && i + 1 < argc) tank_seeds = argv[++i];   /* a test (World.tk_seeds) */
+        else if (!wcscmp(a, L"--tank-target") && i + 1 < argc) tank_target = _wtoi(argv[++i]);   /* a test */
         else if (!wcscmp(a, L"--npc-speed") && i + 1 < argc) npc_speed = (float)_wtof(argv[++i]);   /* a test */
         else if (!wcscmp(a, L"--difficulty") && i + 1 < argc) {   /* 0..4, what the scripts ask with 1181 */
             difficulty = _wtoi(argv[++i]);
@@ -12352,6 +12654,8 @@ next_level:
     w.npc_logx = npc_logx;
     w.tool_logx = tool_logx;
     w.give_seeds = give_n;
+    w.tk_target = tank_target;
+    if (tank_seeds && !(w.tk_seeds = _wfopen(tank_seeds, L"r"))) say_err(L"%ls: cannot read\n", tank_seeds);
     memcpy(w.setpos, setpos, sizeof setpos);
     if (vmgaps && vm_gaps_load(&w, vmgaps) < 0) {
         say_err(L"%ls: cannot read\n", vmgaps);

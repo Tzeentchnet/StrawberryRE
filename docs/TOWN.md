@@ -155,9 +155,11 @@ starts them. Nothing else reads them, so the port keeps only their timers.
 
 ### 4.4 Its other users
 
-Three other types use the module. Types 360 and 130 are ported (step 131); type 120 is not.
+Three other types use the module. Types 360 and 130 are ported (step 131), type 120 in step 158.
 
-- **Type 120** (vtable `0x4be2f0`, one instance): init `0x46ab60`, tick `0x46aca0` → `0x46b3f0`.
+- **Type 120**, MG_04's game ([DREAMTANK.md](DREAMTANK.md); vtable `0x4be2f0`, one instance). Its init `0x46ab60`
+  sets the module up (picture turn 0, grey 0x80, side 200 pulsing). Each item gets a mark from the spawn `0x46b3f0`.
+  The tick `0x46aca0` sets the icon to picture 8 and flashes each bad dream's mark 200 towards the eye.
 - **Type 360**, a lightning mark (vtable `0x4bb328`, 66 instances: Level_02 27, Level_03 27, Level_07 12).
   - Its init (slot 1, `0x466600`) makes one mark `+0x178` (`0x491de0`) and sets its period to 1 (`0x491e40`): 6
     rand() each.

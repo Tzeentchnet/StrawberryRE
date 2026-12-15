@@ -1207,6 +1207,97 @@ static void splash_flash(Particle *p, float dt, int wade)
     p->size = dt * 100.0f + p->size;   /* 0x4bb258 */
 }
 
+int part_tank_trail(ParticlePool *pp, float *clock, const float at[3], const float eye[3], float dt)
+{
+    *clock = *clock - dt;
+    if (*clock > 0) return 0;
+    *clock = *clock + 0.05f;   /* 0x4bbd98 */
+    Particle *p = part_take(pp);
+    if (!p) return 0;
+    memcpy(p->pos, at, sizeof p->pos);
+    p->size = rand01f() * 30.0f + 135.0f;          /* 0x4bd470, 0x4bf0c4 */
+    p->ang = (int32_t)(crt_rand() % 0x200u);      /* 0x41ffc0(0x200) */
+    p->uv = 0, p->kind = 5;
+    p->rgba[3] = 0xff;
+    p->img = 28;                                  /* the common bank's + 0x2220 */
+    p->fn = PART_TANK_TRAIL;                      /* +0x88 0x499e40 */
+    p->life = 0.5f;
+    p->col[0] = p->col[1] = p->col[2] = 0x80;     /* +0x58..+0x5b: 0x80 x 3, 0xff */
+    float dx = eye[0] - p->pos[0], dy = eye[1] - p->pos[1], dz = eye[2] - p->pos[2];
+    float len = sqrtf((dz * dz + dy * dy) + dx * dx);
+    if (len > 0) {
+        float inv = 1.0f / len;
+        dx = dx * inv, dy = dy * inv, dz = dz * inv;
+    }
+    p->pos[0] = dx * 100.0f + p->pos[0];          /* 0x4bb258 */
+    p->pos[1] = dy * 100.0f + p->pos[1];
+    p->pos[2] = dz * 100.0f + p->pos[2];
+    return 1;
+}
+
+/* 0x499e40: each grey fistp((1 - t) x its colour x 0.6), side -= dt x 150 */
+static void tank_trail(Particle *p, float dt)
+{
+    for (int k = 0; k < 3; k++) {
+        float g = (float)((float)(1.0f - p->t) * (float)p->col[k]) * 0.6f;   /* 0x4bd2c0 */
+        p->rgba[k] = (uint8_t)lrintf(g);
+    }
+    p->size = p->size - dt * 150.0f;   /* 0x4bbd8c */
+}
+
+void part_tank_burst(ParticlePool *pp, const float at[3], int bad)
+{
+    for (int k = 0; k < 20; k++) {
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        memcpy(p->pos, at, sizeof p->pos);
+        p->size = rand01f() * 42.0f + 189.0f;          /* 0x4bf0d0, 0x4bf0cc */
+        p->ang = (int32_t)(crt_rand() % 0x200u);
+        p->uv = 0, p->kind = 5;
+        p->rgba[3] = 0xff;
+        p->fn = PART_TANK_BURST;                      /* +0x88 0x49a0c0 */
+        p->life = 0.5f;
+        p->col[0] = p->col[1] = p->col[2] = 0x80;
+        float *v = p->dir;   /* +0x5c: its way */
+        float r = rand01f();
+        v[0] = (r + r) - 1.0f;
+        v[1] = rand01f() * 0.9f + 0.1f;               /* 0x4bf0c8, 0x4bb240 */
+        r = rand01f();
+        v[2] = (r + r) - 1.0f;
+        float len = sqrtf((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]);
+        if (len > 0) {
+            float inv = 1.0f / len;
+            for (int j = 0; j < 3; j++) v[j] = inv * v[j];
+        }
+        float sp = rand01f() * 200.0f + 300.0f;       /* 0x4bbd90, 0x4bbe10 */
+        for (int j = 0; j < 3; j++) v[j] = sp * v[j];
+        int odd = 1, pick = 1;
+        if (!bad) {
+            pick = (int)(crt_rand() % 5u);            /* 0x41ffc0(5) */
+            odd = pick & 1;
+        }
+        if (odd) {   /* half the side, list 4, image 30 (good, life 1) or 33 (bad), grey 0x80, turn 256 */
+            p->size = p->size * 0.5f;                 /* 0x4bbd50 */
+            p->kind = 4;
+            p->img = bad ? 33 : 30;                   /* + 0x2838 / + 0x2490 */
+            p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80;
+            p->ang = 0x100;
+            if (!bad) p->life = 1.0f;
+        } else p->img = pick == 0 ? 29 : 28;          /* + 0x2358 / + 0x2220 */
+    }
+}
+
+/* 0x49a0c0: on list 5 each grey fistp((1 - t) x its colour), on list 4 the alpha fistp((1 - t) x 255); the way's y
+ * less dt x 800, then a step along it */
+static void tank_burst(Particle *p, float dt)
+{
+    if (p->kind == 5)
+        for (int k = 0; k < 3; k++) p->rgba[k] = (uint8_t)lrintf((float)((float)(1.0f - p->t) * (float)p->col[k]));
+    else p->rgba[3] = (uint8_t)lrintf((float)((float)(1.0f - p->t) * 255.0f));   /* 0x4bbf60 */
+    p->dir[1] = p->dir[1] - dt * 800.0f;   /* 0x4bb260 */
+    for (int j = 0; j < 3; j++) p->pos[j] = dt * p->dir[j] + p->pos[j];
+}
+
 void part_splats(ParticlePool *pp, int32_t n, float len, int sw, int sh)
 {
     PartScreen *s = &pp->scr;
@@ -2537,6 +2628,8 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_SPLASH_FLASH: splash_flash(p, dt, 0); break;
             case PART_WADE_FLASH: splash_flash(p, dt, 1); break;
             case PART_WAND_TRAIL: wand_trail(p); break;
+            case PART_TANK_TRAIL: tank_trail(p, dt); break;
+            case PART_TANK_BURST: tank_burst(p, dt); break;
             case PART_SPR_FOLLOW: spr_follow(pp, p); break;
             case PART_CRATE: crate_shard(p, dt, 60.0f); break;
             case PART_SEED_RING: crate_shard(p, dt, 30.0f); break;

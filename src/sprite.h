@@ -2,8 +2,8 @@
  * where a class asks for them, an icon (a list-B billboard at 0x5cdc78), its shadow on the ground (a flat quad at
  * 0x5cdb50, built by 0x485880 like a list-M one) and a flash (a billboard at 0x5cdbe0), with a clock of its own
  * [0x5cdd20] that the pool's frame steps (0x492130). Its users: type 70, the Town's bonuses (src/town.c), types 130
- * (0x45fd90, 0x460000, 0x4922b0, 0x492420) and 360 (0x466600, 0x466640) in src/view.c; type 120 (0x46ab60, 0x46b3f0)
- * is not ported. The mark's state SprMark is in particle.h (the burst's timers hold one).
+ * (0x45fd90, 0x460000, 0x4922b0, 0x492420) and 360 (0x466600, 0x466640) in src/view.c, type 120 (0x46ab60, 0x46b3f0,
+ * 0x46aca0) in src/dreamtank.c. The mark's state SprMark is in particle.h (the burst's timers hold one).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef SPRITE_H
 #define SPRITE_H

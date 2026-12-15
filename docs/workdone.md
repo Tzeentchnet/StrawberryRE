@@ -3634,3 +3634,32 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       s alike.
     - The 60 s logs against step 156 byte-equal on all 15 levels; camcmp, npccmp, movecmp and mgcmp `--frames`
       unchanged, and the A/B suite's summaries too.
+158. ~~MG_04's dream tank: type 120 (`0x46aca0`), its trails and bursts (`0x499cd0`, `0x499ef0`, `0x49a1a0`).~~ Done
+    2026-12-15 ([docs/DREAMTANK.md](DREAMTANK.md), [docs/PARTICLE.md](PARTICLE.md) §34). From the ROADMAP's "the
+    sprite module's last other user, type 120" and its last rand() users.
+    - **Found.** Messages 380..387 give the game its lanes, its good and bad dreams, the difficulty's settings, the
+      variable to set when won, and six tanks (one per girl). 387 puts her into the tank: her request and controller
+      do nothing and she is not drawn, while the tank follows her +0xc and plays its clips by the keys. Each tick of
+      state 1 spawns a dream on a lane every period (good with p_good), gives each good dream a trail of glows and
+      each bad one the sprite module's flash, and catches what comes near: a good dream counts one, a bad one takes
+      the penalty off, each with a burst, a 2D sound, the tank's clip 1005 and her held. At the target the dreams
+      left burst, the tank plays 1006, and the HUD (sprite 18 and the count left) fades out before the variable is
+      set. The last tank of message 386 is Angel Cake's (`A_DreamTank`): her update's end (`0x451ce0`) calls
+      `0x46be10` with her outfit each frame, which puts her own (`C_DreamTank`, the first) in its place.
+    - **Ported.** `src/dreamtank.c`, `src/dreamtank.h` (the class on a `TankHost`, `dtank_outfit` for `0x46be10`);
+      `part_tank_trail`, `part_tank_burst` and their updates (`src/particle.c`, `src/particle.h`); sprite 18,
+      `hud_tank_layout`, `hud_tank_draw` (`src/hud.c`, `src/hud.h`); the 1200's init, messages 380..387, the walk's
+      tick, the tank at her update's end, her update, controller and draw gated in the tank, the HUD in `draw_2d`
+      (`src/view.c`); `--anim-log` DT, DTMSG, DTAP, DTHB, DTSND, DTFL, DTHUD, DTSAY, DTSEED; test options
+      `--tank-seeds`, `--tank-target`.
+    - **Checked.** `out/b158/ttr.py` traces the original raw, `out/b158/cmp.py` pairs its ticks with the port's on
+      `--vm-frames` and `--tank-seeds` (the confirm page's panel draws rand() a machine-timed number of times, so
+      the streams part after it), `out/b158/cmp2.py` the side effects, and `sh out/b158/run.sh TRACE` replays the
+      particles through `out/b158/chk.c`. MG_04, SPACE at 3, 6 and 9 s: 2,367 of 2,367 ticks; with the keys held
+      from 12 s (target 4, 50 s): 2,752 of 2,752 ticks, the 4 sounds, 37 clips, 4 holds, 5,616 flashes and 2,752
+      HUDs in order; won with target 1 (17.87 s, the variable at 18.89 s, 387 [24, 1] at 19.90 s): 1,435 of 1,435
+      ticks with the tank object 59 in each; idle (the page timed out at 28.8 s): 757 of 757. The particles of the
+      last three runs bit-exact: 6,518 emitter calls, 9 bursts, 65,213 trail and 4,195 burst updates. Shots at 14 s
+      alike (Strawberry in her tank; before `0x46be10` was ported the port showed Angel Cake's).
+    - The 60 s logs against step 157 byte-equal on the 14 other levels, MG_04's the game from the timed-out page on;
+      camcmp, npccmp, movecmp and mgcmp `--frames` unchanged, and the A/B suite's summaries too.

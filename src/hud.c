@@ -11,6 +11,7 @@ typedef struct { int img, x0, y0, x1, y1; } HudSprite;
 static const HudSprite k_sprite[] = {
     [16] = { 34, 0, 0, 63, 63 },       /* 0x4cddd8: MG_02's icons left (0x45f650) */
     [17] = { 35, 0, 0, 63, 63 },       /* 0x4cddec: its traps left */
+    [18] = { 36, 0, 0, 127, 127 },     /* 0x4cde00: MG_04's dreams left (0x46ba40) */
     [20] = { 56, 0, 255, 255, 131 },   /* 0x4cde28: menu page 0x27's picture, upside down */
     [21] = { 78, 0, 0, 127, 127 },     /* the outfit icons 0x457f70 picks: +0xba4 + 1 = 0..5 -> 21..26, else 27 */
     [22] = { 85, 0, 0, 127, 127 },
@@ -526,6 +527,35 @@ void hud_town_draw(TextList *l, TextFont *f, const TextBank *b, uint32_t alpha, 
         f->colour = alpha + col[k];
         text_font_draw(f, l, &x, &yy, s);
     }
+}
+
+/* 0x46ba40, from MG_04's game's tick (src/dreamtank.c): the count's text and its places, the shadow's (xy[0], xy[1])
+ * 5 % of S down and right of the count's (xy[2], xy[3]), centred on (552 + 1, 384 + 1) */
+int hud_tank_layout(TextFont *f, const TextBank *b, int32_t left, float size, uint16_t s[16], float xy[4])
+{
+    const uint16_t *dg = text_string(b, 0x20000);
+    if (!f || !dg) return 0;
+    digits(s, left, dg);
+    text_font_size(f, size);
+    float w = 0, hh = 0;
+    text_font_measure(f, s, &w, &hh);
+    float x = 552.0f - (w * 0.5f - 1.0f), y = 384.0f - (size * 0.5f - 1.0f);   /* 0x4be388, 0x4bbd50, 0x4be384 */
+    float o = size * 0.05f;   /* 0x4bbd98 */
+    xy[0] = o + x, xy[1] = o + y, xy[2] = x, xy[3] = y;
+    return 1;
+}
+
+/* sprite 18 at (512, 320) x 0.9, then the count, shadowed */
+void hud_tank_draw(TextList *l, TextFont *f, const TextBank *b, uint32_t alpha, int32_t left, float size, uint32_t col)
+{
+    sprite_int(l, b, 512, 320, &k_sprite[18], 0.9f, 0.9f, alpha + 0x808080u, 0x107);   /* 0x3f666666 */
+    uint16_t s[16];
+    float xy[4];
+    if (!hud_tank_layout(f, b, left, size, s, xy)) return;
+    f->colour = alpha + 0x330033u;
+    text_font_draw(f, l, &xy[0], &xy[1], s);
+    f->colour = alpha + col;
+    text_font_draw(f, l, &xy[2], &xy[3], s);
 }
 
 void hud_ride_draw(TextList *l, TextFont *f, const TextBank *b, const HudIn *in)

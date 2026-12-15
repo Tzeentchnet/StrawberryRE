@@ -20,13 +20,14 @@
  * sparkle of the gift's butterfly, type 111), 0x4918e0 (one of an opened gift box's, type 27), 0x49b1c0 (one of
  * type 26's trail), 0x494b30 (one of the locks' sequence's glows, 0x4947f0), 0x48a840 (a drop of tool 1's),
  * 0x48ad30 (a sparkle of tool 3's trail), 0x49c0b0 (one of tool 4's take-off's and landing's, 0x49ba20), 0x490580
- * (a splash's drop, 0x490350), 0x4907a0 / 0x490810 (its flash) */
+ * (a splash's drop, 0x490350), 0x4907a0 / 0x490810 (its flash), 0x499e40 (a sparkle of a good dream's trail, type
+ * 120), 0x49a0c0 (one of its catches' bursts) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
        PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT,
        PART_POWER_TRAIL, PART_LOCK, PART_DRIP, PART_WAND_TRAIL, PART_SEED_GLINT, PART_SEED_RING, PART_SEED_SPARK,
-       PART_RIDE_SPARK, PART_SPLASH, PART_SPLASH_FLASH, PART_WADE_FLASH };
+       PART_RIDE_SPARK, PART_SPLASH, PART_SPLASH_FLASH, PART_WADE_FLASH, PART_TANK_TRAIL, PART_TANK_BURST };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -537,5 +538,17 @@ void part_blots_tick(ParticlePool *pp, float dt);
 int part_wade_step(ParticlePool *pp, uint32_t mask, float at[3]);
 /* ribbon k (0, 1) of a step drawn this frame: 6 vertices (colour 0xff310f48), its picture in *img; 0 = none */
 int part_wade_quad(const PartTimer *t, int k, PartVert out[6], int *img);
+
+/* 0x499cd0 (a good dream's trail): the clock down by dt; out (<= 0): + 0.05 and a sparkle of list B at at, 100
+ * toward the eye (life 0.5, image 28, list 5, side rand01 x 30 + 135, a turn of rand() % 512, grey 0x80): 2 rand().
+ * Its update 0x499e40: grey fistp((1 - t) x 0x80 x 0.6), side -= dt x 150. 1 = made */
+int part_tank_trail(ParticlePool *pp, float *clock, const float at[3], const float eye[3], float dt);
+/* 0x499ef0 (bad 0) / 0x49a1a0 (bad 1), a catch: 20 billboards of list B at at (life 0.5, side rand01 x 42 + 189, a
+ * turn of rand() % 512, list 5, grey 0x80), flying along (2r - 1, 0.9r + 0.1, 2r - 1) normalized, at rand01 x 200 +
+ * 300; then the good one's rand() % 5 picks image 29 (0), 28 (2, 4) or, odd, the bad one's look: half the side, list
+ * 4, image 30 (good, life 1) or 33 (bad), turn 256. Their update 0x49a0c0: on list 5 grey fistp((1 - t) x 0x80), on
+ * list 4 alpha fistp((1 - t) x 255); the way's y less dt x 800, a step along it */
+void part_tank_burst(ParticlePool *pp, const float at[3], int bad);
+
 
 #endif

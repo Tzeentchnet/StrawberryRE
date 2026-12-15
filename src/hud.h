@@ -112,6 +112,9 @@ void hud_ride_draw(TextList *l, TextFont *f, const TextBank *b, const HudIn *in)
 /* 0x45f650: MG_02's two counts, n[0] the icons left, n[1] the traps (src/town.c's TownGame.hud) */
 void hud_town_draw(TextList *l, TextFont *f, const TextBank *b, uint32_t alpha, const int32_t n[2],
                    const float size[2], const uint32_t col[2]);
+/* 0x46ba40: MG_04's count, the dreams left (src/dreamtank.c's DreamTank.hud) */
+int hud_tank_layout(TextFont *f, const TextBank *b, int32_t left, float size, uint16_t s[16], float xy[4]);
+void hud_tank_draw(TextList *l, TextFont *f, const TextBank *b, uint32_t alpha, int32_t left, float size, uint32_t col);
 /* type 330's choice 0x45de60 at height y (blink, right: +0x191, +0x190; pic the level image of message 397) and its
  * black quad 0x45e260 (alpha < 0: none) */
 void hud_fork_draw(TextList *l, TextFont *f, const TextBank *b, const TextBank *lb, float y, int blink, int right,

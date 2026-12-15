@@ -1260,3 +1260,45 @@ wiped run: the blots' 70 places with their seed, the 1,680 frames (statics, the 
 vertices), 1,010 timers taken and 14,011 sprites, bit-exact (one frame's wipe byte differs in the trace only: the
 hook at `0x48fd17` reads it before `0x48fd19` clears it); the given-up run: 3,974 frames with the slide and their
 timers' 179 sprites, bit-exact. Shots at 36 s alike.
+
+## 34. Type 120's dreams: the trails and the bursts (list B)
+
+Type 120, MG_04's game ([DREAMTANK.md](DREAMTANK.md)), gives each good dream on the lanes a trail, and makes a burst
+where the tank catches a dream (and at the win for each dream left). Both use the common bank's images 28..33. The
+game's dt `[0x55a110]` drives them.
+
+**The trail** `0x499cd0(at)` on an item's emitter (`+4`: the dream, `+8`: its clock), each tick of state 1. Here
+`at` is the dream's marker (the first marker node with bit 1, its first point). The clock −= dt. At 0 or below:
+clock += 0.05 (`0x4bbd98`), and one billboard (`0x48ddc0`). It starts at `at`, with side rand01 × 30 + 135
+(`0x4bd470`, `0x4bf0c4`), turn rand() % 512, uvs 0, list 5 (added), alpha 0xff, image 28 (`+0x2220`), life 0.5 and
+`+0x58` = 0x80 0x80 0x80 0xff. It then moves 100 towards the eye `[0x55a118]`: d = eye − pos, normalized when its
+length ((dz dz + dy dy) + dx dx, sqrt) is above 0, pos = d × 100 + pos. Two rand() a billboard. The grey of the
+first frame is what the slot's last particle left: the update sets it before the draw.
+
+**Its update** `0x499e40`: each grey = fistp((1 − t) × its `+0x58` byte × 0.6) (`0x4bd2c0`), and side −= dt × 150
+(`0x4bbd8c`). So the trail is a line of fading glows that shrink as the dream moves along the belt.
+
+**The bursts** `0x499ef0(at)` (good) and `0x49a1a0(at)` (bad), on an item's emitter. Each makes 20 billboards. Each
+starts at `at`, with side rand01 × 42 + 189 (`0x4bf0d0`, `0x4bf0cc`), turn rand() % 512, uvs 0, list 5, alpha 0xff,
+the update `0x49a0c0`, life 0.5 and `+0x58` = 0x80 0x80 0x80 0xff. Its way `+0x5c` is (2r − 1, r × 0.9 + 0.1, 2r −
+1) for three rand01 (`0x4bf0c8`, `0x4bb240`). The way is normalized when its length is above 0, then × (rand01 × 200
++ 300) (`0x4bbd90`, `0x4bbe10`). Then:
+
+- good: k = rand() % 5. When k is odd, it is a heart: side × 0.5 (`0x4bbd50`), list 4 (blended), image 30
+  (`+0x2490`), grey 0x80, turn 256, life 1. Otherwise image 29 (`+0x2358`) for k = 0, else 28;
+- bad: always side × 0.5, list 4, image 33 (`+0x2838`), grey 0x80, turn 256 (life 0.5).
+
+Six rand() a good billboard, five a bad one.
+
+**Their update** `0x49a0c0`: on list 5 each grey = fistp((1 − t) × its `+0x58` byte), on list 4 the alpha =
+fistp((1 − t) × 255) (`0x4bbf60`). The way's y −= dt × 800 (`0x4bb260`), then pos += dt × way. So a burst throws
+sparkles and hearts (or dark puffs) up and out, and they fall and fade.
+
+**The port** (step 158): `part_tank_trail`, `part_tank_burst`, and the updates `tank_trail` and `tank_burst`
+(`PART_TANK_TRAIL`, `PART_TANK_BURST`; the way is `dir`, the start's grey `col`) in `src/particle.c`. The host is
+`tk_trail` and `tk_burst` in `src/view.c`, with the game's dt.
+
+**Checked** with `out/b158/ttr.py` and `sh out/b158/run.sh TRACE` (`out/b158/chk.c`, DREAMTANK.md §8). On three
+runs of MG_04: 6,518 emitter calls (2,551 trails with their seeds), 9 bursts (180 billboards), 65,213 trail and
+4,195 burst updates, all bit-exact. A reused slot keeps the grey and the way its last particle left, so the
+replay's fresh slots cannot show them: those are not compared.
