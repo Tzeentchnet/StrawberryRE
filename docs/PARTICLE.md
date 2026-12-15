@@ -288,8 +288,8 @@ renderer's lists 4 and 5 and the pending entry (images 44, 45, 46, 112: GLOWQ), 
 ## 10. Not ported
 
 - List V, and the pool's other users:
-  - the splash `0x490350`'s other callers (§31): type 270's slot 6 `0x461df0` and type 321's `0x456fa0` (her
-    animation event 6 is ported since step 155, §32);
+  - the splash `0x490350`'s last other caller (§31), type 321's `0x456fa0` (type 270's slot 6 is ported since step
+    156, [NPC.md](NPC.md) §5.4, and her animation event 6 since step 155, §32);
   - the dashboard's particles `0x494190` / `0x4943a0` (the take's burst starts them, §13.3);
   - the menus' particles (`0x49b710`);
   - list M's other user `0x49c570`.
@@ -1077,8 +1077,8 @@ The wade's take (type 325, `0x466b20`, [TOOLS.md](TOOLS.md) §6.4) calls, after 
 
 **The splash** `0x490350(at, s, flag)` takes 21 billboards of list B. The other callers pass s = 1 and flag 0
 (type 270's slot 6 `0x461df0` at a point 35 above, type 321's `0x456fa0` at its `+0x17c`'s `+0xc`) or s = 0.5
-(`0x48c180`, the player's animation event of type 6, ported since step 155: §32); types 270's and 321's are not
-(§10).
+(`0x48c180`, the player's animation event of type 6, ported since step 155: §32). Type 270's (what the NPCs drop,
+[NPC.md](NPC.md) §5.4) is ported since step 156; type 321's is not (§10).
 
 - 20 drops (6 rand() each): life rand01 × 0.25 + 0.75 (`0x4bbf5c`, `0x4bc4f0`), the update `0x490580`, list 4,
   image 77 (`+ 0x5dd8`), uv 0, a turn of rand() % 512, side (s × 40 − s × 25) × rand01 + s × 25 (`0x4bd2c4`,

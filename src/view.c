@@ -210,6 +210,13 @@ typedef struct {
         int32_t seed[10];    /* +0x184: its seeds (message 473) */
         int32_t n;           /* +0x1ac */
     } gift;
+    struct {                 /* type 270, what an NPC carries and drops (docs/NPC.md §5.4) */
+        int32_t npc;         /* +0x16c: the NPC that picked it up (slot), -1 = none */
+        int32_t state;       /* +0x170: 0 put away, 1 carried, 2 falling, 3 fading out */
+        uint8_t fall;        /* +0x174: set by the drop, so the fall ends on the floor (never 0 after one) */
+        float clock;         /* +0x178 */
+        float vy;            /* +0x17c: the fall's speed */
+    } cr;
     uint8_t in_gift;         /* type 20: +0x17c, set by 473 (a gift box's seed): its take neither bursts nor leaves its
                               * volume */
     int hv_snd;              /* +0x410: its sound's voice (sound event 0xb), -1 = none */
@@ -3062,10 +3069,11 @@ static void wall_replay(World *w, int32_t t, float now)
     }
 }
 
-/* the NPCs' floor (src/npc.c): 0x4169e0's hit type and distance down */
+/* the NPCs' host (src/npc.c): the floor, 0x4169e0's hit type and distance down, and the path's kinds 7 and 8 */
 typedef struct {
     World *w;
     float now;
+    Obj *self;   /* the NPC (npc_carry); NULL outside its step */
 } NpcHost;
 
 static int npc_floor(void *user, const float p[3], float *dist)
@@ -3102,6 +3110,172 @@ static void npc_rows(World *w, Obj *o, int axes)
             for (int c = 0; c < 3; c++) o->rows[r][c] = rot[c][r] * in->scale[c];
     }
     for (int r = 0; r < 3; r++) o->rows[r][3] = o->npc->pos[r];
+}
+
+/* ---- type 270, what the NPCs carry (vtable 0x4bb710, 0x188 bytes; docs/NPC.md §5.4) ---- */
+static uint32_t f2u(float f)   /* a float's raw word, for the logs */
+{
+    uint32_t u;
+    memcpy(&u, &f, sizeof u);
+    return u;
+}
+
+/* --anim-log: CARRYF t slot state p= vy= clock= clear= (raw words; out/b156's pairing) */
+static void carry_log(World *w, const Obj *o, const char *what)
+{
+    if (!w->animlog) return;
+    fprintf(w->animlog, "CARRYF %d %u %s state=%d p=%08x,%08x,%08x vy=%08x clock=%08x clear=%08x ax=",
+            w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj), what, o->cr.state, f2u(o->rows[0][3]), f2u(o->rows[1][3]), f2u(o->rows[2][3]),
+            f2u(o->cr.vy), f2u(o->cr.clock), f2u(o->clear));
+    for (int c = 0; c < 3; c++)
+        for (int r = 0; r < 3; r++) fprintf(w->animlog, "%08x%s", f2u(o->rows[r][c]), c == 2 && r == 2 ? "\n" : ",");
+}
+
+/* its slot 1 0x461cd0 (from the 1200): the base init (class_start), +0x16c = 0, detached (SetTypeInstance attaches
+ * it again after slot 2: the tick's state 0 detaches it the first time it is listed), +0x170 = 0, +8 |= 0x20, its
+ * behaviour's +4 = 0 (none: the scripts give these no message 122) */
+static void carry_init(World *w, Obj *o)
+{
+    o->cr.npc = -1;
+    o->cr.state = 0;
+    o->cr.fall = 0;
+    o->cr.clock = o->cr.vy = 0;
+    obj_detach(w, (uint32_t)(o - w->obj));
+    o->moves = 1;
+}
+
+/* 0x461f90: at the NPC's first marker point with bit 1 (0x4372c0(1, out, 0): "pas de tag dans le NPC pour porter un
+ * objet" without one), with the NPC's axes +0x34..+0x54 (0x463b80's, times its own scale here), re-celled there
+ * (0x413ab0(0)) */
+static void carry_place(World *w, Obj *o, float now)
+{
+    if (o->cr.npc < 0) return;
+    Obj *n = &w->obj[o->cr.npc];
+    if (!n->npc || n->model < 0) return;
+    float p0[3], p1[3];
+    const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+    if (!o->placed) instance_rows(in, o->rows);
+    if (!obj_marker_mask_pts(w, n, now, 1, 0, p0, p1)) {   /* the original goes on with its stack's leftovers */
+        fprintf(stderr, "pas de tag dans le NPC pour porter un objet : instance %x\n", (uint32_t)o->cr.npc);
+        for (int r = 0; r < 3; r++) p0[r] = o->rows[r][3];
+    }
+    o->placed = 1;
+    float rot[3][3];
+    npc_axes(n->npc, rot);
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) o->rows[r][c] = rot[c][r] * in->scale[c];
+        o->rows[r][3] = p0[r];
+    }
+    uint32_t slot = (uint32_t)(o - w->obj);
+    obj_detach(w, slot);
+    obj_attach(w, slot);
+}
+
+/* 0x461d10(npc), the path's kind 7 (the NPC's slot 61 0x463030): +0x16c = npc, state 1, placed at its marker; the
+ * fade at 2 a second from 0.95 at once to 0 (slots 28, 29 (0.95, 1), 29 (0, 0)), clip 0 looped from now
+ * (0x435d70(1, 0, 0, 0, 0)), its behaviour's +4 = 0 */
+static void carry_pick(World *w, Obj *o, int32_t npc, float now)
+{
+    o->cr.npc = npc;
+    o->cr.state = 1;
+    carry_place(w, o, now);
+    o->clear_rate = 2.0f;
+    o->clear = o->clear_to = 0.95f;   /* 0x3f733333 */
+    o->clear_to = 0;
+    if (w->astate) anim_play(&w->astate[o->model][o->inst], &w->ins.model[o->model], now, 1.0f, 0, 0, 0, 0);
+    if (w->animlog)
+        fprintf(w->animlog, "CARRY %d %u pick npc=%d\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj), npc);
+    carry_log(w, o, "pick");
+}
+
+/* 0x461d80, the path's kind 8 (slot 60 0x462ff0): state 2, its behaviour's +4 = 1 and 0x4ae8a0((0, 1, 0)) (none
+ * here), +0x178 = 0.5, +0x174 = 1, +0x17c = -300. Where it is it falls from */
+static void carry_drop(World *w, Obj *o)
+{
+    o->cr.state = 2;
+    o->cr.clock = 0.5f;
+    o->cr.fall = 1;
+    o->cr.vy = -300.0f;   /* 0xc3960000 */
+    if (w->animlog) fprintf(w->animlog, "CARRY %d %u drop\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj));
+}
+
+/* the NPC follower's kinds 7 and 8 (src/npc.c NpcCarry) */
+static void npc_carry(void *user, int32_t obj, int drop)
+{
+    NpcHost *h = user;
+    if (!h->self || obj < 0 || (uint32_t)obj >= h->w->ins.nslots) return;
+    Obj *o = &h->w->obj[obj];
+    if (o->type != 270 || o->model < 0) return;   /* 0x461d10 / 0x461d80 are type 270's: the lists hold only those */
+    if (drop) carry_drop(h->w, o);
+    else carry_pick(h->w, o, (int32_t)(h->self - h->w->obj), h->now);
+}
+
+/* its tick, slot 6 0x461df0 (the frame's listed objects), after the base's fade 0x456920, with the game's dt of the
+ * frame before ([0x55a110]; the fade its own, [0x50d174]+0x28):
+ * 0: detached (0x413b10);  1: at the NPC's marker (0x461f90);
+ * 2: +0x17c -= dt x 2000 (0x4bb268), y += +0x17c x dt; with +0x174, its +8 bit 0x40 set for the floor query under
+ *    its +0xc (0x4169e0(p, -1)) and put back: once y - [0x4ec1f8] < 100 (0x4bb258) the splash 0x490350((x, [0x4ec1f8]
+ *    + 35, z), 1, 0) (0x4bd4a8; docs/PARTICLE.md §31), sound 0x1b 3D at it (0x45ef80(0x1b, this, 600, 0.8, 1, +0xc)),
+ *    state 0 and detached. Without +0x174 (never: the drop sets it) +0x178 -= dt, at 0 state 3, +0x178 = 0.5 and the
+ *    fade out at 2 (slots 28 (2), 29 (1, 0));
+ * 3: +0x178 -= dt, at 0 state 0 and detached */
+static void clear_step(Obj *o, float dt);
+static void carry_tick(World *w, Obj *o, float now)
+{
+    uint32_t slot = (uint32_t)(o - w->obj);
+    float dt = w->vip_dt;
+    clear_step(o, w->fdt);   /* 0x456920, with the frame's own dt ([0x50d174]+0x28) */
+    switch (o->cr.state) {
+    case 0:
+        obj_detach(w, slot);
+        break;
+    case 1:
+        carry_place(w, o, now);
+        carry_log(w, o, "tick");
+        break;
+    case 2: {
+        o->cr.vy = o->cr.vy - dt * 2000.0f;
+        o->rows[1][3] = o->cr.vy * dt + o->rows[1][3];
+        if (o->cr.fall) {
+            uint8_t g = o->gone;
+            o->gone = 1;
+            float p[3] = { o->rows[0][3], o->rows[1][3], o->rows[2][3] };
+            GelFloor f;
+            floor_query(w, p, now, &f);
+            if (p[1] - f.height < 100.0f) {
+                float at[3] = { p[0], f.height + 35.0f, p[2] };
+                uint32_t s0 = crt_rand_seed();
+                if (w->part) part_splash(w->part, at, 1.0f, 0);
+                else
+                    for (int k = 0; k < 20 * 6 + 1; k++) crt_rand();
+                snd_play(0x1b, p, 600.0f, 0.799999952f, 1.0f, 0, 0);   /* 0x3f4ccccc */
+                if (w->animlog)
+                    fprintf(w->animlog, "CARRYSPLASH %d %u fy=%08x at=%.9g,%.9g,%.9g seed=%u,%u\n",
+                            w->vm ? w->vm->time : 0, slot, f2u(f.height), at[0], at[1], at[2], s0, crt_rand_seed());
+                o->cr.state = 0;
+                obj_detach(w, slot);
+            }
+            o->gone = g;
+        } else {
+            o->cr.clock = o->cr.clock - dt;
+            if (o->cr.clock <= 0) {
+                o->cr.state = 3;
+                o->cr.clock = 0.5f;
+                o->clear_rate = 2.0f;
+                o->clear_to = 1.0f;
+            }
+        }
+        carry_log(w, o, "fall");
+        break;
+    }
+    case 3:
+        o->cr.clock = o->cr.clock - dt;
+        if (o->cr.clock <= 0) {
+            o->cr.state = 0;
+            obj_detach(w, slot);
+        }
+        break;
+    }
 }
 
 static void wand_register(World *w, int32_t obj, int32_t a, int32_t other);
@@ -3271,7 +3445,7 @@ static void class_start(World *w, Obj *o)
         instance_rows(in, rows);
         for (int k = 0; k < 3; k++)
             for (int r = 0; r < 3; r++) rot[k][r] = in->scale[k] != 0 ? rows[r][k] / in->scale[k] : rows[r][k];
-        NpcHost h = { w, vm_now(w, g_facetime) };
+        NpcHost h = { w, vm_now(w, g_facetime), NULL };
         npc_init(o->npc, in->pos, rot, npc_floor, &h);
         o->npc->chat_bird = o->type == 100;   /* +0x2fb: the ctor's 1, SetTypeInstance's 0x463050(0) for type 101 */
         o->placed = 0;
@@ -3531,9 +3705,9 @@ static void npc_tick(World *w, Obj *o, float now, int32_t t)
                     n->on_path ? n->speed : 0, n->on_path ? n->wait : 0, n->turn.a, n->turn.a_to, n->turn.a_vel,
                     n->turn.b, n->turn.b_to, n->turn.b_vel, n->on_path ? n->looped : 0, n->on_path, w->fdt);
     }
-    NpcHost h = { w, now };
+    NpcHost h = { w, now, o };
     if (w->npc_speed > 0 && n->on_path) n->speed_max = w->npc_speed;
-    if (npc_step(n, w->fdt, npc_floor, &h)) {
+    if (npc_step(n, w->fdt, npc_floor, npc_carry, &h)) {
         obj_detach(w, slot);
         o->clear = o->clear_to = 1;
         o->gone = 1;
@@ -5498,12 +5672,6 @@ static void gift_tick(World *w, Obj *o, uint32_t slot, int32_t tm);
  * and +0x23c is cleared. --anim-log: LOCKGLOW t slot dt w=+0x9c..+0xc0 (raw words, out/b150/ltr.py's G lines:
  * the phase, clocks, pulse, light, forced light, its flag | simple << 8, height, base, timer) on entry while it is
  * awake (light or forced light > 0) */
-static uint32_t f2u(float f)
-{
-    uint32_t u;
-    memcpy(&u, &f, sizeof u);
-    return u;
-}
 static void lock_tick(World *w, Obj *o, uint32_t slot, int32_t t)
 {
     int k = 0;
@@ -6925,6 +7093,9 @@ static void class_tick(World *w, float now, int mode)
             firefly_tick_obj(w, o, now);
         if (o->type == 11 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             crate_tick_obj(w, o);
+        /* type 270 (what the NPCs carry): the frame's listed ones, in the list's order with the NPCs' steps */
+        if (o->type == 270 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            carry_tick(w, o, now);
         if ((o->type == 360 || o->type == 130) && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
             !(w->first_frame && w->page20)) {
             if (o->type == 360) bolt_tick_obj(w, o);
@@ -7248,6 +7419,10 @@ static void class_tick(World *w, float now, int mode)
              * still. Before the first list (tick_list: none while the game camera has no motion, as on Level_04's
              * walk at time 0) every attached one */
             if (o->npc && o->sector >= 0 && (!w->stamp || o->stamp == w->stamp)) npc_tick(w, o, now, t);
+            else if (o->npc)   /* nor its controller (the step's), its clock (slot 3, 0x4438a0) or their events: back
+                                * on the list, its first clock carries the time since the last one on by one pass (the
+                                * pose of what it carries, docs/NPC.md §5.4) */
+                continue;
             anim_ctl_post(o->ctl, o->npc ? o->npc->req : 0);
         }
         if (!(w->wand_hide && !wand_shown(w, (int32_t)i)))   /* 0x4029ec: slot 3, which runs the clock, skipped */
@@ -7297,6 +7472,20 @@ static void class_tick(World *w, float now, int mode)
  * The original ticks the frame's listed objects (0x402990), the viewer every attached one. A plain .ins instance
  * (vtable 0x4bc270, no message 1200) has 0x4358f0 in slot 6 instead: no fade tick, so what sets its +0x78 (her
  * tools, src/tool.c) keeps it */
+static void clear_step(Obj *o, float dt)
+{
+    float old = o->clear;
+    if (o->clear < o->clear_to) {
+        o->clear += dt * o->clear_rate;
+        if (o->clear > o->clear_to) o->clear = o->clear_to;
+    } else if (o->clear > o->clear_to) {
+        o->clear -= dt * o->clear_rate;
+        if (o->clear < o->clear_to) o->clear = o->clear_to;
+    }
+    if (o->clear > 0.9f && !(old > 0.9f)) o->gone = 1;          /* 0x456a08 */
+    else if (o->clear < 0.9f && !(old < 0.9f)) o->gone = 0;     /* 0x456a31 */
+}
+
 static void clear_tick_all(World *w, float dt)
 {
     if (!w->obj) return;
@@ -7307,16 +7496,8 @@ static void clear_tick_all(World *w, float dt)
         if ((o->type == 21 || o->type == 23 || (o->type >= 24 && o->type <= 26)) && o->pick_clock > 0)
             continue;   /* 0x465f60 (and the power-ups' slot 6) skips 0x466390 */
         if (o->type == 350) continue;   /* the box's slot 6 0x45f990 does not run the base tick */
-        float old = o->clear;
-        if (o->clear < o->clear_to) {
-            o->clear += dt * o->clear_rate;
-            if (o->clear > o->clear_to) o->clear = o->clear_to;
-        } else if (o->clear > o->clear_to) {
-            o->clear -= dt * o->clear_rate;
-            if (o->clear < o->clear_to) o->clear = o->clear_to;
-        }
-        if (o->clear > 0.9f && !(old > 0.9f)) o->gone = 1;          /* 0x456a08 */
-        else if (o->clear < 0.9f && !(old < 0.9f)) o->gone = 0;     /* 0x456a31 */
+        if (o->type == 270) continue;   /* its slot 6 runs it, the listed ones (carry_tick) */
+        clear_step(o, dt);
     }
 }
 
@@ -8835,7 +9016,8 @@ static void script_drain(World *w, Script *sc)
                      * through 0x463600), sub-ids 40..50 (src/npc.c): 40 [path] walks it along an NpcPath, 41 its
                      * height, 42 its speed, 43 flying, 44 [obj, n] it carries obj (+0x300), detached (0x4627ca),
                      * 45 the path again from its start, 46 the same when hidden, 47 hidden at the path's end, 48
-                     * the volumes, 49 facing as placed, 50 [obj] a list (not ported) */
+                     * the volumes, 49 facing as placed, 50 [obj] a list (0x462888: what its path's kinds 7 and 8
+                     * pick up and drop, type 270) */
             if (o->type >= 100 && o->type <= 102 && m->args[1] == 44 && m->nargs >= 3 && msg_obj(w, m->args[2])) {
                 msg_obj(w, m->args[2])->look |= 0x60;   /* 0x462802, 0x462816 */
                 obj_detach(w, m->args[2] & 0xffffff);
@@ -8848,6 +9030,8 @@ static void script_drain(World *w, Script *sc)
                     if (b2 && b2->model >= 0) ps = (int32_t)(m->args[2] & 0xffffff);
                 } else if (m->args[1] == 45 || (m->args[1] == 46 && o->sector < 0))   /* 0x462830, 0x462822 */
                     ps = n->path;
+                else if (m->args[1] == 50)   /* the table's entry: the object as it is now ([0x4eb1b8]+0x40) */
+                    npc_list_add(n, msg_obj(w, m->args[2]) ? (int32_t)(m->args[2] & 0xffffff) : -1);
                 else
                     npc_msg(n, m->args[1], (int32_t)m->args[2]);
                 if (ps >= 0) {
@@ -9044,6 +9228,10 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 303) firefly_make(w, o);
             if (o->type == 11) crate_make(w, o);
             if (o->type == 27) o->gift.state = o->gift.n = o->gift.next = 0;   /* slot 1 0x46dde0 */
+            if (o->type == 270) {   /* slot 1 0x461cd0, then SetTypeInstance's 0x413a50 above */
+                carry_init(w, o);
+                obj_attach(w, slot);
+            }
             if (o->type == 111) gbf_make(w, o);
             if (o->type == 370) emit_make(w, o);
             if (o->type == 360) bolt_make(w, o);
@@ -9138,7 +9326,7 @@ static void npc_reset_all(World *w)
     for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++) {
         Obj *o = &w->obj[i];
         if (!o->npc || o->model < 0) continue;
-        NpcHost h = { w, 0 };
+        NpcHost h = { w, 0, NULL };
         npc_reset(o->npc, npc_floor, &h);
         npc_rows(w, o, 0);
         o->clear = o->clear_to = 0;   /* 0x463910: the fade snapped to 0 */

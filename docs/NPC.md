@@ -39,7 +39,7 @@ SetTypeInstance runs slot 1 (the init), then slot 2 (the reset), then attaches t
 | `+0x2fc` | it enters the volumes (sub-id 48; `0x43ced0` at 71 above it, §5.3) |
 | `+0x2fd` | it keeps the init's facing (sub-id 49) |
 | `+0x300`, `+0x310` | the object it carries and a spread (sub-id 44): the butterfly mode's mesh |
-| `+0x330`, `+0x344` | a list of objects (sub-id 50), which the path's kinds 7 and 8 call on (`0x461d10`, `0x461d80`): not ported |
+| `+0x330`, `+0x344`, `+0x348` | a list of objects (sub-id 50, room for 5), its count and the current one, which the path's kinds 7 and 8 pick up and drop (§5.4) |
 
 ## 3. The messages
 
@@ -55,7 +55,7 @@ SetTypeInstance runs slot 1 (the init), then slot 2 (the reset), then attaches t
 | 45 | the path again from its start |
 | 46 | the same, when hidden |
 | 47, 48, 49 [n] | `+0x2f9`, `+0x2fc`, `+0x2fd` = (n == 1) |
-| 50 [obj] | obj joins the list `+0x330` |
+| 50 [obj] | obj (the table's entry as it is then) joins the list `+0x330` (§5.4) |
 
 **30 [npc, on]**: on = 1 shows it (`0x463910`), anything else hides it (`0x4638f0`).
 
@@ -233,6 +233,83 @@ within 1 unit), and MG_02's mask events at 7.70 and 22.55 s (the viewer's last s
 player volume events now match the original's: the leave at 13.10 s, the enter at 17.20 s and the leave at 25.25 s
 (viewer: 13.03, 17.19 and 25.10 s), which the last build did not have.
 
+### 5.4 What they carry: type 270 (sub-id 50, the path's kinds 7 and 8)
+
+Type 270 (vtable `0x4bb710` on the base `0x4bbc0c`, 0x188 bytes, SetTypeInstance's `0x405b62`) is an object an NPC
+picks up at one point of its path and lets fall at another: 36 of them, carried by 22 type-100 NPCs on Level_01 (at
+difficulties 1..4 only: their 1180 mask is 30), 04, 05, 06 and 08. Their fields:
+
+| Offset | Meaning |
+|---|---|
+| `+0x16c` | the NPC that picked it up |
+| `+0x170` | the state: 0 put away, 1 carried, 2 falling, 3 fading out |
+| `+0x174` | set by the drop: the fall ends on the floor |
+| `+0x178` | a clock |
+| `+0x17c` | the fall's speed |
+
+**The list.** Message 302 sub-id 50 [obj] (`0x462888`) stores the table's entry for obj (`[0x4eb1b8]+0x40`, the object
+as it is at that moment) at `+0x330` + 4 × `+0x344` and counts it; nothing checks the 5 entries' room (the scripts
+give an NPC 3 at most). The init `0x462230` zeroes the count and `+0x348`. Since a 1200 replaces an object by a new
+one (SetTypeInstance deletes the old), a list entry sent before its object's 1200 would hold a deleted object; the
+scripts send every 1200 at time 0 and the NPCs' 302 sub-id 50 at 0.11 s (traced on Level_08), so the entries are the
+type 270 objects.
+
+**The path's kinds 7 and 8** (the follower's table `0x480988`, as it passes the point, §4): kind 7 calls the NPC's
+slot 61 `0x463030`, which gives the current entry (`+0x348`) to `0x461d10(npc)`; kind 8 calls slot 60 `0x462ff0`,
+which gives it to `0x461d80` and moves `+0x348` on (back to 0 at the count). An empty entry does neither. The
+butterfly mode (`0x462c80`, not ported) also calls slot 60.
+
+**Its init** (slot 1, `0x461cd0`): the base init `0x456800`, `+0x16c` = `+0x170` = 0, detached, `+8` |= 0x20, its
+behaviour `+0x98`'s `+4` = 0 (none: the scripts send these no message 122). SetTypeInstance attaches it again after
+slot 2 (§1), so it stays where the `.ins` puts it until it is first listed: its tick's state 0 detaches it then.
+
+**The pick-up** `0x461d10(npc)`: `+0x16c` = npc, state 1, then `0x461f90`: the NPC's first marker node with bit 1
+(`0x4372c0(1, out, 0)`, the NPC posed again; "pas de tag dans le NPC pour porter un objet : instance %x" without one)
+gives its first point as `+0xc`, and the NPC's axes `+0x34..+0x54` become its own (its scale `+0x58` stays); then it
+is re-celled there (`0x413ab0(0)`). Then the fade (slot 28 (2), slot 29 (0.95, 1), slot 29 (0, 0)): from 0.95 at once
+to 0 at 2 a second. Then its clip 0 looped from now (`0x435d70(this, 1, 0, 0, 0, 0)`), and the behaviour's `+4` = 0.
+
+**The drop** `0x461d80`: state 2, the behaviour's `+4` = 1 and `0x4ae8a0((0, 1, 0))` (none here), `+0x178` = 0.5,
+`+0x174` = 1, `+0x17c` = −300 (`0xc3960000`). It falls from where it was last put.
+
+**Its tick** (slot 6, `0x461df0`, the frame's listed objects): the base tick `0x456920` (the fade, with the frame's
+own dt `[0x50d174]+0x28`), then by state, with the game's dt `[0x55a110]` (the frame before's here):
+
+- 0: detached (`0x413b10`);
+- 1: `0x461f90` again (it follows the NPC's marker);
+- 2: `+0x17c` −= dt × 2000 (`0x4bb268`), y += `+0x17c` × dt. With `+0x174`: its `+8` bit 0x40 set for the floor
+  query `0x4169e0(+0xc, −1)` (so the query skips it) and put back after; once y − `[0x4ec1f8]` < 100 (`0x4bb258`), the
+  splash `0x490350((x, [0x4ec1f8] + 35, z), 1, 0)` (`0x4bd4a8`; [PARTICLE.md](PARTICLE.md) §31: 20 drops and a flash
+  of 74, 75, 76, 121 rand()), sound 0x1b 3D at its `+0xc` (`0x45ef80(0x1b, this, 600, 0x3f4ccccc, 1, +0xc)`), state
+  0 and detached. Without `+0x174` (never: the drop sets it), `+0x178` −= dt, and at 0 state 3, `+0x178` = 0.5 and the
+  fade out at 2 (slots 28 (2), 29 (1, 0));
+- 3: `+0x178` −= dt; at 0 state 0 and detached.
+
+So the NPC flies its loop, picks the object up at one point and lets it fall at another, where it lands with a
+splash and sound 0x1b and is put away until the next pick-up point.
+
+**The NPC's clock.** The place the object takes is the NPC's mocap at that moment, so it depends on the clock of an NPC
+that was out of the list for a while. The original runs an object's clock (slot 3, `0x4438a0`) from the walk `0x402990`,
+so only for listed objects, and the NPC's controller from its step: an NPC off the list keeps its clock where it was
+(`+0x64` = −1 before its first run). Its first run after the gap carries the time since by one pass: on Level_08, NPC
+2041's first clock at 12.44 s takes its clip 1000's start from 11.597 to 12.197 s (a carried pass, FORMAT_ANI.md §3.4).
+Since step 156 the port skips an unlisted NPC's request, controller, clock and events (`class_tick`); before, it ran
+them every tick and its clip's start was 12.6 s against the original's 12.725.
+
+**The port** (step 156): `npc_list_add`, the follower's `NpcCarry` (`src/npc.c`); `carry_init`, `carry_place`,
+`carry_pick`, `carry_drop`, `npc_carry`, `carry_tick` and `clear_step` (`src/view.c`, `Obj.cr`), the splash through
+`part_splash`. `--anim-log`: `CARRY t slot pick npc=N` / `drop`, `CARRYF t slot pick|tick|fall state= p= vy= clock=
+clear= ax=` (raw words) and `CARRYSPLASH t slot fy= at= seed=before,after`.
+
+**Checked** with `out/b156/ctr.py LEVEL S DIR [--setpos T:X,Y,Z] [--shot T]` (the list's stores, SetTypeInstance's
+replacements, the follower's kinds 7 and 8, the pick-up and drop, `0x461f90`'s marker and the NPC's axes and clock, the
+tick's words in and out, the floor, the sound, and step 154's splash lines) and `out/b156/cmp.py ORIG VIEW` on the
+port's `--vm-frames` run. Level_08, her set at (−9324, 1000, 16482) at 2 s, 30 s: NPCs 2037 and 2041 drop, pick up and
+splash at the original's ticks (15 pick-ups, 17 drops, 13 splashes); all 1,215 ticks of their objects (position, axes,
+fall, clock, fade) and the 13 splash points bit-exact, and the splashes' 273 billboards, 9,524 drop and 113 flash
+updates through step 154's check. A second fresh run (15 s): 205 of 205. Without the clock's fix the points were up to
+10 units off (the NPC's pose).
+
 ## 6. Init and reset
 
 The init (slot 1, `0x462230`) runs `0x463690`: the parameters' defaults (`0x480e50`), slot 49 (§5: every NPC is put
@@ -357,7 +434,8 @@ once before its first list.
 
 1. Type 102 (`0x4631a0`, `0x4634c0`, `0x463600`: message 302 sub-id 100 and message 436).
 2. The butterfly mode (`+0x2fa`, `0x462c80`, `0x462e10`), which the player's code starts.
-3. The list (sub-id 50) and the path kinds 7 and 8; kind 2's object; the second table (kinds 5 and 6).
+3. ~~The list (sub-id 50) and the path kinds 7 and 8~~ (ported 2026-12-14, §5.4); kind 2's object; the second
+   table (kinds 5 and 6).
 4. ~~The volumes (`+0x2fc`).~~ Ported 2026-12-09 (§5.3).
 5. Why the "confirm" screen's walks step no NPC (§6.1, step 4); MainLoad's own tick at time 0, quiet on Level_01,
    is not run by the viewer.

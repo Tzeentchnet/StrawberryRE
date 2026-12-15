@@ -268,13 +268,15 @@ graphics API directly.
       controllers' particles, §28; [docs/TOOLS.md](docs/TOOLS.md) §2.1), tool 2's seeds between the box and her bag
       (kind 2's throw and its particles, §29; [docs/TOOLS.md](docs/TOOLS.md) §2.2), tool 4's take-off's and landing's
       spirals and sparkles (`0x49ba20`, §30), the wade's splash and the screen's splashes (`0x490350`, `0x495cf0`, §31), her
-      wade's steps (her animation event 6: its splash and ribbons, `0x48c180`, §32) are done; see workdone.md Phase 5 and
-      steps 23–57, 60, 62–67, 70–95, 115, 116–155). Left:
+      wade's steps (her animation event 6: its splash and ribbons, `0x48c180`, §32), what the NPCs carry and drop (type
+      270, the list of 302 sub-id 50 and the path's kinds 7 and 8, with the NPCs' clocks only while listed;
+      [docs/NPC.md](docs/NPC.md) §5.4) are done; see workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115,
+      116–156). Left:
       - the objects the original makes at run time
       - the particle pool's list V and its other users ([docs/PARTICLE.md](docs/PARTICLE.md) §10: the splash's
-        other callers, types 270 and 321); message 1512's
+        last other caller, type 321); message 1512's
         list-B mode (flag 0, update `0x49cb10`), which no script sends
-      - the other objects the classes move themselves; NPC type 102, the butterfly mode, path kinds 7/8
+      - the other objects the classes move themselves; NPC type 102, the butterfly mode
       - the hurt's other callers: type 102's slot 62, the NPCs' handler `0x463ef0` ([docs/GASJET.md](docs/GASJET.md)
         §10; `0x45b2c0` never runs)
       - the sprite module's last other user, type 120 ([docs/TOWN.md](docs/TOWN.md) §4.4)
@@ -371,7 +373,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–155 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–156 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -380,7 +382,8 @@ not move step 142, that collecting gift boxes did nothing step 145, and that her
 shoe did nothing step 146; the power-ups' FX followed in step 147, the locks' sequence's FX in step 148. The report
 of 2026-12-14 (silent jump pads, no balance on narrow ground, a skipped cutscene's dialogue going on, Level_01's loud
 water) was step 149; the StrawberryBox locks' glow followed in step 150, tools 1 and 3's particles in step 151, tool 2's seeds in step
-152, tool 4's take-off and landing in step 153, the wade's splashes in step 154, her wade's steps in step 155. Next:
+152, tool 4's take-off and landing in step 153, the wade's splashes in step 154, her wade's steps in step 155, what
+the NPCs carry and drop in step 156. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

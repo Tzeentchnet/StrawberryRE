@@ -13,7 +13,8 @@
 
 /* An NpcPath's record per trajectory point (+0x16c, 12 bytes; message 304 [path, point, kind, n, obj], 0x46d9a0):
  * kinds 1..4 make the NPC wait n / 100 s there (2 also names an object, +8), 7 and 8 call its slots 61 / 60 (the list
- * of message 302 sub-id 50), 0 nothing. Kinds 5 and 6 go to a second table (+0x170) the follower does not read */
+ * of message 302 sub-id 50: NpcCarry), 0 nothing. Kinds 5 and 6 go to a second table (+0x170) the follower does not
+ * read */
 typedef struct {
     int32_t kind;
     float value;
@@ -56,11 +57,20 @@ typedef struct {
     int32_t chat_left;       /* +0x34c: the chatter 0x4630b0's sounds left in this burst */
     float chat_timer;        /* +0x350: until the next one */
     uint8_t chat_bird;       /* +0x358 = +0x2fb: 1 for type 100 (the ctor 0x462100), 0 for type 101 (0x463050(0)) */
+    /* message 302 sub-id 50's list (0x462888): the objects (type 270) its path's kinds 7 and 8 pick up and drop */
+    int32_t list[5];         /* +0x330: their slots, -1 = none (the table's entry was empty); room for 5, unchecked */
+    int32_t nlist;           /* +0x344: the count, zeroed by the init 0x462230 */
+    int32_t list_i;          /* +0x348: the one kinds 7 and 8 act on (0x462230: 0) */
 } Npc;
 
 /* The floor under p as 0x4169e0 finds it: the hit type (0x4ec1f0: 2 the world, 3 an instance, else none; -1 when
  * the host has no floor data, which leaves y) and the distance down (0x4ec1f4) */
 typedef int (*NpcFloor)(void *user, const float p[3], float *dist);
+
+/* The path's kinds 7 and 8, called from the follower as it passes the point: kind 7 is slot 61 0x463030, which gives
+ * the list's current object to 0x461d10 (drop 0: picked up), kind 8 slot 60 0x462ff0, 0x461d80 (drop 1: let go),
+ * after which the list moves on to the next one (back to 0 past the count). Nothing for an empty entry */
+typedef void (*NpcCarry)(void *user, int32_t obj, int drop);
 
 /* the init 0x462230 -> 0x463690 (rot: the .ins matrix, rows as in the original: rot[k] is the k-th axis), then the
  * reset 0x462360 -> 0x463730 */
@@ -74,9 +84,12 @@ void npc_lift(Npc *n, NpcFloor floor, void *user);
 void npc_set_path(Npc *n, int32_t slot, const float (*pt)[3], int32_t npt, const NpcPoint *rec);
 /* message 302 [npc, sub, n] for sub-ids 41..43 and 47..49; 1 = handled */
 int npc_msg(Npc *n, uint32_t sub, int32_t v);
-/* the step 0x462470 of a shown NPC, dt the frame's (+0x2ac): the follower, the turn, the flight. Returns 1 when the
- * path has gone round with hide_end set (0x4638f0: hide it) */
-int npc_step(Npc *n, float dt, NpcFloor floor, void *user);
+/* message 302 sub-id 50 [obj] (0x462888): obj (its slot, -1 for none) joins the list; a sixth is dropped (the
+ * original would write past +0x340: the scripts give 3 at most) */
+void npc_list_add(Npc *n, int32_t obj);
+/* the step 0x462470 of a shown NPC, dt the frame's (+0x2ac): the follower (carry: its kinds 7 and 8), the turn, the
+ * flight. Returns 1 when the path has gone round with hide_end set (0x4638f0: hide it) */
+int npc_step(Npc *n, float dt, NpcFloor floor, NpcCarry carry, void *user);
 /* The end of the step 0x462470, for an NPC not in the butterfly mode (+0x2fa, not ported) whose class word +0x164
  * is not sub-kind 0x80 (types 100 and 101 keep the 0 of the characters' ctor 0x44a4f0). Returns 1 when the loop
  * (event 0x34, 3D at the NPC) starts: once, unless it flies at height 0. Then the chatter 0x4630b0 (+0x34c), dt the

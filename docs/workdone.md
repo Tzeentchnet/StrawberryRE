@@ -3580,3 +3580,29 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       last four stay while she stands, as in the original. Shots at 19.5 s show the purple streaks at her feet in both.
     - The 60 s logs against step 154 byte-equal on all 15 levels (she does not wade in them); the wade's run equal
       in line count, its rand()-driven lines moving after the first step's splash.
+156. ~~What the NPCs carry and drop: type 270, 302 sub-id 50 and the path's kinds 7 and 8 (`0x461d10`, `0x461d80`,
+    `0x461df0`).~~ Done 2026-12-14 ([docs/NPC.md](NPC.md) §5.4). From the ROADMAP's "the splash's other callers" and
+    "path kinds 7/8".
+    - **Found.** 302 sub-id 50 [obj] stores the object in the NPC's list (`+0x330`, count `+0x344`); the follower's
+      kind 7 calls slot 61, which picks the current one up (`0x461d10`: state 1, at the NPC's first bit-1 marker point
+      with its axes, faded in from 0.95 at 2 a second, clip 0 looped), and kind 8 slot 60, which drops it (`0x461d80`:
+      state 2, speed −300) and moves on to the next. Type 270's tick follows the marker while carried; falling, its
+      speed drops by 2000 a second, and once it is less than 100 above the floor (the query skipping it) it splashes
+      at the floor + 35 (`0x490350(.., 1, 0)`), plays sound 0x1b there and is put away (detached). Its init detaches
+      it, but SetTypeInstance attaches it again: it is put away the first time it is listed. 36 objects, 22 NPCs on
+      Level_01 (difficulties 1..4), 04, 05, 06 and 08. The scripts send the 1200s at time 0 and the lists at 0.11 s,
+      so no entry holds an object a 1200 deleted. The original runs an NPC's clock only while it is listed, and its
+      first clock after a gap carries one pass: the port ran every NPC's clock every tick, so the marker of a carrying
+      NPC was up to 10 units off.
+    - **Ported.** `npc_list_add`, `NpcCarry` in the follower (`src/npc.c`, `src/npc.h`); `carry_init`,
+      `carry_place`, `carry_pick`, `carry_drop`, `npc_carry`, `carry_tick`, `clear_step`, `Obj.cr`, the 1200's init,
+      302 sub-id 50, the tick in `class_tick` (`src/view.c`); an NPC off the list no longer runs its request,
+      controller, clock or events; `npc_axes` builds axis 0 as the cross product `0x4103d0` does (the zeros' signs);
+      `--anim-log` CARRY, CARRYF, CARRYSPLASH.
+    - **Checked.** `out/b156/ctr.py` traces the original raw, `out/b156/cmp.py` pairs its ticks with the port's on
+      `--vm-frames`. Level_08, her set at (−9324, 1000, 16482) at 2 s, 30 s: NPCs 2037 and 2041's 15 pick-ups, 17
+      drops and 13 splashes at the original's ticks; the 1,215 ticks of their objects (position, axes, fall, clock,
+      fade) and the 13 splash points bit-exact, and step 154's check on the splashes: 273 billboards, 9,524 drop and
+      113 flash updates bit-exact. A second fresh run (15 s): 205 of 205 ticks. Shots at 13.5 s alike.
+    - The 60 s logs against step 155 byte-equal on 14 levels, MG_02 but for one line's −0 (an NPC's axis 0 copied by
+      message 400); camcmp, npccmp, movecmp and mgcmp `--frames` unchanged, and the A/B suite's summaries too.

@@ -150,6 +150,7 @@ void npc_init(Npc *n, const float pos[3], const float rot[3][3], NpcFloor floor,
     /* 0x462346: the chatter 0x463090(self, +0x2fb) -> 0x463140: none left, timer 0 (so it speaks at its first step) */
     n->chat_left = 0;
     n->chat_timer = 0;
+    for (int k = 0; k < 5; k++) n->list[k] = -1;   /* 0x4622e1: +0x344 = +0x348 = 0 */
     npc_reset(n, floor, user);   /* SetTypeInstance runs slot 2 after slot 1 */
 }
 
@@ -203,6 +204,12 @@ int npc_msg(Npc *n, uint32_t sub, int32_t v)
     return 0;
 }
 
+void npc_list_add(Npc *n, int32_t obj)
+{
+    if (n->nlist < 5) n->list[n->nlist] = obj;   /* 0x4628a4 */
+    n->nlist++;
+}
+
 void npc_set_path(Npc *n, int32_t slot, const float (*pt)[3], int32_t npt, const NpcPoint *rec)
 {
     /* 0x481320: "A path for an Npc must have at least 2 vertex" */
@@ -240,7 +247,7 @@ static void span(const Npc *n, int32_t s, float out[10][3])
 }
 
 /* 0x4805a0, the follower's step */
-static void follow(Npc *n, float dt)
+static void follow(Npc *n, float dt, NpcCarry carry, void *user)
 {
     if (n->wait > 0) {
         n->wait = n->wait - dt;
@@ -290,7 +297,14 @@ static void follow(Npc *n, float dt)
             if (++n->j >= 10) {
                 const NpcPoint *e = n->rec ? &n->rec[n->i] : NULL;
                 if (e && e->kind >= 1 && e->kind <= 4) n->wait = e->value;   /* 0x480882 */
-                /* kinds 7 and 8: the NPC's slots 61 / 60 (0x463030, 0x462ff0) on the list of sub-id 50; not ported */
+                /* kind 7 (0x480897): slot 61 0x463030; kind 8 (0x48088a): slot 60 0x462ff0 */
+                if (e && (e->kind == 7 || e->kind == 8)) {
+                    int32_t ob = n->list_i >= 0 && n->list_i < 5 ? n->list[n->list_i] : -1;
+                    if (ob >= 0) {
+                        if (carry) carry(user, ob, e->kind == 8);
+                        if (e->kind == 8 && ++n->list_i >= n->nlist) n->list_i = 0;   /* 0x463015 */
+                    }
+                }
                 n->j = 1;
                 if (++n->i > n->npt - 1) {
                     n->i = 0;
@@ -309,9 +323,9 @@ static void follow(Npc *n, float dt)
     turn_tick(&n->turn, dt);
 }
 
-int npc_step(Npc *n, float dt, NpcFloor floor, void *user)
+int npc_step(Npc *n, float dt, NpcFloor floor, NpcCarry carry, void *user)
 {
-    if (n->on_path) follow(n, dt);    /* 0x463ae0: +0x2d4's slot 1 */
+    if (n->on_path) follow(n, dt, carry, user);    /* 0x463ae0: +0x2d4's slot 1 */
     n->req = npc_request(n);          /* slot 51 */
     if (n->keep_face) {               /* 0x4624eb: facing away from face0, snapped */
         float to[3];
@@ -327,7 +341,10 @@ void npc_axes(const Npc *n, float rot[3][3])
 {
     float c = (float)cos(n->turn.b), s = (float)sin(n->turn.b);   /* 0x480af0 */
     float f[3] = { -c, 0, -s };
-    rot[0][0] = -f[2], rot[0][1] = 0, rot[0][2] = f[0];   /* 0x4103d0: f x up */
+    /* 0x4103d0: f x up, its products as they come (the zeros' signs: y is -0 when f.z < 0 and f.x >= 0) */
+    rot[0][0] = f[1] * 0.0f - f[2] * 1.0f;
+    rot[0][1] = f[2] * 0.0f - f[0] * 0.0f;
+    rot[0][2] = f[0] * 1.0f - f[1] * 0.0f;
     memcpy(rot[1], f, sizeof rot[1]);
     rot[2][0] = 0, rot[2][1] = 1, rot[2][2] = 0;
 }
