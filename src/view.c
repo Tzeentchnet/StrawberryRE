@@ -306,6 +306,9 @@ typedef struct {
     int32_t *listed;         /* this frame's object list (gel+0x44), in the original's order */
     uint32_t *tick_order;    /* scratch: the slots in class_tick's order */
     uint32_t nlisted, nhead, stamp;
+    int32_t always[32];      /* [App+0x94]+0x1334: message 1190's objects, drawn every frame whatever the list and the
+                              * cull (0x459b60 from Game::Frame 0x4032d7: slot 3 (1), then (4)) */
+    int nalways;             /* +0x13b4: 0 per level (0x459ae0 from the ctor 0x44b5a1) */
     int32_t dyn[1023];       /* 0x4eb1d4: the frame's moving objects the floor and wall queries also test (dyn_list) */
     uint32_t ndyn;
     float cut[3];            /* [0x4efd80]+0xc8..+0xd0: far, far per radius/100, fade length (Garden live) */
@@ -520,6 +523,10 @@ typedef struct {
     struct { int pending; float t; int level, mode, page; } req;
     int outfit;          /* the player's +0xba4: -1 (her own), or the friend page 0x20 chose (0x451ba0) */
     int char_wait;       /* App+0x17c: the frames until the character is put on (page 0x20's confirm: 5) */
+    int32_t friends[6];  /* +0xb8c: the friends of message 332 by the bit of their group tag (1 << 1..6 -> 0..5), -1 =
+                          * none; 0x451ba0 puts on friends[outfit] */
+    int nfriend;         /* +0xba0 */
+    int32_t her_model, her_inst; /* her own instance: the worn friend's model and instance replace Obj.model / inst */
     int32_t drain_t;     /* --vm-frames: the time Game::VMFrame set before its drain (the next tick's), the label of
                           * what the drain logs as the original does */
     float mg_time;       /* the player's +0xb84 (message 349): a mini-game's time; at most 0 its end plays it again */
@@ -1338,6 +1345,10 @@ static int obj_setup(World *w)
     w->contact = w->soft_last = w->plat.slot = -1;
     w->col_contact = -1;
     w->sbox = -1;
+    w->nalways = 0;
+    for (int k = 0; k < 6; k++) w->friends[k] = -1;
+    w->nfriend = 0;
+    w->her_model = w->her_inst = -1;
     w->bfly = -1;
     w->gbf.slot = -1;
     sbird_init(&w->sbird, -1);
@@ -3610,6 +3621,7 @@ static void class_start(World *w, Obj *o)
         player_owned_init(&w->player, w->level_index, w->difficulty);
         player_start(&w->player);
         w->player_slot = (int32_t)(o - w->obj);
+        w->her_model = o->model, w->her_inst = o->inst;
         {   /* her ctor's 0x48b1a0 (30 rand()), then the start's 0x48b540 (25), both about her +0xc then */
             const float *at = w->ins.model[o->model].inst[o->inst].pos;
             flutter_ctor(&w->flutter, at);
@@ -4929,6 +4941,14 @@ static void give_seeds(World *w)
     if (w->animlog) fprintf(w->animlog, "\n");
 }
 
+/* slot 33 of the sphere classes, 0x466410: +0x175 = +0x174, +0x174 = 0, then detached (0x413b10). Clearing +0x174
+ * (Obj.seen) is what turns its sparkles (0x495270) to their fade: without it they orbited the spot for good */
+static void seed_end(World *w, Obj *o)
+{
+    o->seen = 0;
+    obj_detach(w, (uint32_t)(o - w->obj));
+}
+
 /* type 20's tick 0x465400 while it flies (+0x178, not on the mini-games): 0x465830 (seed_fly); at 1 s left it fades
  * out in 1 s (slot 28 (1), slot 29 (1, 0)), at 0 it is detached (slot 33). Not re-celled as it moves.
  * --anim-log: SEEDFLY time slot x y z left */
@@ -4938,7 +4958,7 @@ static void seed_tick(World *w, Obj *o, float now, float dt)
     SeedHost h = { &c, seed_ray, seed_way };
     int r = seed_fly(&o->seed, dt, &h);
     if (r & SEED_FADE) o->clear_rate = 1.0f, o->clear_to = 1.0f;
-    if (r & SEED_END) obj_detach(w, (uint32_t)(o - w->obj));
+    if (r & SEED_END) seed_end(w, o);
     seed_place(w, o);
     if (w->animlog)
         fprintf(w->animlog, "SEEDFLY %d %d %.3f %.3f %.3f %.3f\n", (int)frame_t(w, now), (int)(o - w->obj),
@@ -4954,7 +4974,7 @@ static void seed_mg_tick(World *w, Obj *o, float now, float dt)
     float a[3] = { at[0], at[1], at[2] };
     int r = seed_mg_fly(&o->seed, dt, a);
     if (r & SEED_FADE) o->clear_rate = 1.0f, o->clear_to = 1.0f;
-    if (r & SEED_END) obj_detach(w, (uint32_t)(o - w->obj));
+    if (r & SEED_END) seed_end(w, o);
     seed_place(w, o);
     if (w->animlog)
         fprintf(w->animlog, "MGFLY %d %d %.3f %.3f %.3f %.4f %d %.3f %.3f %.3f\n", (int)frame_t(w, now),
@@ -7383,7 +7403,12 @@ static void class_tick(World *w, float now, int mode)
             continue;
         }
         int32_t picked = me ? w->player.picked : -1;
-        if (me && w->ride.on) {
+        if (me && w->hud.vm8) {
+            /* 0x4028b0 (0x4028bb): while the VM's hold [0x5349b4]+8 (App+0x94's +8) is set (the lock's sequence,
+             * type 310's tick 0x4674a0 states 1..5; message 1172) Game::Frame updates no player: her update 0x451e10
+             * (the input 0x453370, her requests 0x47c6c0, her face, the ride's frame) and 0x455ab0 are skipped; her
+             * bodies' slot 3 (the clock, below) and her slot 4 still run. So she cannot move while a gate opens */
+        } else if (me && w->ride.on) {
             if (o->face) face_tick(o->face, w->fdt, st->slot[0]);   /* 0x451e48 */
             /* the load's frame is one frame of 0.1 s in the original, the viewer's ticks 1..9: the ride's frame runs
              * once, over all of it (MG_01's wait -0.1 and hold 0.4 at 10, and one turn of her facing; mgcmp's MGX
@@ -8964,10 +8989,89 @@ static void dtank_log(World *w, const char *tag)
 #undef TKW
 }
 
+/* 332 [player, obj] (0x4543e1): obj becomes one of her friends ("Too many friends !!!" past 5). It is posed (slot 3),
+ * and its place is the first bit 1 << 1..6 that one of its mesh nodes' tags holds (0x435360(bit, m, 2)): +0xb8c +
+ * (bit - 1) x 4 ("ADD_FRIEND : Votre amie n'a pas de grouptag" without one, counted all the same). It gets her mocap
+ * set (0x435900(her +0x94)), +8 bit 0x20, +0x128 | 0x61, a shadow (+0x13c = 1, +0x140 = 0, +0x144 = 1), a blender
+ * (0x4348d0) with her automatic blends (0x441e70: the story levels' table 0x4ccec8 but on MG_02, MG_01 / MG_06 and
+ * MG_05), and kind 1 in its class word (0x454526): the render loop never draws it, only as her body (0x451ba0) */
+static void friend_add(World *w, uint32_t slot)
+{
+    Obj *b = &w->obj[slot];
+    if (w->nfriend >= 5) {
+        fprintf(stderr, "Too many friends !!!\n");
+        return;
+    }
+    w->nfriend++;
+    b->look |= 0x61;
+    b->shadow_n = 1, b->shadow_a = 0, b->shadow_b = 1;
+    b->moves = 1;
+    if (b->model < 0) return;
+    const InsModel *md = &w->ins.model[b->model];
+    int k = 0;
+    for (int bit = 1; bit <= 6 && !k; bit++)
+        for (uint32_t i = 0; i < md->nmesh && !k; i++)
+            if (md->mesh[i] >= 1 && md->mesh[i] <= md->nnode && (md->node[md->mesh[i] - 1].head2 & (1u << bit)))
+                k = bit;
+    if (!k) {
+        fprintf(stderr, "ADD_FRIEND : Votre amie n'a pas de grouptag (fichier xml) pour la reconnaitre.\n");
+        return;
+    }
+    w->friends[k - 1] = (int32_t)slot;
+    const char *f = app_ani(w->level, 0x38);
+    if (f) obj_set_ani(w, b, ani_get(w, f));
+    if (w->astate) {
+        InsAnimState *st = &w->astate[b->model][b->inst];
+        if (!st->blend) st->blend = ani_blend_new(md->nnode);
+        if (st->blend) {
+            const AniAuto *t;
+            uint32_t n;
+            player_autos(w->level, &t, &n);
+            ani_blend_autos(st->blend, t, n);
+        }
+    }
+}
+
+/* 0x451ba0's swap: every friend is detached (0x413b10); the one worn takes her clock's fields (+0xc0..+0xcc,
+ * +0xd4..+0xfc, from the body she wore), and her controller (+0x7dc's +0x54), her face (+0xc58, 0x47c640: its tags
+ * found again) and the frame's bodies (0x452ee0(0): 0x402d90 draws it, 0x402928 runs its clock) are that friend from
+ * then on. Each update's end (0x451ce0) puts it at her place (+0xc, rows, +0x134) and re-cells it. The port draws her
+ * slot with the friend's model and instance instead (Obj.model / inst; obj_base keeps her own scale, as the copied
+ * rows do) and keeps the friend detached */
+static void friend_wear(World *w)
+{
+    for (int k = 0; k < 6; k++)
+        if (w->friends[k] >= 0) obj_detach(w, (uint32_t)w->friends[k]);
+    if (w->player_slot < 0 || w->her_model < 0 || !w->astate) return;
+    Obj *me = &w->obj[w->player_slot];
+    int32_t to_model = w->her_model, to_inst = w->her_inst;   /* -1 (or a friend not filed): her own */
+    if (w->outfit >= 0 && w->outfit < 6 && w->friends[w->outfit] >= 0 && w->obj[w->friends[w->outfit]].model >= 0)
+        to_model = w->obj[w->friends[w->outfit]].model, to_inst = w->obj[w->friends[w->outfit]].inst;
+    if (me->model < 0 || (to_model == me->model && to_inst == me->inst)) return;
+    const InsAnimState *a = &w->astate[me->model][me->inst];   /* esi: the body she wore */
+    InsAnimState *b = &w->astate[to_model][to_inst];
+    if (to_model != w->her_model || to_inst != w->her_inst) {   /* 0x451bff: only a friend takes the fields */
+        b->ended = a->ended, b->speed = a->speed, b->base_speed = a->base_speed, b->start = a->start;
+        memcpy(b->slot, a->slot, sizeof b->slot);
+        b->loops = a->loops, b->ev_frame = a->ev_frame, b->ev_anim = a->ev_anim, b->ev_pos = a->ev_pos;
+        b->memo.ok = 0;
+    }
+    me->model = to_model, me->inst = to_inst;
+    free(me->tex.e);
+    memset(&me->tex, 0, sizeof me->tex);
+    obj_tex(w, me);   /* its materials' frames, then the face on them */
+    if (me->face) obj_face(w, me);
+}
+
 /* slot 6 0x46aca0 from the walk (the frame's listed objects), with the game's dt */
-/* 0x451ce0's last call: with [0x5595e0] set, 0x46be10(+0xba4) puts her outfit's tank in place of the current one */
+/* 0x451ce0, the end of her update, as far as the port needs it (the worn friend is drawn as her: friend_wear): her box
+ * +0xc10 shows the packs of her outfit (+0x150: 0x20 her own, else 1 << 3, 2, 4, 1, 6 for the friends 0..4); with
+ * [0x5595e0] set, 0x46be10(+0xba4) puts her outfit's tank in place of the current one */
 static void dtank_her(World *w)
 {
+    static const uint8_t bit[5] = { 3, 2, 4, 1, 6 };
+    if (w->sbox >= 0)
+        w->obj[w->sbox].mask = w->outfit >= 0 && w->outfit < w->nfriend && w->outfit < 5 ? 1u << bit[w->outfit] : 0x20;
     if (w->dtank.slot < 0) return;
     TankHost h = tank_host(w);
     dtank_outfit(&w->dtank, &h, w->outfit);
@@ -9458,6 +9562,21 @@ static void script_drain(World *w, Script *sc)
             o->shadow_a = 0, o->shadow_b = 1;
             continue;
         }
+        if (o && m->id == 1190) {
+            /* [obj] (0x44ac57 -> 0x459af0): obj joins the objects drawn every frame (at most 32, "Trop d'objets a
+             * tracer tout le temps..."), its sphere at its +0xc with radius 100, +0x7c = 0, and attached (0x413a50).
+             * Level_01's opening sends it for 1678 (her double), 1706 (the butterfly) and the friend who calls her,
+             * whose clips take them far from the sphere their bbox node gives (the bridge at "Strawberry
+             * Shortcake!"); Level_08 for 1114 */
+            if (w->nalways >= 32) fprintf(stderr, "Trop d'objets a tracer tout le temps...\n");
+            else {
+                w->always[w->nalways++] = (int32_t)slot;
+                obj_at(w, o, o->center);
+                o->radius = 100.0f, o->fade = 0;
+                obj_attach(w, slot);
+            }
+            continue;
+        }
         if (o && o->tgame && (m->id == 370 || m->id == 371)) {   /* type 71's handler 0x45f1d0 (src/town.c) */
             TownHost th = town_host(w);
             int32_t a[3] = { 0, -1, -1 };
@@ -9537,8 +9656,14 @@ static void script_drain(World *w, Script *sc)
             /* 332 (0x4543e1) makes obj one of her up to 5 friends (+0xb8c), all detached by 0x451ba0 when the
              * character is chosen (0x403290); 333 / 334 (0x454333, 0x454369): she carries obj (+0xc10, or +0xc00
              * with MocapChb bound), detached at once with +8 bit 0x20 */
+            if (o->type == 1 && b && m->id == 332) {
+                friend_add(w, m->args[1] & 0xffffff);
+                /* the original leaves it attached, but its kind 1 keeps it out of the render loop (0x402df0); the
+                 * port detaches it, so that it is neither drawn nor met by her queries */
+                obj_detach(w, m->args[1] & 0xffffff);
+                break;
+            }
             if (o->type == 1 && b) {
-                if (m->id == 332) b->look |= 0x61;   /* a friend: 0x45449f */
                 if (m->id == 333) {   /* the StrawberryBox of tool 2 (docs/TOOLS.md §8); +8 bit 0x20 */
                     w->sbox = (int32_t)(m->args[1] & 0xffffff);
                     b->moves = 1;
@@ -10435,8 +10560,8 @@ static void cam_frame(World *w, Script *sc, int paused)
 }
 
 /* Game::Frame 0x403228, after its VMFrame: App+0x17c counts the frames down (page 0x20's confirm sets 5, 0x40818d);
- * at 0 the character the page showed is put on (0x451ba0 on the player, slot 0: her friend's model is not ported;
- * the HUD's icon follows). Its end points her face (+0xc58, 0x47c640) and her controller's +0x54 at the one worn,
+ * at 0 the character the page showed is put on (0x451ba0 on the player, slot 0: friend_wear; the HUD's icon
+ * follows). Its end points her face (+0xc58, 0x47c640) and her controller's +0x54 at the one worn,
  * then drops the controller's request (slot 6, 0x451ccb): what her update posts next starts again, with sync
  * (Level_03 in the frame of 0.18 s: 20, clip 1005, restarts from 0, as the original's ANIMX) */
 static void char_tick(World *w)
@@ -10448,6 +10573,7 @@ static void char_tick(World *w)
     }
     w->outfit = menu_character(&w->menu);
     say(L"character %d (0x451ba0)\n", w->outfit);
+    friend_wear(w);
 }
 
 /* Game::Frame 0x403000 after the VM tick that ended the last frame (script_run), with w->fdt its dt */
@@ -11398,7 +11524,9 @@ static void obj_base(const World *w, const Obj *o, Mat34 *base)
             float built[9];
             const float *ax = w->player.ax;
             if (!w->player.ax_own) player_axes(w->player.face, built), ax = built;
-            const float *s = w->ride.on ? w->ride_scale : w->ins.model[o->model].inst[o->inst].scale;
+            /* her own scale: 0x451ce0 copies her rows into the friend she wears */
+            const float *s = w->ride.on ? w->ride_scale : w->her_model >= 0 ?
+                             w->ins.model[w->her_model].inst[w->her_inst].scale : w->ins.model[o->model].inst[o->inst].scale;
             for (int r = 0; r < 3; r++)
                 for (int c = 0; c < 3; c++) base->m[r][c] = ax[3 * c + r] * s[c];
         }
@@ -12134,14 +12262,25 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
         const Obj *p = &w->obj[w->player_slot];
         if (p->stamp != w->stamp && p->sector >= 0) me = w->player_slot;   /* not listed this frame */
     }
-    const uint32_t ndraw = w->nlisted + (me >= 0);
-#define DRAW_AT(i) ((i) < w->nlisted ? w->listed[i] : me)
+    /* and message 1190's objects: Game::Frame's 0x459b60 (0x4032d7) runs slot 3 (1), then (4), on each whatever the
+     * list holds, unless App+0x190 bit 0x40 (the wand's hide, below); slot 3 draws nothing once one is detached */
+    int32_t extra[33];
+    uint32_t nextra = 0;
+    if (me >= 0) extra[nextra++] = me;
+    for (int k = 0; k < w->nalways; k++) {
+        const Obj *a = &w->obj[w->always[k]];
+        if (a->stamp != w->stamp && a->sector >= 0 && w->always[k] != me) extra[nextra++] = w->always[k];
+    }
+    const uint32_t ndraw = w->nlisted + nextra;
+#define DRAW_AT(i) ((i) < w->nlisted ? w->listed[i] : extra[(i) - w->nlisted])
     for (uint32_t i = 0; i < ndraw && which == 0; i++) {
         const int32_t s = DRAW_AT(i);
         Obj *o = &w->obj[s];
         o->drawn = (uint32_t)o->model < nm && obj_cull(w, o, vp, xs, ys, eye, now);
         if (s == w->player_slot && o->type == 1)   /* 0x402d90: her bodies (0x452ee0), none in MG_04's tank */
             o->drawn = (uint32_t)o->model < nm && o->sector >= 0 && dtank_free(&w->dtank);
+        for (int k = 0; k < w->nalways; k++)   /* 0x459b60: whatever the cull */
+            if (w->always[k] == s) o->drawn = (uint32_t)o->model < nm && o->sector >= 0;
         if (o->drawn && w->wand_hide && !wand_shown(w, s)) o->drawn = 0;
     }
     int32_t bound = -1;
@@ -12541,6 +12680,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int npc_logx = 0;   /* --npc-log */
     int tool_logx = 0;   /* --tool-log */
     int give_n = 0;          /* --give-seeds */
+    int character = -1;      /* --character: page 0x20's character (0..5), put on as the level starts under the page */
     const wchar_t *tank_seeds = NULL;   /* --tank-seeds */
     int32_t tank_target = 0;            /* --tank-target */
     const wchar_t *seedrep = NULL;   /* --seed-replay */
@@ -12636,6 +12776,13 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--vm-frames") && i + 1 < argc) vmframes = argv[++i];   /* the original's frames */
         else if (!wcscmp(a, L"--vm-frames-label")) vmframes_label = 1;   /* a test: the tick before at the frame's own */
         else if (!wcscmp(a, L"--give-seeds") && i + 1 < argc) give_n = _wtoi(argv[++i]);   /* a test, with --set-pos */
+        else if (!wcscmp(a, L"--character") && i + 1 < argc) {   /* a test: 0 her own, 1..5 the friends' (0x44fc30) */
+            character = _wtoi(argv[++i]);
+            if (character < 0 || character > 5) {
+                say_err(L"--character %ls: use 0..5\n", argv[i]);
+                return 1;
+            }
+        }
         else if (!wcscmp(a, L"--tank-seeds") && i + 1 < argc) tank_seeds = argv[++i];   /* a test (World.tk_seeds) */
         else if (!wcscmp(a, L"--tank-target") && i + 1 < argc) tank_target = _wtoi(argv[++i]);   /* a test */
         else if (!wcscmp(a, L"--npc-speed") && i + 1 < argc) npc_speed = (float)_wtof(argv[++i]);   /* a test */
@@ -12987,6 +13134,7 @@ next_level:
     w.npc_logx = npc_logx;
     w.tool_logx = tool_logx;
     w.give_seeds = give_n;
+    if (character >= 0) w.menu.page[0x20].chr = character;
     w.tk_target = tank_target;
     if (tank_seeds && !(w.tk_seeds = _wfopen(tank_seeds, L"r"))) say_err(L"%ls: cannot read\n", tank_seeds);
     memcpy(w.setpos, setpos, sizeof setpos);

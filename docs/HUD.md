@@ -225,6 +225,12 @@ down by the game's dt `[0x55a110]`:
 | 4 | the placed object's `+0x78` = 1 − clock | `+0x78` = 1, the object detached; state 5, clock 1 |
 | 5 | | `0x40cd40(0, her slot 16 vector, 0)`, `0x40c900(0, it, 0, 0)` (kind 10 follows it, without its init); state 0, `[0x5349b4]+8` = 0 |
 
+While `[0x5349b4]+8` is set (it is `App+0x94`'s `+8`), Game::Frame's player walk `0x4028b0` skips every player's
+update (`0x4028bb`): her update `0x451e10` (the input, her requests, her face, the ride's frame) and `0x455ab0`; her
+bodies' clock and her slot 4 still run, and `0x4031aa` casts no shadow from her. So she stands still from state 1 to
+the end of state 5. The port kept the flag for the HUD only, and she could walk away while a gate opened (a
+playtester's report on 0.6.0); since step 169 `class_tick` skips her update while it is set.
+
 The port lists the locks, their entries and the active one, and places the entries' objects (since 2026-12-12, step
 117: `--anim-log` `LOCKP t lock n placed pos axes scale`; a tracer after `0x4677f0`'s `0x413ab0` logs the same, and
 the 14 placements of Level_03, 05, 06, 07 and 08 are equal to the original's to the printed digits). The fill and

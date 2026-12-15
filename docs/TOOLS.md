@@ -505,6 +505,9 @@ radius `+0x16c` = 50 and `+8` bit 0x20, its reset `0x45f930` detaches it and cle
 contact `+0x17c`, its handler `0x45fd60` takes **330 [box, v]** into `+0x174` only while on the ground (no script
 sends one to a box), and its tick `0x45f990` does nothing until `+0x178` is set (§8.4). It does not run the base
 tick `0x456920`, so nothing else moves its `+0x78`. On the dynamic list (`+8` bit 0x20) she can stand on it.
+Each end of her update (`0x451ce0`) sets its mesh mask `+0x150`: 0x20 while she is herself (`+0xba4` = −1), else
+`1 << 3, 2, 4, 1, 6` for the friends 0..4 (MENU.md §7.14), so the box shows the one look of the character worn. The
+port drew all of them at once (mask −1) until step 169 (`dtank_her`).
 
 Type 150 (ctor `0x46d470`, 0x24c bytes) is a **lock**, a place the box snaps to: the ctor lists it (`0x559858`, at
 most 16, "Trop de StrawberryBox Lock !!!") with the radius `+0x240` = 1000, which **365 [lock, n]** sets (`0x46d700`;

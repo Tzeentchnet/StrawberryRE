@@ -367,7 +367,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–168 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–169 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -385,7 +385,11 @@ Step 164 found type 11's bit 0x800 unread and its messages 342..344 and 346 unse
 particles (the music page's notes, the tally's seed burst) and found list V and 1512's list-B mode unused; step 166 found that the objects "made at run time" are the
 `.ins` cameras, which the loader attaches and which do nothing. Step 167 ported the NPCs' butterfly mode (the wand's
 conversion of an NPC). Step 168 found that MG_02's "fog" is the frame's order: plain objects are drawn before the
-world and the blended world twice, the casters after the shadows and the dialogue cards after a depth clear. Next:
+world and the blended world twice, the casters after the shadows and the dialogue cards after a depth clear. The
+report on 0.6.0 was step 169: the clipped portraits were step 168's; the unlocked characters (`0x451ba0`'s swap
+and her box's look), the opening's missing characters (message 1190), her moving while a gate opened (the VM's hold
+skips her update) and the dropped seeds' sparkles (slot 33's `+0x174`) were ported; the held item did not
+reproduce. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

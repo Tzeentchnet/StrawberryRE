@@ -93,6 +93,16 @@ blocks go into the list `+0x9c` points to (`0x443014`) instead; the only value e
 | faded objects (render mode 3), blended and additive packs (4, 5), the particles of lists 4 and 5 | `0x425bd0`, after the second blended world | |
 | the dialogue cards (372), the fade's objects (455), type 321's object (426) | after the depth clear | over the whole 3D: the world never hides them |
 
+**Drawn whatever the cull: message 1190 [obj].** Besides the list and her bodies, Game::Frame (`0x4032d7`) runs
+`0x459b60`, which gives each object of the list `[App+0x94]+0x1334` (at most 32, emptied per level by `0x459ae0`)
+`+0x24` = −1 and slot 3 (1), then (4), unless `App+0x190` has bit 0x40 (the wand's hide). 1190 (`0x44ac57` →
+`0x459af0`, "Trop d'objets à tracer tout le temps..." past 32) adds obj, puts its sphere at its `+0xc` with radius
+100, `+0x7c` = 0, and attaches it (`0x413a50`). Only Level_01's opening (1678 her double, 1706 the butterfly, the
+friend who calls her: var 0, the difficulty, picks which) and Level_08 (1114) send it. The friend's clip runs her
+across the bridge while the sphere of her bbox node stays at her rest place, so the cull alone drops her: the port
+had no 1190 until step 169, and the opening's "Strawberry Shortcake!" showed an empty bridge (a playtester's report
+on 0.6.0). `draw_models` now draws these objects as her bodies.
+
 The blended world twice is what MG_02's step-131 shot showed as a fog: the far house (a plain instance) and the
 path of pieces lie behind the level's cloud sheets (blended `.sts` subs, `WORLD_BLEND`), which the original composites
 over them twice. The pixel probe on the house's roof (612, 243): `fed0de` (the house) → `b8caee` → `a4c8f3`, each

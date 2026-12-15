@@ -105,6 +105,8 @@ left as it was when disc < 0. Then `+8` |= 0x20 (the dynamic list), `+0xac` = �
 
 1. `+0x18c` −= dt. Passing below 1: slot 28 (1) (`0x4065d0`: the fade's rate `+0x15c`) and slot 29 (1, 0): it fades
    out in 1 s. At 0 or below: slot 33 (`0x466410`: `+0x174` = 0, detached) and `+0x178` = 0; the rest still runs.
+   Clearing `+0x174` turns its sparkles (PARTICLE.md §13.1) to their fade; the port only detached it until step 169
+   (`seed_end`), so a dropped seed's three sparkles orbited its last spot for good.
 2. vy −= 900 dt (`0x4bd7c0`); b = pos + v dt; the ray `0x416410(pos, b, −1)` ([RAY.md](RAY.md)). On a hit (type 2 or
    3) the seed stays at pos and v = (w · v) w − (0, vy, 0) with w = (−vx, 0, −vz) normalized: its xz kept, its y
    turned over. Then a wall (|plane y| `0x4ec1e4` < 0.3) turns it back in xz; a floor sets vy = `+0x194`, so it

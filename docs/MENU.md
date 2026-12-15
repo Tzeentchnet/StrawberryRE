@@ -694,7 +694,19 @@ one worn, then drops the controller's request (slot 6, `0x4359d0`): what her nex
 clip from 0. The count runs in Game::Frame after its VM tick, so on a level started under the page (Level_03) the fifth
 frame after the one that closes the page puts it on: her rise 20 (clip 1005), posted by the script's jump at 0.17 s,
 restarts at 0.18 s. The recomp draws the HUD's icon by it (`src/view.c`, `w->outfit`) and drops the request
-(`char_tick`, step 110); the model swap is not ported.
+(`char_tick`, step 110).
+
+**The model swap** (step 169). The friends are the objects of **332 [player, obj]** (`0x4543e1`; every story level
+sends five from its init, Level_03's 658..662): each is posed and goes to `+0xb8c + (b − 1) × 4` for the first bit
+`1 << b`, b = 1..6, that a mesh node's tag holds (`0x435360(1 << b, m, 2)`), gets her mocap set (`0x435900(her
++0x94)`), `+8` bit 0x20, `+0x128` | 0x61, a shadow, a blender with her automatic blends and kind 1 in its class word,
+which keeps it out of the render loop. `0x451ba0` detaches them all (`0x413b10`); the one worn takes her clock's
+fields `+0xc0..+0xcc`, `+0xd4..+0xfc`, and becomes her controller's `+0x54`, her face's object and her body
+(`0x452ee0(0)`: the frame poses and draws it, `0x402d90`); each update's end (`0x451ce0`) copies her `+0xc`, rows and
+`+0x134` into it and re-cells it. Her own model is then never drawn. The port (`friend_add`, `friend_wear`) draws her
+slot with the friend's model and instance, keeps her own scale and keeps the friends detached from 332 on. Level_03's
+friends 0..4 are slots 660, 659, 661, 662, 658; with `--character 1`, 2 and 3 she is drawn as the friend the HUD's
+icon shows. `--character N` (0..5, page 0x20's carousel) picks one for a `--view` run.
 
 ### 7.15 Page 0x1f, the end of the game
 
@@ -927,8 +939,7 @@ as `--view` does after 3 s, and from 0x23 to RequestLevel(0.5, 16, 0, 1) after 5
 - Page 4 after a level and page 0x21 while it counts are not checked against the original; the end of the game
   (`0x407dd0`). The input recorder `[App+0xb8]` that page 0 waits on (§7.20) and its capture mode. The
   credits' picture entries and other alignments (in no entry).
-- `0x451ba0`'s model swap;
-  the mini-game's countdown of `+0xb84` (`0x47e813`); `App+0x190` bit 0x20's reader.
+- The mini-game's countdown of `+0xb84` (`0x47e813`); `App+0x190` bit 0x20's reader.
 - The pad's value in the slots (`[0x559fd8]+4`): the recomp keeps what the file had.
 - The Garden's page 6 after Quit's Yes; the other fade starters (`0x45f36f`, `0x45f547`,
   `0x47ef1e`).

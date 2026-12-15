@@ -375,7 +375,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
   shake and the second stick (87), her camera vector (88), in float (107; [docs/CAMERA.md](CAMERA.md)). Collision on
   the press nodes only, as WoodyRE's notes say: the floor, wall and ray queries ([docs/RAY.md](RAY.md)), the soft
   presses ([docs/SOFT_PRESS.md](SOFT_PRESS.md)), the objects the queries skip (139). Left: the last frames that drift
-  on fresh runs (ROADMAP §7 items 1–2)*
+  on fresh runs (ROADMAP §7 items 1–2). The friend she plays as (169)*
 - (partly done) **3. `Level_01`…`Level_08`.** *The NPCs and their paths ([docs/NPC.md](NPC.md)), their hurt (76) and
   what they carry (156); the camera motions the scripts use (82); the dialogue cards and their camera (122,
   [docs/DIALOG.md](DIALOG.md)), the faces ([docs/FACE.md](FACE.md)), the voices and subtitles
@@ -3858,3 +3858,46 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       8.27 → 7.20, Garden 9.25 → 8.86, the others unchanged; MG_02 at 23.72 s 7.55 → 2.07, the roof `a4c7f2` against
       the original's `a4c8f3`. `tools/backendcmp.py`: Vulkan within 1/255 of D3D11 (Level_07 without `--time` varies
       run to run with the previous build too).
+169. ~~A playtester's report on 0.6.0: the dialogue portraits clipped through the world, she held something on the
+    first level, the intro's camera moved at random with characters missing at "Strawberry Shortcake!", she could
+    move while a gate unlocked, the sparkles of the seeds she dropped never went away, the unlocked characters showed
+    Strawberry.~~ Done 2026-12-15 ([docs/MENU.md](MENU.md) §7.14, [docs/RENDER_STATES.md](RENDER_STATES.md) §2.1,
+    [docs/HUD.md](HUD.md) §7, [docs/COLLECT.md](COLLECT.md) §3.2, [docs/TOOLS.md](TOOLS.md) §8.1).
+    - **The portraits** were step 168's: the dialogue cards are drawn after a depth clear. `tools/shotcmp.py
+      --view-only` on MG_05: the step-167 build's card is cut by the floor, step 168's whole, as the original's.
+    - **The unlocked characters.** `0x451ba0`'s swap was not ported. Every story level sends five 332 [player, obj];
+      `0x4543e1` files each friend by the first bit 1 << 1..6 of its mesh nodes' tags (`0x435360`), gives it her
+      mocap set, a blender with her automatic blends, a shadow and kind 1. `0x451ba0` detaches them all and the one
+      worn takes her clock's fields `+0xc0..+0xfc` and becomes her controller's object, her face's and her body
+      (`0x452ee0(0)`); `0x451ce0` puts it at her place every update. Ported as `friend_add` and `friend_wear`
+      (`src/view.c`): her slot takes the friend's model and instance (Obj.model / inst, a new `tex` and face), her
+      own scale stays (`World.her_model`). `0x451ce0` also sets her box's mesh mask `+0x150` (0x20, or 1 << 3, 2, 4, 1,
+      6 for the friends 0..4): the port had left it at −1 and drew every look of the box at once (`dtank_her`).
+      `--character N` (page 0x20's carousel, 0..5) picks one for a `--view` run. Level_03 at 20 s with 1, 3 and 5: Angel
+      Cake, Raspberry Torte and a third friend, as the HUD's icon shows, each in her walk with the watering can at
+      her hand. Choosing her own again (page 0x20 from the pause) puts her model back, without the fields (0x451bf9).
+    - **The opening's missing characters.** Message 1190 [obj] (`0x459af0`) was not ported: the object joins a list
+      that `0x459b60` draws every frame whatever the cull (sphere at `+0xc`, radius 100, attached). Level_01's opening
+      sends it for her double 1678, the butterfly 1706 and the friend who calls her (1682 at difficulty 0), whose
+      clip runs her over the bridge while her bbox node's sphere stays at rest, so the port culled her. The camera's
+      CAM lines already equal the original's (`out/shots/cam_orig_Level_01.txt`, within 0.7 through 30 s); the shot
+      looked random because it framed an empty bridge. Ported (`World.always`, `draw_models`); shots at 12.5, 15 and
+      18 s now show the friend on the bridge and at the gate.
+    - **Moving while a gate opens.** Game::Frame's player walk `0x4028b0` skips every player's update while the
+      VM's hold `[0x5349b4]+8` (= `App+0x94`'s `+8`) is set: the lock's sequence `0x4674a0` from state 1 to the end of
+      state 5, and message 1172. The port kept the flag (`hud.vm8`) for the HUD only; `class_tick` now skips her
+      update while it is set (her clock still runs). Level_03 `--set-pos 17:-46698,-1500,-29027 --press 19:right:3`:
+      before, she walked 570 units during the sequence; now she stands from 17.84 to 23.39 s.
+    - **The dropped seeds' sparkles.** A dropped seed's flight ends with slot 33 `0x466410`, which clears `+0x174`
+      before detaching; the cleared flag sends its three orbiting sparkles (`0x495270`) to their 0.3 s fade. The
+      port only detached it (`seed_end` now does both, for `seed_tick` and `seed_mg_tick`). Level_02 `--set-pos
+      5:149240,4950,62197 --give-seeds 8 --time 20`: 27 orbiting particles left for good after 14.5 s before, the 3 of
+      pickup 503 in view now.
+    - **Held item: not reproduced.** On Level_01 at difficulty 0 her tool index is 0 on every tick of the 60 s and
+      90 s runs, and her hands are empty in shots of v0.6.0 and of this build. At difficulty 1 and up the ctor
+      (`0x4509b5`) owns every tool and she holds the watering can, and in the Garden (level index 14) at every
+      difficulty: the original does the same (step 109's toolcmp Garden run, equal in every frame).
+    - **Checked.** The 15 levels' 60 s logs byte-equal to step 168's (none picks a character, opens a lock or drops a
+      seed in them). **Not checked** against the original: the worn friend's pose and look (no trace of a run with a
+      character), Level_08's 1190 (object 1114), her shadow during the hold (`0x4031aa` casts none; the port still
+      does). The previous exe is out/b169/prev.exe.
