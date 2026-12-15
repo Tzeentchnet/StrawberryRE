@@ -60,6 +60,7 @@
 #include "wand.h"
 #include "particle.h"
 #include "swarm.h"
+#include "splatbird.h"
 #include "input.h"
 #include "text.h"
 #include "hud.h"
@@ -344,6 +345,9 @@ typedef struct {
     int32_t sbox;            /* +0xc10: the box's slot, -1 = none */
     int32_t bfly;            /* +0xc00: tool 4's butterfly (message 334, docs/TOOLS.md §10), -1 = none */
     GiftFly gbf;             /* the gift's butterfly, type 111 (src/collect.c, docs/COLLECT.md §7) */
+    SplatBird sbird;         /* type 321, [0x545184] (src/splatbird.c, docs/SPLATBIRD.md): slot -1 = none */
+    float sb_now;            /* the clock its tick runs with (its bird's clip, the presses' +0x1b0) */
+    int sb_prompt;           /* its prompt is drawn this frame (0x457a40) */
     float box_vy, box_slide; /* the box's +0x170 (its fall's speed), +0x174 (message 330: along the Way) */
     uint8_t box_fall, box_ground; /* +0x178 (0x45fd50 at the use's end), +0x179 (0x4b7210 found the ground) */
     int32_t lock[16];        /* type 150 in the order messages 1200 made them ("Trop de StrawberryBox Lock !!!") */
@@ -1303,6 +1307,7 @@ static int obj_setup(World *w)
     w->sbox = -1;
     w->bfly = -1;
     w->gbf.slot = -1;
+    sbird_init(&w->sbird, -1);
     w->lf.self = -1;
     w->pose_gen = 1;   /* Obj.pgen 0: never posed */
     wand_reset(&w->wand);   /* 0x455b10 from LoadLevel (0x406aa8) */
@@ -4971,6 +4976,21 @@ static int ph_cam_f(void *c, float out[3])
     memcpy(out, cam_cur(&w->camera)->f, 3 * sizeof *out);
     return 1;
 }
+/* the blots' wipe (0x48f8e0): type 321's +0x1b4, the render size, the frame's clock, the 2D sound events */
+static float ph_bird_lvl(void *c) { World *w = c; return w->sbird.slot >= 0 ? w->sbird.lvl : 0; }
+static void ph_screen(void *c, int *sw, int *sh)
+{
+    World *w = c;
+    *sw = w->q2d.sw > 0 ? (int)w->q2d.sw : 640, *sh = w->q2d.sh > 0 ? (int)w->q2d.sh : 480;
+}
+static float ph_clock(void *c) { return ((World *)c)->sb_now; }
+static void ph_sound(void *c, int32_t id, int stop)
+{
+    World *w = c;
+    if (stop) snd_event_stop(id, NULL);
+    else snd_event(id, NULL, NULL);
+    if (w->animlog) fprintf(w->animlog, "BLOTSND %d %x %d\n", w->vm ? w->vm->time : 0, id, stop);
+}
 static GasJet *ph_jet(void *c, int32_t slot)
 {
     World *w = c;
@@ -8271,6 +8291,199 @@ static void gbf_tick(World *w, float now)
     }
 }
 
+/* ---- type 321, the splat bird (src/splatbird.c, docs/SPLATBIRD.md) ---- */
+
+static Obj *sb_obj(World *w, int32_t slot) { return swarm_obj(w, slot); }
+static void sb_cam(void *c, float eye[3], float f[3], float u[3])
+{
+    World *w = c;   /* [0x55a118] and 0x4864e0's copy of the view's columns: the holder's +0x30, +0x24, +0x18 */
+    static const float e0[3] = { 0, 0, 0 }, f0[3] = { 0, 0, 1 }, u0[3] = { 0, 1, 0 };
+    const CamHolder *ch = cam_live(&w->camera) ? cam_cur(&w->camera) : NULL;
+    memcpy(eye, ch ? ch->eye : e0, 12), memcpy(f, ch ? ch->f : f0, 12), memcpy(u, ch ? ch->u : u0, 12);
+}
+static float sb_fade(void *c, int32_t slot) { Obj *o = sb_obj(c, slot); return o ? o->clear : 0; }
+static void sb_set_fade(void *c, int32_t slot, float v)
+{
+    Obj *o = sb_obj(c, slot);
+    if (o) o->clear = o->clear_to = v;   /* +0x78 written; the plain instances have no fade tick to move it */
+}
+static void sb_place(void *c, int32_t slot, const float pos[3], const float ax[3][3])
+{
+    World *w = c;
+    Obj *o = sb_obj(w, slot);
+    if (!o) return;
+    const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+    if (!o->placed) instance_rows(in, o->rows);
+    o->placed = 1;
+    for (int r = 0; r < 3; r++) {
+        for (int k = 0; k < 3; k++) o->rows[r][k] = ax[k][r] * in->scale[k];
+        o->rows[r][3] = pos[r];
+    }
+    obj_detach(w, (uint32_t)slot);   /* 0x413ab0(0): out of its cell, into the one there */
+    obj_attach(w, (uint32_t)slot);
+}
+static int sb_marker(void *c, int32_t slot, float p[3])
+{
+    World *w = c;
+    Obj *o = sb_obj(w, slot);
+    float q[3];
+    return o && obj_marker_mask_pts(w, o, w->sb_now, 1, 0, p, q);
+}
+static void sb_detach(void *c, int32_t slot) { if (sb_obj(c, slot)) obj_detach(c, (uint32_t)slot); }
+static void sb_fly(void *c, int32_t bird, int32_t load)
+{
+    World *w = c;
+    Obj *a = sb_obj(w, bird), *b = sb_obj(w, load);
+    if (a) {
+        a->moves = 1;
+        const char *f = app_ani(w->level, 0x44);   /* App+0x44: the bird's mocap (0x435900) */
+        if (f) obj_set_ani(w, a, ani_get(w, f));
+        if (w->astate)
+            anim_play(&w->astate[a->model][a->inst], &w->ins.model[a->model], w->sb_now, 2.0f, 1000, 1000, 1000, 1000);
+    }
+    if (b) b->moves = 1;   /* and its +0xac = 0 */
+}
+static void sb_sound(void *c, int32_t id, int32_t slot, int stop)
+{
+    World *w = c;
+    Obj *o = sb_obj(w, slot);
+    if (stop) {
+        snd_event_stop(id, o);
+        return;
+    }
+    float p[3] = { 0, 0, 0 };
+    if (o) obj_pos(o, p);
+    snd_event(id, o, o ? p : NULL);
+}
+static void sb_splash(void *c, const float at[3])
+{
+    World *w = c;
+    if (w->part) part_splash(w->part, at, 1.0f, 0);
+    if (w->animlog)
+        fprintf(w->animlog, "SBSPLASH %d at=%.9g,%.9g,%.9g\n", w->vm ? w->vm->time : 0, at[0], at[1], at[2]);
+}
+static void sb_screen(World *w, int *sw, int *sh)
+{
+    *sw = w->q2d.sw > 0 ? (int)w->q2d.sw : 640, *sh = w->q2d.sh > 0 ? (int)w->q2d.sh : 480;
+}
+static void sb_blots(void *c, int32_t n)
+{
+    World *w = c;
+    int sw, sh;
+    sb_screen(w, &sw, &sh);
+    if (w->part) part_blots(w->part, n, sw, sh);
+}
+static void sb_wipe(void *c) { World *w = c; if (w->part) part_blots_wipe(w->part); }
+static void sb_blots_end(void *c) { World *w = c; if (w->part) part_blots_end(w->part); }
+static int sb_blots_on(void *c) { World *w = c; return w->part && w->part->blot.on; }
+static void sb_card(void *c, int32_t i, float hold)
+{
+    World *w = c;
+    if (!w->dial) return;   /* the original calls through [0x558638] as it is */
+    DialogHost h = dial_host(w);
+    dialog_start(w->dial, &h, i, hold, w->sb_now);
+}
+static void sb_card_out(void *c)
+{
+    World *w = c;
+    if (!w->dial) return;
+    DialogHost h = dial_host(w);
+    dialog_outro(w->dial, &h, w->sb_now);
+}
+static void sb_card_stop(void *c)
+{
+    World *w = c;
+    if (!w->dial) return;
+    DialogHost h = dial_host(w);
+    dialog_stop(w->dial, &h);
+}
+static void sb_voice(void *c, uint32_t l1, uint32_t l2, uint32_t l3)
+{
+    World *w = c;
+    VoiceHost vh = voice_host(w);
+    voice_start(&w->voice, &vh, l1, l2, l3, -1);
+}
+static void sb_voice_end(void *c)
+{
+    World *w = c;
+    VoiceHost vh = voice_host(w);
+    voice_end(&w->voice, &vh);
+}
+/* 0x471880: the voice controller's reset (state 0, the box's 0x471f40, +0xc = +0xd = 0) */
+static void voice_reset_all(World *w)
+{
+    w->voice.state = 0, w->voice.starting = w->voice.playing = 0, w->voice.shown = 0;
+    if (w->voice.box) textbox_init(w->voice.box);
+}
+static void sb_voice_reset(void *c) { voice_reset_all(c); }
+static int sb_pressed(void *c) { return input_pressed(&((World *)c)->in, ACT_UP); }   /* 0x484210(2) */
+static float sb_clock(void *c) { return ((World *)c)->sb_now; }
+
+static SplatHost sbird_host(World *w)
+{
+    SplatHost h = { w, sb_cam, sb_fade, sb_set_fade, sb_place, sb_marker, sb_detach, sb_fly, sb_sound, sb_splash,
+                    sb_blots, sb_wipe, sb_blots_end, sb_blots_on, sb_card, sb_card_out, sb_card_stop, sb_voice,
+                    sb_voice_end, sb_voice_reset, sb_pressed, sb_clock };
+    return h;
+}
+
+/* --anim-log SB t tag state=.. w=<the fields in the original's order, as hex words> a=<the bird> b=<its load>: the
+ * fields +0x16c..+0x174, +0x184..+0x1c0, +0x1c8, +0x1cc, +0x1d8; an object as slot,+0xc,axes,+0x78 */
+static void sbird_log(World *w, const char *tag)
+{
+    if (!w->animlog) return;
+    const SplatBird *s = &w->sbird;
+    union { float f; uint32_t u; } x;
+#define SBW(v) (x.f = (v), x.u)
+    fprintf(w->animlog, "SB %d %s state=%d seed=%u w=", w->vm ? w->vm->time : 0, tag, s->state, crt_rand_seed());
+    for (int j = 0; j < 3; j++) fprintf(w->animlog, "%08x ", SBW(s->v16c[j]));
+    for (int j = 0; j < 3; j++) fprintf(w->animlog, "%08x ", SBW(s->p0[j]));
+    for (int j = 0; j < 3; j++) fprintf(w->animlog, "%08x ", SBW(s->mid[j]));
+    for (int j = 0; j < 3; j++) fprintf(w->animlog, "%08x ", SBW(s->end[j]));
+    fprintf(w->animlog, "%08x %08x %08x %08x %08x %08x %08x %08x %08x", SBW(s->t), (uint32_t)s->presses, SBW(s->press_at),
+            SBW(s->lvl), SBW(s->vel), SBW(s->k1bc), SBW(s->blink), (uint32_t)s->ch_n, SBW(s->ch_t));
+    const int32_t ob[2] = { s->bird, s->load };
+    for (int k = 0; k < 2; k++) {
+        const Obj *o = sb_obj(w, ob[k]);
+        fprintf(w->animlog, " %c=", k ? 'b' : 'a');
+        if (!o || !o->placed) {
+            fprintf(w->animlog, "-");
+            continue;
+        }
+        fprintf(w->animlog, "%d", ob[k]);
+        for (int r = 0; r < 3; r++) fprintf(w->animlog, ",%08x", SBW(o->rows[r][3]));
+        for (int k2 = 0; k2 < 3; k2++)
+            for (int r = 0; r < 3; r++) fprintf(w->animlog, ",%08x", SBW(o->rows[r][k2]));
+        fprintf(w->animlog, ",%08x", SBW(o->clear));
+    }
+    fprintf(w->animlog, "\n");
+#undef SBW
+}
+
+/* 0x456fa0, Game::Frame 0x403133: after type 111 (and the holder's 0x45cc10), before the walk, with the game's dt
+ * [0x55a110] (the frame before's here, as type 111's) */
+static void sbird_frame(World *w, float now)
+{
+    if (w->sbird.slot < 0 || !w->obj) return;
+    w->sb_now = now;
+    int was = w->sbird.state;
+    SplatHost h = sbird_host(w);
+    if (w->sbird.state) sbird_log(w, "in");
+    if (w->animlog && (w->sbird.state == 1 || w->sbird.state == 2)) {   /* SBCAM t eye f u: what the placement reads */
+        float c[9];
+        h.cam(h.ctx, c, c + 3, c + 6);
+        fprintf(w->animlog, "SBCAM %d", w->vm ? w->vm->time : 0);
+        for (int j = 0; j < 9; j++) {
+            uint32_t u;
+            memcpy(&u, &c[j], 4);
+            fprintf(w->animlog, " %08x", u);
+        }
+        fprintf(w->animlog, "\n");
+    }
+    sbird_tick(&w->sbird, &h, w->vip_dt);
+    if (was || w->sbird.state) sbird_log(w, "out");
+}
+
 /* type 27's take, slot 34 0x46db80 (message 300), shut boxes only: clip 1 at speed 1.8 (0x435d70(this, 1.8, 1, -1,
  * -1, -1)), state 1 for one pass of it less 0.5 s (0x435e30), its sparkles (0x4916b0) and sound 0x12 (2D) */
 static int gift_take(World *w, Obj *o, uint32_t slot, float now)
@@ -9099,7 +9312,27 @@ static void script_drain(World *w, Script *sc)
                 o->color = ((uint32_t)m->args[1] << 16 | (uint32_t)m->args[2] << 8 | (uint32_t)m->args[3]) & 0xFFFFFFu;
             break;
         case 426:   /* [owner, obj], type 321's handler 0x456ef0: obj goes to +0x180 with +8 bit 0x20, detached */
-            if (o->type == 321 && b) obj_detach(w, m->args[1] & 0xffffff);
+            if (o->type == 321 && b) {
+                obj_detach(w, m->args[1] & 0xffffff);
+                if ((int32_t)slot == w->sbird.slot) w->sbird.hidden = (int32_t)(m->args[1] & 0xffffff);
+            }
+            break;
+        case 425:   /* [owner, bird, load], type 321's handler 0x456ef0 -> 0x457490: the flight starts */
+            if (o->type == 321 && (int32_t)slot == w->sbird.slot && m->nargs >= 3) {
+                int32_t a = (int32_t)(m->args[1] & 0xffffff), c = (int32_t)(m->args[2] & 0xffffff);
+                if (!sb_obj(w, a)) a = -1;
+                if (!sb_obj(w, c)) c = -1;
+                w->sb_now = vm_now(w, vm->time);
+                SplatHost h = sbird_host(w);
+                sbird_start(&w->sbird, &h, a, c);
+                if (w->animlog) {
+                    float e[3], f[3], u[3];
+                    sb_cam(w, e, f, u);
+                    fprintf(w->animlog, "SBSTART %d a=%d b=%d cam=%.9g,%.9g,%.9g f=%.9g,%.9g,%.9g u=%.9g,%.9g,%.9g\n",
+                            vm->time, a, c, e[0], e[1], e[2], f[0], f[1], f[2], u[0], u[1], u[2]);
+                    sbird_log(w, "start");
+                }
+            }
             break;
         case 473:   /* [owner, obj], type 27's handler 0x46dd70: obj joins the owner's list (+0x184) and its slot 33
                      * runs, which for the classes of 0x466430 is 0x466410: detach */
@@ -9233,6 +9466,7 @@ static void script_drain(World *w, Script *sc)
                 obj_attach(w, slot);
             }
             if (o->type == 111) gbf_make(w, o);
+            if (o->type == 321) sbird_init(&w->sbird, (int32_t)slot);   /* the ctor 0x456d20 sets [0x545184] */
             if (o->type == 370) emit_make(w, o);
             if (o->type == 360) bolt_make(w, o);
             if (o->type == 130) bag_make(w, o);
@@ -9880,10 +10114,10 @@ static void player_respawn(World *w, Script *sc)
     w->lose_state = 0, w->lose_clock = 1.0f;
     player_restart(w);
     w->hud.kf_state = 2;
-    snd_event_stop(0x61, NULL);   /* 0x4902e0 */
+    if (w->part) part_blots_reset(w->part, 1);   /* 0x4902e0 */
+    else snd_event_stop(0x61, NULL);
     w->cam_stick = 1;
-    w->voice.state = 0, w->voice.starting = w->voice.playing = 0, w->voice.shown = 0;
-    if (w->voice.box) textbox_init(w->voice.box);
+    voice_reset_all(w);   /* 0x471880 */
     if (w->vm11) {
         w->vm11 = 0;
         snd_voice_stop(0);
@@ -9892,6 +10126,10 @@ static void player_respawn(World *w, Script *sc)
     if (w->swarm.alive) {
         SwarmHost h = swarm_host(w);
         swarm_stop(&w->swarm, &h);
+    }
+    if (w->sbird.slot >= 0) {   /* 0x44b88d: [0x545184]'s slot 2 */
+        SplatHost h = sbird_host(w);
+        sbird_stop(&w->sbird, &h);
     }
 }
 
@@ -9967,6 +10205,7 @@ static void game_frame(World *w, Script *sc)
     for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)
         if (w->obj[i].tgame) w->obj[i].tgame->hud.on = 0;
     gbf_tick(w, now);   /* Game::Frame 0x403115: the gift's butterfly, before the walk */
+    sbird_frame(w, now);   /* 0x403133: type 321 */
     class_tick(w, now, CT_WALK);
     for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)   /* 0x402990 after her update: type 8's slot 6 */
         if (w->obj[i].type == 8) {   /* --anim-log: MOTE t slot idx n phase seed, on each spawn (tools/wakecmp.py) */
@@ -10027,6 +10266,8 @@ static void game_frame(World *w, Script *sc)
         voice_tick(&w->voice, &vh, w->fdt);
         if (w->have_text) textbox_tick(&w->box, &w->font, w->fdt, voice_get_var, w);
     }
+    /* 0x402d84 -> 0x457a40, after 0x44cac0: type 321's prompt, with this frame's dt */
+    w->sb_prompt = w->sbird.slot >= 0 && sbird_prompt(&w->sbird, w->fdt);
     /* under page 0x20 with --vm-frames the presses' first tick is in the frame that closes the page (frame_p), with
      * its dt (movecmp's acc: B+0x24 is that frame's 0.0070425 s at Level_03's next frame), not in tick 9's 0.01 s
      * (SOFT_PRESS.md §4) */
@@ -11137,6 +11378,12 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
                 hud_fork_draw(&w->q2d, &w->font, &w->bank, w->lbank.data ? &w->lbank : NULL, f->overlay_y, f->blink,
                               f->right, f->img, f->overlay, f->fade);
         }
+    if (w->part && !w->paused)   /* type 321's blots (0x48f8e0, the pool's frame before the splashes'): list 7 */
+        for (int i = 3; i + 6 <= w->part->blot.nv; i += 6) {
+            TextVtx v[6];
+            memcpy(v, &w->part->blot.v[i], sizeof v);
+            text_quad_raw(&w->q2d, &w->bank, 86, v, 0x107);   /* + 0x68d0 */
+        }
     if (w->part && !w->paused)   /* the splashes on the screen (0x495e00, the pool's frame before its walk): list 7 */
         for (int i = 3; i + 6 <= w->part->scr.nv; i += 6) {
             TextVtx v[6];
@@ -11144,6 +11391,11 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
             memcpy(v, &w->part->scr.v[i], sizeof v);
             text_quad_raw(&w->q2d, &w->bank, 86, v, 0x107);   /* + 0x68d0 */
         }
+    for (int i = 0; w->part && !w->paused && i < w->part->nspr; i++) {   /* 0x457c10 from the walk: the wipe's foam,
+                                                                         * bubbles and glints */
+        const PartSpr *q = &w->part->spr[i];
+        hud_sprite(&w->q2d, &w->bank, q->x, q->y, q->sprite, q->sx, q->sy, q->c, q->flag);
+    }
     for (int i = 0; w->part && !w->paused && i < w->part->nt; i++) {   /* the shoe's strips (0x49b240, the pool's walk) */
         const PartTimer *t = &w->part->tl[i];
         if (t->fn != PART_T_SHOE || !t->pw_on) continue;
@@ -11174,6 +11426,8 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         }
     }
     textbox_draw(&w->box, &w->font, &w->q2d);
+    if (w->sb_prompt && !w->paused)   /* 0x457a40 -> 0x45da70 after 0x44cac0: up, blinking */
+        hud_sprite(&w->q2d, &w->bank, 320.0f, 240.0f, 0x50, 2.5f * 0.699999988f, 2.5f * 0.699999988f, 0xfe808080u, 0x107);
     if (w->in_game && !w->paused) menu_draw_fades(&w->menu, &w->q2d, w->frame_dt);   /* App::Frame 0x402256 */
     if (w->have_menu || w->paused) {   /* App::StateMachine 0x408000: the backdrop 0x4080d8, the page's update 0x44dc80 */
         menu_draw_fades(&w->menu, &w->q2d, 0);
@@ -11906,7 +12160,9 @@ next_level:
         part_clear(w.part);
         w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w, ph_shake, ph_obj_seen, ph_frozen, ph_launch,
                                    ph_jet, wh_eye, ph_obj_d2, ph_marker1, ph_spr_flash, ph_power, ph_her_pos,
-                                   ph_her_node, ph_view2, ph_cam_f };
+                                   ph_her_node, ph_view2, ph_cam_f, ph_bird_lvl, ph_screen, ph_clock, ph_sound };
+        static int once;
+        if (!once) g_part.blot.snd_at = -1.0f, once = 1;   /* [0x4d231c]'s -1, kept by the process, not the level */
         g_nglow = g_npick = 0;
     }
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */

@@ -3606,3 +3606,31 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       113 flash updates bit-exact. A second fresh run (15 s): 205 of 205 ticks. Shots at 13.5 s alike.
     - The 60 s logs against step 155 byte-equal on 14 levels, MG_02 but for one line's −0 (an NPC's axis 0 copied by
       message 400); camcmp, npccmp, movecmp and mgcmp `--frames` unchanged, and the A/B suite's summaries too.
+157. ~~The splat bird: type 321 (`0x456fa0`), its blots on the screen (`0x48f790`, `0x48f8e0`).~~ Done 2026-12-14
+    ([docs/SPLATBIRD.md](SPLATBIRD.md), [docs/PARTICLE.md](PARTICLE.md) §33). From the ROADMAP's "the splash's last
+    other caller, type 321".
+    - **Found.** Message 425 [bird, load] (Level_02 1160 and 1423, Level_08 1939) starts it: the bird flies at the
+      camera along a Catmull-Rom curve (1.5 s from 1200 ahead and 400 up, fading in; 1.5 s on to 100 ahead and 50
+      up, its points following the camera each tick), its load at the bird's marker 1; then the splash, and the
+      screen gets 70 blots (a twin of step 154's screen splashes, with their own array) with card 5 and a line. In
+      state 4 the player presses up quickly: each press adds 0.05 to a speed that falls 0.3 a second, and the level
+      rises by 0.3 × the speed each tick; the wipe's head crosses the screen as the level goes to 1, with foam,
+      bubbles and a squeak, and wipes the blots it touches; clean, the end sparkles. After 30 s another line, and
+      the blots slide off. The prompt (sprite 80) blinks 0.2 s on and off. The respawn stops it all.
+    - **Ported.** `src/splatbird.c`, `src/splatbird.h` (the class on a `SplatHost`); `part_blots`, `part_blots_wipe`,
+      `part_blots_end`, `part_blots_reset`, `part_blots_tick`, the foam, bubble and glint timers and the timers'
+      sprites (`PartBlots`, `PartSpr`; `src/particle.c`, `src/particle.h`); `dialog_outro`, `dialog_stop`
+      (`src/dialog.c`); sprites 41..43 and 45 (`src/hud.c`); the 1200's init, messages 425 and 426, the tick after
+      the gift's butterfly, the respawn, the pool's host, the blots' quads, the sprites and the prompt in `draw_2d`
+      (`src/view.c`); `--anim-log` SB, SBCAM, SBSTART, SBSPLASH, BLOTSND.
+    - **Checked.** `out/b157/str.py` traces the original raw, `out/b157/cmp.py` pairs its ticks with the port's on
+      `--vm-frames`, `sh out/b157/run.sh TRACE` replays the blots through `out/b157/chk.c`. Level_02, her set at
+      volume 339 at 5 s, up for 0.08 s every 0.2 s from 9 s, 20 s: the start, the splash (its point bit-exact), the
+      blots, the line's end and the clean screen at the original's ticks; the 259 placements' points bit-exact from
+      the original's camera words, every tick's words bit-exact but in the 12 ticks where the port's camera is an
+      ulp off; the blots' 1,680 frames, 1,010 timers and 14,011 sprites bit-exact, and with the original's seed at
+      their start (a temporary hook) the free run follows it to state 0. Given up (42 s, no presses): 3,974 frames
+      with the slide bit-exact, 30.0 s in state 4 and 3 s in state 6 in both (her arrival 2 ticks off); shots at 36
+      s alike.
+    - The 60 s logs against step 156 byte-equal on all 15 levels; camcmp, npccmp, movecmp and mgcmp `--frames`
+      unchanged, and the A/B suite's summaries too.

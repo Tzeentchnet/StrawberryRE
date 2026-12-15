@@ -93,6 +93,9 @@ static void stop(Dialog *d, const DialogHost *h)
     d->state = 0;
 }
 
+void dialog_outro(Dialog *d, const DialogHost *h, float now) { outro(d, h, now); }
+void dialog_stop(Dialog *d, const DialogHost *h) { stop(d, h); }
+
 int dialog_msg(Dialog *d, const DialogHost *h, uint32_t id, const uint32_t *arg, uint32_t nargs, float now)
 {
     switch (id) {

@@ -1276,6 +1276,246 @@ void part_splats_tick(ParticlePool *pp, float dt)
     if (!live) s->on = 0;
 }
 
+/* ---- type 321's blots (0x48f790 .. 0x490310, docs/PARTICLE.md §33) ---- */
+
+void part_blots(ParticlePool *pp, int32_t n, int sw, int sh)
+{
+    PartBlots *b = &pp->blot;
+    b->on = 1, b->slide = 0;
+    float W = (float)sw, H = (float)sh;   /* [0x4ec378]+4, +8 */
+    b->n = n > PART_BLOT_MAX ? PART_BLOT_MAX : n;   /* the original's array holds 70; its one caller asks for 70 */
+    if (n <= 0) return;
+    float wr = W - -100.0f, hr = H - -100.0f;   /* 0x4bc060 */
+    for (int i = 0; i < b->n; i++) {
+        PartSplat *e = &b->e[i];
+        e->time = 9999999.0f;                  /* 0x4b18967f */
+        e->v = rand01f() * 15.0f + 7.5f;       /* 0x4bbdf0, 0x4bf020 */
+        e->x = rand01f() * wr - 100.0f;        /* 0x4bb258 */
+        e->y = rand01f() * hr - 100.0f;
+        e->z = 0;
+        e->w = e->h = rand01f() * 270.0f + 80.0f;   /* 0x4befc0, 0x4bd4b0 */
+        e->idx = (int8_t)(crt_rand() % 3u);         /* 0x41ffc0(3) */
+    }
+}
+
+void part_blots_wipe(ParticlePool *pp)   /* 0x48f8b0 */
+{
+    PartBlots *b = &pp->blot;
+    b->wipe = 1;
+    b->clock = b->emit = b->lvl = 0;
+    b->ending = 0;
+}
+
+void part_blots_end(ParticlePool *pp)   /* 0x490310 */
+{
+    PartBlots *b = &pp->blot;
+    b->slide = 1;
+    for (int i = 0; i < b->n; i++)
+        if (b->e[i].time > 0) b->e[i].time = 7.0f;   /* 0x40e00000 */
+}
+
+void part_blots_reset(ParticlePool *pp, int stop_snd)   /* 0x4902e0 */
+{
+    PartBlots *b = &pp->blot;
+    b->on = b->wipe = 0;
+    if (stop_snd && pp->host.sound) pp->host.sound(pp->host.ctx, 0x61, 1);   /* 0x456240(0x61, 0) */
+    b->lvl = 0;
+}
+
+/* 0x48f860: within the reach of the wipe's head, ((dz dz + dy dy) + dx dx) < r2 */
+static int blot_hit(const PartBlots *b, const PartSplat *e)
+{
+    if (!b->on) return 0;
+    float dx = e->x - b->cur[0], dy = e->y - b->cur[1], dz = e->z - b->cur[2];
+    return (dz * dz + dy * dy) + dx * dx < b->r2;
+}
+
+static void blot_snd(ParticlePool *pp, int32_t id, int stop)
+{
+    if (pp->host.sound) pp->host.sound(pp->host.ctx, id, stop);
+}
+
+void part_blots_tick(ParticlePool *pp, float dt)
+{
+    PartBlots *b = &pp->blot;
+    b->nv = 0;
+    if (b->on) {
+        /* the list entry: image 86 (+ 0x68d0), list 7, flag 0x107, FVF 0x144, as the splashes' (0x495e00) */
+        static const PartSVert z0 = { 0, 0, 0, 1.0f, 0, 0, 0 };
+        b->v[0] = b->v[1] = b->v[2] = z0;
+        b->nv = 3;
+        static const float uvt[3][4] = {
+            { 0, 1.0f, 0.5f, 0.5f }, { 0.5f, 1.0f, 1.0f, 0.5f }, { 0, 0.5f, 0.5f, 0 } };
+        int live = 0;
+        for (int i = 0; i < b->n; i++) {
+            PartSplat *e = &b->e[i];
+            if (!(e->time > 0)) continue;
+            uint8_t a = 0xcc;
+            if (!b->slide) {
+                if (e->time > 0.300000012f && blot_hit(b, e)) e->time = 0.300000012f;   /* 0x4bc314; 0x3e99999a */
+                if (e->v > 0) {
+                    e->v = e->v - dt * 1.60000002f;   /* 0x4bedbc */
+                    if (e->v < 0) e->v = 0;
+                }
+                e->h = dt * e->v + e->h;
+                if (e->time < 0.300000012f) {
+                    float f = e->time * 680.0f;   /* 0x4bf03c: stored, then fistp */
+                    a = (uint8_t)lrintf(f);
+                }
+            } else {
+                if (e->time < 3.0f) {   /* 0x4bb288 */
+                    float f = e->time * 68.0f;   /* 0x4bf038 */
+                    a = (uint8_t)lrintf(f);
+                }
+                e->v = dt * 3.0f + e->v;
+                e->h = e->v * dt + e->h;
+            }
+            uint32_t c = ((uint32_t)a << 24) + 0x808080u;
+            const float *t = uvt[e->idx < 0 || e->idx > 2 ? 0 : e->idx];
+            PartSVert *v = &b->v[b->nv];
+            float x0 = e->w * -0.5f + e->x;   /* 0x4bc4ec */
+            v[0] = (PartSVert){ x0, 0.0f + e->y, 0.0f + e->z, 1.0f, c, t[0], t[1] };
+            v[1] = (PartSVert){ e->w + x0, 0.0f + v[0].y, 0.0f + v[0].z, 1.0f, c, t[2], t[1] };
+            v[2] = (PartSVert){ 0.0f + v[1].x, e->h + v[1].y, 0.0f + v[1].z, 1.0f, c, t[2], t[3] };
+            v[3] = v[0];
+            v[4] = v[2];
+            v[5] = (PartSVert){ 0.0f + v[0].x, e->h + v[0].y, 0.0f + v[0].z, 1.0f, c, t[0], t[3] };
+            b->nv += 6;
+            e->time = e->time - dt;
+            live = 1;
+        }
+        if (!live) b->on = 0;
+    }
+    if (!b->wipe) return;
+    const PartHost *h = &pp->host;
+    float prev = b->clock;
+    if (b->ending) {   /* 2 s of glints, one each 0.4 s */
+        if (!(b->clock < 2.0f)) {   /* 0x4bbdc0 */
+            b->wipe = 0;
+            return;
+        }
+        b->clock = b->clock + dt;
+        if (!(prev > 0)) {
+            blot_snd(pp, 0x61, 1);
+            blot_snd(pp, 0x62, 0);
+        }
+        b->emit = b->emit - dt;
+        if (b->emit > 0) return;
+        b->emit = b->emit + 0.400000006f;   /* 0x4bd2bc */
+        b->ping = !b->ping;
+        if (b->ping) blot_snd(pp, 0x62, 0);
+        PartTimer *t = take_t(pp);
+        if (!t) return;
+        t->life = 1.0f;
+        t->pos[0] = rand01f() * 520.0f + 60.0f;   /* 0x4bf034, 0x4bd480 */
+        t->pos[1] = rand01f() * 360.0f + 60.0f;   /* 0x4befc4 */
+        t->fn = PART_T_GLINT;
+        return;
+    }
+    int sw = 640, sh = 480;
+    if (h->screen) h->screen(h->ctx, &sw, &sh);
+    float lvl = h->bird_lvl ? h->bird_lvl(h->ctx) : 0;
+    b->clock = b->clock + dt;
+    if (!(b->clock * 0.200000003f <= lvl)) b->clock = lvl * 5.0f;   /* 0x4bdb38, 0x4bbdd4 */
+    float k = b->clock * 0.200000003f;
+    b->cur[2] = 0;
+    b->r2 = 10000.0f;   /* 0x461c4000 */
+    float W = (float)sw, H = (float)sh;
+    b->cur[0] = (W + 100.0f) * k - 100.0f;
+    float h2 = H * 0.5f;
+    b->cur[1] = (float)(cos((double)(k * 50.0f)) * (double)(h2 + 50.0f)) + (h2 - 50.0f);   /* 0x4bbdac; fcos */
+    float d = b->clock - prev;
+    b->emit = b->emit - d;
+    if (d > 0) {   /* the squeak, 0.75 s apart at least on the frame's clock */
+        float c = h->clock ? h->clock(h->ctx) : 0;
+        if (c - b->snd_at > 0.75f) {   /* 0x4bc4f0 */
+            b->snd_at = c;
+            blot_snd(pp, 0x63, 0);
+        }
+    }
+    b->lvl = lvl;
+    float a0 = prev * 0.200000003f, span = k - a0;
+    if (!(b->emit > 0))
+        do {   /* the foam along the head's path since the last frame, one each 0.025 of the clock x 0.2 */
+            float f = 1.0f - -(b->emit / dt);
+            PartTimer *t = take_t(pp);
+            if (t) {
+                float kk = f * span + a0;
+                t->life = 0.600000024f;   /* 0x3f19999a */
+                t->pos[0] = kk * 740.0f - 100.0f;   /* 0x4bf030: 640 + 100, here fixed */
+                t->pos[1] = (float)(cos((double)(kk * 50.0f)) * 290.0) + 190.0f;   /* 0x4bf02c, 0x4bf028 */
+                t->pos[0] = rand01f() * 20.0f + t->pos[0] - 10.0f;   /* 0x4bbdf4, 0x4bb238 */
+                t->pos[2] = 0;
+                t->fn = PART_T_FOAM;
+                t->pos[1] = rand01f() * 20.0f + t->pos[1] - 10.0f;
+            }
+            b->emit = b->emit + 0.0250000004f;   /* 0x4bf024 */
+        } while (!(b->emit > 0));
+    if (!(b->clock < 5.0f) || !b->on) {   /* across, or no blot left: the end */
+        b->clock = 0;
+        b->ending = 1;
+    }
+}
+
+static void push_spr(ParticlePool *pp, float x, float y, int sprite, float s, uint32_t c, int flag)
+{
+    if (pp->nspr >= PART_T_MAX) return;
+    pp->spr[pp->nspr++] = (PartSpr){ x, y, s, s, sprite, c, flag };
+}
+
+/* 0x4901b0: a puff of foam, sprite 41 (image 86's corner), its alpha 255 until t 0.7 then down to 0, its size 3 to
+ * 1.5; flag 0x107 */
+static void foam_t(ParticlePool *pp, PartTimer *t)
+{
+    float f = 1.0f;
+    if (t->t > 0.699999988f) f = (1.0f - t->t) * 3.33333325f;   /* 0x4bc318, 0x4bd3cc */
+    float g = f * 255.0f;   /* 0x4bbf60: stored, then fistp */
+    uint32_t a = (uint32_t)lrintf(g);
+    float s = ((1.0f - t->t) + 1.0f) * 1.5f;   /* 0x4bbdec */
+    push_spr(pp, t->pos[0], t->pos[1], 41, s, (a << 24) + 0x909090u, 0x107);
+}
+
+/* 0x490040, the foam's end (+0x54): four bubbles about it, each 4 rand() */
+static void foam_end(ParticlePool *pp, const PartTimer *p)
+{
+    for (int k = 0; k < 4; k++) {
+        PartTimer *q = take_t(pp);
+        if (!q) continue;
+        q->life = rand01f() * 0.400000006f + 0.300000012f;   /* 0x4bd2bc, 0x4bf040 */
+        q->pos[0] = rand01f() * 60.0f + p->pos[0] - 30.0f;  /* 0x4bd480, 0x4bd470 */
+        q->pos[1] = rand01f() * 60.0f + p->pos[1] - 30.0f;
+        q->pos[2] = 0;
+        q->fn = PART_T_BUBBLE;
+        q->vel[1] = q->vel[2] = 0;
+        q->vel[0] = rand01f() * 10.0f - 50.0f;   /* 0x4bb238, 0x4bbdac */
+    }
+}
+
+/* 0x4900e0: a bubble rises (160 a second, a second) and drifts; sprite 42, past t 0.8 sprite 43 growing; 0x207 */
+static void bubble_t(ParticlePool *pp, PartTimer *t, float dt)
+{
+    t->vel[1] = t->vel[1] - dt * 160.0f;   /* 0x4bead0 */
+    for (int j = 0; j < 3; j++) t->pos[j] = dt * t->vel[j] + t->pos[j];
+    float s = ((1.0f - t->t) * 0.5f + 1.0f) * 0.5f;
+    int sp = 42;
+    if (t->t > 0.800000012f) {   /* 0x4bd29c */
+        sp = 43;
+        s = (((t->t - 0.800000012f) * 10.000001f) + 1.0f) * s * 0.5f;   /* 0x4bf044 */
+    }
+    push_spr(pp, t->pos[0], t->pos[1], sp, s, 0xff404040u, 0x207);
+}
+
+/* 0x490240: a glint of the wipe's end, sprite 45 growing 1 to 5 times, its grey 128 sin(t pi) */
+static void glint_t(ParticlePool *pp, PartTimer *t)
+{
+    float s = t->t * 4.0f + 1.0f;   /* 0x4bbe24 */
+    float fi = t->t * 256.0f;       /* 0x4bbf9c: stored, then fistp */
+    int32_t i = (int32_t)lrintf(fi) & 0x1ff;
+    float fg = hud_sin_table()[i] * 128.0f;   /* 0x5cb804, 0x4bb234 */
+    uint32_t g = (uint32_t)(int32_t)lrintf(fg);
+    push_spr(pp, t->pos[0], t->pos[1], 45, s, g * 0x10101u - 0x1000000u, 0x207);
+}
+
 /* 0x48b640 */
 static void flutter_spark(Particle *p, float dt)
 {
@@ -2227,6 +2467,8 @@ static void spr_follow(ParticlePool *pp, Particle *p)
 
 void part_frame(ParticlePool *pp, float dt)
 {
+    pp->nspr = 0;
+    part_blots_tick(pp, dt);    /* 0x48f8e0 */
     part_splats_tick(pp, dt);   /* 0x495e00, before the walk */
     for (int i = 0; i < pp->nt; i++) {   /* list T */
         PartTimer *t = &pp->tl[i];
@@ -2245,6 +2487,9 @@ void part_frame(ParticlePool *pp, float dt)
             else if (t->fn == PART_T_LOCK) lock_t(pp, t, dt);
             else if (t->fn == PART_T_HELIX) helix_t(t, dt);
             else if (t->fn == PART_T_WADE) wade_t(pp, t);
+            else if (t->fn == PART_T_FOAM) foam_t(pp, t);
+            else if (t->fn == PART_T_BUBBLE) bubble_t(pp, t, dt);
+            else if (t->fn == PART_T_GLINT) glint_t(pp, t);
             else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
                 GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
                 if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
@@ -2254,6 +2499,8 @@ void part_frame(ParticlePool *pp, float dt)
         } else {
             float at[3];
             int end = t->fn == PART_T_BURST;   /* +0x54 */
+            if (t->fn == PART_T_FOAM) foam_end(pp, t);   /* 0x490040, before the removal 0x48de70 (the last of its
+                                                          * bubbles takes the slot, and is stepped next) */
             memcpy(at, t->pos, sizeof at);
             if (i != pp->nt - 1) *t = pp->tl[pp->nt - 1];
             pp->nt--;

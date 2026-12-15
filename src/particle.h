@@ -82,10 +82,12 @@ typedef struct {
  * sparkles (0x4916b0), the box +0x1c in target, its clock +0x20 in kclock; the updates 0x49b240, 0x49aa50 and
  * 0x49b060: the power-ups' FX while her clock runs (types 24, 25 and 26, docs/COLLECT.md §8); the update 0x4947f0:
  * the FX of a bonus collectors' lock (0x494770), the object +0x2c in target, its clock +0x1c in kclock; the update
- * 0x49bc30: a spiral of tool 4's take-off or landing (0x49ba20) */
+ * 0x49bc30: a spiral of tool 4's take-off or landing (0x49ba20); the blots' wipe (docs/PARTICLE.md §33): the update
+ * 0x4901b0 with the end 0x490040 (a puff of foam), the update 0x4900e0 (a bubble: its way +0x1c..+0x24 in vel) and the
+ * update 0x490240 (a glint of the wipe's end); pos is their point on the screen (640 x 480) */
 enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN,
        PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT, PART_T_SHOE, PART_T_SHIELD, PART_T_BOUNCE, PART_T_LOCK,
-       PART_T_HELIX, PART_T_WADE };
+       PART_T_HELIX, PART_T_WADE, PART_T_FOAM, PART_T_BUBBLE, PART_T_GLINT };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -235,6 +237,12 @@ typedef struct {
     /* camera 0's forward axis (its +0x24: 0x40c280 / 0x40c130, or the render camera 0x4d6300's, through 0x40dd50);
      * 0 = none */
     int (*cam_f)(void *ctx, float out[3]);
+    /* the blots' wipe (0x48f8e0): the splat bird's +0x1b4 ([0x545184]; 0 = none), the render size ([0x4ec378]+4, +8),
+     * the clock [0x50d174]+0x20 of the frame, and the sound events 0x456200 (stop 0) / 0x456240 (stop 1), 2D */
+    float (*bird_lvl)(void *ctx);
+    void (*screen)(void *ctx, int *w, int *h);
+    float (*clock)(void *ctx);
+    void (*sound)(void *ctx, int32_t id, int stop);
 } PartHost;
 
 /* the screen's splashes of 0x495cf0 / 0x495e00 (docs/PARTICLE.md §31): an element of 0x5ce128 (0x20 bytes) */
@@ -258,6 +266,29 @@ typedef struct {
     PartSVert v[3 + 6 * PART_SPLAT_MAX];
 } PartScreen;
 
+/* type 321's blots on the screen (0x48f790 / 0x48f8e0, docs/PARTICLE.md §33): the splashes' elements and draw, with a
+ * wipe across them */
+#define PART_BLOT_MAX 70   /* 0x5cd1e8 .. 0x5cdaa8 */
+typedef struct {
+    uint8_t on;       /* [0x5cdab4]: some are left */
+    uint8_t slide;    /* [0x5cdac9]: 0x490310, they slide down for their last 7 s */
+    int32_t n;        /* [0x5cdab8] */
+    PartSplat e[PART_BLOT_MAX];
+    float cur[3];     /* 0x5cdaa8: the wipe's head (the render size's pixels); z 0 */
+    float r2;         /* 0x5cd1d4: the reach, squared (10000) */
+    uint8_t wipe;     /* [0x5cdac8]: 0x48f8b0 starts it */
+    uint8_t ending;   /* [0x5cdaca]: its last 2 s, the glints */
+    uint8_t ping;     /* [0x5cdacb]: every other glint sounds */
+    float clock;      /* [0x5cdabc]: 5 s across (clock x 0.2 never past the bird's +0x1b4), then the end's 2 */
+    float emit;       /* [0x5cdac0]: the foam's (0.025 of the clock each), the glints' (0.4 s) */
+    float lvl;        /* [0x5cdac4]: the bird's +0x1b4 as the wipe last read it */
+    float snd_at;     /* [0x4d231c]: the clock of the last squeak 0x63 (-1 at start) */
+    int nv;           /* this frame's vertices for the renderer's list 7, as PartScreen's */
+    PartSVert v[3 + 6 * PART_BLOT_MAX];
+} PartBlots;
+/* 0x457c10(x, y, sprite, sx, sy, colour, flag, 0) as an update of list T asked it */
+typedef struct { float x, y, sx, sy; int sprite; uint32_t c; int flag; } PartSpr;
+
 #define PART_MAX 1000
 #define PART_T_MAX 1000
 #define PART_M_MAX 500
@@ -273,6 +304,9 @@ typedef struct ParticlePool {
     float ride_dir[3];      /* [0x559aa0]: her facing of the last ride frame (0x47f29b) */
     float ride_pt[3];       /* [0x559ac0]: her point on the trajectory then */
     PartScreen scr;         /* 0x495cf0's splashes on the screen */
+    PartBlots blot;         /* 0x48f790's blots on the screen and their wipe (0x48f8e0) */
+    int nspr;               /* this frame's 2D sprites from the walk (0x457c10 from the updates of list T), in order */
+    PartSpr spr[PART_T_MAX];
 
 } ParticlePool;
 
@@ -483,6 +517,18 @@ void part_splash(ParticlePool *pp, const float at[3], float s, int flag);
 void part_splats(ParticlePool *pp, int32_t n, float len, int sw, int sh);
 /* 0x495e00, in the pool's frame before its walk: each splash's growth and fade, and its quad into scr.v */
 void part_splats_tick(ParticlePool *pp, float dt);
+/* the blots of type 321 (docs/PARTICLE.md §33). 0x48f790(n): n blots over the screen (sw x sh), 5 rand() each, a
+ * life of 1e7 s; 0x48f8b0: the wipe starts; 0x490310: the bird gave up, those left slide down for 7 s; 0x4902e0
+ * (the respawn, 0x487a50): the flags off, and the event 0x61 stopped when stop_snd */
+void part_blots(ParticlePool *pp, int32_t n, int sw, int sh);
+void part_blots_wipe(ParticlePool *pp);
+void part_blots_end(ParticlePool *pp);
+void part_blots_reset(ParticlePool *pp, int stop_snd);
+/* 0x48f8e0, in the pool's frame before the splashes' 0x495e00: the blots' growth and fade (popped within 100 of the
+ * wipe's head), their quads into blot.v, then the wipe: its head across the screen, the foam behind it (list T), the
+ * squeak, the end's glints */
+void part_blots_tick(ParticlePool *pp, float dt);
+
 /* 0x48c180(her, mask), her animation event of type 6 (the wade's walk 1041 at 0.3 and 0.8 s, the record 0 or 1 for
  * mask 1 << 26 or 1 << 25; docs/PARTICLE.md §32): a timer of list T (life 10000) keeps the marker node's axes 0, 1
  * and point, then the splash 0x490350(the point, 0.5, 0). Its update 0x48ba90 ends it once the node is 100 away and

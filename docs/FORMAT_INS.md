@@ -365,6 +365,7 @@ Objects then leave the world (or come back) through messages:
 | 495 | player, kind 0..3, obj | `0x454904` | one of her four tools, detached by `0x48a2c0`/`0x48aa40`/`0x489840`/`0x489860`; she re-cells it at her hand every tick |
 | 302 | types 100–102, 44, obj, n | `0x4626e0` (`0x4627ca`) | the owner carries obj (`+0x300`), detached; sub-ids 40..50 set other state |
 | 372 | type 110, i, obj | `0x45c7c0` (`0x45c846`) | obj becomes card i (`+0x16c`), detached; 373 [owner, i, t] shows card i in front of the camera |
+| 425 | type 321, bird, load | `0x456ef0` → `0x457490` | bird and load come back, re-celled (`0x413ab0`) along their flight at the camera each tick, and are detached when the load splashes ([SPLATBIRD.md](SPLATBIRD.md)) |
 | 426 | type 321, obj | `0x456ef0` (`0x456f39`) | obj goes to `+0x180` with `+8` bit 0x20, detached |
 | 473 | type 27, obj | `0x46dd70` | obj joins the owner's list (`+0x184`); its slot 33 runs, which for the classes of `0x466430` is the detach `0x466410` |
 | 1200 | inst, type | `0x404ea0` | the new object is detached and attached afresh |

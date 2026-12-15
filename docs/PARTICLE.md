@@ -288,8 +288,6 @@ renderer's lists 4 and 5 and the pending entry (images 44, 45, 46, 112: GLOWQ), 
 ## 10. Not ported
 
 - List V, and the pool's other users:
-  - the splash `0x490350`'s last other caller (§31), type 321's `0x456fa0` (type 270's slot 6 is ported since step
-    156, [NPC.md](NPC.md) §5.4, and her animation event 6 since step 155, §32);
   - the dashboard's particles `0x494190` / `0x4943a0` (the take's burst starts them, §13.3);
   - the menus' particles (`0x49b710`);
   - list M's other user `0x49c570`.
@@ -1078,7 +1076,7 @@ The wade's take (type 325, `0x466b20`, [TOOLS.md](TOOLS.md) §6.4) calls, after 
 **The splash** `0x490350(at, s, flag)` takes 21 billboards of list B. The other callers pass s = 1 and flag 0
 (type 270's slot 6 `0x461df0` at a point 35 above, type 321's `0x456fa0` at its `+0x17c`'s `+0xc`) or s = 0.5
 (`0x48c180`, the player's animation event of type 6, ported since step 155: §32). Type 270's (what the NPCs drop,
-[NPC.md](NPC.md) §5.4) is ported since step 156; type 321's is not (§10).
+[NPC.md](NPC.md) §5.4) is ported since step 156, type 321's ([SPLATBIRD.md](SPLATBIRD.md)) since step 157.
 
 - 20 drops (6 rand() each): life rand01 × 0.25 + 0.75 (`0x4bbf5c`, `0x4bc4f0`), the update `0x490580`, list 4,
   image 77 (`+ 0x5dd8`), uv 0, a turn of rand() % 512, side (s × 40 − s × 25) × rand01 + s × 25 (`0x4bd2c4`,
@@ -1189,3 +1187,76 @@ a tick of the original's; their stored words, the 15 splashes' 315 billboards, 1
 1,124 updates of the steps (2,248 ribbons with their pictures), bit-exact; each step's end within 1 to 3 ticks of the
 original's. Shots at 19.5 s: the purple streaks at her feet in both. The 60 s logs against step 154 byte-equal on
 all 15 levels.
+
+## 33. Type 321's blots: the screen splashed and wiped (list 7, list T)
+
+Type 321 ([SPLATBIRD.md](SPLATBIRD.md)) splashes the screen when its bird's load lands: `0x48f790(70)` lays the
+blots, `0x48f8b0` starts the wipe, and the pool's frame `0x487a70` runs `0x48f8e0` each frame (after `0x49c300`,
+before the screen splashes' `0x495e00` of §31, with the game's dt `[0x55a110]`). The blots are the screen splashes'
+twin: the same 0x20-byte elements (x, y, z, w, h, v, time, picture) in their own array of 70 (`0x5cd1e8`), drawn
+the same way into the renderer's list 7, with a wipe across them.
+
+| Static | Meaning |
+|---|---|
+| `0x5cdaa8` | the wipe's head (x, y, 0), in the render size's pixels |
+| `0x5cdab4` | on: some blots are left |
+| `0x5cdab8` | n |
+| `0x5cdabc` | the wipe's clock |
+| `0x5cdac0` | its emitter (the foam's, then the glints') |
+| `0x5cdac4` | the bird's `+0x1b4` as the wipe last read it |
+| `0x5cdac8`..`0x5cdacb` | the wipe on, the slide (`0x490310`), the ending, the glints' ping |
+| `0x5cd1d4` | the reach squared, 10000 |
+| `0x4d231c` | the frame clock of the last squeak (−1 at the start) |
+
+**The blots** `0x48f790(n)`: on, the slide off; with W, H the render size (`[0x4ec378]` +4, +8), for each of n:
+time 9999999 (`0x4b18967f`), v = rand01 × 15 + 7.5 (`0x4bbdf0`, `0x4bf020`), x = rand01 × (W + 100) − 100, y =
+rand01 × (H + 100) − 100, z 0, w = h = rand01 × 270 + 80 (`0x4befc0`, `0x4bd4b0`), the picture rand() % 3 (a quarter
+of image 86 each). `0x48f8b0`: the wipe on, its clock, emitter and level 0, the ending off.
+
+**The frame** `0x48f8e0`: while on, a list-7 entry (image 86, flag 0x107, FVF 0x144) with a degenerate first
+triangle, then for each blot whose time is above 0, alpha 0xcc unless:
+
+- before the slide: within the wipe's reach (((dz dz + dy dy) + dx dx) < 10000, `0x48f860`) a time above 0.3 drops to
+  0.3 (`0x3e99999a`); v −= dt × 1.6 (`0x4bedbc`), not under 0; h += dt × v; under 0.3 the alpha is fistp(time × 680)
+  (`0x4bf03c`): wiped blots fade in 0.3 s;
+- in the slide: under 3 s the alpha is fistp(time × 68) (`0x4bf038`); v += dt × 3, h += v × dt: they stretch down;
+
+its six vertices (x − w / 2 .. + w, y .. + h, colour alpha << 24 + 0x808080) and time −= dt. None drawn: off.
+
+The wipe, while on: in the ending (2 s): at 2 or more the wipe ends; clock += dt; on its first frame the sound 0x61
+stops and 0x62 plays; every 0.4 s (`0x4bd2bc`) a glint (a timer of list T, life 1, at (rand01 × 520 + 60, rand01 ×
+360 + 60), `0x4bf034`, `0x4bd480`, `0x4befc4`, the update `0x490240`), every other one with the sound 0x62. Else:
+clock += dt, held to 5 × the bird's level (`0x4bdb38`, `0x4bbdd4`), k = clock × 0.2; the head at ((W + 100) k − 100,
+cos(50 k) (H / 2 + 50) + (H / 2 − 50)) (`fcos`); when the clock moved, the squeak 0x63 if the frame clock is more
+than 0.75 s past the last (`0x4bc4f0`); then foam along the head's path since the last frame, one each 0.025 of
+the clock (`0x4bf024`): a timer of list T, life 0.6, at (kk × 740 − 100, cos(50 kk) × 290 + 190) for the point kk of
+the path (fixed to 640 × 480, `0x4bf030`, `0x4bf02c`, `0x4bf028`), each shifted by rand01 × 20 − 10, the update
+`0x4901b0` and the end `0x490040`. At a clock of 5 or with no blot left, the ending starts (clock 0).
+
+**The timers**, each drawing a sprite through `0x457c10` (the 2D sprites, [HUD.md](HUD.md)):
+
+- the foam `0x4901b0`: sprite 41 (`0x4cdfcc`: image 86's corner) at its point, scale ((1 − t) + 1) × 1.5, alpha
+  fistp(255) until t 0.7, then fistp((1 − t) × 3.333 × 255), colour alpha << 24 + 0x909090, flag 0x107. Its end
+  `0x490040` (the pool's walk calls it before the timer goes): 4 bubbles, each life rand01 × 0.4 + 0.3 (`0x4bf040`),
+  at its point + rand01 × 60 − 30 in x and y, moving x at rand01 × 10 − 50 (`0x4bbdac`), the update `0x4900e0`;
+- a bubble `0x4900e0`: vel.y −= dt × 160 (`0x4bead0`), the point += dt × vel; sprite 42, scale ((1 − t) × 0.5 + 1) ×
+  0.5, past t 0.8 sprite 43 and scale × ((t − 0.8) × 10.000001 + 1) × 0.5 (`0x4bf044`); 0xff404040, flag 0x207;
+- a glint `0x490240`: sprite 45 (`0x4ce01c`, image 102), scale t × 4 + 1, grey fistp(sin table[fistp(t × 256) &
+  0x1ff] × 128) (`0x5cb804`), colour grey × 0x10101 − 0x1000000, flag 0x207.
+
+`0x490310` (type 321's state 6): the slide on, each blot still there gets 7 s. `0x4902e0` (the respawn): off, the
+wipe off, the sound 0x61 stopped, the level 0.
+
+So the bird's load leaves 70 purple blots that drip down the screen; the player's presses push a foamy wipe across
+in a wave, the blots it touches fade, and the end sparkles; given up, the blots slide off.
+
+**The port** (step 157): `part_blots`, `part_blots_wipe`, `part_blots_end`, `part_blots_reset`, `part_blots_tick`,
+`foam_t`, `foam_end`, `bubble_t`, `glint_t` (`PartBlots`, `PartSpr`, `PART_T_FOAM`, `PART_T_BUBBLE`, `PART_T_GLINT`) in
+`src/particle.c`; the host's `bird_lvl`, `screen`, `clock` and `sound`, the blots' quads before the screen splashes'
+and the timers' sprites before the shoe's strips in `draw_2d` (`src/view.c`). `--anim-log`: `BLOTSND t id stop`.
+
+**Checked** with `out/b157/str.py` (SPLATBIRD.md §7) and `sh out/b157/run.sh TRACE` (`out/b157/chk.c`). Level_02's
+wiped run: the blots' 70 places with their seed, the 1,680 frames (statics, the 70 elements, 15 sounds and the
+vertices), 1,010 timers taken and 14,011 sprites, bit-exact (one frame's wipe byte differs in the trace only: the
+hook at `0x48fd17` reads it before `0x48fd19` clears it); the given-up run: 3,974 frames with the slide and their
+timers' 179 sprites, bit-exact. Shots at 36 s alike.

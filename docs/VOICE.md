@@ -104,4 +104,5 @@ Results (2026-12-05, ENG, 25 s each):
 ## 6. Not ported
 
 - The box's portrait (`+0x28`, message 1063). The clouds and the text are drawn since 2026-12-05 (TEXT.md).
-- The other callers of the start: types 321 and 111, `0x4643b0` / `0x4649e0`.
+- The other callers of the start: type 111, `0x4643b0` / `0x4649e0` (type 321's since step 157,
+  [SPLATBIRD.md](SPLATBIRD.md)).

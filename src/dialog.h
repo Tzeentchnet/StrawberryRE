@@ -58,6 +58,9 @@ int dialog_msg(Dialog *d, const DialogHost *h, uint32_t id, const uint32_t *arg,
 /* 0x45c6c0(i, hold), called directly by the gift's butterfly (type 111's 0x45e450, docs/COLLECT.md §7): card i,
  * held hold s after its intro (no floor at 0, unlike 373's) */
 void dialog_start(Dialog *d, const DialogHost *h, int32_t i, float hold, float now);
+/* 0x45c750, the outro, and 0x45cc30, the stop (374), as type 321 calls them directly (src/splatbird.c) */
+void dialog_outro(Dialog *d, const DialogHost *h, float now);
+void dialog_stop(Dialog *d, const DialogHost *h);
 /* 0x45c5c0, from Game::Frame 0x40316d after the objects' ticks: dt = the frame's (0x55a110) */
 void dialog_tick(Dialog *d, const DialogHost *h, const DialogCam *cam, float dt, float now);
 /* 0x45cdb0 (talk) / 0x45cd60 (reset) on the current card's face; tag names the caller in the log (DTALK / DRESET for
