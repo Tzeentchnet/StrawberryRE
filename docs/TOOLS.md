@@ -258,10 +258,10 @@ rescale's threshold 2.0), the half turn 53, a scripted walk 52.
 ### 6.2 The hurt `0x453c70`
 
 Her slot 36 with a hit {obj, …, 1.0, kind, index}. Refused in state 2 (`+0x25c`), while a push runs (S`+0x110` =
-`+0x75c` > 0, but for kind 4), with `[0x534cfb]` (a debug flag), while the lock `+0x2f8` runs or with tool 3's
-sequence on (`+0xcf0`). With an object in the hit and `+0xd2c` running (a clock `0x454e60` sets, from type 26's
-`0x46e170`; not ported) the object is converted through the wand's table (`0x4560c0`, `0x455de0`, §9) and she is not
-hurt. Kinds 0 (the swarm's, the NPCs' contact: [NPC.md](NPC.md) §5.2, and the gas jets' cone: [GASJET.md](GASJET.md) §7) and 2 (the contacts', below), the switch
+`+0x75c` > 0), with `[0x534cfb]` (a debug flag), while the lock `+0x2f8` runs or with tool 3's sequence on
+(`+0xcf0`); kind 4 (type 102's, [WHIRLWIND.md](WHIRLWIND.md) §4) only by state 2 and the debug flag. With an
+object in the hit and `+0xd2c` running (a clock `0x454e60` sets, from type 26's `0x46e170`; not ported) the object
+is converted through the wand's table (`0x4560c0`, `0x455de0`, §9) and she is not hurt. Kinds 0 (the swarm's, the NPCs' contact: [NPC.md](NPC.md) §5.2, and the gas jets' cone: [GASJET.md](GASJET.md) §7) and 2 (the contacts', below), the switch
 `0x454130`:
 
 - the push `0x479d10`: S`+0xd0` = S`+0xd4`, the ramp S`+0xc0` started (full 1000, up 0.1 s, down 0.5 s: the physics

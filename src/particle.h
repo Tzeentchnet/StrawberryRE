@@ -21,13 +21,15 @@
  * type 26's trail), 0x494b30 (one of the locks' sequence's glows, 0x4947f0), 0x48a840 (a drop of tool 1's),
  * 0x48ad30 (a sparkle of tool 3's trail), 0x49c0b0 (one of tool 4's take-off's and landing's, 0x49ba20), 0x490580
  * (a splash's drop, 0x490350), 0x4907a0 / 0x490810 (its flash), 0x499e40 (a sparkle of a good dream's trail, type
- * 120), 0x49a0c0 (one of its catches' bursts) */
+ * 120), 0x49a0c0 (one of its catches' bursts), 0x493b50 / 0x493c30 (type 102's swirl and its ring at the
+ * foot) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
        PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT,
        PART_POWER_TRAIL, PART_LOCK, PART_DRIP, PART_WAND_TRAIL, PART_SEED_GLINT, PART_SEED_RING, PART_SEED_SPARK,
-       PART_RIDE_SPARK, PART_SPLASH, PART_SPLASH_FLASH, PART_WADE_FLASH, PART_TANK_TRAIL, PART_TANK_BURST };
+       PART_RIDE_SPARK, PART_SPLASH, PART_SPLASH_FLASH, PART_WADE_FLASH, PART_TANK_TRAIL, PART_TANK_BURST,
+       PART_TW_SWIRL, PART_TW_RING };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -88,7 +90,7 @@ typedef struct {
  * update 0x490240 (a glint of the wipe's end); pos is their point on the screen (640 x 480) */
 enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN,
        PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT, PART_T_SHOE, PART_T_SHIELD, PART_T_BOUNCE, PART_T_LOCK,
-       PART_T_HELIX, PART_T_WADE, PART_T_FOAM, PART_T_BUBBLE, PART_T_GLINT };
+       PART_T_HELIX, PART_T_WADE, PART_T_FOAM, PART_T_BUBBLE, PART_T_GLINT, PART_T_TWIST, PART_T_TWSTRIP };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -140,6 +142,17 @@ typedef struct {
     uint8_t wd_on;
     int32_t wd_img;
     float wd_c[2][4][3], wd_q[2][3];
+    /* type 102's whirlwind (0x493000, docs/WHIRLWIND.md): target = its NPC (+0x3c; +0x1c and +0x20 point to its
+     * +0x3fc and +0x408). The emitter 0x493070: tw_h, tw_r, tw_c = +0x24, +0x28, +0x2c (the NPC's +0x428, +0x420,
+     * +0x424: height, radius at the foot, at the top), the strips' clock tw_ca +0x30, the swirl's tw_cb +0x34, the
+     * ring's countdown tw_cc +0x38. A strip 0x493540: its axis tw_ax +0x1c, height tw_h +0x28, head tw_head +0x2c,
+     * radius at the foot tw_r0 +0x30 and at the top tw_r1 +0x34, turn tw_ph +0x38; what the update made for the draw:
+     * tw_n points (0 under 2), tw_pt, the sort point tw_sort (the NPC's +0x3fc then) and the eye it was made for */
+    float tw_h, tw_r, tw_c, tw_ca, tw_cb, tw_cc;
+    float tw_ax[3], tw_head, tw_r0, tw_r1, tw_ph;
+    int32_t tw_n;
+    float tw_pt[15][3], tw_sort[3], tw_eye[3];
+    uint8_t tw_eye_on;
     int fn;                 /* PART_T_* */
 } PartTimer;
 
@@ -244,6 +257,9 @@ typedef struct {
     void (*screen)(void *ctx, int *w, int *h);
     float (*clock)(void *ctx);
     void (*sound)(void *ctx, int32_t id, int stop);
+    /* type 102's NPC (docs/WHIRLWIND.md): its +0x3fc (where its whirlwind stands), +0x408 (its axis), +0x41c (the
+     * reset's countdown, which ends its strips and billboards) and +0x2e3 (hidden). 0 = none */
+    int (*twist)(void *ctx, int32_t slot, float pos[3], float up[3], int32_t *kill, int *hidden);
 } PartHost;
 
 /* the screen's splashes of 0x495cf0 / 0x495e00 (docs/PARTICLE.md §31): an element of 0x5ce128 (0x20 bytes) */
@@ -308,6 +324,8 @@ typedef struct ParticlePool {
     PartBlots blot;         /* 0x48f790's blots on the screen and their wipe (0x48f8e0) */
     int nspr;               /* this frame's 2D sprites from the walk (0x457c10 from the updates of list T), in order */
     PartSpr spr[PART_T_MAX];
+    float fdt;              /* [0x50d174]+0x28, the frame's own dt (type 102's emitter and strips): at the walk the same
+                             * as [0x55a110], so part_frame's */
 
 } ParticlePool;
 
@@ -508,6 +526,13 @@ int part_helix_points(const PartTimer *t, float pt[12][3], uint8_t alpha[12]);
 /* its strip (list 5, image 71, camera 0, sorted at pos): 6 (n - 1) vertices, each point 20 above (v 0) and below
  * (v 1), u = j / (n - 1), grey = alpha = the point's alpha. 0 = none */
 int part_helix_verts(const PartTimer *t, PartVert out[66]);
+/* 0x493000(pos, up, h, r, c, npc), type 102's first step (docs/WHIRLWIND.md): a timer of list T (life 1000000)
+ * whose update 0x493070, while the NPC is shown, makes 5 strips a second (list T, 4 rand() each), 7 billboards of
+ * its swirl a second (list B, 2 rand() each) and every 0.2 s a ring of 10 at its foot (list B, 2 rand() each) */
+void part_twister(ParticlePool *pp, int32_t slot, float h, float r, float c);
+/* 0x493540..: a strip's vertices for the camera at eye, as the update writes them into the renderer's list 4
+ * (image 53): 6 (n - 1), 0 with none */
+int part_twist_verts(const PartTimer *t, const float eye[3], PartVert out[84]);
 /* 0x490350(at, s, flag) (docs/PARTICLE.md §31): 20 drops of list B at at (life 0.75..1, image 77, list 4, side 25 s ..
  * 40 s, 6 rand() each) set off 25 s along a random way and flying at 400 s along it, then a flash (life 0.2, side
  * 200 s, one rand()) whose pictures are 108, 109, 76 with flag 1 (the wade's take, 0x466b76), else 74, 75, 76. The

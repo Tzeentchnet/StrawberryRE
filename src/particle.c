@@ -2129,6 +2129,258 @@ int part_helix_verts(const PartTimer *t, PartVert out[66])
     return 6 * (n - 1);
 }
 
+/* ---- type 102's whirlwind (docs/WHIRLWIND.md, docs/PARTICLE.md §35) ---- */
+
+static int twist_get(ParticlePool *pp, int32_t slot, float pos[3], float up[3], int32_t *kill, int *hidden)
+{
+    *kill = 0, *hidden = 1;
+    return pp->host.twist && pp->host.twist(pp->host.ctx, slot, pos, up, kill, hidden);
+}
+
+/* the frame about the axis u that 0x493070 and 0x493540 build (as 0x49bc30's): Q = (uz, -ux, uy) and P = (uy uy -
+ * (-ux) uz, uz uz - uy ux, (-ux) ux - uz uy) */
+static void twist_frame(const float u[3], float Q[3], float P[3])
+{
+    float nx = -u[0];
+    Q[0] = u[2], Q[1] = nx, Q[2] = u[1];
+    P[0] = (float)(u[1] * u[1]) - (float)(nx * u[2]);
+    P[1] = (float)(u[2] * u[2]) - (float)(u[1] * u[0]);
+    P[2] = (float)(nx * u[0]) - (float)(u[2] * u[1]);
+}
+
+/* 0x493000(pos, up, h, r, c, npc) */
+void part_twister(ParticlePool *pp, int32_t slot, float h, float r, float c)
+{
+    PartTimer *t = take_t(pp);
+    if (!t) return;
+    t->life = 1000000.0f;                         /* 0x49742400 */
+    t->fn = PART_T_TWIST;                         /* +0x4c 0x493070 */
+    t->target = slot;                             /* +0x3c, and +0x1c / +0x20 its +0x3fc / +0x408 */
+    t->tw_h = h, t->tw_r = r, t->tw_c = c;        /* +0x24, +0x28, +0x2c */
+    t->tw_ca = t->tw_cb = t->tw_cc = 0;           /* +0x30, +0x34, +0x38 */
+    t->pos[0] = t->pos[1] = t->pos[2] = 0;        /* +0xc */
+}
+
+/* 0x493070, the emitter: nothing while paused ([0x55a11c], not ported) or while the NPC is hidden (0x4635b0 gives 0);
+ * the strips' clock runs on the frame's own dt (fistp(clock x 5) strips, clock -= n x 0.2), the swirl's too
+ * (fistp(clock x 7), clock -= n / 7), the ring's countdown on the game's dt (out: + 0.2 and 10 billboards) */
+static void twist_t(ParticlePool *pp, PartTimer *t, float dt)
+{
+    float pos[3], up[3], Q[3], P[3];
+    int32_t kill;
+    int hid;
+    if (!twist_get(pp, t->target, pos, up, &kill, &hid) || hid) return;
+    twist_frame(up, Q, P);
+    t->tw_ca = pp->fdt + t->tw_ca;
+    int32_t n = fistp_f((float)(t->tw_ca * 5.0f));                 /* 0x4bbdd4 */
+    t->tw_ca = t->tw_ca - (float)((float)n * 0.200000003f);       /* 0x4bdb38 */
+    for (; n > 0; n--) {   /* the strips (list T), 4 rand() each */
+        PartTimer *s = take_t(pp);
+        if (!s) continue;
+        s->tw_ph = rand01f() * 6.28000021f;                       /* +0x38, 0x4bd788 */
+        memcpy(s->tw_ax, up, sizeof s->tw_ax);                    /* +0x1c */
+        s->tw_h = t->tw_h;                                        /* +0x28 */
+        s->tw_head = 0;                                           /* +0x2c */
+        float k = t->tw_r - (float)(t->tw_r * 0.200000003f);      /* 0x4bbde4 */
+        k = rand01f() * k;
+        float lo = t->tw_r - k, hi = (float)(t->tw_r * 0.200000003f) + k;
+        float r = rand01f();
+        s->tw_r0 = (float)(r * (float)(lo - hi)) + hi;            /* +0x30 */
+        s->tw_r1 = (float)(s->tw_r0 * t->tw_c) / t->tw_r;         /* +0x34 */
+        float th = rand01f() * 6.28000021f;
+        float c = (float)cos((double)th);
+        double sn = sin((double)th);   /* fsin: kept in the x87's precision */
+        for (int i = 0; i < 3; i++)   /* +0xc: k along (sin P + cos Q) */
+            s->pos[i] = (float)((float)((float)(sn * P[i]) + (float)(c * Q[i])) * k) + 0.0f;
+        s->life = (float)(t->tw_h * 0.000909090915f) + 0.363636374f;   /* 0x4bf080, 0x4bf07c */
+        s->fn = PART_T_TWSTRIP;                                   /* +0x4c 0x493540 */
+        s->target = t->target;                                    /* +0x44, and +0x3c its +0x3fc */
+        s->tw_n = 0;
+        s->tw_eye_on = 0;
+    }
+    float v = 1.0f * 600.0f;                                      /* 0x4635b0 x 0x4bedc0 */
+    t->tw_cb = pp->fdt + t->tw_cb;
+    float rate = v * 0.0116666667f;                               /* 0x4bf078 */
+    int32_t m = fistp_f((float)(rate * t->tw_cb));
+    t->tw_cb = t->tw_cb - (float)((float)m / rate);
+    for (; m > 0; m--) {   /* the swirl (list B), 2 rand() each */
+        Particle *b = part_take(pp);
+        if (!b) continue;
+        b->pr = t->tw_r * 3.0f;                                   /* +0x74, 0x4bb288 */
+        b->phi = t->tw_c * 3.0f;                                  /* +0x78 */
+        b->lift = (float)(rand01f() * 400.0f) + 600.0f;           /* +0x80: its turn a second, 0x4bd478 */
+        b->img = 52;                                              /* the common bank's + 0x3f60 */
+        memcpy(b->pos, pos, sizeof b->pos);                       /* +0xc */
+        b->dir[0] = b->dir[1] = b->dir[2] = 0;                    /* +0x64: its climb so far */
+        b->life = t->tw_h / v;
+        b->rgba[0] = 0x65, b->rgba[1] = 0x71, b->rgba[2] = 0x80, b->rgba[3] = 0x14;
+        b->ang = (int32_t)(crt_rand() % 500u);                    /* 0x41ffc0(0x1f4) */
+        b->size = t->tw_r;                                        /* +0x24 */
+        memcpy(b->org, up, sizeof b->org);                        /* +0x58 */
+        b->fn = PART_TW_SWIRL;                                    /* +0x88 0x493b50 */
+        b->kind = 4, b->uv = 0;
+        b->omega = v;                                             /* +0x7c: its climb a second */
+        b->owner = t->target;                                     /* +0x70 (its +0x3fc), +0x84 */
+    }
+    t->tw_cc = t->tw_cc - dt;
+    if (t->tw_cc > 0) return;
+    t->tw_cc = t->tw_cc + 0.200000003f;                           /* 0x4bbde4 */
+    for (int i = 0; i < 10; i++) {   /* the ring (list B), 2 rand() each */
+        Particle *b = part_take(pp);
+        if (!b) continue;
+        b->life = 0.800000012f;                                   /* 0x3f4ccccd */
+        b->kind = 4, b->uv = 0;
+        b->ang = (int32_t)(crt_rand() % 0x200u);                  /* 0x41ffc0(0x200) */
+        b->fn = PART_TW_RING;                                     /* +0x88 0x493c30 */
+        b->img = 18;                                              /* + 0x15f0 */
+        b->size = 220.0f;                                         /* 0x435c0000 */
+        uint8_t g = (uint8_t)(crt_rand() % 28u + 100u);           /* 0x41ffd0(100, 0x80) */
+        b->rgba[0] = b->rgba[1] = b->rgba[2] = g, b->rgba[3] = 0xff;
+        float a = (float)i * 0.628000021f;                        /* 0x4bf074 */
+        float x = (float)cos((double)a) + 0.0f, y = 0.0f + 0.0f;
+        float z = (float)(sin((double)a) + 0.0);   /* fsin + 0: rounded by the fadd */
+        float len = sqrtf((float)((float)(z * z) + (float)(y * y)) + (float)(x * x));
+        if (len > 0) {
+            float inv = 1.0f / len;
+            x = inv * x, y = inv * y, z = z * inv;
+        }
+        b->org[0] = x, b->org[1] = y, b->org[2] = z;              /* +0x58: its way out */
+        memcpy(b->pos, pos, sizeof b->pos);                       /* +0xc */
+        b->owner = t->target;                                     /* +0x64 (its +0x3fc), +0x70 */
+        b->pr = 1.0f;                                             /* +0x68 */
+    }
+}
+
+/* 0x493540, a strip: ended when the NPC's +0x41c is above 0; its head climbs 1100 a second on the frame's own dt
+ * (not while paused); 15 points, or fistp(head x 0.0375) under 400 (none under 2), 26.67 apart down from the head:
+ * 0x493a80 puts point j at the NPC's +0x3fc + (cos k Q + sin k P) r + h axis, r = (r1 - r0) h / height + r0,
+ * k = fistp((h x 0.000909 x 10.44 + turn) x 0x4bd7cc) & 511 */
+static void twist_strip(ParticlePool *pp, PartTimer *s)
+{
+    float pos[3], up[3], Q[3], P[3];
+    int32_t kill;
+    int hid;
+    s->tw_n = 0;
+    twist_get(pp, s->target, pos, up, &kill, &hid);
+    if (kill > 0) {
+        s->life = 0;
+        return;
+    }
+    twist_frame(s->tw_ax, Q, P);
+    s->tw_head = (float)(pp->fdt * 1100.0f) + s->tw_head;   /* 0x4bf08c */
+    int32_t n = 15;
+    if (s->tw_head < 400.0f) {   /* 0x4bd478 */
+        n = fistp_f((float)(s->tw_head * 0.0375000015f));   /* 0x4bf088 */
+        if (n < 2) return;
+    }
+    const float *ct = hud_cos_table(), *st = hud_sin_table();
+    for (int j = 0; j < n; j++) {
+        float h = s->tw_head - (float)((float)j * 26.666666f);   /* 0x4bf084 */
+        float r = (float)((float)((float)(s->tw_r1 - s->tw_r0) * h) / s->tw_h) + s->tw_r0;
+        float a = (float)((float)((float)(h * 0.000909090915f) * 10.4400005f) + s->tw_ph) * 81.52865600585938f;
+        int32_t k = fistp_f(a) & 0x1ff;
+        float c = ct[k], sn = st[k];
+        for (int i = 0; i < 3; i++)
+            s->tw_pt[j][i] = (float)((float)((float)((float)(c * Q[i]) + (float)(sn * P[i])) * r) +
+                                     (float)(h * s->tw_ax[i])) + pos[i];
+    }
+    s->tw_n = n;
+    memcpy(s->tw_sort, pos, sizeof s->tw_sort);   /* the entry's +0x18: where the NPC stands */
+    s->tw_eye_on = pp->host.eye && pp->host.eye(pp->host.ctx, s->tw_eye);   /* [0x55a118] for camera 0 */
+}
+
+/* 0x4936c8..0x4938a8 for one camera: each point j a pair, (point + 2 w N, u, 0) and (point, u, 1), with N = (point
+ * - eye) x the way along the strip, normalized, w = (r1 x 30 / r0 - 30) x h / height + 30 (that is 30 r / r0,
+ * r the point's radius), grey 100 and alpha 255
+ * under 0.7 of the height, (1 - (f - 0.7) x 3.33) x 255 to 1, then 0; u = j / (n - 1). Then 0x4939ed..: the pairs'
+ * triangles as tool 4's spirals */
+int part_twist_verts(const PartTimer *t, const float eye[3], PartVert out[84])
+{
+    int n = t->tw_n;
+    if (t->fn != PART_T_TWSTRIP || n < 2) return 0;
+    PartVert v[15][2];
+    float last = (float)(n - 1);
+    for (int j = 0; j < n; j++) {
+        const float *p = t->tw_pt[j];
+        float D[3], V[3];
+        for (int i = 0; i < 3; i++) {
+            D[i] = j < n - 1 ? t->tw_pt[j + 1][i] - p[i] : p[i] - t->tw_pt[j - 1][i];
+            V[i] = p[i] - eye[i];
+        }
+        float Nx = (float)(V[2] * D[1]) - (float)(V[1] * D[2]);
+        float Ny = (float)(D[2] * V[0]) - (float)(V[2] * D[0]);
+        float Nz = (float)(V[1] * D[0]) - (float)(D[1] * V[0]);
+        float len = sqrtf((float)((float)(Nz * Nz) + (float)(Ny * Ny)) + (float)(Nx * Nx));
+        if (len > 0) {
+            float inv = 1.0f / len;
+            Nx = Nx * inv, Ny = Ny * inv, Nz = Nz * inv;
+        }
+        float jf = (float)j;
+        float h = t->tw_head - (float)(jf * 26.666666f);
+        float w = (float)((float)((float)((float)(t->tw_r1 * 30.0f) / t->tw_r0) - 30.0f) * (float)(h / t->tw_h)) + 30.0f;
+        Nx = Nx * w, Ny = Ny * w, Nz = Nz * w;
+        float f = h / t->tw_h;
+        uint32_t al;
+        if (f < 0.699999988f) al = 0xff;   /* 0x4bc318 */
+        else if (f < 1.0f)
+            al = (uint32_t)fistp_f((float)((float)(1.0f - (float)((float)(f - 0.699999988f) * 3.33333325f)) * 255.0f)) & 0xff;
+        else al = 0;
+        uint32_t c = (al << 24) | 0x646464u;
+        float u = jf / last;
+        v[j][0] = (PartVert){ (float)(Nx + Nx) + p[0], (float)(Ny + Ny) + p[1], (float)(Nz + Nz) + p[2], c, u, 0.0f };
+        v[j][1] = (PartVert){ p[0], p[1], p[2], c, u, 1.0f };
+    }
+    for (int k = 0; k < n - 1; k++) {
+        PartVert *o = &out[6 * k];
+        o[0] = v[k][0], o[1] = v[k][1], o[2] = v[k + 1][0];
+        o[3] = v[k][1], o[4] = v[k + 1][1], o[5] = v[k + 1][0];
+    }
+    return 6 * (n - 1);
+}
+
+/* 0x493b50, the swirl's billboard: ended with the NPC's +0x41c; it climbs dt x speed along the axis from the NPC's
+ * +0x3fc, turns fistp(dt x spin) steps, grows from 3 r to 3 c, and from t 0.8 fades from 20 */
+static void twist_swirl(ParticlePool *pp, Particle *p, float dt)
+{
+    float pos[3], up[3];
+    int32_t kill;
+    int hid;
+    twist_get(pp, p->owner, pos, up, &kill, &hid);
+    if (kill > 0) {
+        p->life = 0;
+        return;
+    }
+    float s = dt * p->omega;
+    for (int i = 0; i < 3; i++) p->dir[i] = (float)(s * p->org[i]) + p->dir[i];
+    for (int i = 0; i < 3; i++) p->pos[i] = p->dir[i] + pos[i];
+    p->ang += fistp_f((float)(dt * p->lift));
+    p->size = (float)((float)(p->phi - p->pr) * p->t) + p->pr;
+    if (p->t > 0.800000012f)   /* 0x4bd29c */
+        p->rgba[3] = (uint8_t)fistp_f((float)((float)(1.0f - (float)((float)(p->t - 0.800000012f) * 5.00000048f)) * 20.0f));
+}
+
+/* 0x493c30, a billboard of the ring: ended with the NPC's +0x41c; out t x 500 along its way from the NPC's +0x3fc,
+ * sin(t x 3.14) x 100 up, side += dt x 200, alpha fistp((1 - t) x 110) */
+static void twist_ring(ParticlePool *pp, Particle *p, float dt)
+{
+    float pos[3], up[3];
+    int32_t kill;
+    int hid;
+    twist_get(pp, p->owner, pos, up, &kill, &hid);
+    if (kill > 0) {
+        p->life = 0;
+        return;
+    }
+    float d = p->t * 500.0f;   /* 0x4bd4f4 */
+    for (int i = 0; i < 3; i++) p->pos[i] = (float)(d * p->org[i]) + pos[i];
+    float hy = (float)((float)(sin((double)(float)(p->t * 3.1400001f)) * (double)p->pr) * 100.0f);   /* 0x4be38c */
+    p->pos[0] = 0.0f + p->pos[0];
+    p->pos[1] = hy + p->pos[1];
+    p->pos[2] = 0.0f + p->pos[2];
+    p->size = (float)(dt * 200.0f) + p->size;   /* 0x4bbd90 */
+    p->rgba[3] = (uint8_t)fistp_f((float)((float)(1.0f - p->t) * 110.0f));   /* 0x4beb84 */
+}
+
 /* 0x48c180(her, mask): 0x48dd80, +0 = 10000 (0x461c4000), +4 = 0, +0x4c 0x48ba90, +0x1c her, +0x20 the mask; then
  * 0x452ee0(0), 0x435360(mask, B, 2): with the node, +0x24..+0x38 = B's rows 0 and 1, +0x3c = its point, and the
  * splash 0x490350(the point, 0.5 (0x3f000000), 0) */
@@ -2559,6 +2811,7 @@ static void spr_follow(ParticlePool *pp, Particle *p)
 void part_frame(ParticlePool *pp, float dt)
 {
     pp->nspr = 0;
+    pp->fdt = dt;
     part_blots_tick(pp, dt);    /* 0x48f8e0 */
     part_splats_tick(pp, dt);   /* 0x495e00, before the walk */
     for (int i = 0; i < pp->nt; i++) {   /* list T */
@@ -2581,6 +2834,8 @@ void part_frame(ParticlePool *pp, float dt)
             else if (t->fn == PART_T_FOAM) foam_t(pp, t);
             else if (t->fn == PART_T_BUBBLE) bubble_t(pp, t, dt);
             else if (t->fn == PART_T_GLINT) glint_t(pp, t);
+            else if (t->fn == PART_T_TWIST) twist_t(pp, t, dt);
+            else if (t->fn == PART_T_TWSTRIP) twist_strip(pp, t);
             else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
                 GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
                 if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
@@ -2630,6 +2885,8 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_WAND_TRAIL: wand_trail(p); break;
             case PART_TANK_TRAIL: tank_trail(p, dt); break;
             case PART_TANK_BURST: tank_burst(p, dt); break;
+            case PART_TW_SWIRL: twist_swirl(pp, p, dt); break;
+            case PART_TW_RING: twist_ring(pp, p, dt); break;
             case PART_SPR_FOLLOW: spr_follow(pp, p); break;
             case PART_CRATE: crate_shard(p, dt, 60.0f); break;
             case PART_SEED_RING: crate_shard(p, dt, 30.0f); break;

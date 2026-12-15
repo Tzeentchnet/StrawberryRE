@@ -1302,3 +1302,64 @@ sparkles and hearts (or dark puffs) up and out, and they fall and fade.
 runs of MG_04: 6,518 emitter calls (2,551 trails with their seeds), 9 bursts (180 billboards), 65,213 trail and
 4,195 burst updates, all bit-exact. A reused slot keeps the grey and the way its last particle left, so the
 replay's fresh slots cannot show them: those are not compared.
+
+## 35. Type 102's whirlwind: the strips, the swirl and the ring (lists T and B, list 4)
+
+Type 102 ([WHIRLWIND.md](WHIRLWIND.md)) has no mesh: what the player sees is this FX. Its first step calls
+`0x493000(pos, up, h, r, c, npc)` with the NPC's `+0x3fc` (its point after each step), `+0x408` (0, 1, 0) and its
+height h, radius r at the foot and radius c at the top (2000, 200, 1000 by default; Level_05 sends 436 [1000, 100,
+300], Level_06 [500, 50, 300]).
+
+**The emitter** is one timer of list T: life 1e6, update `0x493070`, `+0x1c` / `+0x20` the NPC's `+0x3fc` / `+0x408`,
+`+0x24` h, `+0x28` r, `+0x2c` c, three clocks `+0x30`, `+0x34`, `+0x38` at 0, `+0x3c` the NPC. Each frame its update
+asks the NPC (`0x4635b0`: 0 while its `+0x2e3` hides it, then nothing happens) and builds a frame about the axis u:
+Q = (uz, −ux, uy), P = (uy uy − (−ux) uz, uz uz − uy ux, (−ux) ux − uz uy) (as tool 4's spirals, §30). Then:
+
+- **Strips**, 5 a second on the frame's own dt (`[0x50d174]+0x28`): `+0x30` += dt, n = fistp(`+0x30` × 5),
+  `+0x30` −= n × 0.2. Each is a timer of list T with update `0x493540` and four rand01: the turn `+0x38` = rand01 ×
+  6.28; k = rand01 × (r − 0.2 r); its radii: lo = r − k, hi = 0.2 r + k, r0 `+0x30` = rand01 × (lo − hi) + hi, r1
+  `+0x34` = r0 × c / r; θ = rand01 × 6.28 and `+0xc` = (sin θ P + cos θ Q) × k (fsin and fcos kept in the x87's
+  precision). Its axis `+0x1c` = u, h `+0x28`, head `+0x2c` = 0, life h × 0.000909 + 0.3636 (`0x4bf080`,
+  `0x4bf07c`), `+0x3c` the NPC's `+0x3fc`, `+0x44` the NPC.
+- **The swirl**, 7 a second on the same dt: `+0x34` += dt, m = fistp(7 × `+0x34`), `+0x34` −= m / 7 (the rate is
+  `0x4635b0`'s 1 × 600 × 0.011667). Each is a billboard of list B (two rand()): image 52, list 4, at the NPC's
+  point, colour 0x65 0x71 0x80 with alpha 0x14, turn rand() % 500, side r, life h / 600, update `0x493b50`; `+0x58`
+  = u, `+0x64` its climb (0), `+0x74` = 3 r, `+0x78` = 3 c, `+0x7c` = 600 its climb a second, `+0x80` = rand01 × 400
+  + 600 its turn a second.
+- **The ring** on the game's dt: `+0x38` −= dt; at 0 or below, `+0x38` += 0.2 and 10 billboards (two rand() each):
+  image 18, list 4, side 220, life 0.8, turn rand() % 512, grey rand() % 28 + 100 (`0x41ffd0(100, 128)`), alpha
+  0xff, update `0x493c30`; `+0x58` = (cos a, 0, sin a) normalized for a = i × 0.628, `+0x64` the NPC's point, `+0x68`
+  = 1.
+
+Every update below ends its entry (life 0) while the NPC's `+0x41c` is above 0, which its reset sets to 2.
+
+**A strip's update** `0x493540`: head += the frame's own dt × 1100 (`0x4bf08c`). It has 15 points, or under 400
+fistp(head × 0.0375) points (`0x4bf088`), none under 2. Point j is at h = head − j × 26.67 (`0x4bf084`). Its radius
+is (r1 − r0) × h / height + r0. Its angle index k = fistp((h × 0.000909 × 10.44 + turn) × 81.53) & 511, through the
+trig tables (`0x5cc814` cos, `0x5cb804` sin). The point is (cos Q + sin P) × the radius + h × the axis + the NPC's
+`+0x3fc`. Then, per camera (`0x4936c8`), each point j gives a pair of vertices:
+
+- (point + 2 w N, u, 0) and (point, u, 1);
+- N = (point − eye) × the way along the strip (to the next point, the last one from the one before), normalized;
+- w = (r1 × 30 / r0 − 30) × h / height + 30, that is 30 × the point's radius / r0;
+- grey 100, alpha 255 below 0.7 of the height, then (1 − (h / height − 0.7) × 3.33) × 255 up to the top, then 0;
+- u = j / (n − 1).
+
+The pairs become triangles as tool 4's spirals do, in the renderer's list 4 with image 53, sorted at the NPC's
+point.
+
+**The swirl's update** `0x493b50`: climb += dt × `+0x7c` × u; pos = climb + the NPC's point; turn += fistp(dt ×
+`+0x80`); side = (3 c − 3 r) × t + 3 r; past t = 0.8 the alpha is fistp((1 − (t − 0.8) × 5) × 20). So the haze
+rises the whirlwind's height in its life and widens from its foot to its top.
+
+**The ring's update** `0x493c30`: pos = the NPC's point + t × 500 × its way, then y += sin(t × 3.14) × 100;
+side += dt × 200; alpha = fistp((1 − t) × 110). A ring of dust rolls out 400 from its foot every 0.2 s.
+
+**The port** (step 159): `part_twister`, `twist_t`, `twist_strip`, `part_twist_verts`, `twist_swirl`, `twist_ring`
+(`PART_T_TWIST`, `PART_T_TWSTRIP`, `PART_TW_SWIRL`, `PART_TW_RING`; `PartTimer.tw_*`) in `src/particle.c`. The host's
+`twist` callback gives the NPC's point, axis, `+0x41c` and `+0x2e3` (`ph_twist`, `src/view.c`), and the pool's `fdt`
+is the frame's own dt. The strips are drawn with the eye of the frame being drawn.
+
+**Checked** with `out/b159/wtr.py` and `sh out/b159/run.sh TRACE` (`out/b159/chk.c`, WHIRLWIND.md §8). On Level_01:
+334 emitter runs (22 strips and 250 billboards with their seeds), 924 strip updates (12,187 points, each with its two
+vertices), 1,600 swirl and 4,200 ring updates, all bit-exact.

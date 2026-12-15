@@ -561,7 +561,7 @@ movecmp Level_02 has one tick fewer within 1 unit (953 of 973, 954 before), and 
   (the ray runs only in the setter's pass, whose eye the next frame replaces).
 - The second stick's x outside MG_02's kind 6 (kind 9 alone reads it), and messages 540..542 (§3.6).
 - Cameras 1..3, and so a shake of another camera than 0 (its timer runs, nothing shakes).
-- Her loss handler `0x453890` and its 560; the feed's reset `0x44b760` when she starts again (the stick's switch
+- ~~Her loss handler `0x453890` and its 560~~ (ported with kind 4 in step 159, [WHIRLWIND.md](WHIRLWIND.md) §5); the feed's reset `0x44b760` when she starts again (the stick's switch
   back to 1). `0x450cb0`'s camera re-init is ported (`cam_restart`), but not its branch on the saved state `+0x420`.
 - The cinematic node's pose is not in float: under `--frames` Level_01's holder C axes are up to 1.5e-7 off.
 - RouteMessage's 525 → 526 and 542.

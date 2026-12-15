@@ -440,6 +440,9 @@ typedef struct {
     int32_t wand_log_spark;  /* the WAND lines: 1 + the last direct use's entry (+0xd14), 0 = none */
     double setpos_t;         /* --set-pos: the VM time (s) at which her feet are moved to setpos, once; -1 = none */
     float setpos[3];
+    double setpos_more_t[3]; /* --set-pos's later points (T:X,Y,Z;T:X,Y,Z...), each taken up when one fires */
+    float setpos_more[3][3];
+    int nsetpos_more;
     int32_t list_log[8];     /* --list-log: the VM times (1/100 s) whose list --anim-log writes (OLIST) */
     int nlist_log;
     uint32_t soft_log[8];    /* --soft-log: object slots whose SOFT line --anim-log writes from the start (movecmp --soft) */
@@ -967,6 +970,10 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
      * made straight into the renderer's list as the shield's */
     for (int i = 0; i < pp->nt; i++)
         if (pp->tl[i].fn == PART_T_HELIX && pp->tl[i].hx_n >= 2) shq[nh++] = i;
+    /* type 102's whirlwind strips (0x493540, docs/WHIRLWIND.md): one entry of list 4 a timer, sorted at the NPC's
+     * point; made straight into the renderer's list */
+    for (int i = 0; i < pp->nt; i++)
+        if (pp->tl[i].fn == PART_T_TWSTRIP && pp->tl[i].tw_n >= 2) shq[nh++] = i;
     /* her wade's steps (0x48ba90, docs/PARTICLE.md §32): two entries of list 4 a timer, each ribbon sorted at its
      * point Q; made straight into the renderer's list */
     static int wdq[2 * PART_T_MAX];
@@ -990,7 +997,8 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
         if (i >= nx)
             pos = pp->tl[wdq[i - nx] >> 1].wd_q[wdq[i - nx] & 1];
         else if (i >= ns + nq + nf)
-            pos = pp->tl[shq[i - ns - nq - nf]].pos;
+            pos = pp->tl[shq[i - ns - nq - nf]].fn == PART_T_TWSTRIP ? pp->tl[shq[i - ns - nq - nf]].tw_sort
+                                                                       : pp->tl[shq[i - ns - nq - nf]].pos;
         else if (i >= ns + nq + nf0)
             pos = g_areaq[i - ns - nq - nf0].sort;
         else if (i >= ns + nq)
@@ -1050,6 +1058,22 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
                 StsVertex sv[66];
                 int nv;
                 if (!pass || !(t = text_texture(dev, w, 71)) || !(nv = part_helix_verts(&pp->tl[shq[i - ns - nq - nf]], hv)))
+                    continue;
+                for (int j = 0; j < nv; j++) {
+                    sv[j].x = hv[j].x, sv[j].y = hv[j].y, sv[j].z = hv[j].z;
+                    sv[j].color = hv[j].c;
+                    sv[j].u = hv[j].u, sv[j].v = hv[j].v;
+                }
+                rhi_set_texture(dev, 0, t);
+                rhi_draw_immediate(dev, RHI_TRIANGLES, sv, nv, sizeof sv[0]);
+                continue;
+            }
+            if (i >= ns + nq + nf && pp->tl[shq[i - ns - nq - nf]].fn == PART_T_TWSTRIP) {   /* list 4, image 53 */
+                PartVert hv[84];
+                StsVertex sv[84];
+                int nv;
+                if (pass || !(t = text_texture(dev, w, 53)) ||
+                    !(nv = part_twist_verts(&pp->tl[shq[i - ns - nq - nf]], eye, hv)))
                     continue;
                 for (int j = 0; j < nv; j++) {
                     sv[j].x = hv[j].x, sv[j].y = hv[j].y, sv[j].z = hv[j].z;
@@ -3405,6 +3429,22 @@ static void wade_tick(World *w, Obj *o, float dt)
     if (w->animlog) fprintf(w->animlog, "WADE %d back %u\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj));
 }
 
+/* type 102's hidden flag +0x2e3 onto its object: 0x4638f0 detaches it (0x413b10) with the fade snapped to 1, 0x463910
+ * attaches it (0x413a50) with the fade snapped to 0 */
+static void twister_shown(World *w, Obj *o)
+{
+    uint32_t slot = (uint32_t)(o - w->obj);
+    if (o->npc->hidden) {
+        obj_detach(w, slot);
+        o->clear = o->clear_to = 1;
+        o->gone = 1;
+    } else {
+        if (o->sector < 0) obj_attach(w, slot);
+        o->clear = o->clear_to = 0;
+        o->gone = 0;
+    }
+}
+
 /* SetTypeInstance 0x404ea0 for the classes that play mocap: the case binds the file (type 1: App+0x38, 100: +0x44,
  * 101: +0x40), the init (slot 1) makes the controller and the start (slot 2) posts the first request. The player's
  * controller is made in 0x451710 (+0x7dc), that of 100 and 101 in 0x462230 (+0x32c); 0x462360 posts request 0 */
@@ -3467,9 +3507,21 @@ static void class_start(World *w, Obj *o)
             fprintf(w->animlog, "NPCINIT %d %u %.3f %.3f %.3f %.4f\n", g_facetime, (uint32_t)(o - w->obj),
                     o->npc->pos[0], o->npc->pos[1], o->npc->pos[2], o->npc->turn.b);
     }
-    /* type 102's init 0x4631a0 runs 0x463690 too, so its one rand() (0x420010); no glow, no 0x41fff0. The rest of
-     * the class is not ported (Level_01 makes 2 at the load, before its type 220s) */
-    if (o->type == 102) crt_rand();
+    /* type 102, the whirlwind (docs/WHIRLWIND.md): its init 0x4631a0 runs 0x463690 too, so one rand() (0x420010);
+     * no glow, no 0x41fff0. Its reset (SetTypeInstance's slot 2, 0x4632b0) hides it unless sub-id 100 came first */
+    if (o->type == 102 && o->model >= 0 && (o->npc = malloc(sizeof *o->npc))) {
+        const InsInstance *in = &w->ins.model[o->model].inst[o->inst];
+        float rows[3][4], rot[3][3];
+        instance_rows(in, rows);
+        for (int k = 0; k < 3; k++)
+            for (int r = 0; r < 3; r++) rot[k][r] = in->scale[k] != 0 ? rows[r][k] / in->scale[k] : rows[r][k];
+        NpcHost h = { w, vm_now(w, g_facetime), NULL };
+        npc_init_twister(o->npc, in->pos, rot, npc_floor, &h);
+        o->placed = 0;
+        npc_rows(w, o, 0);
+        twister_shown(w, o);
+    } else if (o->type == 102)
+        crt_rand();
     /* the dream convertible objects (src/wand.c): types 100 and 101 list themselves in their init (0x46227e, a = 0),
      * type 326 in its (0x46068a, a = 2) */
     if (o->type == 100 || o->type == 101 || o->type == 326)
@@ -3697,6 +3749,28 @@ static void npc_contact(World *w, Obj *o)
     player_hurt(w, 0, (int32_t)(o - w->obj));
 }
 
+/* Type 102's slot 62, 0x463310, from the step's camera test (its sphere: twice its radius, 400): once (+0x418), for
+ * each player, her xz distance from it, sqrt(dz dz + dx dx), under its radius (+0x1b0, 200) plus hers (+0x188 x 0.8,
+ * 40): her slot 36 with the hit {it, 0, her +0xc - its +0xc normalized, ..., kind 4, -1}, which makes her loss of
+ * kind 4 (player_loss: the spin about it); then +0x418 = 1 and +0x414 = its speed +0x1c8, which slot 58 gives the
+ * follower from then on, 500 a second less each step */
+static void twister_contact(World *w, Obj *o)
+{
+    Npc *n = o->npc;
+    if (n->hit || w->player_slot < 0) return;
+    const float *b = w->player.pos;
+    float rb = (float)(50.0f * 0.800000012f);   /* her slot 39 x 0x4bd29c */
+    float dx = b[0] - n->pos[0], dz = b[2] - n->pos[2];
+    float d = sqrtf((float)(dz * dz) + (float)(dx * dx));
+    if (w->animlog)
+        fprintf(w->animlog, "TWC %d %u her=%.9g,%.9g,%.9g pos=%.9g,%.9g,%.9g d=%.9g\n", w->vm ? w->vm->time : 0,
+                (uint32_t)(o - w->obj), b[0], b[1], b[2], n->pos[0], n->pos[1], n->pos[2], d);
+    if (!((float)(n->radius + rb) > d)) return;
+    player_hurt(w, 4, (int32_t)(o - w->obj));
+    n->hit = 1;                  /* 0x46348f */
+    n->slow = n->speed_max;      /* +0x414 = +0x1c8 */
+}
+
 /* An NPC's step 0x462470 (src/npc.c), for a shown one: the follower and the turn, then 0x413ab0 at its point 20
  * up (12.5 up for a flying one, which slot 49 re-cells last) and the matrix 0x463b80. Hidden at the end of its path
  * with sub-id 47 (0x4638f0: detached, the fade snapped to 1). --anim-log writes its state first, as tools/npccmp.py
@@ -3720,15 +3794,45 @@ static void npc_tick(World *w, Obj *o, float now, int32_t t)
     }
     NpcHost h = { w, now, o };
     if (w->npc_speed > 0 && n->on_path) n->speed_max = w->npc_speed;
+    if (n->twister) {   /* type 102's step 0x4634c0, before the base step */
+        if (!n->fx_on) {   /* its first: the whirlwind (0x493000) at its +0x3fc about +0x408, and sound 0x1f */
+            n->fx_on = 1;
+            memcpy(n->fx_pos, n->pos, sizeof n->fx_pos);
+            n->fx_up[0] = 0, n->fx_up[1] = 1.0f, n->fx_up[2] = 0;
+            uint32_t seed0 = crt_rand_seed();
+            if (w->part) part_twister(w->part, (int32_t)slot, n->fx_h, n->fx_r, n->fx_c);
+            snd_event(0x1f, o, n->pos);   /* 0x456200(0x1f, it) */
+            if (w->animlog)
+                fprintf(w->animlog, "TWFX %d %u seed=%u pos=%.9g,%.9g,%.9g a=%.9g,%.9g,%.9g\n", t, slot, seed0,
+                        n->fx_pos[0], n->fx_pos[1], n->fx_pos[2], n->fx_h, n->fx_r, n->fx_c);
+        }
+        if (n->hit) {   /* +0x414 -= +0x2ac x 500, not under 0 */
+            n->slow = n->slow - (float)(w->fdt * 500.0f);   /* 0x4bd4f4 */
+            if (n->slow < 0) n->slow = 0;
+        }
+    }
     if (npc_step(n, w->fdt, npc_floor, npc_carry, &h)) {
         obj_detach(w, slot);
         o->clear = o->clear_to = 1;
         o->gone = 1;
+        n->hidden = 1;   /* 0x4638f0 */
     } else {
         npc_recell(w, o, n->flying ? 12.5f : 20.0f);
         npc_rows(w, o, 1);
-        if (cam_sees(w, n->pos, 2 * NPC_RADIUS)) npc_contact(w, o);   /* 0x46257e; else +8 &= 0x7f */
+        if (n->twister) {
+            if (cam_sees(w, n->pos, 2 * n->radius)) twister_contact(w, o);   /* slot 62 0x463310 */
+        } else if (cam_sees(w, n->pos, 2 * NPC_RADIUS)) npc_contact(w, o);   /* 0x46257e; else +8 &= 0x7f */
         npc_volumes(w, o, now);   /* 0x4625b7; a hide jumps past it (0x462565) */
+    }
+    if (n->twister) {   /* 0x46356b..: +0x3fc = +0xc, +0x41c counted down to 0; its class word's sub-kind 4 (0x80)
+                         * skips the loop and the chatter (0x4625fb) */
+        memcpy(n->fx_pos, n->pos, sizeof n->fx_pos);
+        if (n->kill > 0) n->kill--;
+        if (w->animlog)
+            fprintf(w->animlog, "TW %d %u pos=%.9g,%.9g,%.9g hid=%d hit=%d slow=%.9g kill=%d i=%d j=%d spd=%.9g\n", t,
+                    slot, n->pos[0], n->pos[1], n->pos[2], n->hidden, n->hit, n->slow, n->kill, n->on_path ? n->i : -1,
+                    n->on_path ? n->j : -1, n->on_path ? n->speed : 0);
+        return;
     }
     /* 0x4625fb, after the hide too: the loop and the chatter. Only a listed NPC steps (class_tick), and slot 18
      * (npc_unlisted) stops the loop of one that leaves the list */
@@ -4992,6 +5096,17 @@ static void ph_screen(void *c, int *sw, int *sh)
     *sw = w->q2d.sw > 0 ? (int)w->q2d.sw : 640, *sh = w->q2d.sh > 0 ? (int)w->q2d.sh : 480;
 }
 static float ph_clock(void *c) { return ((World *)c)->sb_now; }
+/* type 102's NPC for its whirlwind (docs/WHIRLWIND.md): +0x3fc, +0x408, +0x41c, +0x2e3 */
+static int ph_twist(void *c, int32_t slot, float pos[3], float up[3], int32_t *kill, int *hidden)
+{
+    World *w = c;
+    if (!w->obj || slot < 0 || (uint32_t)slot >= w->ins.nslots || !w->obj[slot].npc) return 0;
+    const Npc *n = w->obj[slot].npc;
+    memcpy(pos, n->fx_pos, 3 * sizeof *pos);
+    memcpy(up, n->fx_up, 3 * sizeof *up);
+    *kill = n->kill, *hidden = n->hidden;
+    return 1;
+}
 static void ph_sound(void *c, int32_t id, int stop)
 {
     World *w = c;
@@ -5055,8 +5170,9 @@ static void player_hurt(World *w, int kind, int32_t obj)
 {
     Player *p = &w->player;
     if (w->player_slot < 0 || p->state == 2) return;
-    if (p->push_t > 0 || p->hurt_lock > 0) return;   /* [0x534cfb] (a debug flag) is taken as 0 */
-    if (p->tool == 3 && p->wand_state) return;
+    if (p->push_t > 0 && kind != 4) return;   /* [0x534cfb] (a debug flag) is taken as 0 */
+    if (kind != 4 && p->hurt_lock > 0) return;
+    if (kind != 4 && p->tool == 3 && p->wand_state) return;
     if (p->shield > 0 && obj >= 0) {   /* 0x453cf3: type 25's +0xd2c, the object converted in place of the hurt */
         int i = wand_find(&w->wand, obj);
         if (i >= 0) {
@@ -5068,6 +5184,20 @@ static void player_hurt(World *w, int kind, int32_t obj)
     }
     Obj *me = &w->obj[w->player_slot];
     if (!me->ctl || me->model < 0) return;
+    if (kind == 4) {   /* 0x4540fc, a whirlwind's catch: +0x290 = 0, +0xc74 = it; no push, stars or seeds dropped */
+        p->tw_obj = obj;
+        ride_end(w);
+        player_hurt_lock(p, (float)((double)p->push_t + 0.1f), 0);
+        p->gait = -1;
+        if (p->use_t > 0) p->use_t = 0, p->land = 0;
+        snd_event_stop(0x5c, NULL);
+        snd_event(0x42 + (int32_t)(crt_rand() % 6), NULL, NULL);
+        if (w->animlog)
+            fprintf(w->animlog, "HURT %d kind=4 obj=%d lock=%.4f pos=%.9g,%.9g,%.9g\n", w->vm ? w->vm->time : 0, obj,
+                    p->hurt_lock, p->pos[0], p->pos[1], p->pos[2]);
+        player_loss(w, 4);   /* 0x4540dd: +0x290 was 0, so her slot 50 with kind 4 */
+        return;
+    }
     InsAnimState *st = &w->astate[me->model][me->inst];
     const InsModel *md = &w->ins.model[me->model];
     float back[3] = { (float)(p->face[0] * -1.0f), (float)(p->face[1] * -1.0f), (float)(p->face[2] * -1.0f) };
@@ -5124,6 +5254,45 @@ static void fall_hurt(World *w, AnimCtl *c, InsAnimState *st, const InsModel *md
                 p->pos[0], p->pos[1], p->pos[2], w->coll.count);
 }
 static void sw_hurt(void *c) { player_hurt(c, 0, -1); }
+
+/* 0x47dac0, from her update in state 2 (0x45233e) before her physics, for a loss of kind 4 only (the whirlwind's
+ * catch; the steering 0x453370 is skipped then): her facing's speed and her speed about it each gain 2 dt; her
+ * facing (and the move's direction, S+0x40) turns to (cos a, 0, sin a), normalized in xz ((1, 0, 0)... when under
+ * 0.01); her rise's speed gains 50 dt and lifts her; her distance from it shrinks 150 a second down to 100; she is
+ * put at that distance about it, at her angle about it. Her physics then runs as ever */
+static void twister_spin(World *w)
+{
+    Player *p = &w->player;
+    if (p->loss_kind != 4 || p->tw_obj < 0 || !w->obj[p->tw_obj].npc) return;
+    float dt = w->fdt;   /* +0x3ec */
+    float d2 = dt + dt;
+    p->tw_spin = d2 + p->tw_spin;
+    p->tw_face = (float)(p->tw_spin * dt) + p->tw_face;
+    p->tw_orb_v = d2 + p->tw_orb_v;
+    p->tw_orb = (float)(p->tw_orb_v * dt) + p->tw_orb;
+    float v[3] = { (float)cos((double)p->tw_face), 0, (float)sin((double)p->tw_face) };
+    float len = sqrtf((float)(v[0] * v[0]) + (float)(v[2] * v[2]));
+    if (len > 0) {
+        float inv = 1.0f / len;
+        v[0] = inv * v[0], v[2] = inv * v[2];
+    }
+    if (sqrtf((float)((float)(v[0] * v[0]) + (float)(v[1] * v[1])) + (float)(v[2] * v[2])) < 0.00999999978f)   /* 0x4bb28c */
+        v[0] = 1.0f;
+    memcpy(p->move.dir, v, sizeof v);   /* +0x6a4, +0x68c (S+0x40: her physics sets it again) */
+    memcpy(p->face, v, sizeof v);       /* +0x65c */
+    p->tw_rise = (float)(dt * 50.0f) + p->tw_rise;        /* 0x4bbdac */
+    float y = (float)(p->tw_rise * dt) + p->pos[1];
+    double co = cos((double)p->tw_orb), so = sin((double)p->tw_orb);   /* fcos / fsin: kept on the x87 */
+    if (p->tw_r > 100.0f) p->tw_r = p->tw_r - (float)(dt * 150.0f);   /* 0x4bb258, 0x4bbd8c */
+    const float *W = w->obj[p->tw_obj].npc->pos;   /* its +0xc */
+    p->pos[0] = (float)(p->tw_r * co) + W[0];
+    p->pos[2] = (float)(p->tw_r * so) + W[2];
+    p->pos[1] = y;
+    if (w->animlog)
+        fprintf(w->animlog, "TWSPIN %d dt=%.9g a=%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g pos=%.9g,%.9g,%.9g\n",
+                w->vm ? w->vm->time : 0, dt, p->tw_face, p->tw_spin, p->tw_rise, p->tw_orb, p->tw_orb_v, p->tw_r,
+                0.0, p->pos[0], p->pos[1], p->pos[2]);
+}
 
 static SwarmHost swarm_host(World *w)
 {
@@ -7152,6 +7321,13 @@ static void class_tick(World *w, float now, int mode)
                 if (w->animlog) fprintf(w->animlog, "BACK %d %u\n", t, i);
             }
         }
+        if (!o->ctl && o->npc && o->npc->twister) {   /* type 102 (no mocap): slot 6 0x463a90 from the frame's list.
+                                                        * Not before the port's first list: the original's Level_05
+                                                        * steps none of its NPCs then, and 794 (shown at home) not
+                                                        * in 12 s, where its first step would start its FX */
+            if (o->sector >= 0 && w->stamp && o->stamp == w->stamp) npc_tick(w, o, now, t);
+            continue;
+        }
         if (!o->ctl) {   /* type 200's tick (slot 6, 0x462080): the base's 0x456920, then its face 0x47bf60; the
                           * original ticks the frame's listed objects (0x402990), the viewer every attached one (its
                           * lists lack the friends in the dialogs) but in the first frame, whose list (the "confirm"
@@ -7294,6 +7470,13 @@ static void class_tick(World *w, float now, int mode)
                     if (w->give_seeds > 0) give_seeds(w);
                     if (w->animlog) fprintf(w->animlog, "SETPOS %d %.3f %.3f %.3f\n", w->vm->time, w->setpos[0],
                                             w->setpos[1], w->setpos[2]);
+                    if (w->nsetpos_more) {
+                        w->setpos_t = w->setpos_more_t[0];
+                        memcpy(w->setpos, w->setpos_more[0], sizeof w->setpos);
+                        w->nsetpos_more--;
+                        memmove(w->setpos_more_t, w->setpos_more_t + 1, w->nsetpos_more * sizeof w->setpos_more_t[0]);
+                        memmove(w->setpos_more, w->setpos_more + 1, w->nsetpos_more * sizeof w->setpos_more[0]);
+                    }
                 }
                 if (w->animlog && w->swarm.alive && (w->swarm.state || w->player.catch_on)) {   /* tools/swarmcmp.py */
                     const Player *pl = &w->player;
@@ -7410,6 +7593,13 @@ static void class_tick(World *w, float now, int mode)
                 w->player.ax_own = 0;   /* 0x47d76e..0x47d827: the flight's 0x453650 */
                 double dx = (double)w->player.pos[0] - p1[0], dy = (double)w->player.pos[1] - p1[1],
                        dz = (double)w->player.pos[2] - p1[2];
+                w->player.pace = (float)(sqrt(dz * dz + dy * dy + dx * dx) / w->fdt / w->player.speed_ref);
+            } else if (w->player.state == 2 && w->player.loss_kind == 4) {   /* 0x45233e: the spin, no steering */
+                twister_spin(w);
+                player_move(w, now);
+                w->player.ax_own = 0;
+                double dx = (double)w->player.pos[0] - p0[0], dy = (double)w->player.pos[1] - p0[1],
+                       dz = (double)w->player.pos[2] - p0[2];
                 w->player.pace = (float)(sqrt(dz * dz + dy * dy + dx * dx) / w->fdt / w->player.speed_ref);
             } else {
                 PlayerIn pin = { 0 };   /* 0x47a29c: the value of the first of each pair that is down */
@@ -9204,6 +9394,10 @@ static void script_drain(World *w, Script *sc)
             vip_start(w, vm, m);
             continue;
         }
+        if (m->id == 1181) {   /* [var] (0x44ad40) sent, not SENDNOW (Level_01's object 1): var = the difficulty */
+            if (m->nargs >= 1) eko_set_var(vm, m->args[0], sc->difficulty);
+            continue;
+        }
         if (m->id == 1130) {   /* [sample, k] (0x44b38a -> 0x4711d0): the ride's samples, 0x559df4[k] = sample */
             if (m->nargs >= 2 && (uint32_t)m->args[1] < 20) w->smp[m->args[1]] = (int32_t)m->args[0];
             continue;
@@ -9278,6 +9472,7 @@ static void script_drain(World *w, Script *sc)
             if (o->npc) {   /* 0x4628be: 0x463910 shows it (fade snapped to 0), 0x4638f0 hides it (snapped to 1) */
                 o->clear = o->clear_to = m->args[1] == 1 ? 0.0f : 1.0f;
                 o->gone = m->args[1] != 1;
+                o->npc->hidden = m->args[1] != 1;   /* +0x2e3 */
             }
             sc->obj_applied++;
             break;
@@ -9522,6 +9717,8 @@ static void script_drain(World *w, Script *sc)
                     ps = n->path;
                 else if (m->args[1] == 50)   /* the table's entry: the object as it is now ([0x4eb1b8]+0x40) */
                     npc_list_add(n, msg_obj(w, m->args[2]) ? (int32_t)(m->args[2] & 0xffffff) : -1);
+                else if (m->args[1] == 100 && n->twister)   /* type 102's handler 0x463600: +0x42d */
+                    n->back = m->args[2] == 1;
                 else
                     npc_msg(n, m->args[1], (int32_t)m->args[2]);
                 if (ps >= 0) {
@@ -9601,6 +9798,14 @@ static void script_drain(World *w, Script *sc)
                     fprintf(w->animlog, "\n");
                     dtank_log(w, "msg");
                 }
+            }
+            break;
+        case 436:   /* [obj, h, r, c], type 102's handler 0x463600 (0x46361f): its whirlwind's height +0x428, radius at
+                     * the foot +0x420 and at the top +0x424 */
+            if (o->npc && o->npc->twister && m->nargs >= 4) {
+                o->npc->fx_h = (float)(int32_t)m->args[1];
+                o->npc->fx_r = (float)(int32_t)m->args[2];
+                o->npc->fx_c = (float)(int32_t)m->args[3];
             }
             break;
         case 426:   /* [owner, obj], type 321's handler 0x456ef0: obj goes to +0x180 with +8 bit 0x20, detached */
@@ -9854,6 +10059,16 @@ static void npc_reset_all(World *w)
         Obj *o = &w->obj[i];
         if (!o->npc || o->model < 0) continue;
         NpcHost h = { w, 0, NULL };
+        if (o->npc->twister) {   /* 0x4632b0 */
+            npc_reset_twister(o->npc, npc_floor, &h);
+            if (o->sector < 0) obj_attach(w, i);   /* 0x463797 */
+            npc_rows(w, o, 0);
+            twister_shown(w, o);
+            if (w->animlog)
+                fprintf(w->animlog, "TWRESET %d %u hid=%d pos=%.9g,%.9g,%.9g\n", w->vm ? w->vm->time : 0, i,
+                        o->npc->hidden, o->npc->pos[0], o->npc->pos[1], o->npc->pos[2]);
+            continue;
+        }
         npc_reset(o->npc, npc_floor, &h);
         npc_rows(w, o, 0);
         o->clear = o->clear_to = 0;   /* 0x463910: the fade snapped to 0 */
@@ -10372,6 +10587,22 @@ static void player_loss(World *w, int32_t kind)
         p->loss_t = 0.5f;
         player_jump_drop(p, 0);
         plat_reset(w);
+    }
+    if (kind == 4 && p->tw_obj >= 0 && w->obj[p->tw_obj].npc) {   /* 0x453a83: the spin about the whirlwind */
+        const float *W = w->obj[p->tw_obj].npc->pos;
+        p->tw_face = npc_heading_of(p->face);   /* 0x44caf0, 0x4474e0 */
+        p->tw_spin = 3.0f;
+        p->tw_rise = 0;
+        float dx = p->pos[0] - W[0], dz = p->pos[2] - W[2];
+        p->tw_orb_v = 1.0f;
+        p->tw_r = sqrtf((float)(dz * dz) + (float)(dx * dx));
+        p->tw_orb = npc_heading(W, p->pos);     /* 0x447450 */
+        static const uint32_t a[5] = { 0, 3, 1, 1, 0 };   /* 560 [cam, 3, 1, 1, 0] (0x40d260) */
+        CamHost ch = cam_host(w);
+        cam_msg(&w->camera, &ch, 560, a, 5);
+        if (w->animlog)
+            fprintf(w->animlog, "TWLOSS %d obj=%d face=%.9g r=%.9g orb=%.9g\n", w->vm ? w->vm->time : 0, p->tw_obj,
+                    p->tw_face, p->tw_r, p->tw_orb);
     }
     p->loss_kind = kind;
     Obj *o = &w->obj[w->player_slot];
@@ -12227,6 +12458,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     const wchar_t *vmframes = NULL;  /* --vm-frames */
     int vmframes_label = 0;          /* --vm-frames-label */
     float setpos[3] = { 0, 0, 0 };
+    double setpos_more_t[3];
+    float setpos_more[3][3];
+    int nsetpos_more = 0;
     Press press[MAX_PRESS];
     double run_t = 0;   /* seconds of the run, over every level: --press's clock */
     double shot_at = 0;  /* --shot-at: --shot and --q2d-dump at the first frame from these seconds of the run, not frame 2 */
@@ -12280,7 +12514,12 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--wall-replay") && i + 1 < argc) wallrep = argv[++i];   /* with --anim-log */
         else if (!wcscmp(a, L"--ray-replay") && i + 1 < argc) rayrep = argv[++i];   /* with --anim-log */
         else if (!wcscmp(a, L"--set-pos") && i + 1 < argc) {   /* T:X,Y,Z, a test: her feet moved at VM time T s */
-            if (swscanf(argv[++i], L"%lf:%f,%f,%f", &setpos_t, &setpos[0], &setpos[1], &setpos[2]) != 4) setpos_t = -1;
+            const wchar_t *q = argv[++i];
+            if (swscanf(q, L"%lf:%f,%f,%f", &setpos_t, &setpos[0], &setpos[1], &setpos[2]) != 4) setpos_t = -1;
+            for (nsetpos_more = 0; setpos_t >= 0 && (q = wcschr(q, L';')) && nsetpos_more < 3; nsetpos_more++)
+                if (swscanf(++q, L"%lf:%f,%f,%f", &setpos_more_t[nsetpos_more], &setpos_more[nsetpos_more][0],
+                            &setpos_more[nsetpos_more][1], &setpos_more[nsetpos_more][2]) != 4)
+                    break;
         }
         else if (!wcscmp(a, L"--list-log") && i + 1 < argc) {   /* S[,S..], a test: the frame's list at VM time S */
             for (wchar_t *q = argv[++i]; *q && nlist_log < 8;) {
@@ -12462,7 +12701,8 @@ next_level:
         part_clear(w.part);
         w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w, ph_shake, ph_obj_seen, ph_frozen, ph_launch,
                                    ph_jet, wh_eye, ph_obj_d2, ph_marker1, ph_spr_flash, ph_power, ph_her_pos,
-                                   ph_her_node, ph_view2, ph_cam_f, ph_bird_lvl, ph_screen, ph_clock, ph_sound };
+                                   ph_her_node, ph_view2, ph_cam_f, ph_bird_lvl, ph_screen, ph_clock, ph_sound,
+                                   ph_twist };
         static int once;
         if (!once) g_part.blot.snd_at = -1.0f, once = 1;   /* [0x4d231c]'s -1, kept by the process, not the level */
         g_nglow = g_npick = 0;
@@ -12657,6 +12897,9 @@ next_level:
     w.tk_target = tank_target;
     if (tank_seeds && !(w.tk_seeds = _wfopen(tank_seeds, L"r"))) say_err(L"%ls: cannot read\n", tank_seeds);
     memcpy(w.setpos, setpos, sizeof setpos);
+    memcpy(w.setpos_more_t, setpos_more_t, sizeof setpos_more_t);
+    memcpy(w.setpos_more, setpos_more, sizeof setpos_more);
+    w.nsetpos_more = nsetpos_more;
     if (vmgaps && vm_gaps_load(&w, vmgaps) < 0) {
         say_err(L"%ls: cannot read\n", vmgaps);
         return 1;

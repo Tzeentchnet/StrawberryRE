@@ -154,6 +154,44 @@ void npc_init(Npc *n, const float pos[3], const float rot[3][3], NpcFloor floor,
     npc_reset(n, floor, user);   /* SetTypeInstance runs slot 2 after slot 1 */
 }
 
+float npc_speed(const Npc *n)
+{
+    return n->twister && n->hit ? n->slow : n->speed_max;
+}
+
+void npc_init_twister(Npc *n, const float pos[3], const float rot[3][3], NpcFloor floor, void *user)
+{
+    memset(n, 0, sizeof *n);
+    memcpy(n->pos, pos, sizeof n->pos);
+    n->speed_max = 180;     /* 0x480e50 */
+    n->height = 70;
+    n->turn_rate = 6.28f;
+    n->path = -1;
+    npc_lift(n, floor, user);                     /* 0x463690: slot 49 */
+    memcpy(n->face0, rot[1], sizeof n->face0);
+    crt_rand();                                   /* 0x420010: +0x2b4 */
+    memcpy(n->home, pos, sizeof n->home);         /* 0x4631f4: the point before 0x463690 */
+    n->twister = 1;
+    n->radius = 200.0f;                           /* +0x1b0 (0x43480000) */
+    n->fx_h = 2000.0f, n->fx_r = 200.0f, n->fx_c = 1000.0f;   /* +0x428, +0x420, +0x424 */
+    for (int k = 0; k < 5; k++) n->list[k] = -1;
+    npc_reset_twister(n, floor, user);            /* SetTypeInstance's slot 2 */
+}
+
+int npc_reset_twister(Npc *n, NpcFloor floor, void *user)
+{
+    npc_reset(n, floor, user);   /* 0x463730 */
+    n->hit = 0;                  /* +0x418 */
+    n->kill = 2;                 /* +0x41c */
+    if (!n->back) {              /* 0x4638f0 */
+        n->hidden = 1;
+        return 0;
+    }
+    memcpy(n->pos, n->home, sizeof n->pos);   /* 0x4632e8 */
+    n->hidden = 0;               /* 0x463910 */
+    return 1;
+}
+
 void npc_reset(Npc *n, NpcFloor floor, void *user)
 {
     /* the reset 0x462360 -> 0x463730: back home, facing face0 (0x480a50: snapped, turning at +0x1d0), and lifted
@@ -225,7 +263,7 @@ void npc_set_path(Npc *n, int32_t slot, const float (*pt)[3], int32_t npt, const
     n->looped = 0;
     /* 0x480570 */
     n->j = 1;
-    n->speed = n->speed_max;
+    n->speed = npc_speed(n);   /* 0x480590: slot 58 */
     n->on_path = 1;
 }
 
@@ -253,7 +291,7 @@ static void follow(Npc *n, float dt, NpcCarry carry, void *user)
         n->wait = n->wait - dt;
         return;
     }
-    float s = n->speed_max;
+    float s = npc_speed(n);   /* 0x4805e7: slot 58 */
     float pos[3];
     memcpy(pos, n->pos, sizeof pos);
     const NpcPoint *r = n->rec ? &n->rec[n->i] : NULL;

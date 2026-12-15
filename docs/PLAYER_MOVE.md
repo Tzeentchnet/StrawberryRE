@@ -867,7 +867,7 @@ her own object). Unless she is in state 2 (her `+0xb8`, `0x453ba0`: `+0x25c` = 2
 volumes) calls it with kind 1 when `+0x25c` is not 2. Her update calls it with kind 2 when `+0x290` is 0 or below and
 she is on the ground (`0x4524d5`); a hurt of kind 4 with kind 4 (`0x4540dd`, after `+0x290` = 0); type 102's
 `0x463ae0` too. `+0x290` is `+0x214` from her start (`0x453be0`) and 0 only from a loss or that hurt, so in the port
-only kind 1 is reached. Nothing happens while the front end is up (`0x407e50`) or while a loss runs (`+0x2e8`). Then:
+only kinds 1 and 4 (type 102's, [WHIRLWIND.md](WHIRLWIND.md) §5, since step 159) are reached. Nothing happens while the front end is up (`0x407e50`) or while a loss runs (`+0x2e8`). Then:
 
 - `+0x300` (the seconds to her start) = 3; kind 1: 0.5, the jumper's drop `0x44d030(0)` (nothing while she falls) and
   the contact's reset `0x4b6aa0`; kinds 2 and 3 return unless `+0x2ec` is 0 or below, and set 1 (kind 2 also a push

@@ -1199,7 +1199,11 @@ void player_update(Player *p, AnimCtl *c, InsAnimState *s, const InsModel *m, fl
     /* 0x47c6c0 -> 0x47d320: 0x47c710 with the jumper on the ground, else 0x47cf10. Standing when the choice says so,
      * she is on the ground (+0x26c), +0x25c = 0 and no tool is in use (0x454150); otherwise the count starts over
      * (0x47d310). In the bumper flight (+0x25c = 3) 0x47d320 still runs: the jumper stays on the ground there */
-    int stand = p->jump.state == 2 && p->slide.speed == 0 ? player_ground(p, c, s, m, now) : player_air(p, c);   /* 0x47d320 */
+    int stand = 0;
+    if (p->state == 2) {   /* 0x47c6ea: in a loss 0x47d3a0 in its place, which asks for 47 for kind 4 (the whirlwind's) */
+        if (p->loss_kind == 4) anim_ctl_post(c, 47);
+    } else
+        stand = p->jump.state == 2 && p->slide.speed == 0 ? player_ground(p, c, s, m, now) : player_air(p, c);   /* 0x47d320 */
     if (stand && p->on_ground && p->state == 0) player_idle(p, c, s, m, dt, vm_time);
     else p->idle = 0;
     if (p->keys_down) p->idle = 0;   /* 0x47d382: 0x454150, any of her actions 0..3, 6, 4 down */

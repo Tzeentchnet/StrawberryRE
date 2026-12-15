@@ -110,6 +110,11 @@ typedef struct {
                          * loss waits for that */
     float loss_t;       /* +0x300: the seconds from the loss to her start again (kind 1: 0.5; 3 for the others) */
     float loss_guard;   /* +0x2ec: 1 from her start, counted down to 0 or below (kinds 2 and 3 wait for it) */
+    /* a loss of kind 4, a whirlwind's catch (type 102, docs/WHIRLWIND.md): the whirlwind +0xc74 (its slot), her
+     * facing's angle +0xc5c and its speed +0xc60 (3 at the catch), her rise's speed +0xc64, her angle about it +0xc68
+     * (from it, 0x447450) and its speed +0xc6c (1), her xz distance from it +0xc70; 0x47dac0 spins her each update */
+    int32_t tw_obj;
+    float tw_face, tw_spin, tw_rise, tw_orb, tw_orb_v, tw_r;
     int32_t lost_mark;  /* +0x2f4: 2 from the respawn (0x453bb0), counted down by her updates; at 0 the message mask's
                          * bit 1 (set with it) is cleared and it is -1 */
     Ramp push;          /* S+0xc0 (+0x70c): the push back, 1000 in 0.1 s then down in 0.5 s (P+0x4c..+0x54) */

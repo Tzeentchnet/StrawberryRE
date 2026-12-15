@@ -3663,3 +3663,32 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       alike (Strawberry in her tank; before `0x46be10` was ported the port showed Angel Cake's).
     - The 60 s logs against step 157 byte-equal on the 14 other levels, MG_04's the game from the timed-out page on;
       camcmp, npccmp, movecmp and mgcmp `--frames` unchanged, and the A/B suite's summaries too.
+
+159. ~~The whirlwind: type 102 (`0x4631a0`, `0x4634c0`, `0x463600`), her hurt and loss of kind 4 and its spin, its
+    FX (`0x493000`).~~ Done 2026-12-15 ([docs/WHIRLWIND.md](WHIRLWIND.md), [docs/PARTICLE.md](PARTICLE.md) §35).
+    From the ROADMAP's "NPC type 102" and "the hurt's other callers: type 102's slot 62".
+    - **Found.** Type 102 is an NPC with no mesh and no mocap. Message 436 sets its whirlwind's height and radii, and
+      302 sub-id 100 makes the reset show it at home instead of hiding it. Its first step makes the FX (a list-T
+      emitter: strips climbing in a spiral, a swirl of billboards, a ring of dust every 0.2 s) and sound 0x1f; each
+      step puts its point in `+0x3fc` and counts `+0x41c` down, which ends the old FX after a reset. Its contact
+      (slot 62, once) hurts her with kind 4, which no push, lock or tool 3 refuses, and slows it to a halt. The loss
+      of kind 4 sends camera message 560 and starts the spin `0x47dac0`, run before her physics in state 2 with clip
+      47: she turns faster and faster and spirals in to its middle until the respawn. Level_01's two whirlwinds need
+      difficulty 3 or 4: its object 1 asks the difficulty with a sent 1181, which the port answered only as a
+      SENDNOW, so var 0 stayed 0 on Level_01 at every difficulty.
+    - **Ported.** `npc_init_twister`, `npc_reset_twister`, `npc_speed` and the `Npc` fields (`src/npc.c`,
+      `src/npc.h`); `part_twister`, `twist_t`, `twist_strip`, `part_twist_verts`, `twist_swirl`, `twist_ring` and the
+      host's `twist` callback (`src/particle.c`, `src/particle.h`); the loss's spin fields (`src/player.h`) and clip 47
+      in state 2 (`src/player.c`); the creation, reset, messages 30, 436, 302 sub-id 100, a sent 1181, the step
+      (type 102 has no controller, so the class walk ticks it apart, and only from a list), the contact, her hurt and
+      loss of kind 4, `twister_spin`, and the strips drawn in list 4 with image 53 (`src/view.c`); `--anim-log` TW,
+      TWFX, TWC, TWRESET, HURT, TWLOSS, TWSPIN; `--set-pos` takes several points.
+    - **Checked.** `out/b159/wtr.py` traces the original raw, `out/b159/cmp.py` pairs the steps and the spin on
+      `--vm-frames`, and `sh out/b159/run.sh TRACE` replays the FX through `out/b159/chk.c`. Level_01, difficulty
+      3, her set at 70 and 70.5 s, 77 s: 1709's FX at 70.39 s, all 130 steps bit-exact, the hurt and loss at 71.67 s,
+      all 75 spin frames bit-exact with her point, the respawn's reset at 74.75 s in both. 334 emitter runs, 924 strip
+      updates (12,187 points with their vertices), 1,600 swirl and 4,200 ring updates bit-exact; shots at 71.2 s
+      alike (the haze and the strips at the left edge). Level_05, 12 s: the
+      original steps neither whirlwind (794 is shown at home), nor does the port now.
+    - The 60 s logs against step 158 byte-equal on 11 levels; Level_01, 05, 06 and 08 differ only by the new
+      TWRESET lines.

@@ -61,11 +61,32 @@ typedef struct {
     int32_t list[5];         /* +0x330: their slots, -1 = none (the table's entry was empty); room for 5, unchecked */
     int32_t nlist;           /* +0x344: the count, zeroed by the init 0x462230 */
     int32_t list_i;          /* +0x348: the one kinds 7 and 8 act on (0x462230: 0) */
+    uint8_t hidden;          /* +0x2e3: 0x4638f0 sets it, 0x463910 clears it */
+    /* type 102, the whirlwind (vtable 0x4bb830, docs/WHIRLWIND.md) */
+    uint8_t twister;         /* set by npc_init_twister */
+    float radius;            /* +0x1b0: 200 (types 100 and 101: 25) */
+    float slow;              /* +0x414: the speed after it caught her (slot 58 0x4635e0), down 500 a second to 0 */
+    uint8_t hit;             /* +0x418: it caught her (0x463310); the reset clears it */
+    int32_t kill;            /* +0x41c: 2 at the reset, down 1 a step: its whirlwind's strips and billboards end */
+    float fx_r, fx_c, fx_h;  /* +0x420, +0x424, +0x428: message 436 [h, r, c] (200, 1000, 2000 by default) */
+    uint8_t fx_on;           /* +0x42c: its whirlwind made (its first step) */
+    uint8_t back;            /* +0x42d: message 302 sub-id 100 [1]: the reset shows it at home (else hides it) */
+    float fx_pos[3];         /* +0x3fc: where its whirlwind stands (its +0xc after each step) */
+    float fx_up[3];          /* +0x408: its axis (0, 1, 0) */
 } Npc;
 
 /* The floor under p as 0x4169e0 finds it: the hit type (0x4ec1f0: 2 the world, 3 an instance, else none; -1 when
  * the host has no floor data, which leaves y) and the distance down (0x4ec1f4) */
 typedef int (*NpcFloor)(void *user, const float p[3], float *dist);
+
+/* slot 58: the speed the follower takes (0x463160: +0x1c8; type 102's 0x4635e0: +0x414 once it caught her) */
+float npc_speed(const Npc *n);
+/* type 102's init 0x4631a0: 0x463690 as for types 100 and 101 (lifted, one rand()), but home stays the .ins point;
+ * radius 200, the whirlwind's 2000 / 200 / 1000. Then its reset (npc_reset_twister) */
+void npc_init_twister(Npc *n, const float pos[3], const float rot[3][3], NpcFloor floor, void *user);
+/* type 102's reset 0x4632b0: 0x463730 (back home, facing face0, lifted), +0x2fa = 0, hit = 0, kill = 2; then
+ * hidden (0x4638f0), or with back put home again unlifted and shown (0x413b10, 0x463910): 1 = shown */
+int npc_reset_twister(Npc *n, NpcFloor floor, void *user);
 
 /* The path's kinds 7 and 8, called from the follower as it passes the point: kind 7 is slot 61 0x463030, which gives
  * the list's current object to 0x461d10 (drop 0: picked up), kind 8 slot 60 0x462ff0, 0x461d80 (drop 1: let go),
