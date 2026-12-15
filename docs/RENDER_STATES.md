@@ -186,6 +186,13 @@ most 1, and nothing at 0.005 or below (`0x4bbff0`). `+0x13c`, `+0x140`, `+0x144`
 (`0x450708`), message 1191 (`0x44abe5`) and message 60 on a model with hulls (`0x43b68f`); 0, 0, 1 for 1192; 0 from
 the base ctor (`0x4345ee`). Light 0's range is the player's distance to it + 800, so her k is 800 / (d + 800).
 
+*Step 162 (2026-12-15):* the parents and the second body never matter. A game object's `+0x138` is 0 from the base
+ctor (`0x4345e8`) and SetTypeInstance's copy of the `.ins` instance (`0x434557`); its other writers (`0x42affa`,
+`0x42d760`, `0x44ff03`, `0x4857af`, `0x479cb8`) are other structures (a stream, the settings, the particles, her
+controller). `0x452ee0(1)` is her `+0xc00` in her states `+0xbfc` 2 and 3: the butterfly of message 334 (TOOLS.md
+§10.1). 334 sets neither `+0x128` bit 1 nor `+0x13c`, and no script sends 1191, 1192 or 60 to any level's butterfly,
+so it casts nothing.
+
 `0x428e90(obj, light, k)`, per hull node (`S+0x38`, 1-based; the test of the node `+0x88` names against the object's
 `+0x150` passes with the ctor's −1): the light into the node's frame (`0x4a9e60` with the object's scale `+0x58`), l;
 polygon i (N`+0x40`, its plane at `+8`, u16 indices at `+0x18`) is lit when n · (−l) − n · p₀ > 0, p₀ its first point

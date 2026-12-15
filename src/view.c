@@ -11425,7 +11425,9 @@ static int obj_clock(World *w, int32_t slot, float now)
  * list 2: the query of 0x434950 for +0x128 & 0x41; light 0 when the object's sphere reaches its range), at most +0x13c
  * of them. Each light at distance d and range r weighs f = 1 - d / r (0 past r); the last one allowed less the next
  * one's weight when there are more; f at most 1, then the darkness a + (b - a) f (+0x140, +0x144), 1 at most, and no
- * shadow at 0.005 or below (0x4bbff0). The port has no attachment (+0x138): the object is its own root */
+ * shadow at 0.005 or below (0x4bbff0). The object is its own root: no game object ever gets a parent (+0x138 is 0
+ * from the base ctor 0x4345e8 and SetTypeInstance's copy), and her second body (0x452ee0(1), the butterfly +0xc00 in
+ * her states 2 and 3) never has +0x128 bit 1 or a +0x13c, so it casts nothing (RENDER_STATES.md §4.1) */
 static void shadow_add(World *w, const StsVertex *v, uint32_t n, float key)
 {
     if (w->nshv == w->capshv) {

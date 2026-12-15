@@ -3744,6 +3744,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       script sends them either: the 16 levels' code sends 302 1,456 times, all with sub-ids 40..50 or 100.
     - Nothing to port. Of the slot-36 callers GASJET.md §10 listed, only `0x45b2c0` (type 10's projectiles, which no
       script makes) remains unported.
+
 161. ~~The cartoon outlines.~~ Done 2026-12-15 ([docs/FORMAT_VSH.md](FORMAT_VSH.md) §6.1). From the ROADMAP's "cartoon
     outlines, the shader-less paths of the non-skinned meshes (`0x444870`, `0x445a40`)".
     - **Found: the original never draws them.** The outline is `0x426bc0`'s second draw, for render nodes of type 5
@@ -3757,3 +3758,14 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       non-skinned paths are dead code. That agrees with RENDER_STATES.md's logs (no draw of those programs in 24.6 M).
       Nothing to port; the ROADMAP's item is gone, and USAGE.md no longer lists the outlines (or the shadows, drawn
       since step 115) as missing.
+
+162. ~~The shadows of objects attached to another and of a player's second body.~~ Done 2026-12-15
+    ([docs/RENDER_STATES.md](RENDER_STATES.md) §4.1). From the ROADMAP's "the shadows of objects attached to another
+    (their root's `+0x13c`, `+0x138`) and of a player's second body (`0x452ee0(1)`)".
+    - **Found: neither happens.** A game object's parent `+0x138` is 0 from the base ctor (`0x4345e8`) and from
+      SetTypeInstance's copy of the `.ins` instance; the other writers of a `+0x138` are other structures. Her second
+      body is her `+0xc00` in her states 2 and 3, the butterfly of message 334, which gets neither `+0x128` bit 1 (the
+      cast test `0x42965d`) nor a `+0x13c`; no script sends 1191, 1192 or 60 to any level's butterfly.
+    - The port already casts from the object itself and from her first body only; `src/view.c`'s comment now says
+      why. The ROADMAP's lone "particles" left from the old renderer item went with it: the particle work left is
+      the pool's list V item.
