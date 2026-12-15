@@ -3834,3 +3834,27 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       is converted at 9.32 s (the port: 9.34), with mesh 610 and spread 500. Slot 63 (1 of 1) and all 412 steps of
       its butterflies are bit-exact through `out/b167/chk.exe`, seeds included. The shots at 10.5 s with the
       original's camera agree that the NPC is gone. The 15 levels' 60 s logs are byte-equal to the previous build's.
+
+168. ~~The fog: the original's shot of MG_02 at 24 s pales the far house and the bag's pieces, the port's does not
+    (step 131).~~ Done 2026-12-15 ([docs/RENDER_STATES.md](RENDER_STATES.md) §2.1, [docs/FADE.md](FADE.md) §4,
+    [docs/DIALOG.md](DIALOG.md) §2).
+    - **Found: there is no fog; the frame's order differs.** The pixel probe on the house's roof shows the house drawn
+      before the world, then the level's cloud sheet (a blended `.sts` sub, `0x420fcb`) drawn over it twice. A trace
+      of the frame (`out/b168/py/ordtr.py`) gives `0x40adf0`'s two passes: the sky, the renderer's slot 1 (list 0, key
+      `0x80000000`), the world opaque and blended, the shadows; then slot 3 (list 0, key `0x40000000`), the parallax's
+      instance pass, the world's blended subs again, the instance passes on `App+0x84` and on the lists 3..6
+      (`0x425bd0`), slot 7; then a depth clear and the list `0x4d62ec`.
+    - The key of an object's blocks is `0x80000000`, or `0x40000000` when its `+0x128` has bit 1 (`0x4433d4`). So
+      the opaque packs of plain instances, NPCs and most classes come before the world, which hides them by depth;
+      the shadows fall on them and the blended world covers them twice. Those of the player and the other casters
+      come after the shadows. Faded objects and blended packs come after the second blended world.
+    - The objects whose listener `+0x9c` is `0x4d62ec` (372's cards, 455's fade objects, 426's object) put all their
+      blocks into that list (`0x443014`), drawn after the depth clear: the world never hides a dialogue card.
+    - **Ported.** `draw_models` (`src/view.c`) draws in those four places; the frame draws the blended world twice,
+      the shadows after the first objects, and clears the depth before the cards (`Obj.late`).
+    - **Checked.** The 15 levels' 60 s logs are byte-equal to the previous build's. `tools/shotcmp.py --view-only` on
+      the saved shots, mean difference to the original: Level_02 9.71 → 2.08, Level_07 6.69 → 2.86, Level_08 6.57 →
+      2.52, MG_03 12.75 → 6.93, MG_05 11.67 → 8.61 (the dialogue card whole instead of cut by the floor), Level_03
+      8.27 → 7.20, Garden 9.25 → 8.86, the others unchanged; MG_02 at 23.72 s 7.55 → 2.07, the roof `a4c7f2` against
+      the original's `a4c8f3`. `tools/backendcmp.py`: Vulkan within 1/255 of D3D11 (Level_07 without `--time` varies
+      run to run with the previous build too).

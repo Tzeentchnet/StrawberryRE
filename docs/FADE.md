@@ -85,8 +85,10 @@ renderer's vtable `0x4bbfa4`, `0x423960`, draws list 1 sorted (`0x4274b0`) with 
 pass `0x425c00` sorts its lists into 256 depth bins (`0x4261b0`: the depth of each object's sphere `+0xb0`, one bin per
 object) and walks them from the farthest. In each bin it draws its first list twice: depth and alpha only
 (`ZWRITEENABLE` 1, `COLORWRITEENABLE` A), then the colour with `SRCALPHA / INVSRCALPHA` (`RGBA`). The object then
-shows as one layer: its own back faces are hidden by its front ones. Which list holds render mode 3 was not traced
-statically. The screenshot data answers it (§5).
+shows as one layer: its own back faces are hidden by its front ones. Render mode 3 is list 3 (`R+0x470`):
+`0x425bd0` runs the instance pass on `R+0x470`, lists 3..6, after the second blended world; render mode 0 is drawn
+by the renderer's slots 1 and 3, before the world or after the shadows by the object's `+0x128` bit 1
+([RENDER_STATES.md](RENDER_STATES.md) §2.1, step 168).
 
 What the port does (`draw_obj`):
 
@@ -116,7 +118,9 @@ the same as before on Garden, Level_01–08, MG_02, MG_03 and MG_05.
 
 ## 6. Open
 
-1. Which list of `0x425c00` render mode 3 goes into, and what fills `0x50c5bc` (`0x434280`), statically.
+1. ~~Which list of `0x425c00` render mode 3 goes into, and what fills `0x50c5bc` (`0x434280`).~~ List 3, drawn by
+   `0x425bd0`; `0x50c5bc` holds the parallax's packets (`0x433c5b`, the only other caller of `0x434280`)
+   ([RENDER_STATES.md](RENDER_STATES.md) §2.1).
 2. Render mode 1 draw by draw: a shot on MG_05 or MG_06 with an object inside the distance cut's last 400 units.
 3. The hold (`0x4568f0`) and the camera mode 3 that calls it; the byte `0x545160`.
 4. The `*_2S` variants (`SKIN_BLEND_ALPHAONLY_2S`, MG_03 only) and `SKIN_BLEND_A` / `SKIN_ADD_A` (the other lists of

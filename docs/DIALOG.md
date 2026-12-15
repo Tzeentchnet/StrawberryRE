@@ -88,8 +88,10 @@ there, so the card is filed in the sector of the camera, not its own. Then:
   to the left of the centre;
 - `+0x64` = 0 and `+0x78` = 0, the pose (slot 3), then `+0x78` = 10.
 
-The card is drawn like any listed object. 372 sets `+8` bit `0x20` (drawn without the cull test) and `+0x128` bit
-`0x20` (SkinnedCartoon, FORMAT_VSH.md §4.4).
+372 sets `+8` bit `0x20` (drawn without the cull test) and `+0x128` bit `0x20` (SkinnedCartoon, FORMAT_VSH.md
+§4.4), and its listener `+0x9c` = `0x4d62ec`: its render blocks go into that list, which the frame draws last, after
+clearing the depth ([RENDER_STATES.md](RENDER_STATES.md) §2.1). So the world never hides the card: on MG_05 the port
+drew it behind the floor's fog, cut at its hat, until step 168.
 
 ## 3. The pose blender (`inst+0x90`, `0x441dc0` .. `0x442410`)
 

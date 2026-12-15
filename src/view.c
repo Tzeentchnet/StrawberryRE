@@ -180,7 +180,9 @@ typedef struct {
     uint8_t gone;            /* +8 bit 0x40: faded past 0.9 (clear_tick_all); the floor and wall queries skip it */
     uint8_t moves;           /* +8 bit 0x20, as far as ported: the dream plant (0x46c9b5) and its leaves (360); dyn_list */
     int drawn;               /* +8 bit 0x80 this frame */
-    AnimCtl *ctl;            /* the class's animation controller (types 1, 100, 101), NULL = none */
+    uint8_t late;            /* +0x9c = 0x4d62ec (messages 372, 426, 455): 0x443014 links its render blocks into that
+                              * list, which 0x40adf0 draws last, after clearing the depth (draw_models) */
+    AnimCtl *ctl;           /* the class's animation controller (types 1, 100, 101), NULL = none */
     int32_t own_ani;         /* type 190: the .ani message 445 loaded (+0x16c), an index of World.ani; -1 = none */
     uint32_t look;           /* +0x128: 0x20 = drawn with SkinnedCartoon (mode 5), 0x41 = asks for lights (0x434950) */
     uint32_t color;          /* +0x134: the ambient c5, 0x00RRGGBB / 128 (0xFF404040 from 0x434860 with shaders) */
@@ -9702,7 +9704,7 @@ static void script_drain(World *w, Script *sc)
                      * 0x20, then +0x16c[+0x188++] (not detached: it stays where it is until a fade) */
             if (o->type == 210 && (int32_t)slot == w->lf.self && msg_obj(w, m->args[1])) {
                 Obj *c = msg_obj(w, m->args[1]);
-                c->look |= 0x20, c->moves = 1;
+                c->look |= 0x20, c->moves = 1, c->late = 1;
                 if (w->lf.n < 3) w->lf.obj[w->lf.n] = (int32_t)(m->args[1] & 0xffffff);
                 w->lf.n++;
             }
@@ -9726,6 +9728,7 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 110 && m->nargs >= 3 && msg_obj(w, m->args[2])) {
                 Obj *c = msg_obj(w, m->args[2]);
                 c->look |= 0x20;   /* 0x45c82b */
+                c->late = 1;       /* 0x45c812 */
                 if (c->model >= 0 && w->astate) {
                     const char *f = app_ani(w->level, 0x50);
                     if (f) obj_set_ani(w, c, ani_get(w, f));
@@ -9861,6 +9864,7 @@ static void script_drain(World *w, Script *sc)
             break;
         case 426:   /* [owner, obj], type 321's handler 0x456ef0: obj goes to +0x180 with +8 bit 0x20, detached */
             if (o->type == 321 && b) {
+                b->late = 1;   /* +0x9c = 0x4d62ec (0x456f57) */
                 obj_detach(w, m->args[1] & 0xffffff);
                 if ((int32_t)slot == w->sbird.slot) w->sbird.hidden = (int32_t)(m->args[1] & 0xffffff);
             }
@@ -12091,17 +12095,30 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
     if (f) fclose(f);
 }
 
-/* Opaque packs, then the faded objects far to near (the instance pass 0x425c00 sorts its lists by the depth of each
- * object's sphere into 256 bins and draws the farthest first), then the blended and additive packs */
+/* The objects' packs in the four places of the frame where the original draws them (RENDER_STATES.md §2.1). The
+ * blocks of 0x443320 go into the renderer's lists by render mode (R+0x464 + mode x 4) with the key [0x50d3e8] =
+ * the object's id + 0x80000000, or + 0x40000000 when its +0x128 has bit 1 (the player, the cutscenes' characters of
+ * 1191, a friend taken with 332). which:
+ *   0: the opaque and alpha-tested packs (list 0) of the objects without bit 1: the renderer's slot 1 (0x424180, key
+ *      0x80000000), called by 0x40adf0's first pass right after the sky, before the world. So the world hides them by
+ *      its depth, the shadows fall on them, and the blended world, drawn twice, goes over them (MG_02's far house)
+ *   1: those of the objects with bit 1: slot 3 (0x424230, key 0x40000000), after the shadows
+ *   2: the faded objects far to near (list 3; the instance pass 0x425c00 sorts its lists by the depth of each object's
+ *      sphere into 256 bins and draws the farthest first), then the blended and additive packs (lists 4 and 5): all
+ *      drawn by 0x425bd0 (lists 3..6) after the second blended world
+ *   3: the objects whose listener +0x9c is the list 0x4d62ec (the dialogue cards of 372, the fade's objects of 455,
+ *      type 321's of 426): 0x443014 links all their blocks there, not into the renderer's lists, and 0x40adf0 draws
+ *      that list at its end through slot 1, after clearing the depth (0x40b53f): over the whole 3D, before the 2D
+ * which 0 also runs the clocks and the culls of the frame */
 static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, float ys, const float eye[3], double t,
-                        float now, FILE *dump)
+                        float now, FILE *dump, int which)
 {
     static SkinBlock cb;
     memcpy(cb.vp, vp->m, sizeof cb.vp);
     cb.cam[0] = eye[0], cb.cam[1] = eye[1], cb.cam[2] = eye[2], cb.cam[3] = 1;
     uint32_t nm = w->ins.nmodel < w->hsm.nobj ? w->ins.nmodel : w->hsm.nobj;
     if (!w->astate || !w->pose || !w->obj) return;
-    for (uint32_t mi = 0; mi < nm; mi++)   /* the clocks once a frame, whatever is drawn */
+    for (uint32_t mi = 0; mi < nm && which == 0; mi++)   /* the clocks once a frame, whatever is drawn */
         for (uint32_t ii = 0; ii < w->ins.model[mi].ninst; ii++) {
             int a;
             float f;
@@ -12118,22 +12135,35 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
         if (p->stamp != w->stamp && p->sector >= 0) me = w->player_slot;   /* not listed this frame */
     }
     const uint32_t ndraw = w->nlisted + (me >= 0);
-    int32_t *faded = malloc((ndraw ? ndraw : 1) * sizeof *faded);
-    uint32_t nfaded = 0;
 #define DRAW_AT(i) ((i) < w->nlisted ? w->listed[i] : me)
-    for (uint32_t i = 0; i < ndraw; i++) {
+    for (uint32_t i = 0; i < ndraw && which == 0; i++) {
         const int32_t s = DRAW_AT(i);
         Obj *o = &w->obj[s];
         o->drawn = (uint32_t)o->model < nm && obj_cull(w, o, vp, xs, ys, eye, now);
         if (s == w->player_slot && o->type == 1)   /* 0x402d90: her bodies (0x452ee0), none in MG_04's tank */
             o->drawn = (uint32_t)o->model < nm && o->sector >= 0 && dtank_free(&w->dtank);
         if (o->drawn && w->wand_hide && !wand_shown(w, s)) o->drawn = 0;
-        int fmode;
-        if (o->drawn && faded && (obj_alpha(o, &fmode), fmode)) faded[nfaded++] = s;
     }
     int32_t bound = -1;
-    for (uint32_t i = 0; i < ndraw; i++)
-        if (w->obj[DRAW_AT(i)].drawn) draw_obj(dev, w, &w->obj[DRAW_AT(i)], &cb, 0, &bound, t, now, dump);
+    if (which < 2) {
+        for (uint32_t i = 0; i < ndraw; i++) {
+            const Obj *o = &w->obj[DRAW_AT(i)];
+            if (o->drawn && !o->late && (int)(o->look & 1) == which) draw_obj(dev, w, o, &cb, 0, &bound, t, now, dump);
+        }
+        return;
+    }
+    int32_t *faded = malloc((ndraw ? ndraw : 1) * sizeof *faded);
+    uint32_t nfaded = 0;
+    for (uint32_t i = 0; i < ndraw && faded; i++) {
+        int fmode;
+        const Obj *o = &w->obj[DRAW_AT(i)];
+        if (o->drawn && o->late == (which == 3) && (obj_alpha(o, &fmode), fmode)) faded[nfaded++] = DRAW_AT(i);
+    }
+    if (which == 3)   /* the late list: opaque packs first, as the other objects' */
+        for (uint32_t i = 0; i < ndraw; i++) {
+            const Obj *o = &w->obj[DRAW_AT(i)];
+            if (o->drawn && o->late) draw_obj(dev, w, o, &cb, 0, &bound, t, now, dump);
+        }
     if (nfaded) {
         g_sort_world = w, g_sort_eye = eye;
         qsort(faded, nfaded, sizeof *faded, by_depth);
@@ -12141,8 +12171,10 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
             for (int pass = 2; pass < 4; pass++) draw_obj(dev, w, &w->obj[faded[i]], &cb, pass, &bound, t, now, dump);
     }
     free(faded);
-    for (uint32_t i = 0; i < ndraw; i++)
-        if (w->obj[DRAW_AT(i)].drawn) draw_obj(dev, w, &w->obj[DRAW_AT(i)], &cb, 1, &bound, t, now, dump);
+    for (uint32_t i = 0; i < ndraw; i++) {
+        const Obj *o = &w->obj[DRAW_AT(i)];
+        if (o->drawn && o->late == (which == 3)) draw_obj(dev, w, o, &cb, 1, &bound, t, now, dump);
+    }
 #undef DRAW_AT
 }
 
@@ -13355,8 +13387,34 @@ next_level:
         rhi_begin_frame(dev);
         rhi_clear(dev, RHI_CLEAR_COLOR | RHI_CLEAR_DEPTH | RHI_CLEAR_STENCIL, 0xFF8098B0u, 1, 0);
         rhi_set_constants(dev, 1, &vp, sizeof vp);
+        cam_object(&w.cam, eye, yaw, pitch, fov);   /* this frame's eye, for the draw below and the next ticks */
+        {
+            float lr[3], lu[3], lf[3];
+            camera_axes(yaw, pitch, lr, lu, lf);
+            snd_listener(eye, lr, lu, lf);
+            snd_frame(dt);
+        }
+        {
+            CullView cv = { .vp = vp, .xs = p.m[0][0], .ys = p.m[1][1], .eye = eye, .frustum = 1,
+                            .now = sc.vm ? sc.vm->time * 0.01f : 0 };
+            obj_list(&w, ve, vfloor, &cv);
+        }
+        npc_unlisted(&w);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
+        FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
+        light_place(&w, eye, yaw, pitch);
+        if (show_models) shadow_build(&w, sc.vm ? sc.vm->time * 0.01f : 0);   /* the shadows the frame's update built (0x429620) */
+        /* 0x40adf0's two passes over the views (RENDER_STATES.md §2.1): the first draws the sky, the objects of the
+         * renderer's slot 1, the world (0x4208b0(n, list, 1, 1): opaque, then blended) and the shadows; the second the
+         * objects of slot 3, the instance pass on the parallax's list (0x434280), the blended world again
+         * (0x4208b0(n, list, 0, 1)) and the instance pass on the renderer's lists 3..6 (0x425bd0) */
         if (show_sky) draw_sky(dev, &w, eye);
+        if (show_models) draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd, 0);
         if (show_world) draw_world(dev, &w, gt, 0);
+        if (show_world) draw_world(dev, &w, gt, 1);
+        if (show_models)   /* at the end of the first pass, after the world and the objects of slot 1: their volumes
+                            * test against that depth, and the darkening falls on those objects too */
+            draw_shadows(dev, &w, &vp, rw, rh);
+        if (show_models) draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd, 1);
         if (show_sky && px) {
             PxCamera pc;
             camera_axes(yaw, pitch, pc.right, pc.up, pc.fwd);
@@ -13374,32 +13432,14 @@ next_level:
             draw_parallax(dev, &w, px);
         }
         if (show_world) draw_world(dev, &w, gt, 1);
-        cam_object(&w.cam, eye, yaw, pitch, fov);   /* this frame's eye, for the draw below and the next ticks */
-        {
-            float lr[3], lu[3], lf[3];
-            camera_axes(yaw, pitch, lr, lu, lf);
-            snd_listener(eye, lr, lu, lf);
-            snd_frame(dt);
-        }
-        {
-            CullView cv = { .vp = vp, .xs = p.m[0][0], .ys = p.m[1][1], .eye = eye, .frustum = 1,
-                            .now = sc.vm ? sc.vm->time * 0.01f : 0 };
-            obj_list(&w, ve, vfloor, &cv);
-        }
-        npc_unlisted(&w);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
-        FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
-        light_place(&w, eye, yaw, pitch);
-        if (show_models) {   /* the shadows the frame's update built (0x429620), drawn by 0x40adf0's first pass over
-                              * the views after the world and before its second, the instances (0x425c00): their
-                              * volumes test against the world's depth alone */
-            shadow_build(&w, sc.vm ? sc.vm->time * 0.01f : 0);
-            draw_shadows(dev, &w, &vp, rw, rh);
-        }
         draw_wand_hud(dev, &w, eye, yaw, pitch);
-        if (show_models)
-            draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd);
-        if (sd) fclose(sd);
+        if (show_models) draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd, 2);
         draw_particles(dev, &w, eye, yaw, pitch);
+        if (show_models) {   /* 0x40b53f: the depth cleared to 1, then the list 0x4d62ec (slot 1 at 0x40b65e) */
+            rhi_clear(dev, RHI_CLEAR_DEPTH, 0, 1, 0);
+            draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd, 3);
+        }
+        if (sd) fclose(sd);
         if (objdump && frame == 2) dump_objs(objdump, &w, sc.vm ? sc.vm->time : 0);
         if (frame == 2) {   /* the original's clocks at its shot */
             if (w.hud_clock[0] >= 0) w.hud.spin_d = w.hud_clock[0];

@@ -274,12 +274,12 @@ graphics API directly.
       [docs/SPLATBIRD.md](docs/SPLATBIRD.md), [docs/PARTICLE.md](docs/PARTICLE.md) §33), MG_04's dream tank (type 120,
       [docs/DREAMTANK.md](docs/DREAMTANK.md), [docs/PARTICLE.md](docs/PARTICLE.md) §34), the whirlwind (type 102, her
       hurt and loss of kind 4 and its spin; [docs/WHIRLWIND.md](docs/WHIRLWIND.md), [docs/PARTICLE.md](docs/PARTICLE.md)
-      §35), the NPCs' butterfly mode (what the wand makes of an NPC, [docs/NPC.md](docs/NPC.md) §5.5) are done; see
-      workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115, 116–159, 165, 167). Left:
+      §35), the NPCs' butterfly mode (what the wand makes of an NPC, [docs/NPC.md](docs/NPC.md) §5.5), the frame's two
+      passes and where the objects go in them (before the world, after the shadows, after the second blended world,
+      after the depth clear: [docs/RENDER_STATES.md](docs/RENDER_STATES.md) §2.1) are done; see
+      workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115, 116–159, 165, 167, 168). Left:
       - the other objects the classes move themselves; the NPCs the port steps before its first list (Level_04 and
         Level_05's first ticks, [docs/NPC.md](docs/NPC.md) §8)
-      - the fog: the original's shot of MG_02 at 24 s pales the far house and the bag's pieces, the port's does not
-        (step 131)
       - the rand() draws that keep a stream off the original's: the census of step 129 (`tools/randcount.py`, 30 s
         of each level) has none left unported since step 158; the confirm page's panel sparkles (`0x44eba0`) draw a
         machine-timed number, so MG_04's dreams differ from a free run of the original (docs/DREAMTANK.md §8)
@@ -367,7 +367,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–167 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–168 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -384,7 +384,8 @@ through a parent or her second body, step 163 that the camera kinds 1, 4, 7, 8 a
 Step 164 found type 11's bit 0x800 unread and its messages 342..344 and 346 unsent; step 165 ported the menus'
 particles (the music page's notes, the tally's seed burst) and found list V and 1512's list-B mode unused; step 166 found that the objects "made at run time" are the
 `.ins` cameras, which the loader attaches and which do nothing. Step 167 ported the NPCs' butterfly mode (the wand's
-conversion of an NPC). Next:
+conversion of an NPC). Step 168 found that MG_02's "fog" is the frame's order: plain objects are drawn before the
+world and the blended world twice, the casters after the shadows and the dialogue cards after a depth clear. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

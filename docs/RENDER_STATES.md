@@ -62,7 +62,50 @@ this order:
 | instances | `0x425c00`: skinned through `0x426650` → `0x426ae2`; others `0x425f81` (blend), `0x426178` (add) | `CARTOON*`, `SKIN*`, `EFFECT*` |
 | 2D | `0x423d00` → `0x423e15` (alpha only), `0x423f79` | `SPRITE*` |
 
-Then `0x41a440` presents (§3).
+Then `0x41a440` presents (§3). The table gives the kinds of draws; §2.1 gives their order, which is not this one.
+
+### 2.1 The two passes and where the objects go (2026-12-15, step 168)
+
+`0x40adf0` walks the active views twice (`0x419f10`, from the last down). A trace of one MG_02 frame at 23 s
+(`out/b168/py/ordtr.py`: the functions below hooked in order, with the renderer's vtable `0x4bbfa4`):
+
+1. **First pass**, per view: the sky `0x40a5c0`; the renderer's **slot 1** `0x424180` on list 0 with the key
+   `0x80000000`; the world `0x4208b0(n, list, 1, 1)`, opaque then blended (`0x420c20`); the shadows (§4.1).
+2. **Second pass**, per view: **slot 3** `0x424230` on list 0 with the key `0x40000000`; slot 4 `0x424cf0` (list 2,
+   `DrawPrimitiveUP`); the instance pass `0x425c00` on the four lists of `0x434280` (`0x50c5bc`: the parallax's
+   packets, §9); the world again, **blended only**: `0x4208b0(n, list, 0, 1)`; the instance pass on `App+0x84`
+   (`0x403340`); `0x425bd0`, the instance pass on the renderer's lists 3..6 (`R+0x470`); slot 7 `0x423960` on list 1
+   (sorted, key `0x80000000`).
+3. After both: `Clear(ZBUFFER, 1.0)` (`0x40b53f`), then the list `[0x4d62ec]` through slot 1 (`0x40b65e`, with vertex
+   shaders), the 2D (`0x423d00`) and `0x4342a0`, which empties `0x50c5bc`.
+
+The render blocks of an object (`0x443320` → `0x442790`) go into the renderer's lists by render mode, `R+0x464 +
+mode × 4` (`0x442a15`; FADE.md §4 for the modes), with the key `[0x50d3e8]` = (the object's `+4` & 0xffffff) +
+`0x80000000`, or + `0x40000000` when its `+0x128` has bit 1 (`0x4433d4`). The slots draw only the blocks whose `+8` has
+their mask (`0x4274b0`, `0x424310`). An object whose `+0x9c` (its listener) is set gets render mode `0x20` and its
+blocks go into the list `+0x9c` points to (`0x443014`) instead; the only value ever stored there is `0x4d62ec`
+(messages 372, 426 and 455). So:
+
+| What | Drawn | Seen |
+|---|---|---|
+| the opaque and alpha-tested packs of an object without bit 1 (plain instances, the NPCs, most classes) | slot 1, **before the world** | the world hides them by depth; the shadows fall on them; the blended world goes over them twice |
+| the same of an object with bit 1 (the player, 1191's characters, 332's friend, what type 120 takes) | slot 3, after the shadows | no shadow on them; the second blended world goes over them |
+| faded objects (render mode 3), blended and additive packs (4, 5), the particles of lists 4 and 5 | `0x425bd0`, after the second blended world | |
+| the dialogue cards (372), the fade's objects (455), type 321's object (426) | after the depth clear | over the whole 3D: the world never hides them |
+
+The blended world twice is what MG_02's step-131 shot showed as a fog: the far house (a plain instance) and the
+path of pieces lie behind the level's cloud sheets (blended `.sts` subs, `WORLD_BLEND`), which the original composites
+over them twice. The pixel probe on the house's roof (612, 243): `fed0de` (the house) → `b8caee` → `a4c8f3`, each
+step a `0x420fcb` draw of the same sub (112 triangles). The port drew the blended world once and the objects after it,
+so the house stayed pink.
+
+**Ported** in `src/view.c` (`draw_models` with which = 0..3 and the frame's sequence). Checked: the 15 levels' 60 s logs
+byte-equal to the previous build's; `tools/shotcmp.py --view-only` on the saved shots, the mean difference to the
+original against the previous build's: Level_02 9.71 → 2.08, Level_07 6.69 → 2.86, Level_08 6.57 → 2.52, MG_03
+12.75 → 6.93, MG_05 11.67 → 8.61 (the card whole, not cut by the floor), Level_03 8.27 → 7.20, Garden 9.25 → 8.86, the
+others unchanged; MG_02 at 23.72 s 7.55 → 2.07 (the house's roof `a4c7f2` against `a4c8f3`). `tools/backendcmp.py`:
+Vulkan within 1/255 of D3D11 on Level_02, Level_07, Garden, MG_03, MG_05 and the menus (Level_07 without `--time`
+differs by up to 14 run to run, with the previous build too).
 
 **Everything is drawn into an off-screen target, never into the backbuffer.** On every draw of every level the
 target was a 1024×768 `A8R8G8B8` render target with the depth/stencil buffer bound. The backbuffer that was asked for
@@ -152,7 +195,9 @@ twice. The first pass draws the sky, the world through `0x4208b0(n, list, 1, 1)`
 with the shadows (`0x40b2b1`, when `Renderer+0x29`); the second draws the instances `0x425c00`, the world again with
 `0x4208b0(n, list, 0, 1)` (`0x420c20` alone), the instances again and the particles `0x425bd0`. A trace of one
 Level_02 frame (`out/b115/py/ordtr.py`): SKY, WORLD(1, 1), WBLEND, SHADOW, INST, WORLD(0, 1), WBLEND, INST, PART,
-INST, 2D, PARALLAX, PRESENT. So the volumes test against the world's depth alone: no character shadows itself.
+INST, 2D, PARALLAX, PRESENT. So the volumes test against the depth of the world and of the objects drawn before it
+(§2.1: those without `+0x128` bit 1); the characters that cast shadows (bit 1) are drawn after, so none shadows
+itself.
 
 ### 4.1 Stencil shadows
 
