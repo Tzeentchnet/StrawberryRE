@@ -949,20 +949,29 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
      * made straight into the renderer's list as the shield's */
     for (int i = 0; i < pp->nt; i++)
         if (pp->tl[i].fn == PART_T_HELIX && pp->tl[i].hx_n >= 2) shq[nh++] = i;
-    int total = ns + nq + nf + nh;
+    /* her wade's steps (0x48ba90, docs/PARTICLE.md §32): two entries of list 4 a timer, each ribbon sorted at its
+     * point Q; made straight into the renderer's list */
+    static int wdq[2 * PART_T_MAX];
+    int nwd = 0;
+    for (int i = 0; i < pp->nt; i++)
+        if (pp->tl[i].fn == PART_T_WADE && pp->tl[i].wd_on) wdq[nwd++] = 2 * i, wdq[nwd++] = 2 * i + 1;
+    int nx = ns + nq + nf + nh;
+    int total = nx + nwd;
     if (!total) return;
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
     static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + HIVEQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 +
-                     SWAYQ_MAX + FLUTTER_N + AREAQ_MAX + PART_T_MAX];
+                     SWAYQ_MAX + FLUTTER_N + AREAQ_MAX + 3 * PART_T_MAX];
     static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + HIVEQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 +
-                       SWAYQ_MAX + FLUTTER_N + AREAQ_MAX + PART_T_MAX];
+                       SWAYQ_MAX + FLUTTER_N + AREAQ_MAX + 3 * PART_T_MAX];
     int n = 0;
     for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets', the
                                          * sprite module's, the clouds' */
         const float *pos;
-        if (i >= ns + nq + nf)
+        if (i >= nx)
+            pos = pp->tl[wdq[i - nx] >> 1].wd_q[wdq[i - nx] & 1];
+        else if (i >= ns + nq + nf)
             pos = pp->tl[shq[i - ns - nq - nf]].pos;
         else if (i >= ns + nq + nf0)
             pos = g_areaq[i - ns - nq - nf0].sort;
@@ -1004,6 +1013,20 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
             PartVert pv[6];
             StsVertex v[6];
             RhiTexture *t;
+            if (i >= nx) {   /* a ribbon of her wade's step: list 4, common image 87..101 */
+                int img;
+                if (pass || !part_wade_quad(&pp->tl[wdq[i - nx] >> 1], wdq[i - nx] & 1, pv, &img) ||
+                    !(t = text_texture(dev, w, img)))
+                    continue;
+                for (int j = 0; j < 6; j++) {
+                    v[j].x = pv[j].x, v[j].y = pv[j].y, v[j].z = pv[j].z;
+                    v[j].color = pv[j].c;
+                    v[j].u = pv[j].u, v[j].v = pv[j].v;
+                }
+                rhi_set_texture(dev, 0, t);
+                rhi_draw_immediate(dev, RHI_TRIANGLES, v, 6, sizeof v[0]);
+                continue;
+            }
             if (i >= ns + nq + nf && pp->tl[shq[i - ns - nq - nf]].fn == PART_T_HELIX) {   /* list 5, image 71 */
                 PartVert hv[66];
                 StsVertex sv[66];
@@ -3376,7 +3399,8 @@ static void class_start(World *w, Obj *o)
 /* The CSTM events' listeners (inst+0x30 slot 0, FORMAT_ANI.md §2.4), as far as they touch the port: the faces (type
  * 7) and the rand() a footstep draws (type 1, rand() % (b - a + 1) for its sound: 0x41ffc0).
  * - the player's 0x454be0: 0 a sound, 1 a footstep unless a type-310 lock is active (0x467c80; the locks start
- *   inactive and only a collected bonus activates one), 6 a sound, 7 her face (0x47c5b0), the others 0x44a9b0;
+ *   inactive and only a collected bonus activates one), 6 her wade's step (0x48c180, docs/PARTICLE.md §32), 7 her
+ *   face (0x47c5b0), the others 0x44a9b0;
  * - the characters' 0x44a9b0 (types 100..102): 0 a sound, 1 a footstep, 5 a random texture frame (none in the data);
  * - type 200's 0x4620d0: 7 its face, the others to the player's listener (0x456be0 -> 0x44cab0(0)).
  * Plain instances never run the window: their slot 5 is empty (and their listener a pure call) */
@@ -3442,6 +3466,16 @@ static void on_event(void *user, const AniEvent *e)
     }
     if (e->type == 1) footstep(e, NULL);
     else if (e->type == 0) ev_sound(e, NULL);
+    else if (e->type == 6 && w->part && e->rec && e->nrec >= 4) {   /* 0x454c47: 0x48c180(her, mask) */
+        int32_t r;
+        memcpy(&r, e->rec, 4);
+        uint32_t mask = r != 0 ? 1u << 25 : 1u << 26, seed0 = crt_rand_seed();
+        float at[3] = { 0, 0, 0 };
+        int ok = part_wade_step(w->part, mask, at);
+        if (w->animlog)
+            fprintf(w->animlog, "WSTEP %d mask=%x node=%d seed=%u,%u at=%.9g,%.9g,%.9g\n", g_facetime, mask, ok, seed0,
+                    crt_rand_seed(), at[0], at[1], at[2]);
+    }
     else if (e->type == 7 && w->player_slot >= 0) {
         Obj *p = &w->obj[w->player_slot];
         if (p->face && p->model >= 0 && e->nrec >= 12)
@@ -4619,6 +4653,16 @@ static void part_log(World *w, int32_t t)
             fprintf(w->animlog, "HELIX %d %d h=%.9g n=%d ax=%g r=%.9g,%.9g ph=%.9g top=%g foot=%.9g,%.9g,%.9g\n", t, i,
                     p->hx_h, p->hx_n, p->hx_ax[1], p->hx_r0, p->hx_r1, p->hx_ph, p->hx_top, p->pos[0], p->pos[1],
                     p->pos[2]);
+        if (p->fn == PART_T_WADE) {   /* her wade's steps (0x48ba90): the step's point, then each ribbon's Q, corners */
+            fprintf(w->animlog, "WRIB %d %d mask=%x on=%d img=%d at=%.9g,%.9g,%.9g", t, i, p->wd_mask, p->wd_on,
+                    p->wd_img, p->wd_at[0], p->wd_at[1], p->wd_at[2]);
+            for (int e = 0; e < 2 && p->wd_on; e++) {
+                fprintf(w->animlog, " q=%.9g,%.9g,%.9g", p->wd_q[e][0], p->wd_q[e][1], p->wd_q[e][2]);
+                for (int c = 0; c < 4; c++)
+                    fprintf(w->animlog, " %.9g,%.9g,%.9g", p->wd_c[e][c][0], p->wd_c[e][c][1], p->wd_c[e][c][2]);
+            }
+            fputc('\n', w->animlog);
+        }
         if (p->fn == PART_T_SHOE || p->fn == PART_T_SHIELD || p->fn == PART_T_BOUNCE)   /* the power-ups' FX */
             fprintf(w->animlog, "POWFX %d %d fn=%d on=%d pw=%.9g,%.9g,%.9g,%d u=%d col=%08x s=%.9g last=%.9g,%.9g,%.9g\n",
                     t, i, p->fn, p->pw_on, p->pw_a, p->pw_b, p->pw_c, p->pw_n, p->pw_u, p->pw_col, p->pw_s, p->last[0],
@@ -4743,6 +4787,14 @@ static int ph_view2(void *c, float m[2][4])
     float ty = -((u[0] * e[0] + u[2] * e[2]) + u[1] * e[1]);
     for (int k = 0; k < 3; k++) m[0][k] = r[k] * s0, m[1][k] = u[k] * s1;
     m[0][3] = s0 * tx, m[1][3] = s1 * ty;
+    return 1;
+}
+/* camera 0's forward +0x24 (0x48ba90's 0x40c280 / 0x40c130 / 0x40dd50: the holder's rows into a buffer) */
+static int ph_cam_f(void *c, float out[3])
+{
+    World *w = c;
+    if (!cam_live(&w->camera)) return 0;
+    memcpy(out, cam_cur(&w->camera)->f, 3 * sizeof *out);
     return 1;
 }
 static GasJet *ph_jet(void *c, int32_t slot)
@@ -11666,7 +11718,7 @@ next_level:
         part_clear(w.part);
         w.part->host = (PartHost){ &w, ph_obj_pos, ph_outfit, ph_img_w, ph_shake, ph_obj_seen, ph_frozen, ph_launch,
                                    ph_jet, wh_eye, ph_obj_d2, ph_marker1, ph_spr_flash, ph_power, ph_her_pos,
-                                   ph_her_node, ph_view2 };
+                                   ph_her_node, ph_view2, ph_cam_f };
         g_nglow = g_npick = 0;
     }
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */

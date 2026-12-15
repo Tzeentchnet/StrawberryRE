@@ -3558,3 +3558,25 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       new lines, with the same 171 rand().
     - **Seen.** VM time 500 holds two of the original's frames and its take came in the second, so the port's
       `--set-pos` (5 or 5.01) puts the take a frame early or late on `--vm-frames`.
+155. ~~Her wade's steps: the splash and the ribbons of her animation event 6 (`0x48c180`, `0x48ba90`).~~ Done
+    2026-12-14 ([docs/PARTICLE.md](PARTICLE.md) §32). From the ROADMAP's "the splash's other callers".
+    - **Found.** Event 6 is in one clip only, her wade's walk 1041 (`MocapCha`), at 0.3 and 0.8 s with the record 0 or
+      1; the player's listener `0x454be0` calls `0x48c180(her, 1 << 26 or 1 << 25)`. That takes a timer of list T
+      (life 10000, update `0x48ba90`) which keeps her marker node's axes 0 and 1 and its point, then splashes there
+      with s = 0.5 and flag 0 (`0x490350`, step 154: 121 rand()). Each frame the update finds the node again; once it
+      is 100 away the timer ends, else it writes two ribbons into the renderer's list 4 (blended, colour 0xff310f48):
+      from the points (0, 0, -12) and (0, -13, -12) of the node now, 10 wide across the camera and the node's axis 2,
+      to the same points at the step, levelled (axis 2 taken as (0, 1, 0)), 10 wide across the camera's forward;
+      the picture is 87 + the distance x 0.15 (14 at most). So her feet leave purple streaks on the floor while
+      she wades. The steps she stands on are kept until she moves 100 away.
+    - **Ported.** `part_wade_step`, `wade_t`, `part_wade_quad` (`src/particle.c`, `src/particle.h`: `PART_T_WADE`,
+      `PartTimer.wd_*`, `PartHost.cam_f`); event 6 in `on_event`, `ph_cam_f` and the ribbons in `draw_particles`
+      (`src/view.c`); `--anim-log` WSTEP and WRIB.
+    - **Checked.** `out/b155/wtr.py` traces the original raw, `out/b155/run.sh` replays it through `out/b155/chk.c`
+      (and the splashes through step 154's). Level_05, her set above 710 at 17 s with "17.7:RIGHT:9", 28 s: 14 steps
+      in both, each within a tick of the original's (her feet within 1.7, step 75); their stored words, the 15
+      splashes' 315 billboards with their seeds, 12,497 drop and 137 flash updates, and the 1,124 updates (2,248
+      ribbons and their pictures) bit-exact. Each step's ribbons end within 1 to 3 ticks of the original's, and the
+      last four stay while she stands, as in the original. Shots at 19.5 s show the purple streaks at her feet in both.
+    - The 60 s logs against step 154 byte-equal on all 15 levels (she does not wade in them); the wade's run equal
+      in line count, its rand()-driven lines moving after the first step's splash.

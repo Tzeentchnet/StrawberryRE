@@ -359,7 +359,9 @@ before `+0x29e`; her update also reads it before the tools, `0x4520ef`), no jump
 request 0: `0x47d107`), and the clip choice `0x47c710` walks as with `+0x29e` (pace threshold 2) with its own requests,
 after the catch mode's and before `+0x29e`'s: the start 7, the walk 8 (rescaled by pace + 0.5 with `+0x7f0`), 19 in
 the half turn, 8 for a scripted walk; from the run (10) and from 0x3ea it goes to 8, and only 0x411 (clip 8) without
-the wade goes back to 4. Nothing else writes it (the hurt does not end it).
+the wade goes back to 4. Nothing else writes it (the hurt does not end it). The walk's clip 1041 carries her
+animation event 6 at each footfall: a small splash and two purple streaks from the foot (`0x48c180`, ported since
+step 155, [PARTICLE.md](PARTICLE.md) §32).
 
 `tools/wadecmp.py [LEVEL] --set-pos T:X,Y,Z --keys ...` breaks on the take (`0x466b20`), the reset (`0x466ae0`, after
 the level's start), the hurt and after her catch (`0x452110`), and writes WADE (take, back), HURT, WD (`+0xd30`, the

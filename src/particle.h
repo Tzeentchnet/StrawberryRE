@@ -85,7 +85,7 @@ typedef struct {
  * 0x49bc30: a spiral of tool 4's take-off or landing (0x49ba20) */
 enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN,
        PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT, PART_T_SHOE, PART_T_SHIELD, PART_T_BOUNCE, PART_T_LOCK,
-       PART_T_HELIX };
+       PART_T_HELIX, PART_T_WADE };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -128,6 +128,15 @@ typedef struct {
      * +0x38 (0 or 3.14), +0x40 a sign nothing reads; hx_n: the points drawn this frame (0 under 2) */
     float hx_ax[3], hx_top, hx_h, hx_r0, hx_r1, hx_ph, hx_sign;
     int32_t hx_n;
+    /* a step of her wade (0x48c180; docs/PARTICLE.md §32): the marker mask +0x20 (1 << 25 or 1 << 26), the node's
+     * axes 0 and 1 at the step +0x24..+0x38 and its point +0x3c; what the update 0x48ba90 gave the draw this frame:
+     * wd_on, the picture (87 + its distance x 0.15, 14 at most), each ribbon's four corners (Q - 5 R, Q + 5 R, the
+     * step's point + 5 A and - 5 A) and its sort point Q */
+    uint32_t wd_mask;
+    float wd_ax[2][3], wd_at[3];
+    uint8_t wd_on;
+    int32_t wd_img;
+    float wd_c[2][4][3], wd_q[2][3];
     int fn;                 /* PART_T_* */
 } PartTimer;
 
@@ -223,6 +232,9 @@ typedef struct {
     /* camera 0's view matrix as the frame set it (0x423200: R+0x20c), its columns x and y: x = ((p.z m[0][2] +
      * p.y m[0][1]) + p.x m[0][0]) + m[0][3], y likewise with m[1]; 0 = none */
     int (*view2)(void *ctx, float m[2][4]);
+    /* camera 0's forward axis (its +0x24: 0x40c280 / 0x40c130, or the render camera 0x4d6300's, through 0x40dd50);
+     * 0 = none */
+    int (*cam_f)(void *ctx, float out[3]);
 } PartHost;
 
 /* the screen's splashes of 0x495cf0 / 0x495e00 (docs/PARTICLE.md §31): an element of 0x5ce128 (0x20 bytes) */
@@ -471,5 +483,13 @@ void part_splash(ParticlePool *pp, const float at[3], float s, int flag);
 void part_splats(ParticlePool *pp, int32_t n, float len, int sw, int sh);
 /* 0x495e00, in the pool's frame before its walk: each splash's growth and fade, and its quad into scr.v */
 void part_splats_tick(ParticlePool *pp, float dt);
+/* 0x48c180(her, mask), her animation event of type 6 (the wade's walk 1041 at 0.3 and 0.8 s, the record 0 or 1 for
+ * mask 1 << 26 or 1 << 25; docs/PARTICLE.md §32): a timer of list T (life 10000) keeps the marker node's axes 0, 1
+ * and point, then the splash 0x490350(the point, 0.5, 0). Its update 0x48ba90 ends it once the node is 100 away and
+ * meanwhile draws two ribbons from the node's points (0, 0, -12) and (0, -13, -12) now to the same points at the
+ * step (list 4, pictures 87..101 by the distance). Returns 0 without the node (the timer is kept, as the original's) */
+int part_wade_step(ParticlePool *pp, uint32_t mask, float at[3]);
+/* ribbon k (0, 1) of a step drawn this frame: 6 vertices (colour 0xff310f48), its picture in *img; 0 = none */
+int part_wade_quad(const PartTimer *t, int k, PartVert out[6], int *img);
 
 #endif

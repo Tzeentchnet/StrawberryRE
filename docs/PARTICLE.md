@@ -288,8 +288,8 @@ renderer's lists 4 and 5 and the pending entry (images 44, 45, 46, 112: GLOWQ), 
 ## 10. Not ported
 
 - List V, and the pool's other users:
-  - the splash `0x490350`'s other callers (§31): type 270's slot 6 `0x461df0`, type 321's `0x456fa0`, and the
-    player's animation event of type 6 (`0x48c180`, a timer of list T with the update `0x48ba90`);
+  - the splash `0x490350`'s other callers (§31): type 270's slot 6 `0x461df0` and type 321's `0x456fa0` (her
+    animation event 6 is ported since step 155, §32);
   - the dashboard's particles `0x494190` / `0x4943a0` (the take's burst starts them, §13.3);
   - the menus' particles (`0x49b710`);
   - list M's other user `0x49c570`.
@@ -1077,7 +1077,8 @@ The wade's take (type 325, `0x466b20`, [TOOLS.md](TOOLS.md) §6.4) calls, after 
 
 **The splash** `0x490350(at, s, flag)` takes 21 billboards of list B. The other callers pass s = 1 and flag 0
 (type 270's slot 6 `0x461df0` at a point 35 above, type 321's `0x456fa0` at its `+0x17c`'s `+0xc`) or s = 0.5
-(`0x48c180`, the player's animation event of type 6); none of them is ported (§10).
+(`0x48c180`, the player's animation event of type 6, ported since step 155: §32); types 270's and 321's are not
+(§10).
 
 - 20 drops (6 rand() each): life rand01 × 0.25 + 0.75 (`0x4bbf5c`, `0x4bc4f0`), the update `0x490580`, list 4,
   image 77 (`+ 0x5dd8`), uv 0, a turn of rand() % 512, side (s × 40 − s × 25) × rand01 + s × 25 (`0x4bd2c4`,
@@ -1138,3 +1139,53 @@ and the original's set-pos lands after the first one's physics. Shots at 5.4 s: 
 both (at other places: the rand() stream on Level_03 was already off); the port's view of her at 5.1 s shows the
 purple flash. The 60 s logs against step 153 byte-equal on all 15 levels, and the take's own run equal but for the
 new lines (the same 171 rand(), the same seed at its end).
+
+## 32. Her wade's steps: the splash and the ribbons (list T, list 4)
+
+Her animation event of type 6 is in one clip, her wade's walk 1041 (`MocapCha`), at 0.3 and 0.8 s, with the record
+0 or 1 (one u32). The player's listener `0x454be0` calls `0x48c180(her, mask)` with mask 1 << 26 for 0 and 1 << 25
+for 1 (two of her marker nodes, `N+0xc`).
+
+**The step** `0x48c180` takes a timer of list T (`0x48dd80`): +0 the life 10000 (`0x461c4000`), +4 0, the update
+`0x48ba90`, +0x1c her, +0x20 the mask. Then `0x452ee0(0)`, `0x435360(mask, B, 2)`: the world matrix of her first
+mesh node holding the mask, as 12 floats (rows 0..2 the axes, row 3 the point; −1 when her body was not posed this
+frame, `+0x64` against the frame's counter). With it, +0x24..+0x38 = rows 0 and 1, +0x3c = the point, and the
+splash `0x490350(the point, 0.5, 0)` (§31: 20 drops and a flash of 74, 75, 76, 121 rand()). Without it the timer is
+kept with its words as they were.
+
+**The update** `0x48ba90` finds the node again (`0x452ee0(0)`: player 0, not +0x1c); without it nothing happens
+this frame. Its distance d from +0x3c, sqrt((z z + y y) + x x): past 100 (`0x4bb258`) +0 = 0 and the timer ends;
+else
+
+- the picture: fistp(d × 0.15) (`0x4befdc`), 14 at 15, through the table `0x4d21e8` (0x10057..0x10065, & 0xffff):
+  the common images 87..101;
+- for the two points (a, b, c) = (0, 0, −12) and (0, −13, −12) (`0x4d2224`): Q, the point through the node now,
+  ((B6 c + B0 a) + B3 b) + B9 and so on, and P, the point through the step's levelled matrix (rows +0x24, +0x30,
+  (0, 1, 0), +0x3c): x ((r1x b + r0x a) + px) + 0, y ((r1y b + r0y a) + py) + c, z as x;
+- N = the node's axis 2 (B6..B8), negated when (0, 1, 0) · it is below 0; C = camera 0's forward (its `+0x24`,
+  through `0x40c280` / `0x40c130` / `0x40dd50` into a buffer at +0x18), normalized ((z z + y y) + x x); R = N × C
+  and F = C × R, normalized; W = C again, A = (0, 1, 0) × W and G = W × A, normalized (each when its length is above
+  0, `0x4bb23c`, by 1 / it, `0x4bb250`);
+- the ribbon for each point: the corners Q − 5 R (`0x4bbdd4`), Q + 5 R, P + 5 A, P − 5 A, the last three through
+  `0x485cf0(M, v, out)` (v through rows 0..2 of M plus row 3, ((M6 vz + M3 vy) + M0 vx) + M9 for x, ((M7 vz + M1 vx)
+  + M4 vy) + M10 for y, ((M8 vz + M2 vx) + M5 vy) + M11 for z) with M the matrix (R, F, C, Q) or (A, G, W, P) and v =
+  (±5, 0, 0) (`0xc0a00000`, `0x40a00000`), into an entry of the renderer's list 4 (`0x48c250(image, 4, 0x18, 0)`:
+  blended, all cameras, 24 bytes a vertex; +0x34 6 vertices, +0x18 sorted at Q, +0x24 a radius of 300): v0 = Q − 5 R
+  (0, 0), v1 = Q + 5 R (1, 0), v2 = v3 = P + 5 A (1, 1), v4 = P − 5 A (0, 1), v5 = v0 (0, 0), all 0xff310f48.
+
+So each step of her wade leaves two purple streaks 10 wide from her foot to where it stepped, whose picture follows
+how far the foot has gone; they go once it is 100 away, and the steps she stands on stay until she moves.
+
+**The port** (step 155): `part_wade_step`, `wade_t` and `part_wade_quad` (`PART_T_WADE`, `PartTimer.wd_*`; the
+camera's forward through the host's `cam_f`) in `src/particle.c`; event 6 in `on_event`, `ph_cam_f` and the ribbons
+in `draw_particles`' blended pass (`src/view.c`). `--anim-log`: `WSTEP t mask= node= seed=before,after at=` for each
+step, and `WRIB t i mask= on= img= at=` with each ribbon's Q and four corners for each timer of the frame.
+
+**Checked** with `out/b155/wtr.py LEVEL S DIR [--keys ...] [--setpos T:X,Y,Z] [--shot T]` (the step's entry and node
+buffer, the update's timer, node and camera buffers, its ends and each ribbon's corners as raw words; the splash's
+lines as in §31) and `sh out/b155/run.sh TRACE` (`out/b155/chk.c` runs them through `src/particle.c`, then step 154's
+check for the splashes). Level_05, her set above 710 at 17 s, "17.7:RIGHT:9", 28 s: 14 steps in both, each within
+a tick of the original's; their stored words, the 15 splashes' 315 billboards, 12,497 drop and 137 flash updates, and
+1,124 updates of the steps (2,248 ribbons with their pictures), bit-exact; each step's end within 1 to 3 ticks of the
+original's. Shots at 19.5 s: the purple streaks at her feet in both. The 60 s logs against step 154 byte-equal on
+all 15 levels.

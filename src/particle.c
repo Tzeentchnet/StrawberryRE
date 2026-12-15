@@ -1798,6 +1798,142 @@ int part_helix_verts(const PartTimer *t, PartVert out[66])
     return 6 * (n - 1);
 }
 
+/* 0x48c180(her, mask): 0x48dd80, +0 = 10000 (0x461c4000), +4 = 0, +0x4c 0x48ba90, +0x1c her, +0x20 the mask; then
+ * 0x452ee0(0), 0x435360(mask, B, 2): with the node, +0x24..+0x38 = B's rows 0 and 1, +0x3c = its point, and the
+ * splash 0x490350(the point, 0.5 (0x3f000000), 0) */
+int part_wade_step(ParticlePool *pp, uint32_t mask, float at[3])
+{
+    PartTimer *t = take_t(pp);
+    if (!t) return 0;
+    t->life = 10000.0f;
+    t->fn = PART_T_WADE;
+    t->wd_mask = mask;
+    t->wd_on = 0;
+    float m[3][4];
+    if (!pp->host.her_node || !pp->host.her_node(pp->host.ctx, mask, m)) {
+        /* the original's +0x24.. keep the slot's last user's words; the port's start far away, so the first update
+         * ends it */
+        for (int k = 0; k < 3; k++) t->wd_ax[0][k] = t->wd_ax[1][k] = 0, t->wd_at[k] = 1e30f;
+        return 0;
+    }
+    for (int k = 0; k < 3; k++) {
+        t->wd_ax[0][k] = m[k][0], t->wd_ax[1][k] = m[k][1];
+        t->wd_at[k] = at[k] = m[k][3];
+    }
+    part_splash(pp, at, 0.5f, 0);
+    return 1;
+}
+
+/* 0x485cf0(M, v, out): v through the rows M[0..2], plus M[3] */
+static void wade_xf(const float M[4][3], const float v[3], float out[3])
+{
+    out[0] = (float)((float)((float)(M[2][0] * v[2]) + (float)(M[1][0] * v[1])) + (float)(M[0][0] * v[0])) + M[3][0];
+    out[1] = (float)((float)((float)(M[2][1] * v[2]) + (float)(M[0][1] * v[0])) + (float)(M[1][1] * v[1])) + M[3][1];
+    out[2] = (float)((float)((float)(M[2][2] * v[2]) + (float)(M[0][2] * v[0])) + (float)(M[1][2] * v[1])) + M[3][2];
+}
+
+/* v /= |v| when |v| > 0 (0x4bb23c, 1 / it: 0x4bb250); len is the sum of squares in the original's order */
+static void wade_unit(float v[3], float len2)
+{
+    float l = sqrtf(len2);
+    if (l > 0.0f) {
+        float inv = 1.0f / l;
+        v[0] = inv * v[0], v[1] = inv * v[1], v[2] = inv * v[2];
+    }
+}
+
+/* 0x48ba90: her node again (none: nothing this frame); its distance d from the step's point, the sum ((z z + y y) +
+ * x x); past 100 (0x4bb258) +0 = 0. Else the picture 87 + fistp(d x 0.15) (0x4befdc; 14 at 15, the table 0x4d21e8);
+ * for the points (a, b, c) = (0, 0, -12), (0, -13, -12) (0x4d2224): Q now through the node, P at the step through its
+ * axes 0 and 1 and (0, 1, 0); N = the node's axis 2, turned up; C = camera 0's forward, R = N x C and F = C x R; W =
+ * C, A = (0, 1, 0) x W and G = W x A, each normalized; the ribbon Q - 5 R (0x4bbdd4), Q + 5 R, P + 5 A, P - 5 A (A
+ * and R through 0x485cf0 with (5, 0, 0) and (-5, 0, 0)) into the renderer's list 4 (0x48c250(image, 4, 0x18, 0):
+ * 6 vertices, sorted at Q with a radius of 300) */
+static void wade_t(ParticlePool *pp, PartTimer *t)
+{
+    t->wd_on = 0;
+    float m[3][4];
+    if (!pp->host.her_node || !pp->host.her_node(pp->host.ctx, t->wd_mask, m)) return;
+    float B[4][3];   /* the original's buffer: rows 0..2 the axes, row 3 the point */
+    for (int j = 0; j < 4; j++)
+        for (int k = 0; k < 3; k++) B[j][k] = m[k][j];
+    float dx = t->wd_at[0] - B[3][0], dy = t->wd_at[1] - B[3][1], dz = t->wd_at[2] - B[3][2];
+    float d = sqrtf((float)((float)((float)(dz * dz) + (float)(dy * dy)) + (float)(dx * dx)));
+    if (!(d <= 100.0f)) {   /* jne when C0 | C3: below, equal or unordered */
+        t->life = 0;
+        return;
+    }
+    int32_t n = fistp_f((float)(d * 0.150000006f));
+    if (n >= 15) n = 14;
+    t->wd_img = 87 + n;   /* 0x10057.. & 0xffff: the common bank (0x50ba1c, 0x138 a record) */
+    float S[4][3] = { { t->wd_ax[0][0], t->wd_ax[0][1], t->wd_ax[0][2] },
+                      { t->wd_ax[1][0], t->wd_ax[1][1], t->wd_ax[1][2] },
+                      { 0.0f, 1.0f, 0.0f },
+                      { t->wd_at[0], t->wd_at[1], t->wd_at[2] } };
+    static const float off[2][3] = { { 0.0f, 0.0f, -12.0f }, { 0.0f, -13.0f, -12.0f } };
+    float Q[2][3], P[2][3];
+    for (int e = 0; e < 2; e++) {
+        float a = off[e][0], b = off[e][1], c = off[e][2];
+        for (int k = 0; k < 3; k++)
+            Q[e][k] = (float)((float)((float)(B[2][k] * c) + (float)(B[0][k] * a)) + (float)(B[1][k] * b)) + B[3][k];
+        P[e][0] = (float)((float)((float)(S[1][0] * b) + (float)(S[0][0] * a)) + S[3][0]) + 0.0f;
+        P[e][1] = (float)((float)((float)(S[1][1] * b) + (float)(S[0][1] * a)) + S[3][1]) + c;
+        P[e][2] = (float)((float)((float)(S[1][2] * b) + (float)(S[0][2] * a)) + S[3][2]) + 0.0f;
+    }
+    /* N: axis 2, against (0, 1, 0) */
+    const float U[3] = { 0.0f, 1.0f, 0.0f };
+    float N[3] = { B[2][0], B[2][1], B[2][2] };
+    float dot = (float)((float)(U[2] * B[2][2]) + (float)(U[1] * B[2][1])) + (float)(U[0] * B[2][0]);
+    if (dot < 0.0f) N[0] = -B[2][0], N[1] = -B[2][1], N[2] = -B[2][2];
+    float f[3] = { 0.0f, 0.0f, 1.0f };
+    if (pp->host.cam_f) pp->host.cam_f(pp->host.ctx, f);
+    float C[3] = { f[0], f[1], f[2] };
+    float L2 = (float)((float)(f[2] * f[2]) + (float)(f[1] * f[1])) + (float)(f[0] * f[0]);
+    wade_unit(C, L2);
+    float R[3] = { (float)(C[2] * N[1]) - (float)(C[1] * N[2]), (float)(C[0] * N[2]) - (float)(C[2] * N[0]),
+                   (float)(C[1] * N[0]) - (float)(C[0] * N[1]) };
+    wade_unit(R, (float)((float)(R[0] * R[0]) + (float)(R[2] * R[2])) + (float)(R[1] * R[1]));
+    float F[3] = { (float)(R[2] * C[1]) - (float)(C[2] * R[1]), (float)(C[2] * R[0]) - (float)(R[2] * C[0]),
+                   (float)(R[1] * C[0]) - (float)(C[1] * R[0]) };
+    wade_unit(F, (float)((float)(F[2] * F[2]) + (float)(F[1] * F[1])) + (float)(F[0] * F[0]));
+    float W[3] = { f[0], f[1], f[2] };
+    wade_unit(W, L2);
+    float A[3] = { (float)(W[2] * U[1]) - (float)(U[2] * W[1]), (float)(U[2] * W[0]) - (float)(W[2] * U[0]),
+                   (float)(W[1] * U[0]) - (float)(U[1] * W[0]) };
+    wade_unit(A, (float)((float)(A[2] * A[2]) + (float)(A[1] * A[1])) + (float)(A[0] * A[0]));
+    float G[3] = { (float)(W[1] * A[2]) - (float)(W[2] * A[1]), (float)(W[2] * A[0]) - (float)(W[0] * A[2]),
+                   (float)(W[0] * A[1]) - (float)(W[1] * A[0]) };
+    wade_unit(G, (float)((float)(G[2] * G[2]) + (float)(G[1] * G[1])) + (float)(G[0] * G[0]));
+    static const float vm[3] = { -5.0f, 0.0f, 0.0f }, vp[3] = { 5.0f, 0.0f, 0.0f };   /* 0xc0a00000, 0x40a00000 */
+    for (int e = 0; e < 2; e++) {
+        float Mc[4][3], Ms[4][3];
+        for (int k = 0; k < 3; k++) {
+            Mc[0][k] = R[k], Mc[1][k] = F[k], Mc[2][k] = C[k], Mc[3][k] = Q[e][k];
+            Ms[0][k] = A[k], Ms[1][k] = G[k], Ms[2][k] = W[k], Ms[3][k] = P[e][k];
+        }
+        for (int k = 0; k < 3; k++) t->wd_c[e][0][k] = Q[e][k] - (float)(R[k] * 5.0f);   /* [ebp-0x100] */
+        wade_xf(Ms, vm, t->wd_c[e][3]);   /* [ebp-0xdc] */
+        wade_xf(Mc, vp, t->wd_c[e][1]);   /* [ebp-0xf4] */
+        wade_xf(Ms, vp, t->wd_c[e][2]);   /* [ebp-0xe8] */
+        memcpy(t->wd_q[e], Q[e], sizeof Q[e]);
+    }
+    t->wd_on = 1;
+}
+
+/* 0x48c112..: v0 = c0 (0, 0), v1 = c1 (1, 0), v2 = v3 = c2 (1, 1), v4 = c3 (0, 1), v5 = c0 (0, 0) */
+int part_wade_quad(const PartTimer *t, int k, PartVert out[6], int *img)
+{
+    if (t->fn != PART_T_WADE || !t->wd_on || k < 0 || k > 1) return 0;
+    static const int ci[6] = { 0, 1, 2, 2, 3, 0 };
+    static const float uv[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 1, 1 }, { 0, 1 }, { 0, 0 } };
+    for (int j = 0; j < 6; j++) {
+        const float *c = t->wd_c[k][ci[j]];
+        out[j] = (PartVert){ c[0], c[1], c[2], 0xff310f48u, uv[j][0], uv[j][1] };
+    }
+    *img = t->wd_img;
+    return 1;
+}
+
 /* 0x492c80 */
 /* 0x49d760, one of message 1510's: with a the age (life 1), (c, s) the tables' turn idx (+0x58) normalized and k
  * its speed (+0x5c): v = (a k c, 0, a k (s - a^2)), turned by the frame of its way (+0x6c, 0x489640), then by the
@@ -2108,6 +2244,7 @@ void part_frame(ParticlePool *pp, float dt)
             else if (t->fn == PART_T_BOUNCE) bounce_t(pp, t);
             else if (t->fn == PART_T_LOCK) lock_t(pp, t, dt);
             else if (t->fn == PART_T_HELIX) helix_t(t, dt);
+            else if (t->fn == PART_T_WADE) wade_t(pp, t);
             else if (t->fn == PART_T_JET && pp->host.jet) {   /* 0x460f00 */
                 GasJet *j = pp->host.jet(pp->host.ctx, t->jet_idx);
                 if (j) gasjet_puff(j, &t->life, t->age, t->pos, &t->jet);
