@@ -3744,3 +3744,16 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       script sends them either: the 16 levels' code sends 302 1,456 times, all with sub-ids 40..50 or 100.
     - Nothing to port. Of the slot-36 callers GASJET.md §10 listed, only `0x45b2c0` (type 10's projectiles, which no
       script makes) remains unported.
+161. ~~The cartoon outlines.~~ Done 2026-12-15 ([docs/FORMAT_VSH.md](FORMAT_VSH.md) §6.1). From the ROADMAP's "cartoon
+    outlines, the shader-less paths of the non-skinned meshes (`0x444870`, `0x445a40`)".
+    - **Found: the original never draws them.** The outline is `0x426bc0`'s second draw, for render nodes of type 5
+      in `0x425c00`'s lists. Only `0x445a40` makes such nodes, and `0x443320` calls it only for a mode-5 instance
+      (`+0x128` bit `0x20`) whose mesh object has `+8` clear. The `.ins` loader sets `+8` = 1 (`0x41f690(1)`)
+      whenever the renderer has vertex shaders and the level's `.hsm` opens (`0x447260`), which is every level of
+      every install. Without vertex shaders `+8` is 0, but `0x443320` then clears bits `0x60` at every draw, so
+      `0x444870` runs instead. The other stores of a type 5 (`0x42b7cf`, `0x42cbbf`, `0x471aa0`) are states of other
+      state machines.
+    - So the outline, the inline toon (`0x426bc0`, `0x4274b0`'s per-node draw) and, where vertex shaders exist, the
+      non-skinned paths are dead code. That agrees with RENDER_STATES.md's logs (no draw of those programs in 24.6 M).
+      Nothing to port; the ROADMAP's item is gone, and USAGE.md no longer lists the outlines (or the shadows, drawn
+      since step 115) as missing.

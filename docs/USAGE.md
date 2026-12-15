@@ -92,7 +92,7 @@ the installed data: the level with its scripts, the player, the NPCs, the tools,
 and subtitles, the HUD and the menus. `--view LvlMenu` starts as the game does (logo videos, language page, save slots)
 and moves between levels as the game does. It is played with the keyboard, using the original's keys
 ([INPUT.md](INPUT.md)); game controllers are not supported yet. It is a developer viewer, not the finished game: the
-cartoon outlines, the shadows, most particles, some objects and some camera motions are missing, and it has no settings
+some shadows, some particles, some objects and some camera motions are missing, and it has no settings
 page. [ROADMAP.md](../ROADMAP.md) Phase 5 lists what is left. Compare against the original before reporting a bug.
 
 - **Renderer.** It draws through Direct3D 11, or Vulkan when D3D11 cannot start (`--renderer d3d11|vulkan` picks one,

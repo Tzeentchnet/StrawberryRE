@@ -272,7 +272,31 @@ still × the texture through stage 0. `c11.z` = 5 is not read.
 
 **Live, the setup of `0x4274b0` (site `0x427897`) ran in every scene, but its per-node upload (`0x4279b4`) never did,
 and `0x426bc0` never ran.** No type-5 node passed the masks in these scenes, so the characters get their cel look
-from `SkinnedCartoon` and the ramp alone, **with no outline**. Which objects are type 5, if any, is still open (§9).
+from `SkinnedCartoon` and the ramp alone, **with no outline**. No object is ever type 5 (§6.1).
+
+### 6.1 Why no type-5 node exists (step 161, 2026-12-15)
+
+Only `0x445a40` makes type-5 nodes (`0x445fc7`, stride 0x24, FVF `0x152`); the other stores of 5 at a pointer's
+offset 0 (`0x42b7cf`, `0x42cbbf`, `0x471aa0`) are states of other state machines. `0x443320` calls it for an instance
+with bit `0x20` whose mesh object `[+0x14c]+0x6c` has `+8` clear:
+
+| `+8` | `+0x128 & 0x20` | path |
+|---|---|---|
+| 1 | set | `0x442790`(…, 5, …): type-7 nodes, `SkinnedCartoon` |
+| 1 | clear | `0x442790`(…, 7, …): type-7 nodes, `2bones_skin` |
+| 0 | set | `0x445a40`: type-5 nodes, the inline toon and, in `0x425c00`'s lists, the outline |
+| 0 | clear | `0x444870` + `0x446420`: fixed function |
+
+The `.ins` loader makes that object at `0x41d883` or `0x41daa1`. With the renderer's `+0x494` set (its ctor
+`0x419f65`), vertex shaders (`Renderer+0x29`) and the level's `.hsm` present (`0x447260` only opens it), it takes
+`0x41daa1`: the ctor `0x41eab0` → `0x41f690(1)` sets `+8` = 1 (`0x41f69f`) and nothing clears it. Without vertex
+shaders `0x419f90` clears `+0x494` and `0x41d8bd` sets `+8` = 0, but then `0x443320` clears bits `0x60` of `+0x128`
+at every draw (`0x443378`) before it chooses, so `0x444870` runs, not `0x445a40`. Every install has the `.hsm` of all
+16 levels, and every model is in it (FORMAT_HSM.md §6). So neither case makes a type-5 node: the outline
+(`0x426bc0`'s second draw) and the inline toon are dead code, as are the non-skinned paths wherever vertex
+shaders exist. This agrees with the logs: no draw of the outline or toon programs in 24.6 M logged draws
+(RENDER_STATES.md §4.3). The port keeps `vs_toon` / `vs_outline` and their pipeline entries but draws nothing
+with them.
 
 ## 7. The ramp texture `[0x50c580]`
 
@@ -309,8 +333,8 @@ Open:
 
 1. *Answered (§4.4):* mode 5 is bit `0x20` of the instance's `+0x128`, set by messages 1191/1192/60 and by the
    classes that take an object over. The characters are mode 5; the props are mode 7.
-2. Whether any level, cutscene or mini-game has type-4 (lit) or type-5 (outlined) render nodes. The other nine levels
-   and the cutscenes were not probed.
+2. Whether any level, cutscene or mini-game has type-4 (lit) render nodes. The other nine levels and the cutscenes
+   were not probed. *Type 5 answered (§6.1): never, so the outline is never drawn.*
 3. *Answered (§4.4):* `c5` is the instance colour `+0x134` (0x404040 by default, message 65); `c6` is 1 or the
    renderer's ambient × 0.5, with the alpha in `c6.w` ([FADE.md](FADE.md)).
 4. The contents of the bone matrices (FORMAT_ANI.md §7 item 3): the upload side is §4.1, and the pose maths is not

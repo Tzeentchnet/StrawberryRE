@@ -208,7 +208,8 @@ draw nothing. To confirm on screen together with §4.1.
 
 ### 4.3 The node programs' entries (unseen)
 
-`straight`, `lightsource` and the inline toon/outline (FORMAT_VSH.md §5, §6) never drew in these runs, but the
+`straight`, `lightsource` and the inline toon/outline (FORMAT_VSH.md §5, §6) never drew in these runs (the toon and
+outline never can: FORMAT_VSH.md §6.1), but the
 exe has them, so the list carries five entries for them, after the 32 measured ones: `NODE_STRAIGHT` (`0x424810`),
 `NODE_LIGHTSOURCE` (`0x4253a6`), `NODE_TOON` (`0x42713f`, stage 1 `MODULATE`: `RHI_PS_TOON`), `NODE_OUTLINE`
 (`0x42718f`, `CULLMODE CCW`) and `NODE_TOON_2X` (`0x427a75`, `MODULATE2X`: `RHI_PS_CARTOON`), all with
