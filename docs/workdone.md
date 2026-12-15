@@ -3778,3 +3778,11 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       writes it. Kinds 4, 7 and 9 come only from messages 527, 524 and 525. Kind 8 is never set.
     - No script on the 16 levels sends 520, 524, 525 or 527, and no code puts those ids in a message.
     - Nothing to port; CAMERA.md's tables say so.
+
+164. ~~Type 11's `+0x164` bit 0x800 and its messages 342..344 and 346.~~ Done 2026-12-15 ([docs/TOOLS.md](TOOLS.md)
+    §10.9).
+    - **Found: neither is used.** `0x44e06a` and `0x473fc6`, which the ROADMAP called her aim, are in the menus' item
+      lists `0x44df50` and `0x473610` and test a menu item's flags. A scan of every load of a `+0x164` field for a
+      test of 0x800 finds none: the box's slot 2 and hit write the bit and nothing reads it. The 16 levels' scripts
+      never send 342, 343, 344 or 346, and no code stores those ids.
+    - Nothing to port.

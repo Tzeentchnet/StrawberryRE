@@ -1060,8 +1060,9 @@ original's floor), state 2 at 6.26 s, 3 at 6.27 s and back at 9.28 s, as the ori
 9.38 s (she lands 0.1 s sooner); 201 steps of the pieces in the 2 s. The inits step the load's stream by 474, 42 and
 132 draws on Level_02, 04 and 05.
 
-**Not ported.** `+0x164` bit 0x800, read by her aim (`0x44e06a`, `0x473fc6`); messages 342, 343, 344 and 346 (no
-script sends them); `0x46f7b0`, the hit and the break from the projectile pool (`0x45b0a0`), which never runs.
+**Not ported.** `+0x164` bit 0x800, which nothing reads (step 164: `0x44e06a` and `0x473fc6`, once taken for her aim,
+test a menu item's flags in the item lists `0x44df50` and `0x473610`, MENU.md §5); messages 342, 343, 344 and 346
+(no script or code sends them); `0x46f7b0`, the hit and the break from the projectile pool (`0x45b0a0`), which never runs.
 
 ### 10.10 Type 303, the fireflies
 
