@@ -3769,3 +3769,12 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - The port already casts from the object itself and from her first body only; `src/view.c`'s comment now says
       why. The ROADMAP's lone "particles" left from the old renderer item went with it: the particle work left is
       the pool's list V item.
+
+163. ~~The camera's motions no script uses (kinds 1, 4, 7, 8 and 9).~~ Done 2026-12-15 ([docs/CAMERA.md](CAMERA.md)
+    §9.1).
+    - **Found: none of them shows.** The kind M+0x198 is written only by `0x40df00`. Kind 1, a fly camera (`0x40e0d0`:
+      six inputs × the camera's axes × 500 × 0.1), is set by message 520 and, at every level's load (`0x40bed0`), on the
+      render camera `0x4d6300`, which no viewport uses: `[0x4da4e8]` is −1 from that same function and nothing else
+      writes it. Kinds 4, 7 and 9 come only from messages 527, 524 and 525. Kind 8 is never set.
+    - No script on the 16 levels sends 520, 524, 525 or 527, and no code puts those ids in a message.
+    - Nothing to port; CAMERA.md's tables say so.

@@ -105,14 +105,14 @@ with dt 0. M+0x1504 is the motion's eye.
 
 | Kind | Message | Object, vtable, update | |
 |---|---|---|---|
-| 1 | — | M+0x19c, `0x4bbd88`, `0x40e0d0` | not used by the scripts |
+| 1 | 520 [cam, inst] | M+0x19c, `0x4bbd88`, `0x40e0d0` | a fly camera (§9.1); never seen |
 | 2 | 521 [cam, inst] | M+0x1a0, `0x4bbd84`, `0x410d40` | the eye at the instance's slot-16 vector (M+0x10) |
 | 3 | 522 [cam, inst, path, speed] | M+0x1a4, `0x4bbd80`, `0x410c70` | the slide, §3.2 |
 | 4 | 527 [cam, inst, path] | M+0x1a8 | "SET_CAMERA_MOTION_RACE" (`0x40c600`); no script sends it |
 | 5 | 523 [cam, inst, path, a, b], 530 [.., c] | M+0x20c, `0x4bbd7c`, `0x4108a0` | the rail, §3.3 |
 | 6 | 526 [cam, inst] | M+0x210, `0x4bbd78`, `0x40fd00` | the circle, §3.4 |
 | 7 | 524 | M+0x21c, `0x4bbd74`, `0x410670` | not ported; no script sends it |
-| 8 | — | M+0x220, `0x4bbd70`, `0x410440` | not ported |
+| 8 | — | M+0x220, `0x4bbd70`, `0x410440` | nothing sets it (§9.1) |
 | 9 | 525 (→ 526) | M+0x230 | a camera behind her that the second stick turns, §3.6; nothing sets it; not ported |
 | 10 | 528 [cam, inst] | M+0x1330, `0x4bbd6c`, `0x40ed60` | the 2DCAMERA, §4 |
 
@@ -376,7 +376,7 @@ neither. The scripts send 500–504, 506, 521–523, 526, 528, 550, 560, 563 and
 | 522 | [cam, inst, path, speed] | kind 3 (`0x40c510`) |
 | 523, 530 | [cam, inst, path, a, b(, c)] | kind 5 (`0x40c6e0`, c 0.5 for 523) |
 | 526 | [cam, inst] | kind 6 (`0x40c800`) |
-| 524, 525, 527 | | kinds 7, 9 (→ 526 by RouteMessage), 4: not ported |
+| 520, 524, 525, 527 | | kinds 1, 7, 9 (→ 526 by RouteMessage), 4: never sent (§9.1), not ported |
 | 540, 541, 542 | [cam, a, b, c], [cam], [cam] | kind 9's parameters, kept and put back (§3.6); not ported |
 | 550 | [cam, inst] | holder C |
 | 560 | [cam, p, v, kind, n] | the 2DCAMERA's parameters |
@@ -556,7 +556,7 @@ movecmp Level_02 has one tick fewer within 1 unit (953 of 973, 954 before), and 
 
 ## 9. Not ported
 
-- Kinds 1, 4, 7, 8 and 9 (messages 524, 525, 527; no script sends them): the selected holder keeps its last picture.
+- Kinds 1, 4, 7, 8 and 9: never seen in the game (§9.1), so not ported.
 - Kind 6's ray passes no object by its `+8` 0x100 (`0x40fcd0`), and the push `0x415360` after a hit is not ported
   (the ray runs only in the setter's pass, whose eye the next frame replaces).
 - The second stick's x outside MG_02's kind 6 (kind 9 alone reads it), and messages 540..542 (§3.6).
@@ -568,3 +568,20 @@ movecmp Level_02 has one tick fewer within 1 unit (953 of 973, 954 before), and 
 - Holder A's yaw and pitch.
 - The follow writes its lead into the target vector. For objects other than the player, the viewer refreshes that
   vector every tick, so the write does not last.
+
+### 9.1 Why kinds 1, 4, 7, 8 and 9 never show (step 163, 2026-12-15)
+
+The kind is M+0x198, written only by `0x40df00`. Its callers: the setters of kinds 2, 3, 5, 6 and 10, the ctor
+`0x40dc20` (kind 0), and
+
+- kind 1: `0x40c410`, message 520 [cam, inst] (`0x40d260`'s case 7, byte table `0x40db04`), and `0x40bed0` at the
+  level's load (`0x406a99`), on the render camera `0x4d6300`. Its update `0x40e0d0` is a fly camera: six inputs
+  (`+0`..`+0x14`: forward, back, and the other two axes both ways) × the camera's axes × 500 × 0.1. The render camera
+  is used only when `[0x4da4e8]` names the viewport (`0x40c280`, `0x40c339`, `0x4360e3`), and `0x40bed0` sets it to
+  −1, its only writer;
+- kinds 4, 7 and 9: `0x40c600`, `0x40cb00`, `0x40cc10`, from messages 527, 524 and 525 only (525 is also routed to
+  526 first);
+- kind 8: nothing.
+
+No level's script sends 520, 524, 525 or 527 (`out/b142/msgid.py` on all 16), and no code stores those ids in a
+message (only 560, her loss's). So a holder the player sees is never in kinds 1, 4, 7, 8 or 9.
