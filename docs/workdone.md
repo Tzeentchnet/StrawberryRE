@@ -355,6 +355,45 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       ([docs/SOUND.md](SOUND.md)). The characters are drawn with `SkinnedCartoon` and the key light since 2026-12-04, with the
       original's constants on every object compared (FORMAT_VSH.md §4.4)*
 
+### Phase 7: Game logic (in progress: what is done so far)
+
+None of the five roadmap items is finished. Most of the game logic was ported early, step by step under Phase 5's
+"the game drawn in `--view`", because the renderer cannot be checked against the original without the logic that
+moves what it draws. `StrawberryRE.exe --view LvlMenu` therefore already plays the game from its logos to its end
+with the keyboard ([USAGE.md](USAGE.md) §7). This section records, item by item, what of Phase 7 that work covers;
+what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, version 0.6.0).
+
+- (partly done) **1. Boot flow.** *The logo videos, then the story videos 10 and 20, skippable (Phase 6,
+  [docs/VIDEO.md](VIDEO.md)). The menus: the language page and the main menu (step 50), the front end (51), the pause
+  in a game (52), the level requests and App::Frame's level change (53), the save pages and Continue (54), all 44
+  pages and page 0's action (60), all through the original's action tables (64); [docs/MENU.md](MENU.md). Left: the
+  game build itself (today it is `--view LvlMenu`), and the saves and difficulty checked as a whole game*
+- (partly done) **2. `Garden` + player controller, follow camera, collision.** *Her clips, walk, jump, fall, slide
+  and bumpers (steps 33–36), the walls (38, in float since 114), the slide (39), her input (65), her state machine, the
+  tools in use (70, 71, [docs/TOOLS.md](TOOLS.md)), her loss, SaveAuto and the reset list (120, 121), all in the
+  original's x87 precision since steps 103–109 ([docs/PLAYER_MOVE.md](PLAYER_MOVE.md)). The game camera (62), its
+  shake and the second stick (87), her camera vector (88), in float (107; [docs/CAMERA.md](CAMERA.md)). Collision on
+  the press nodes only, as WoodyRE's notes say: the floor, wall and ray queries ([docs/RAY.md](RAY.md)), the soft
+  presses ([docs/SOFT_PRESS.md](SOFT_PRESS.md)), the objects the queries skip (139). Left: the last frames that drift
+  on fresh runs (ROADMAP §7 items 1–2)*
+- (partly done) **3. `Level_01`…`Level_08`.** *The NPCs and their paths ([docs/NPC.md](NPC.md)), their hurt (76) and
+  what they carry (156); the camera motions the scripts use (82); the dialogue cards and their camera (122,
+  [docs/DIALOG.md](DIALOG.md)), the faces ([docs/FACE.md](FACE.md)), the voices and subtitles
+  ([docs/VOICE.md](VOICE.md), [docs/TEXT.md](TEXT.md)); the collectibles, keys, gift boxes and power-ups
+  ([docs/COLLECT.md](COLLECT.md); 124, 145, 146); the hurt and its kinds (72, 74); the level objects (gas
+  jets, clouds, blowers, pinwheels, butterfly areas, beehives, exploding boxes, fireflies, swaying quads, the splat
+  bird, the whirlwind: their docs are listed in the ROADMAP's Phase 5); the HUD ([docs/HUD.md](HUD.md)); the sounds
+  ([docs/SOUND.md](SOUND.md)). Left: the Phase 5 list (the objects made at run time, the NPCs' butterfly mode, the
+  camera motions no script uses, the fog)*
+- (partly done) **4. Mini-games `MG_01`…`MG_06`.** *The ride, its forks and HUD (81, 82), the seeds dropped in a
+  crash (83), the wake (84), the samples and engine sound (85, 86), the rides' first frames (91), MG_05's obstacles
+  and start (92, 96), in float (106) ([docs/MINIGAME.md](MINIGAME.md)); MG_02's town game (125,
+  [docs/TOWN.md](TOWN.md)); MG_04's dream tank (158, [docs/DREAMTANK.md](DREAMTANK.md)). Left: whether the game
+  build runs the machine's real frames, on which MG_05's stop depends (ROADMAP §7 item 5)*
+- (partly done) **5. Results, save, progression; options; rebinding.** *The end of a level, App::NextLevel and its
+  pages (55), the end of the game (56), the bonus area and the level select (57), SaveAuto (120). general.cfg's two
+  key tables are read as Settings::Load reads them (64). Left: the `general.cfg` options page, rebinding in game*
+
 ---
 
 ## 6. Answered and decided questions
@@ -3692,3 +3731,16 @@ All parsers must pass a "byte-exact to EOF on all 16 levels" check, as in WoodyR
       original steps neither whirlwind (794 is shown at home), nor does the port now.
     - The 60 s logs against step 158 byte-equal on 11 levels; Level_01, 05, 06 and 08 differ only by the new
       TWRESET lines.
+
+160. ~~The hurt's other callers: the NPCs' handler `0x463ef0`.~~ Done 2026-12-15 ([docs/GASJET.md](GASJET.md) §10,
+    [docs/NPC.md](NPC.md) §3). From the ROADMAP's "the hurt's other callers: the NPCs' handler `0x463ef0`".
+    - **Found.** `0x463ef0` is not a caller of her slot 36. It is the handler (slot 15) of the NPCs' base class,
+      vtable `0x4bd8e0`, which the ctor `0x462100` writes before the final one. Its message 302 takes sub-ids 4..30
+      (jump table `0x46429c`): flags `+0x2dc`..`+0x2e1`, floats `+0x21c`..`+0x268`, slot 2, `0x463ee0`, and sub-id
+      25, which builds a hurt record (`0x479a80`) and calls slot 36 of the NPC itself (`[esi]+0x90`). Every NPC
+      vtable has `0x406610` there (`xor eax, eax; ret 4`).
+    - **It never runs.** Types 100 and 101's handler `0x4626e0`, and type 102's `0x463600` through it, pass
+      `0x463ef0` every message but 30 and 302; 302's sub-ids outside 40..50 go to `0x462900`, which returns. No
+      script sends them either: the 16 levels' code sends 302 1,456 times, all with sub-ids 40..50 or 100.
+    - Nothing to port. Of the slot-36 callers GASJET.md §10 listed, only `0x45b2c0` (type 10's projectiles, which no
+      script makes) remains unported.

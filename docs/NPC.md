@@ -57,6 +57,9 @@ SetTypeInstance runs slot 1 (the init), then slot 2 (the reset), then attaches t
 | 47, 48, 49 [n] | `+0x2f9`, `+0x2fc`, `+0x2fd` = (n == 1) |
 | 50 [obj] | obj (the table's entry as it is then) joins the list `+0x330` (§5.4) |
 
+Other sub-ids go to `0x462900`, which returns: the base class's 302 sub-ids 4..30 in `0x463ef0` (vtable `0x4bd8e0`)
+never run, and no script sends them ([GASJET.md](GASJET.md) §10).
+
 **30 [npc, on]**: on = 1 shows it (`0x463910`), anything else hides it (`0x4638f0`).
 
 **304 [path, point, kind, n, obj]** (NpcPath's `0x46d9a0`, jump table `0x46daf0`): the point's record (`+0x16c`, 12

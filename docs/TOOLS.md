@@ -1107,7 +1107,7 @@ by the tree right of her start.
 - The outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's glows
   (§9.5); tool 4's particles (§10.4). Tool 3's HUD timed by the frames' dt, as the original's (§9.6).
 - The hurt's other kinds: who sends kinds 1, 3, 4 (the slot-36 calls not ported: `0x45b2c0`, type 102's `0x463310`,
-  the NPCs' `0x463ef0`, type 70's `0x46c210`; [GASJET.md](GASJET.md) §10); `+0xd2c`'s conversion (§6.2).
+  type 70's `0x46c210`; the NPCs' `0x463ef0` is not one, [GASJET.md](GASJET.md) §10); `+0xd2c`'s conversion (§6.2).
 - Type 325's return checked against the original (§6.4).
 - The rest of the dynamic list (§7.4).
 - Where her matrix's quaternion comes from (§4), and whether a slope tilts it.

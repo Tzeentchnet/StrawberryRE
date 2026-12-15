@@ -201,5 +201,11 @@ frame, so after each lock she is hurt again.
     bytes each) that only type 10 fills (vtable `0x4bea3c`, ctor `0x470970`, `0x47106c`). No script makes a type 10,
     so this code never runs;
   - ~~type 102's slot 62 (`0x463310`)~~: ported in step 159 ([WHIRLWIND.md](WHIRLWIND.md) §4);
-  - the NPCs' handler `0x4626e0` → `0x463ef0` (a message);
+  - ~~the NPCs' handler `0x4626e0` → `0x463ef0` (a message)~~: not a caller of hers (step 160). `0x463ef0` is the
+    handler of the NPCs' base class (vtable `0x4bd8e0`, slot 15). Its 302 sub-id 25 builds a hurt record
+    (`0x479a80`) and calls slot 36 of the NPC itself (`[esi]+0x90`), which is `0x406610` (`xor eax, eax; ret 4`) in
+    every NPC vtable. It never runs either: types 100 and 101 (`0x4626e0`) and 102 (`0x463600`) hand it every
+    message but 30 and 302, and take 302's sub-ids outside 40..50 to `0x462900`, which returns. Its other 302
+    sub-ids (4..30: `+0x2dc`..`+0x2e1`, `+0x21c`..`+0x268`) are dead too, and no script sends them (all 1,456 sends
+    of 302 in the 16 levels' code use 40..50 or 100);
   - type 70's slot 33 (`0x46c210`, MG_02's 91 objects): ported in step 125 ([TOWN.md](TOWN.md) §2).
