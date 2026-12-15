@@ -291,6 +291,59 @@ int flutter_frame(Flutter *f, ParticlePool *pp, int32_t tool, const float her[3]
     return fly(f, her, dt, clock, out);
 }
 
+/* ---- the NPCs' butterfly mode (types 100 and 101, docs/NPC.md §5.5) ---- */
+
+void flutter_npc_start(FlutterBug b[FLUTTER_NPC_N], const float pos[3])
+{
+    for (int i = 0; i < FLUTTER_NPC_N; i++) {
+        FlutterBug *f = &b[i];
+        float x = rnd(), z;
+        x = (x + x) - 1.0f;   /* fadd st(0), st(0); fsub 0x4bb250 */
+        f->dir[0] = x;
+        f->dir[1] = 0;
+        z = rnd();
+        z = (z + z) - 1.0f;
+        f->dir[2] = z;
+        float l = sqrtf((x * x + 0.0f * 0.0f) + z * z);
+        if (l > 0) {
+            float r = 1.0f / l;
+            f->dir[0] = r * f->dir[0], f->dir[1] = r * f->dir[1], f->dir[2] = r * f->dir[2];
+        }
+        f->timer = 0;
+        f->size = rnd() * 30.0f + 40.0f;   /* 0x4bd470, 0x4bd2c4 */
+        f->img = 73;                       /* [0x50ba1c] + 0x58f8 = record 73 (0x138 bytes each) */
+        for (int k = 0; k < 3; k++) f->pos[k] = (rnd() * 100.0f + pos[k]) - 50.0f;   /* 0x4bb258, 0x4bbdac */
+    }
+}
+
+int flutter_npc_fly(FlutterBug b[FLUTTER_NPC_N], const float center[3], float spread, float dt, float clock,
+                    FlutterQuad out[FLUTTER_NPC_N])
+{
+    for (int i = 0; i < FLUTTER_NPC_N; i++) {
+        FlutterBug *f = &b[i];
+        f->timer = f->timer - dt;
+        if (!(f->timer > 0)) {
+            for (int k = 0; k < 3; k++) {
+                float lo = -spread;   /* fchs, stored */
+                f->off[k] = ((spread - lo) * rnd() + center[k]) + lo;
+            }
+            f->timer = (rnd() * 1.5f + f->timer) + 1.0f;   /* 0x4bbdec, 0x4bb250 */
+        }
+        float a1 = heading_wrap(atan2(f->dir[0], f->dir[2]));   /* 0x4474e0 */
+        float a2 = heading_wrap(atan2(f->off[0] - f->pos[0], f->off[2] - f->pos[2]));   /* 0x447450(pos, off) */
+        float r = turn_toward(a1, a2, dt + dt);   /* fadd st(0), st(0) */
+        f->dir[0] = (float)cos((double)r);
+        f->dir[2] = (float)sin((double)r);
+        float s = dt * 300.0f;   /* 0x4bbe10 */
+        f->pos[0] = s * f->dir[0] + f->pos[0];
+        f->pos[1] = s * f->dir[1] + f->pos[1];
+        f->pos[2] = s * f->dir[2] + f->pos[2];
+        f->pos[1] = (f->off[1] - f->pos[1]) * dt + f->pos[1];
+        wings(f->pos, f->dir, f->img, clock * 5.0f, f->size, 0xff808080u, &out[i]);   /* 0x4bbdd4 */
+    }
+    return FLUTTER_NPC_N;
+}
+
 /* ---- type 301's hive ---- */
 
 /* 0x4970a0(i): a new target, by state. 2: at the owner, its wait (rand() x 0.03 + 0.02) x i; 3: at the owner, its

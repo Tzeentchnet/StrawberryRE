@@ -95,7 +95,9 @@ What the port does (`draw_obj`):
 - **Render mode 1** (the distance cut): the same place, one draw with `SKIN_BLEND_ZWRITE`. That pipeline was logged on
   MG_05 and MG_06 only (RENDER_STATES.md §4), where the distance cut is used; not compared draw by draw.
 - **SkinnedCartoon objects** keep the blend off (`CARTOON_A`): no blended cartoon draw was ever logged. Only their
-  destination alpha fades.
+  destination alpha fades. At alpha 0 the port draws none of their packs: the only such object, an NPC in the butterfly
+  mode (its fade snapped to 1, [NPC.md](NPC.md) §5.5), does not show in the original's picture (step 167). Its pose and
+  shadow are unchanged.
 - Blended and additive packs stay in the blended pass, with the alpha in `c6.w` (and in `c6.rgb` for additive ones).
 
 ## 5. Checked

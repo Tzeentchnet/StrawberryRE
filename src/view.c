@@ -3792,6 +3792,23 @@ static void npc_tick(World *w, Obj *o, float now, int32_t t)
                     n->on_path ? n->speed : 0, n->on_path ? n->wait : 0, n->turn.a, n->turn.a_to, n->turn.a_vel,
                     n->turn.b, n->turn.b_to, n->turn.b_vel, n->on_path ? n->looped : 0, n->on_path, w->fdt);
     }
+    if (n->bfly) {   /* 0x4624aa: in the butterfly mode, 0x462e10 in place of the follower, the turn, the cell and the
+                      * tests: the fade snapped to 1 (slot 29), its butterflies about the mesh's point, with the game's
+                      * dt of the frame before, into list 4 with type 302's. Then 0x4625fb: the loop stopped, no chatter */
+        o->clear = o->clear_to = 1;
+        FlutterQuad q[FLUTTER_NPC_N];
+        flutter_npc_fly(n->bug, n->mesh_pos, n->spread, w->vip_dt, now, q);
+        for (int k = 0; k < FLUTTER_NPC_N && g_nareaq < AREAQ_MAX; k++) g_areaq[g_nareaq++] = q[k];
+        if (w->animlog)
+            fprintf(w->animlog, "NPCBF %d %u seed=%u %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", t, slot, crt_rand_seed(),
+                    n->bug[0].pos[0], n->bug[0].pos[1], n->bug[0].pos[2], n->bug[0].off[0], n->bug[0].off[1],
+                    n->bug[0].off[2], n->bug[0].timer);
+        if (n->loop_on) {   /* 0x462655: 0x456240(0x34, self) */
+            n->loop_on = 0;
+            snd_event_stop(0x34, o);
+        }
+        return;
+    }
     NpcHost h = { w, now, o };
     if (w->npc_speed > 0 && n->on_path) n->speed_max = w->npc_speed;
     if (n->twister) {   /* type 102's step 0x4634c0, before the base step */
@@ -4442,10 +4459,29 @@ static void wh_gone(void *c, int32_t slot)
     Obj *o = wand_obj(c, slot);
     if (o) o->gone = 1;
 }
-static void wh_npc_convert(void *c, int32_t slot)   /* the NPC's slot 63 0x462c80: not ported */
+/* the NPC's slot 63 0x462c80, the butterfly mode (docs/NPC.md §5.5): the fade snapped to 1 (slot 29), its clip's
+ * speed 0 (0x434930) and its controller stopped (+0x32c slot 6), +0x2fa = 1, three butterflies about it (18 rand()),
+ * then slot 60 0x462ff0: the list's current object let go (0x461d80) and the next one current */
+static void wh_npc_convert(void *c, int32_t slot)
 {
     World *w = c;
-    if (w->animlog) fprintf(w->animlog, "# wand: NPC %d converted (slot 63 not ported)\n", slot);
+    Obj *o = wand_obj(w, slot);
+    if (!o || !o->npc) return;
+    Npc *n = o->npc;
+    if (n->mesh < 0) fprintf(stderr, "pas de mesh de papillon associ\xc3\xa9 %x\n", (unsigned)slot);
+    o->clear = o->clear_to = 1;
+    n->bfly = 1;
+    uint32_t seed0 = crt_rand_seed();
+    flutter_npc_start(n->bug, n->pos);
+    int32_t ob = n->list_i >= 0 && n->list_i < 5 ? n->list[n->list_i] : -1;
+    if (ob >= 0) {
+        NpcHost h = { w, w->wand_now, o };
+        npc_carry(&h, ob, 1);
+        if (++n->list_i >= n->nlist) n->list_i = 0;   /* 0x463015 */
+    }
+    if (w->animlog)
+        fprintf(w->animlog, "NPCBFLY %d %d seed=%u mesh=%d spread=%.9g at=%.9g,%.9g,%.9g\n", w->vm ? w->vm->time : 0,
+                slot, seed0, n->mesh, n->spread, n->mesh_pos[0], n->mesh_pos[1], n->mesh_pos[2]);
 }
 static int wh_tip(void *c, float out[3])   /* the wand (kind 1, +0xc80) where her slot 4 put it; marker 1 not read */
 {
@@ -7651,6 +7687,9 @@ static void class_tick(World *w, float now, int mode)
                                 * on the list, its first clock carries the time since the last one on by one pass (the
                                 * pose of what it carries, docs/NPC.md §5.4) */
                 continue;
+            if (o->npc && o->npc->bfly)   /* the butterfly mode: no request (0x462949), its controller stopped and its
+                                           * clip's speed 0 (0x462cbe, 0x462cc4), hidden */
+                continue;
             anim_ctl_post(o->ctl, o->npc ? o->npc->req : 0);
         }
         /* in MG_04's tank her controller does not run (0x47c6c0), nor her clock: 0x452ee0 gives 0x402d90 no body, and
@@ -9711,6 +9750,11 @@ static void script_drain(World *w, Script *sc)
             if (o->type >= 100 && o->type <= 102 && m->args[1] == 44 && m->nargs >= 3 && msg_obj(w, m->args[2])) {
                 msg_obj(w, m->args[2])->look |= 0x60;   /* 0x462802, 0x462816 */
                 obj_detach(w, m->args[2] & 0xffffff);
+                if (o->npc) {   /* 0x462790: +0x300, +0x310 = n, +0x304 = its +0xc (the butterfly mode's point) */
+                    o->npc->mesh = (int32_t)(m->args[2] & 0xffffff);
+                    o->npc->spread = m->nargs >= 4 ? (float)(int32_t)m->args[3] : 0.0f;
+                    obj_at(w, msg_obj(w, m->args[2]), o->npc->mesh_pos);
+                }
             }
             if (o->npc && m->nargs >= 3) {
                 Npc *n = o->npc;
@@ -9720,6 +9764,8 @@ static void script_drain(World *w, Script *sc)
                     if (b2 && b2->model >= 0) ps = (int32_t)(m->args[2] & 0xffffff);
                 } else if (m->args[1] == 45 || (m->args[1] == 46 && o->sector < 0))   /* 0x462830, 0x462822 */
                     ps = n->path;
+                else if (m->args[1] == 44)   /* above */
+                    ;
                 else if (m->args[1] == 50)   /* the table's entry: the object as it is now ([0x4eb1b8]+0x40) */
                     npc_list_add(n, msg_obj(w, m->args[2]) ? (int32_t)(m->args[2] & 0xffffff) : -1);
                 else if (m->args[1] == 100 && n->twister)   /* type 102's handler 0x463600: +0x42d */
@@ -10076,6 +10122,8 @@ static void npc_reset_all(World *w)
         }
         npc_reset(o->npc, npc_floor, &h);
         npc_rows(w, o, 0);
+        int we = wand_find(&w->wand, (int32_t)i);   /* 0x462387: its entry's +0xd = 0, so the wand finds it again */
+        if (we >= 0) w->wand.e[we].done = 0;
         o->clear = o->clear_to = 0;   /* 0x463910: the fade snapped to 0 */
         o->gone = 0;
         if (o->sector < 0) obj_attach(w, i);
@@ -11761,6 +11809,9 @@ static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int p
     /* the pickups' slot 3 is the stub 0x402ff0: the render loop's call (4) makes no blocks, so their model (one for all
      * of them, a seed: Level_01's model 46, material 97) is never drawn; only their quads are (pick_fx_tick) */
     if (slot3_stub(o->type)) return 0;
+    /* a cartoon object at alpha 0 (an NPC in the butterfly mode, its fade snapped to 1: the only one) shows nothing in
+     * the original (step 167's shot of Level_07 at 10.5 s), where CARTOON_A would draw it whole */
+    if (cartoon && !(alpha > 0)) return 0;
     if ((pass >= 2) != (fmode != 0) && pass != 1) return 0;   /* opaque packs: pass 0, or 2 and 3 when faded */
     if (pass == 2 && (fmode == 1 || cartoon)) return 0;      /* one draw: the second half only */
     int any = 0;

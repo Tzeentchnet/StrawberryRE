@@ -611,7 +611,7 @@ conversion's bursts are `0x48f6d0` (PARTICLE.md §7).
 and not yet sparked (`+0xd`). Her target `+0xbe8`.
 
 **The conversion** `0x455de0`: the replacement is attached (`+8` | 0x20), fades in and grows (2 s). The object then
-goes by its class: an NPC gets slot 63 (`0x462c80`) and sound `0x58`; a type 326 gets `0x4608c0` and sound `0x59`; a
+goes by its class: an NPC gets slot 63 (`0x462c80`: three butterflies in its place, [NPC.md](NPC.md) §5.5) and sound `0x58`; a type 326 gets `0x4608c0` and sound `0x59`; a
 plain object fades out (above) with `+8` | `0x40` and sound `0x59`.
 
 ### 9.2 The use `0x454fb0` and its states `+0xcf0`

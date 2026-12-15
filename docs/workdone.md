@@ -3814,3 +3814,23 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       clear), and the passes for the player skip kind 3. The other objects keep their order. The table's only writers
       are the loader, the light's loader and SetTypeInstance (in place), so no object joins it at run time.
     - Nothing to port; the port keeps the cameras out of its lists.
+
+167. ~~The NPCs' butterfly mode (`+0x2fa`, `0x462c80`, `0x462e10`).~~ Done 2026-12-15 ([docs/NPC.md](NPC.md) §5.5,
+    [docs/FADE.md](FADE.md) §4). From the ROADMAP's "the NPCs' butterfly mode".
+    - **Found.** It is what tool 3 does to an NPC. Every NPC joins the wand's table at its init with no replacement,
+      so the direct use converts one: `0x455de0` calls its slot 63 `0x462c80`. The 8 story levels give their NPCs a
+      butterfly mesh (message 302 sub-id 44, 242 sends; n, the spread, is 200 in 195 of them). Slot 63 snaps the fade
+      to 1, stops its clip, sets `+0x2fa` and starts three butterflies (18 rand(), picture 73), then lets go of the
+      object it carries (slot 60). In the mode the step runs `0x462e10` instead of its walk: each butterfly picks a
+      point within the spread of the mesh's point when its timer runs out and flies there at 300 a second, its wings
+      drawn as tool 4's. The loop stops; there is no chatter and no request. The reset `0x462360` ends the mode and
+      clears the wand entry's `+0xd`.
+    - **Ported.** `flutter_npc_start` and `flutter_npc_fly` (`src/flutter.c`, reusing tool 4's wings and turns), the
+      NPC's fields (`src/npc.h`), slot 63 (`wh_npc_convert`), the mode's step in `npc_tick`, sub-id 44's point and the
+      reset (`src/view.c`).
+    - **And the draw.** NPCs are cartoon objects, which the port drew whole when faded (CARTOON_A). The original's
+      shot shows nothing of a converted NPC, so the port now draws no pack of a cartoon object at alpha 0.
+    - **Checked.** `out/b167/btr.py` on Level_07 ("3:NEXT 7:USE 9:USE", her set at (11800, −150, 200) at 5 s). NPC 611
+      is converted at 9.32 s (the port: 9.34), with mesh 610 and spread 500. Slot 63 (1 of 1) and all 412 steps of
+      its butterflies are bit-exact through `out/b167/chk.exe`, seeds included. The shots at 10.5 s with the
+      original's camera agree that the NPC is gone. The 15 levels' 60 s logs are byte-equal to the previous build's.

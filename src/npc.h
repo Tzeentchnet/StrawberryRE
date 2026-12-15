@@ -11,6 +11,8 @@
 #define NPC_H
 #include <stdint.h>
 
+#include "flutter.h"
+
 /* An NpcPath's record per trajectory point (+0x16c, 12 bytes; message 304 [path, point, kind, n, obj], 0x46d9a0):
  * kinds 1..4 make the NPC wait n / 100 s there (2 also names an object, +8), 7 and 8 call its slots 61 / 60 (the list
  * of message 302 sub-id 50: NpcCarry), 0 nothing. Kinds 5 and 6 go to a second table (+0x170) the follower does not
@@ -62,6 +64,13 @@ typedef struct {
     int32_t nlist;           /* +0x344: the count, zeroed by the init 0x462230 */
     int32_t list_i;          /* +0x348: the one kinds 7 and 8 act on (0x462230: 0) */
     uint8_t hidden;          /* +0x2e3: 0x4638f0 sets it, 0x463910 clears it */
+    /* the butterfly mode (docs/NPC.md §5.5): the wand's conversion (slot 63 0x462c80) hides it and lets three
+     * butterflies fly about its butterfly mesh's point; the reset 0x462360 ends it */
+    uint8_t bfly;            /* +0x2fa */
+    int32_t mesh;            /* +0x300: message 302 sub-id 44's object (its slot), -1 = none (the init's 0) */
+    float mesh_pos[3];       /* +0x304: its +0xc when sub-id 44 came */
+    float spread;            /* +0x310: sub-id 44's n (the init's 100) */
+    FlutterBug bug[FLUTTER_NPC_N];   /* +0x368 */
     /* type 102, the whirlwind (vtable 0x4bb830, docs/WHIRLWIND.md) */
     uint8_t twister;         /* set by npc_init_twister */
     float radius;            /* +0x1b0: 200 (types 100 and 101: 25) */
@@ -111,7 +120,7 @@ void npc_list_add(Npc *n, int32_t obj);
 /* the step 0x462470 of a shown NPC, dt the frame's (+0x2ac): the follower (carry: its kinds 7 and 8), the turn, the
  * flight. Returns 1 when the path has gone round with hide_end set (0x4638f0: hide it) */
 int npc_step(Npc *n, float dt, NpcFloor floor, NpcCarry carry, void *user);
-/* The end of the step 0x462470, for an NPC not in the butterfly mode (+0x2fa, not ported) whose class word +0x164
+/* The end of the step 0x462470, for an NPC not in the butterfly mode (+0x2fa) whose class word +0x164
  * is not sub-kind 0x80 (types 100 and 101 keep the 0 of the characters' ctor 0x44a4f0). Returns 1 when the loop
  * (event 0x34, 3D at the NPC) starts: once, unless it flies at height 0. Then the chatter 0x4630b0 (+0x34c), dt the
  * frame's [0x55a110]: the event it queues (3D at the NPC), or -1 */

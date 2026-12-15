@@ -65,7 +65,7 @@ typedef struct {
     void (*appear)(void *ctx, int32_t slot);
     void (*grown)(void *ctx, int32_t slot);               /* the grow's end: posed (slot 3), +8 bit 0x20 off */
     void (*gone)(void *ctx, int32_t slot);                /* +8 bit 0x40: no floor, no walls */
-    void (*npc_convert)(void *ctx, int32_t slot);         /* an NPC's slot 63, 0x462c80 (not ported) */
+    void (*npc_convert)(void *ctx, int32_t slot);         /* an NPC's slot 63, 0x462c80: the butterfly mode */
     /* her side */
     int (*tip)(void *ctx, float out[3]);                  /* the wand's marker 1 (her +0xc80, 0x4372c0(1)) */
     double (*clip_len)(void *ctx, int32_t clip);          /* 0x435bf0(clip, 0) */

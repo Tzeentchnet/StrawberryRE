@@ -151,6 +151,8 @@ void npc_init(Npc *n, const float pos[3], const float rot[3][3], NpcFloor floor,
     n->chat_left = 0;
     n->chat_timer = 0;
     for (int k = 0; k < 5; k++) n->list[k] = -1;   /* 0x4622e1: +0x344 = +0x348 = 0 */
+    n->mesh = -1;           /* 0x4622a1: +0x300 = 0 */
+    n->spread = 100.0f;     /* 0x462297: +0x310 (0x42c80000) */
     npc_reset(n, floor, user);   /* SetTypeInstance runs slot 2 after slot 1 */
 }
 
@@ -175,6 +177,7 @@ void npc_init_twister(Npc *n, const float pos[3], const float rot[3][3], NpcFloo
     n->radius = 200.0f;                           /* +0x1b0 (0x43480000) */
     n->fx_h = 2000.0f, n->fx_r = 200.0f, n->fx_c = 1000.0f;   /* +0x428, +0x420, +0x424 */
     for (int k = 0; k < 5; k++) n->list[k] = -1;
+    n->mesh = -1;
     npc_reset_twister(n, floor, user);            /* SetTypeInstance's slot 2 */
 }
 
@@ -198,6 +201,7 @@ void npc_reset(Npc *n, NpcFloor floor, void *user)
      * again (slot 49, with the height the messages have set by then); then shown (0x463910). The follower and its
      * path are left as they are */
     memcpy(n->pos, n->home, sizeof n->pos);
+    n->bfly = 0;   /* 0x46238d (type 102's 0x4632b0 too): the butterfly mode ends */
     n->turn.rate = n->turn_rate;
     turn_to(&n->turn, npc_heading_of(n->face0), 1);
     npc_lift(n, floor, user);

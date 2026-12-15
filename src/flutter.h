@@ -67,6 +67,19 @@ void flutter_area_reset(FlutterArea *a);
 /* 0x4968b0(dt, the game clock): the step and the wings of each one; returns n (at most max into out) */
 int flutter_area_fly(FlutterArea *a, float dt, float clock, FlutterQuad *out, int max);
 
+/* The NPCs' butterfly mode (types 100 and 101, +0x2fa; docs/NPC.md §5.5): the wand's conversion (0x455de0 -> slot 63
+ * 0x462c80) turns the NPC into three butterflies at +0x368 (FlutterBug's layout, 0x30 bytes each) that fly about the
+ * point of its butterfly mesh (message 302 sub-id 44: +0x304) within +0x310 of it */
+#define FLUTTER_NPC_N 3
+/* 0x462c80's loop: each one a heading of two rand() in xz (normalized), its timer 0, its size (1 rand()), picture 73,
+ * and at pos + rand() x 100 - 50 on each axis (3 rand()): 6 rand() a butterfly */
+void flutter_npc_start(FlutterBug b[FLUTTER_NPC_N], const float pos[3]);
+/* 0x462e10 (the NPC's step 0x462470 in the mode) with the game's dt of the frame before and the game clock: each one
+ * a new target center +- spread (3 rand()) and 1 .. 2.5 s more when its timer runs out, turned toward it by 2 dt,
+ * 300 a second, its height closing on the target's by dt; then its wings (0x48ad70, grey, opaque). Returns 3 */
+int flutter_npc_fly(FlutterBug b[FLUTTER_NPC_N], const float center[3], float spread, float dt, float clock,
+                    FlutterQuad out[FLUTTER_NPC_N]);
+
 /* Type 301, a beehive (class 0x467fb0, vtable 0x4bdec4, 0x430 bytes; docs/TOOLS.md §10.8): its +0x17c (0x294 bytes) is
  * ten billboards (images 70 / 69 by turns) that fly out of the object toward a point 300 along its marker's way and
  * back. Mode 1 (all the scripts'): hidden (state 5) until message 486 [obj, 1] sends them out one after another */

@@ -35,10 +35,11 @@ SetTypeInstance runs slot 1 (the init), then slot 2 (the reset), then attaches t
 | `+0x2e3` | hidden (`0x4638f0`: detached, the fade snapped to 1) or shown (`0x463910`: attached, snapped to 0) |
 | `+0x2f8` | flying (sub-id 43) |
 | `+0x2f9` | hidden once the path has gone round (sub-id 47) |
-| `+0x2fa` | the butterfly mode (slot 63 `0x462c80`, from the player's code `0x455de0`): not ported |
+| `+0x2fa` | the butterfly mode (slot 63 `0x462c80`, from the wand's conversion `0x455de0`; §5.5) |
 | `+0x2fc` | it enters the volumes (sub-id 48; `0x43ced0` at 71 above it, §5.3) |
 | `+0x2fd` | it keeps the init's facing (sub-id 49) |
-| `+0x300`, `+0x310` | the object it carries and a spread (sub-id 44): the butterfly mode's mesh |
+| `+0x300`, `+0x304`, `+0x310` | the butterfly mesh (sub-id 44), its `+0xc` then, and a spread (the init's 100): the butterfly mode's point (§5.5) |
+| `+0x368` | the butterfly mode's three butterflies (0x30 bytes each, §5.5) |
 | `+0x330`, `+0x344`, `+0x348` | a list of objects (sub-id 50, room for 5), its count and the current one, which the path's kinds 7 and 8 pick up and drop (§5.4) |
 
 ## 3. The messages
@@ -51,7 +52,7 @@ SetTypeInstance runs slot 1 (the init), then slot 2 (the reset), then attaches t
 | 41 [n] | height `+0x1d8` = n |
 | 42 [n] | speed `+0x1c8` = n |
 | 43 [n] | flying = (n == 1) |
-| 44 [obj, n] | carries obj (`+0x300`, MocapSbu via `0x435900`), detached, its `+0x128` bits 0x20 and 0x40; `+0x310` = n |
+| 44 [obj, n] | its butterfly mesh obj (`+0x300`, MocapSbu via `0x435900`), detached, its `+0x128` bits 0x20 and 0x40; `+0x304` = obj's `+0xc`, `+0x310` = n (§5.5) |
 | 45 | the path again from its start |
 | 46 | the same, when hidden |
 | 47, 48, 49 [n] | `+0x2f9`, `+0x2fc`, `+0x2fd` = (n == 1) |
@@ -260,7 +261,7 @@ type 270 objects.
 **The path's kinds 7 and 8** (the follower's table `0x480988`, as it passes the point, §4): kind 7 calls the NPC's
 slot 61 `0x463030`, which gives the current entry (`+0x348`) to `0x461d10(npc)`; kind 8 calls slot 60 `0x462ff0`,
 which gives it to `0x461d80` and moves `+0x348` on (back to 0 at the count). An empty entry does neither. The
-butterfly mode (`0x462c80`, not ported) also calls slot 60.
+butterfly mode (`0x462c80`, §5.5) also calls slot 60.
 
 **Its init** (slot 1, `0x461cd0`): the base init `0x456800`, `+0x16c` = `+0x170` = 0, detached, `+8` |= 0x20, its
 behaviour `+0x98`'s `+4` = 0 (none: the scripts send these no message 122). SetTypeInstance attaches it again after
@@ -313,12 +314,55 @@ fall, clock, fade) and the 13 splash points bit-exact, and the splashes' 273 bil
 updates through step 154's check. A second fresh run (15 s): 205 of 205. Without the clock's fix the points were up to
 10 units off (the NPC's pose).
 
+### 5.5 The butterfly mode (`+0x2fa`)
+
+Every NPC is in the wand's table from its init (`0x462230` → `0x455b20(self, 0, 0)`, [TOOLS.md](TOOLS.md) §9.1), with
+no replacement, so tool 3 converts one by the direct use: the spark flies and its end calls `0x455de0`, which gives a
+type 100 or 101 (class word 2 | 0x60) slot 63 and sound `0x58`. Each of the 8 story levels gives its NPCs a butterfly
+mesh by message 302 sub-id 44 (14 to 51 sends a level; n is 200 in 195 of the 242, else 100 to 500).
+
+**Slot 63** `0x462c80`: "pas de mesh de papillon associé %x" without a mesh (`+0x300` = 0); the fade snapped to 1
+(slot 29 (1, 1)), the controller `+0x32c`'s slot 6, `+0x2fa` = 1, its clip's speed 0 (`0x434930(0)`: `+0xc4` = `+0xc8`
+= 0), `+0xd4` = 0 and `+0xd8`..`+0xe0` = −1. Then three butterflies at `+0x368` (FlutterBug's layout, as tool 4's and
+type 302's, [TOOLS.md](TOOLS.md) §10.6): a heading (rand() × 2 − 1 in x, then z, normalized), timer 0, size rand() × 30
++ 40, picture 73 (`[0x50ba1c]` + 0x58f8), and at the NPC's `+0xc` + rand() × 100 − 50 on each axis: 6 rand() each.
+Last slot 60 (`0x462ff0`): the list's current object is let go (§5.4) and the next one is current.
+
+**The step** `0x462470` in the mode calls `0x462e10` instead of the follower, the turn, the cell, the contact and the
+volumes: the fade snapped to 1 again, then for each butterfly, with the game's dt of the frame before (`[0x55a110]`):
+timer − dt; at or below 0 a new target `+0x304` ± `+0x310` on each axis (`((n + n) × rand() + c) − n`) and timer =
+(rand() × 1.5 + timer) + 1; the heading turned toward the target by 2 dt (`0x447560`), 300 a second along it, the height
+closing on the target's by dt; then its wings `0x48ad70` (list 4, grey `0xff808080`, the game clock × 5). At the step's
+end (`0x4625fb`) a loop still on stops (`0x456240(0x34)`) and the chatter `0x4630b0` does not run; the request
+`0x462940` returns at once. The NPC stays attached: it is in the frame's list, posed, and drawn at alpha 0.
+
+**The reset** `0x462360` (the level's start and her start again, §6) ends the mode: `+0x2fa` = 0, and its wand entry's
+`+0xd` = 0, so the wand finds it again once it is shown.
+
+**The draw.** The NPCs are cartoon objects (`+0x128` bit 0x20). The port drew a faded cartoon object whole (CARTOON_A,
+[FADE.md](FADE.md) §4); at alpha 0 the original shows nothing, so the port draws no pack of a cartoon object at alpha 0.
+Its pose and shadow are left as they were.
+
+**The port** (step 167): `flutter_npc_start`, `flutter_npc_fly` (`src/flutter.c`); `Npc.bfly`, `mesh`, `mesh_pos`,
+`spread`, `bug` (`src/npc.h`); `wh_npc_convert`, the mode's branch of `npc_tick`, the reset's entry flag in
+`npc_reset_all` and the wings into `g_areaq` (`src/view.c`). `--anim-log`: `NPCBFLY t slot seed= mesh= spread= at=`
+at the conversion, `NPCBF t slot seed= pos off timer` (the first butterfly) at each step.
+
+**Checked** with `out/b167/btr.py LEVEL S DIR --keys "..." --setpos T:X,Y,Z [--shot T]` (slot 63 in and out, `0x462e10`
+in and out as raw words, the wings' arguments, the conversion, the resets, slot 60, the sounds) and `out/b167/mk.py
+TRACE > in.txt; out/b167/chk.exe < in.txt` (the port's functions with MSVC's rand() seeded from the trace). Level_07,
+"3:NEXT 7:USE 9:USE", her set at (11800, −150, 200) at 5 s: the first use converts object 1305 (7.26 s), the second NPC
+611 at 9.32 s (the port 9.34): mesh 610, its point (11584.3, −60.1, −215.3), spread 500, picture 73, sound `0x58`, the
+loop stopped at its next step. Slot 63 (1 of 1) and all 412 steps bit-exact, seeds included. The shot at 10.5 s (the
+original's camera): neither shows the NPC; before the draw's change the port showed it whole where it stopped.
+
 ## 6. Init and reset
 
 The init (slot 1, `0x462230`) runs `0x463690`: the parameters' defaults (`0x480e50`), slot 49 (§5: every NPC is put
 70 above the world's floor, flying or not), the position kept in `+0x2b8` and the `+0x40` axis in `+0x2c4`, and two
 `rand()`s (`0x420010` for `+0x2b4`, `0x41fff0` for `+0x364`). The reset (slot 2, `0x462360`, `0x463730`) puts it back
-at `+0x2b8`, snaps the turn controller to face0's heading (`0x480a50`), runs slot 49 again and shows it.
+at `+0x2b8`, snaps the turn controller to face0's heading (`0x480a50`), runs slot 49 again and shows it; it also
+ends the butterfly mode (§5.5).
 
 ### 6.1 The level's start
 
@@ -439,7 +483,7 @@ once before its first list.
    ([WHIRLWIND.md](WHIRLWIND.md)). Before the port's first list (no camera yet: Level_04 and Level_05's first
    ticks) the viewer steps every attached NPC, where the original steps a few (3 of 31 on Level_04, none on
    Level_05); type 102 alone waits for a list.
-2. The butterfly mode (`+0x2fa`, `0x462c80`, `0x462e10`), which the player's code starts.
+2. ~~The butterfly mode (`+0x2fa`, `0x462c80`, `0x462e10`).~~ Ported 2026-12-15 (§5.5).
 3. ~~The list (sub-id 50) and the path kinds 7 and 8~~ (ported 2026-12-14, §5.4); kind 2's object; the second
    table (kinds 5 and 6).
 4. ~~The volumes (`+0x2fc`).~~ Ported 2026-12-09 (§5.3).
