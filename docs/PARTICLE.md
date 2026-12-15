@@ -19,7 +19,7 @@ replaced by the last one (`0x48de70(list, i)`, a copy):
 |---|---|---|---|---|---|---|
 | T (0) | 0x58 | `+0` | `+0x70cb0` | 1000 | `0x48dd80` (25 callers) | timers: an update `+0x4c`, one per camera `+0x50`, an end `+0x54`; nothing drawn (§6) |
 | B (1) | 0x94 | `+0x157c0` | `+0x70cb4` | 1000 | `0x48ddc0` (41 callers) | billboards (§2) |
-| V (2) | 0x90 | `+0x399e0` | `+0x70cb8` | — | — | quads drawn through `0x485880` (not read further; the power-ups' FX are timers of T, §26) |
+| V (2) | 0x90 | `+0x399e0` | `+0x70cb8` | — | — | quads drawn through `0x485880`; nothing adds to it (only the walk, the clear and the removal touch `+0x70cb8`; the power-ups' FX are timers of T, §26) |
 | M (3) | 0xa4 | `+0x5cc60` | `+0x70cbc` | 500 | `0x48de20` (`0x48eb30`, `0x49c570`) | quads by their own matrix (§7) |
 
 **The frame.** Game::Frame calls `0x487a70` at `0x4032ef`, after the VM's tick and before the HUD's `0x402d10`. It
@@ -287,11 +287,11 @@ renderer's lists 4 and 5 and the pending entry (images 44, 45, 46, 112: GLOWQ), 
 
 ## 10. Not ported
 
-- List V, and the pool's other users:
-  - the dashboard's particles `0x494190` / `0x4943a0` (the take's burst starts them, §13.3);
-  - the menus' particles (`0x49b710`);
-  - list M's other user `0x49c570`.
 - Cameras 1..3 (the viewer has one).
+
+Not used by the original: list V (§1: no code adds an entry), and 1512's list-B mode (§24: all nine sends carry
+flag 1, and no code sends 1512). The dashboard's particles (`0x494190`, `0x4943a0`) are HUD.md §8 (step 118),
+`0x49c570` is §24 (step 144), the menus' particles `0x49b710` HUD.md §8.1 (step 165).
 
 ## 11. The mini-games' wake and motes
 
@@ -777,7 +777,7 @@ tested for NULL):
 
 That is 9 rand() an entry. Then, n or not, sound 14 + rand() % 4 (`0x41ffc0(4)`) through `0x456200(id, 0)` (2D).
 Without flag the entries are list B's (`0x48ddc0`, update `0x49cb10`, list 5, image `img`, the same fields from
-`+0x58`); no script sends that, and the port leaves it out.
+`+0x58`); no script sends that and no code sends 1512 (step 165), and the port leaves it out.
 
 **The update `0x49c7f0`**, from age 0, with s = age / life:
 

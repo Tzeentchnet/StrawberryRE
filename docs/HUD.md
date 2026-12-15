@@ -290,7 +290,7 @@ Ported 2026-12-12 (step 118). A pool of 20 slots of 0x34 bytes (count `+0x410`, 
 none: 0). `0x472d80(group)` runs a group's slots in slot order: `+4` = dt + `+4` (the frame's dt, `[0x55a110]`); past
 `+8` the slot is freed, else its callback `+0xc` runs (it draws, and may take more slots, which this pass reaches when
 their index is higher). Group 0 runs in the HUD's frame before the outfit icon (§1), group 1 in the gauge's draw after
-the fill (§6.1, step 4). The menus run the pool too (`0x474354`, `0x477e57`: not ported).
+the fill (§6.1, step 4). The menus run the pool too (§8.1).
 
 | spawner | slot | callback, life | draw |
 |---|---|---|---|
@@ -319,12 +319,36 @@ original's from tick 14, its frames 9 or 10 ticks apart at x 484..578); the firs
 (220.86, 240.00), distance 943.40, the original's (220.8612, 239.9999), 943.3988. `textcmp --level Level_08 --wait
 15`: 29 quads in both now (the 4 sparkles in place, their ages and angles differ with the frames and the stream).
 
+### 8.1 The menus' notes `0x49b710(x, y)`
+
+Ported 2026-12-15 (step 165). Ten slots of group 0, i = 0..9, each: callback `0x49b5e0`, life 1000, age i × −0.3
+(`0x4bf0fc`), `+0x1c` = `0x41ffd0(-20, 21)` (the turn), `+0x18` y, `+0x14` x, `+0x20` = (rand/32767 + 1) × 0.5 (the
+largest scale), `+0x24` = rand/32767 × 100 + 600 (the speed), `+0x28` = `0x41ffd0(0, 2)` ≠ 0 (which note); it stops
+at the first slot it cannot take. Each slot draws 3 rand(). The callback: past 3 s the age goes back to 0 (the slot
+never ends; the page's clear `0x472e10(-1)` frees it); below 0 nothing. a = t / 3, u = a × speed, y′ =
+−(1000 − u) u / 1200 + 20 cos(`fistp`(512 t + 102.4) & 511), scale min(0.002 u + 0.3, `+0x20`); the menu bank's
+sprite (texels (0x180, 0x84)..(0x1ff, 0x103), or (0, 0x180)..(0x7f, 0x1ff) for the other note) at (u + x, y′ + y)
+turned by `+0x1c`, `0xfe808080`, blend `0x207`.
+
+The users: the music page's confirm (§7.18 of [MENU.md](MENU.md), at (135, 275), the notes rising from the
+gramophone) runs and draws them in its draw `0x474150` (`0x474354`, after the two pictures, before image 85); the
+credits' enter starts ten at (135, 315) that nothing runs; the tally (0x21) runs its seed burst (`0x4941c0`, §8) in
+its draw (`0x477e57`). Game::Frame's HUD (and the pool's group 0 there) runs only with App+0 ≠ 0, which every page
+clears, so the menus' slots are not advanced twice; App::StateMachine calls the HUD itself on page 0 only
+(`0x408069`).
+
+**Checks.** The original's music page after a confirm (`tools/menucmp.py --page 0x25`): 7 note quads between the
+pictures and image 85, in slot order; their uncapped scales equal 0.002 u + 0.3 (0.6241, 0.5071, 0.3926), and the
+wobble solved from the youngest note (t = 0.20625, speed 673) predicts the others' y within 0.1. Its credits page has
+none. The port's music page (`--press`, `--shot-at`) shows the notes from the horn; the 15 levels' 60 s logs and the
+12 saved menu pages' comparisons are unchanged.
+
 ## 9. Not ported
 
 - `+0xac` of the locks' placed objects is not kept by the port (the FX `0x494770` of their sequence is ported since
   step 148, [PARTICLE.md](PARTICLE.md) §27).
 - MG_02's counts (`0x45f650`, sprites 16 and 17) are ported since step 125: `hud_town_draw` (TOWN.md §3).
-- The dashboard pool's menu users (`0x49b710` and the menu pages' runs) and type 22's flights (§8).
+- Type 22's flights (§8).
 - The mini-games' HUD (`0x4908b0`, `0x458b30`), the bar their player draws (`0x47f9b0`) and the forks' overlay
   (`0x45de60`) are ported since 2026-12-08 (MINIGAME.md). Their ring's centre follows the mini-games' camera
   (CAMERA.md §3.3).

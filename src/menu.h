@@ -15,6 +15,7 @@
 #include <wchar.h>
 #include "save.h"
 #include "text.h"
+#include "hud.h"
 
 #define MENU_PAGES 44
 #define MENU_MAX_ITEMS 16
@@ -190,6 +191,8 @@ typedef struct {
     int sync_page;
     float sync_t;
     int32_t sync_spark[20];
+    Hud *hud;          /* the dashboard's particles [0x559e6c], shared with the HUD (src/hud.c): pages 0x1f, 0x21 and
+                        * 0x25 clear, start and run them; the view sets it, NULL leaves them out */
 } Menu;
 
 /* the input of a frame: Input::Pressed (0x484210) codes as bits: 0 left, 1 right, 2 up, 3 down, 6 confirm, 7 back */

@@ -14,7 +14,7 @@
 /* the dashboard's particles [0x559e6c] (docs/HUD.md §8): 20 slots of 0x34 bytes, 0x472d30 takes the first free one
  * (+0 = 0, +4 = 0, +0x10 = its group), 0x472d80(group) runs a group's: +4 += the frame's dt, past +8 the slot is free,
  * else its callback +0xc draws it */
-enum { DASH_NONE, DASH_SPARK, DASH_SEED, DASH_ENERGY, DASH_SEED_TRAIL, DASH_ENERGY_TRAIL };
+enum { DASH_NONE, DASH_SPARK, DASH_SEED, DASH_ENERGY, DASH_SEED_TRAIL, DASH_ENERGY_TRAIL, DASH_MENU };
 typedef struct {
     uint8_t used;      /* +0 clear */
     uint8_t drawn;     /* its callback ran in its group's last pass */
@@ -25,7 +25,7 @@ typedef struct {
     float x, y, dx, dy;   /* +0x14, +0x18 (a sparkle's are ints), +0x1c, +0x20 (a sparkle's +0x1c is its angle) */
     int32_t ix, iy, ang;  /* a sparkle's +0x14, +0x18, +0x1c */
     int32_t a, b;      /* +0x24, +0x28: a trail's angle and its turn */
-    float k, w;        /* +0x2c, +0x30 */
+    float k, w;        /* +0x2c, +0x30; a menu particle's +0x14 (its largest scale) and +0x24 (its speed) */
 } DashPart;
 
 typedef struct {
@@ -76,6 +76,7 @@ typedef struct {
     /* the ride's own 2D (0x47f9b0, 0x4598f0), drawn by her frame before the HUD's: */
     uint8_t ride;           /* her frame ran the ride this tick */
     float ride_dist, ride_len;   /* the distance along the trajectory, +0xb88 */
+    const TextBank *lbank;  /* the level's bank [0x50ba24]: the menus' particles draw from it */
 } HudIn;
 
 void hud_init(Hud *h);
@@ -84,6 +85,13 @@ void hud_init(Hud *h);
  * points in 640 x 480 */
 void hud_dash_seed(Hud *h, float x, float y, float dist, float tx, float ty, float d0);
 void hud_dash_energy(Hud *h, float x, float y, float dist);
+/* 0x472e10(group): the group's slots freed (-1: all of them), the count +0x410 left as it is */
+void hud_dash_clear(Hud *h, int group);
+/* 0x49b710(x, y), the menus' particles (pages 0x25 and 0x1f): ten slots of group 0 that float right from (x, y),
+ * 0.3 s apart, for 1000 s (docs/HUD.md §8.1) */
+void hud_dash_menu(Hud *h, float x, float y);
+/* 0x472d80(group) from a menu page's draw (0x474150, 0x477d30): the group run with dt and the slots that ran drawn */
+void hud_dash_page(Hud *h, TextList *l, const TextBank *cb, const TextBank *lb, int group, float dt);
 /* the KeyFinder's draw 0x45958e..: three turned arrows (entry 70) and a dot (entry 71) */
 void hud_keyfinder_draw(const Hud *h, TextList *l, const TextBank *b);
 /* the 512-step cosine table 0x5cc814 (0x4895f0), also read by the menus' panel (src/menu.c) */

@@ -40,6 +40,7 @@ typedef struct {
     TextFont *f;
     const TextBank *cb, *lb;
     uint32_t keys;
+    float dt;          /* the frame's: the dashboard pool's [0x55a110] in a page's draw */
 } Ctx;
 
 /* the font's 0x428a50 (a line's height) and 0x428b30 (the gap: k x extra, 0) at its size now */
@@ -1157,8 +1158,7 @@ static void level_title(Ctx *c, uint32_t name, float bottom)
 /* 0x477d30, page 0x21's draw: a count step every 0.01 s while seeds are left (with confirm held 11 at a time: the last
  * can go below 0, and the total past the progress's); every seventh (fourth when fast) the big seed's pulse starts
  * (+0x1c = 0) with a burst of the HUD's particles (0x4941c0(280, 190, 2000, 230, 350, 0)) and a pickup sound of a
- * rising step (0x20 + +0x38, from the time [0x50d174]+0x20: the sound below; the particles, not ported). Then the
- * HUD's particles (0x472d80, not ported), the small glow and seed with "x" and the count at size 30, the big glow and
+ * rising step (0x20 + +0x38, from the time [0x50d174]+0x20). Then the HUD's particles (0x472d80(0)), the small glow and seed with "x" and the count at size 30, the big glow and
  * seed at the scale, the total at size 60 and the level's name */
 static void tally_draw(Ctx *c, MenuPage *p)
 {
@@ -1168,6 +1168,7 @@ static void tally_draw(Ctx *c, MenuPage *p)
     if (p->tk > 0.01f && p->left > 0) {
         if (p->ticks >= (p->fast != 0 ? 4 : 7)) p->ticks = 0;
         if (p->ticks == 1) {   /* the burst: its sound a step up when the last was less than 1 s ago, else 0 */
+            if (c->m->hud) hud_dash_seed(c->m->hud, 280, 190, 2000, 230, 350, 0);   /* 0x4941c0 */
             float now = (float)snd_now();
             p->tp = 0;
             p->bstep = now > p->blast && now - p->blast < 1.0f && p->bstep + 1 < 7 ? p->bstep + 1 : 0;
@@ -1178,6 +1179,7 @@ static void tally_draw(Ctx *c, MenuPage *p)
         if (p->fast != 0) p->left -= 10, p->total += 10;
         p->ticks++, p->left--, p->total++;
     }
+    if (c->m->hud) hud_dash_page(c->m->hud, l, c->cb, c->lb, 0, c->dt);   /* 0x477e57 */
     quad4(col, 0xfe808080u);
     text_quad_virtual(l, c->cb, IMG_GLOW, 212, 142, 128, 128, 0, 0, 128, 128, col, 0x207);
     text_quad_virtual(l, c->cb, IMG_SEED, 260, 190, 32, 32, 0, 63, 64, -64, col, 0x107);
@@ -1298,7 +1300,10 @@ static int32_t end_update(Ctx *c, MenuPage *p, float dt)
     quad4(col, 0xfe808080u);
     text_quad_int(c->l, c->lb, 0, 1200 - dx, 120 + dy, 302, 159, 0, 147, 378, 199, col, 0x107);
     credits(c, dt);
-    if (c->keys & MENU_KEY(6)) return 3;
+    if (c->keys & MENU_KEY(6)) {
+        if (m->hud) hud_dash_clear(m->hud, -1);   /* 0x47887c */
+        return 3;
+    }
     p->secs += dt;   /* the debug line "Sec %f, Sprite #%d" (0x42de10) is not written */
     if (m->scroll_done) p->secs = 0, p->hold = 1, p->show = 0;
     return 0;
@@ -1507,7 +1512,7 @@ static void recipe_draw(Ctx *c, MenuPage *p)
 /* 0x474150, page 0x25's draw: the panel (0, 0, 1, 0); the level image 0's two pictures crossing the screen from the
  * right (from x 1000 at 200 a second and from 1200 at 150, again every 10 s) and bobbing as the panel's; common image
  * 85 at (40, 251); the arrows up and down; the music's name, red with a padlock while it is not open; "Music" at size
- * 50. The HUD's particles (0x472d80) not ported */
+ * 50. The HUD's particles (0x472d80(0)) between the pictures and image 85 */
 static void music_draw(Ctx *c, MenuPage *p)
 {
     Menu *m = c->m;
@@ -1522,6 +1527,7 @@ static void music_draw(Ctx *c, MenuPage *p)
     text_quad_int(l, c->lb, 0, 1000 - ftol(t * 2000), ftol(c0 * 20) + 160, 170, 105, 298, 0, 213, 131, col, 0x107);
     quad4(col, 0xfe808080u);
     text_quad_int(l, c->lb, 0, 1200 - ftol(t * 1500), ftol((1 - c1) * 20) + 30, 302, 159, 0, 147, 378, 199, col, 0x107);
+    if (m->hud) hud_dash_page(m->hud, l, c->cb, c->lb, 0, c->dt);   /* 0x474354 */
     text_quad_int(l, c->cb, IMG_MUSIC, 40, 251, 164, 229, 130, 80, 126, 176, col, 0x107);
     ud_arrows(c, 290, 210, p->mt, p->mdir);
     if (!c->f) return;
@@ -1749,8 +1755,9 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
                           * difficulty chosen ([0x534cf0]+0x3f4) */
                 if (m->game.level < p->cursor && m->game.difficulty == 0) p->action = 0, snd_menu(0x43);
                 else m->difficulty = p->schosen, p->action = base_confirm(p);
-            } else if (p->mopen) {   /* 0x474810: the music (0x12 / 0x13, 0x42d300) played and the particles at (135,
-                                      * 275) the first time (0x49b710, not ported); 0 returned */
+            } else if (p->mopen) {   /* 0x474810: the music (0x12 / 0x13, 0x42d300) played and, the first time, the
+                                      * particles cleared and ten started at (135, 275) (0x49b710); 0 returned */
+                if (!p->mplay && m->hud) hud_dash_clear(m->hud, -1), hud_dash_menu(m->hud, 135, 275);
                 p->mplay = 1;
                 p->action = 0;
                 uint32_t str = p->cursor >= 0 && p->cursor < MENU_MAX_ITEMS ? p->item[p->cursor].str : 0;
@@ -1988,7 +1995,11 @@ static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
         p->mopen = (uint8_t)(p->cursor >= 0 && p->cursor < 2 && m->game.owned[10 + p->cursor]);
         p->mt += dt, p->mpic += dt, p->m20 += dt;
         clocks(m);
-        return base_update(c, p, dt);   /* 0x1c clears the particles (0x472e10(-1)) */
+        {
+            int32_t r = base_update(c, p, dt);
+            if (r == 0x1c && m->hud) hud_dash_clear(m->hud, -1);   /* 0x47413f */
+            return r;
+        }
     case 0x29:   /* 0x4773c0: its own input, no base update (so [0x4cb994] keeps the last page's dt). The warning
                   * takes confirm after 4 s; then right and left turn the pages, back leaves */
         if (m->sync & 8) {   /* --menu-sync: its state +0x18 and page +0x1c (an int's bits) */
@@ -2046,7 +2057,8 @@ static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
             p->fast = 1;
             return 0;
         }
-        if (!(c->keys & MENU_KEY(6))) return 0;   /* 0x484210; the particles cleared (0x472e10(-1)) */
+        if (!(c->keys & MENU_KEY(6))) return 0;   /* 0x484210 */
+        if (m->hud) hud_dash_clear(m->hud, -1);   /* 0x477d22 */
         snd_menu(0x3f);   /* 0x477aa0 */
         return 3;
     case 0x2b:   /* 0x478440: the picture and the base update until answered, then the panel out; the answer once the
@@ -2108,7 +2120,7 @@ void menu_reenter(Menu *m)
 static void page_enter(Menu *m, int id)
 {
     MenuPage *p = &m->page[id];
-    Ctx c = { m, NULL, NULL, NULL, NULL, 0 };
+    Ctx c = { m, NULL, NULL, NULL, NULL, 0, 0 };
     switch (id) {
     case 0x01:   /* 0x475370 */
         p->t = 0, p->b1c = 0;
@@ -2225,15 +2237,18 @@ static void page_enter(Menu *m, int id)
         m->game.seeds += p->left;
         p->ticks = 0, p->scale = 1, p->fast = 0;
         p->name = level_name(m->level);
+        if (m->hud) hud_dash_clear(m->hud, -1);   /* 0x477b58 */
         break;
     case 0x1f:   /* 0x4785b0: the first picture held, the credits from the bottom (0x471230(0)), the particles cleared
-                  * (0x472e10(-1)) and ten started at (135, 315) (0x49b710, not ported) */
+                  * (0x472e10(-1)) and ten started at (135, 315) (0x49b710). Nothing runs them on this page: it skips
+                  * the menus' HUD call (0x40802e), and Game::Frame's is off with App+0 = 0 (docs/HUD.md §8.1) */
         p->hold = 1;
         m->scroll = 0, m->scroll_done = 0;
         p->fly = p->show = 0, p->alpha = 0;
         p->pic = 0x0b, p->pic_next = 0x0c;
         base_enter(m, p);
         p->secs = 0;
+        if (m->hud) hud_dash_clear(m->hud, -1), hud_dash_menu(m->hud, 135, 315);
         break;
     case 0x2b: {   /* 0x4783c0: with all twelve of the progress's bytes the answer is No at once */
         int i = 0;
@@ -2395,7 +2410,7 @@ int32_t menu_frame(Menu *m, TextList *l, TextFont *f, const TextBank *cb, const 
     if (m->cur < 0) return 0;
     MenuPage *p = &m->page[m->cur];
     if (!p->ported) return 0;
-    Ctx c = { m, l, f, cb, lb, keys };
+    Ctx c = { m, l, f, cb, lb, keys, dt };
     m->keys = keys;
     enter_font(&c, p);
     if (m->dt == 0) m->dt = dt;   /* a page opened first that runs no base update (0x29) has no [0x4cb994] before it */

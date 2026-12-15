@@ -3786,3 +3786,20 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       test of 0x800 finds none: the box's slot 2 and hit write the bit and nothing reads it. The 16 levels' scripts
       never send 342, 343, 344 or 346, and no code stores those ids.
     - Nothing to port.
+
+165. ~~The particle pool's list V and its other users; message 1512's list-B mode.~~ Done 2026-12-15
+    ([docs/HUD.md](HUD.md) §8.1, [docs/PARTICLE.md](PARTICLE.md) §1, §10, §24, [docs/MENU.md](MENU.md) §7.12, §7.15,
+    §7.18).
+    - **Found: list V and the list-B mode are not used.** Only the walk, the clear and the removal touch list V's head
+      `+0x70cb8`; nothing adds an entry. The nine sends of 1512 (Garden, Level_01) all carry flag 1, and no code
+      sends 1512. The dashboard's particles (step 118) and `0x49c570` (step 144) were already ported.
+    - **Ported: the menus' use of the dashboard pool.** `0x49b710(x, y)` starts ten notes in group 0 (callback
+      `0x49b5e0`: a rising arc with a cosine wobble, growing to a random cap, looping every 3 s). The music page's
+      confirm clears the pool and starts them at (135, 275), and its draw runs group 0 after the two pictures; the
+      tally (0x21) starts the seed burst `0x4941c0(280, 190, 2000, 230, 350, 0)` on tick 1 and runs group 0 after the
+      count; both pages, and the credits' enter (which starts ten that nothing runs) and confirm, clear it.
+      `hud_dash_menu`, `hud_dash_clear`, `hud_dash_page` in `src/hud.c`; the menus reach the `Hud` through
+      `Menu.hud`. The view's HUD now runs only off the menus (page ≤ 0), as Game::Frame's does (App+0).
+    - Checked: the original's music page has 7 note quads whose scales and wobble fit the formulas (the youngest's
+      speed 673); its credits page has none. The 15 levels' 60 s logs are byte-equal to the previous build's, and the
+      12 saved menu pages compare as before.

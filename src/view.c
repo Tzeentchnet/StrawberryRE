@@ -8358,11 +8358,15 @@ static void dial_log_cam(World *w)
  *   to n % per second (clear_tick_all, obj_alpha). */
 static float class_radius(uint32_t type);
 
+/* whether the HUD's frame 0x458da0 runs: Game::Frame's call (0x402d10) needs App+0, which every page clears, and
+ * App::StateMachine calls it itself on page 0 only (0x408069); so with no page or page 0, and not paused */
+static int hud_runs(const World *w) { return !w->paused && w->menu.cur <= 0; }
+
 /* what the HUD 0x458da0 reads: the level index, her outfit +0xba4 (-1 but for page 0x20's choice), the collectibles
  * taken [0x5593e0] (src/collect.c; on Garden the progress App+0xc0's +4), her tool, the tools she has and her gauge */
 static HudIn hud_in(World *w)
 {
-    HudIn hi = { w->level_index, w->outfit, w->level_index == 14 ? w->menu.game.seeds : w->coll.count, 0, NULL, 1, NULL, 0, 0, 0, 0, 0 };
+    HudIn hi = { w->level_index, w->outfit, w->level_index == 14 ? w->menu.game.seeds : w->coll.count, 0, NULL, 1, NULL, 0, 0, 0, 0, 0, NULL };
     if (w->player_slot >= 0) {
         hi.tool = w->player.tool;
         hi.owned = w->player.owned;
@@ -8373,6 +8377,7 @@ static HudIn hud_in(World *w)
     hi.game_clock = w->cam_now;
     hi.ride = w->ride.on && w->ride.drawn;
     hi.ride_dist = w->ride.dist, hi.ride_len = w->ride.length;
+    hi.lbank = w->lbank.data ? &w->lbank : NULL;
     return hi;
 }
 
@@ -10770,7 +10775,7 @@ static void game_frame(World *w, Script *sc)
     ripple_tick(w, w->vip_dt);    /* Game::Frame 0x403190: 0x45b940, the traps' ripples */
     w->vip_dt = w->fdt;   /* the VarInterpolators' and the particles' step, after this frame's VM tick: at the next
                            * game_frame's start */
-    {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
+    if (hud_runs(w)) {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
         HudIn hi = hud_in(w);
         uint8_t was[20];
         for (int k = 0; k < 20; k++) was[k] = w->hud.dash[k].used;
@@ -11941,7 +11946,7 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         if (z > 0)   /* 0x413790's projection to 640 x 480, here through the frame's own; 0x45da70: sprite 0x50 at 0.7 */
             hud_sprite(&w->q2d, &w->bank, (x / z + 1) * 320, (1 - y / z) * 240, 0x50, 0.7f, 0.7f, 0xfe808080u, 0x107);
     }
-    if (!w->paused && (!w->have_menu || w->menu.cur == 0x00)) {
+    if (hud_runs(w)) {
         HudIn hi = hud_in(w);
         hud_draw(&w->hud, &w->q2d, &w->font, &w->bank, &hi);
     }
@@ -11963,6 +11968,7 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         menu_draw_fades(&w->menu, &w->q2d, 0);
         if (menu_backdrop(&w->menu)) menu_draw_backdrop(&w->q2d, &w->bank);
         int page = w->menu.cur;
+        w->menu.hud = &w->hud;
         int32_t act = menu_frame(&w->menu, &w->q2d, &w->font, &w->bank, &w->lbank, w->frame_dt, w->menu_keys);
         /* 0x408151: the switch on the page runs every frame (pages 0xc, 0xd and 0xf read or write game.sav there),
          * but not while a level change is pending (App+0x150) */
@@ -12779,6 +12785,7 @@ next_level:
         menu_init(&w.menu, lang, req_level >= 0 ? req_level : menu_page == 0x24 ? 15 : 16);
         menu_keep(&w.menu, have_vol ? keep_vol : NULL, &keep_game, &keep_save, keep_from, difficulty, save_path);
         if (have_keep_menu) menu_keep_globals(&w.menu, &keep_menu);
+        w.menu.hud = &w.hud;   /* the dashboard's particles, shared */
         if (menu_page < 0 || menu_page >= MENU_PAGES || !w.menu.page[menu_page].ported) {
             say_err(L"--menu-page 0x%x: no such page (0x00..0x2b)\n", menu_page);
             return 1;
@@ -12817,6 +12824,7 @@ next_level:
         menu_init(&w.menu, lang, w.level_index);
         menu_keep(&w.menu, have_vol ? keep_vol : NULL, &keep_game, &keep_save, keep_from, difficulty, save_path);
         if (have_keep_menu) menu_keep_globals(&w.menu, &keep_menu);
+        w.menu.hud = &w.hud;   /* the dashboard's particles, shared */
         menu_clear(&w.menu);
         menu_level_fade(&w.menu, 0);   /* LoadLevel 0x4068fa: 0x401e20(1, black) */
         w.in_game = 1;

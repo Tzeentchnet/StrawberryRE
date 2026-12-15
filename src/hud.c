@@ -187,6 +187,7 @@ static void change_tick(Hud *h, const HudIn *in, float dt)
 /* ---- the dashboard's particles [0x559e6c] ---- */
 
 static int rnd_range(int a, int b) { return (int)(crt_rand() % (uint32_t)(b - a)) + a; }   /* 0x41ffd0 */
+static float rand01(void) { return (float)(int32_t)crt_rand() / 32767.0f; }   /* 0x41fff0 (0x4ca688) */
 
 /* 0x472d30(group): the first free slot, NULL when all 20 are taken */
 static DashPart *dash_alloc(Hud *h, int group)
@@ -222,6 +223,27 @@ void hud_dash_energy(Hud *h, float x, float y, float dist)
 
 /* a flight's share of its callback (0x494230, 0x494410) besides the draw: every 0.04 s a trail (0x4945a0 or 0x4946a0,
  * 0.5 s) where it is, its angle rand 0..511 and its turn rand 128..511; then +0x30 -= dt (not when the pool is full) */
+void hud_dash_clear(Hud *h, int group)
+{
+    for (int i = 0; i < 20; i++)
+        if (group == -1 || h->dash[i].group == group) h->dash[i].used = h->dash[i].drawn = 0, h->dash[i].kind = DASH_NONE;
+}
+
+void hud_dash_menu(Hud *h, float x, float y)
+{
+    for (int i = 0; i < 10; i++) {
+        DashPart *p = dash_alloc(h, 0);
+        if (!p) return;
+        p->kind = DASH_MENU, p->life = 1000.0f;   /* 0x49b5e0, 0x447a0000 */
+        p->t = (float)i * -0.3f;                   /* 0x4bf0e8: one starts every 0.3 s */
+        p->ang = rnd_range(-20, 21);               /* +0x20 */
+        p->y = y, p->x = x;                        /* +0x1c, +0x18 */
+        p->k = (rand01() + 1.0f) * 0.5f;           /* +0x14, 0x4bb250, 0x4bbd50 */
+        p->w = rand01() * 100.0f + 600.0f;         /* +0x24, 0x4bb258, 0x4bedc0 */
+        p->flag = rnd_range(0, 2) != 0;            /* +0x28 */
+    }
+}
+
 static void dash_flight(Hud *h, DashPart *p, float dt)
 {
     float u = p->t * 3.3333333f;   /* 0x4bd3cc */
@@ -251,8 +273,17 @@ static void dash_run(Hud *h, int group, float dt)
             continue;
         }
         if (p->kind == DASH_SEED || p->kind == DASH_ENERGY) dash_flight(h, p, dt);
+        if (p->kind == DASH_MENU && p->t > 3.0f) p->t = 0;   /* 0x49b5e0 (0x4bb288): past 3 s it starts again */
         p->drawn = 1;
     }
+}
+
+static void dash_draw(const Hud *h, TextList *l, const TextBank *b, const TextBank *lb, int group);
+
+void hud_dash_page(Hud *h, TextList *l, const TextBank *cb, const TextBank *lb, int group, float dt)
+{
+    dash_run(h, group, dt);
+    dash_draw(h, l, cb, lb, group);
 }
 
 /* 0x458540's first half: the fill follows her gauge at 1 a second (at once when it falls with tool 4) */
@@ -680,12 +711,30 @@ static void panel(const Hud *h, TextList *l, TextFont *f, const TextBank *b, con
  * - 0x4945a0 / 0x4946a0, their trails: v = 2t, m = 1 - v; at (x + dx v (1 - w) / 3, y + dy v (1 - w) / 3), grey 255m,
  *   turned by a + round(b v) (sprite 38) or a - round(b v) (39), scale k + (2 - k) w m (k > 0) or k - (k + 2)(1 - w) m
  *   (38), 1.5 m w + 0.5 (39), added (0x457d20) */
-static void dash_draw(const Hud *h, TextList *l, const TextBank *b, int group)
+/* 0x49b5e0, a menu particle: nothing before its start (t < 0); u = t / 3 x its speed; it goes right by u and up an
+ * arc, -(1000 - u) u / 1200, with a wobble of 20 x cos[fistp(512 t + 102.4) & 511]; its scale 0.002 u + 0.3 up to
+ * its +0x14; image 0 of the level's bank, one of two rectangles by +0x28, turned by +0x20, through 0x457d20 */
+static void dash_menu_draw(const DashPart *p, TextList *l, const TextBank *lb)
+{
+    if (p->t < 0 || !lb) return;
+    float a = p->t * 0.33333334f;                       /* 0x4bf098 */
+    int32_t i = (int32_t)lrintf(p->t * 512.0f + 102.4f) & 0x1ff;   /* 0x4bd4ac, 0x4bf0e4 */
+    float u = a * p->w;
+    float y = -((1000.0f - u) * u) * 0.00083333335f;    /* 0x4bbe20, 0x4bf0e0 */
+    y = y + g_cos[i] * 20.0f;                           /* 0x5cc814, 0x4bbdf4 */
+    float s = u * 0.002f + 0.3f;                        /* 0x4bbdbc, 0x4bc314 */
+    if (s > p->k) s = p->k;
+    static const HudSprite r[2] = { { 0, 0x180, 0x84, 0x1ff, 0x103 }, { 0, 0, 0x180, 0x7f, 0x1ff } };
+    sprite_turned(l, lb, u + p->x, y + p->y, &r[p->flag != 0], p->ang, s, s, 0xfe808080u, 0x207);
+}
+
+static void dash_draw(const Hud *h, TextList *l, const TextBank *b, const TextBank *lb, int group)
 {
     for (int i = 0; i < 20; i++) {
         const DashPart *p = &h->dash[i];
         if (!p->used || !p->drawn || p->group != group) continue;
         switch (p->kind) {
+        case DASH_MENU: dash_menu_draw(p, l, lb); break;
         case DASH_SPARK: {
             float u = p->t * 1.6666666f, v = 1.0f - u, s, x, y;   /* 0x4bd3c8 */
             int32_t c;
@@ -762,7 +811,7 @@ static void gauge(const Hud *h, TextList *l, const TextBank *b, int n)
     quad4(cc, alpha_scale(0xff909090u, k));
     text_quad_virtual(l, b, s->img, X, Y, h->fill * 105, 58, (float)s->x0 + 0.5f, (float)s->y0 + 0.5f,
                       du * h->fill + 0.5f, dv, cc, 0x107);
-    dash_draw(h, l, b, 1);   /* 0x472d80(1): the gauge's sparkles */
+    dash_draw(h, l, b, NULL, 1);   /* 0x472d80(1): the gauge's sparkles */
     float a = h->spin2_d * 0.5f, ang = a * -512.0f, step = a * 512.0f;   /* 0x4bd48c, 0x4bd4ac */
     float xc = X + 55, yc = Y + 35;   /* 0x4bd4a4, 0x4bd4a8 */
     uint32_t sc = rgb_scale(0xfeeeeeeeu, k);
@@ -858,7 +907,7 @@ void hud_draw(const Hud *h, TextList *l, TextFont *f, const TextBank *b, const H
     if (!hud_shown(h)) return;
     int lv = in->level;
     if (mg_timed(lv)) ring(h, l, b);   /* 0x4908b0 */
-    dash_draw(h, l, b, 0);   /* 0x472d80(0), the dashboard's particles: the pickups' flights and trails */
+    dash_draw(h, l, b, in->lbank, 0);   /* 0x472d80(0), the dashboard's particles: the pickups' flights and trails */
     if (lv != 8) {   /* 0x457f70: the outfit's icon */
         int k = in->outfit + 1;
         sprite_int(l, b, 15, 5, &k_sprite[k >= 0 && k <= 5 ? 21 + k : 27], 1, 1, 0xff808080u, 0x107);

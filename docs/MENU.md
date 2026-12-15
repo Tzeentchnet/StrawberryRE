@@ -657,7 +657,9 @@ counter resets every 7 (4 when fast) and a pulse starts on tick 1. The quads: co
 scaled by `+0x30` about (232, 342). The text: "x" (0x319), string 0x18's second code and the seeds left at size 30
 (shadow at (302, 187), the text at (300, 185)); the total at size 60 (shadow `0xff8b1828` at (282, 302), text
 `0xff7f676f` at (280, 300)); the level's name between two 0x15 codes, fit to 500 × 50 at size 10 and up, at
-y = 140 − h. The burst's sound plays ([SOUND.md](SOUND.md) §6). Not ported: the burst `0x4941c0`.
+y = 140 − h. The burst's sound plays ([SOUND.md](SOUND.md) §6) after the burst `0x4941c0(280, 190, 2000, 230, 350, 0)` (tick 1),
+which the page's draw runs with the pool's group 0 (`0x472d80(0)`, `0x477e57`) after the count, before the glows; the
+enter and the confirm clear the pool (`0x472e10(-1)`). Ported in step 165 ([HUD.md](HUD.md) §8.1).
 
 ### 7.13 Page 0x2b, the Garden's question
 
@@ -703,7 +705,9 @@ the update `0x478610` does not call the base update, so there is no input but it
 Enter `0x4785b0`: `+0x1c` (hold) = 1; `0x471230(0)`: the credits' object `[0x559e48]` = `0x559e44`, done
 `[0x559e50]` = 0, the scroll `[0x559e4c]` = 0; `+0x20`, `+0x24`, `+0x30` = 0, `+0x2c` = 1, `+0x38` (the picture
 shown) = `0x0101000b`, `+0x34` (the next) = `0x0101000c`; the base enter; `+0x28` = 0; the HUD particles cleared
-(`0x472e10(-1)`) and ten started at (135, 315) (`0x49b710`, not ported).
+(`0x472e10(-1)`) and ten started at (135, 315) (`0x49b710`). Nothing runs or draws them on this page (`0x472d80`'s
+callers are the HUD's two, the music page's `0x474354` and the tally's `0x477e57`), so they wait until the confirm
+below clears them; the port does the same (step 165).
 
 Update `0x478610(dt)`: `+0x20` and `+0x24` += dt. Holding (`+0x1c` 1), past 5 s: hold 0 and `+0x24` = 0.
 Cross-fading (0): from 0.7 s, hold 1, the shown picture = the next, `+0x30` = 0, `+0x24` = 0 and the next goes up by
@@ -762,7 +766,8 @@ Items `0x4d0d50`: Sweet Dreams (0x2e8), Sweet Dreams Finale (0x2e9). The enter `
 0, its clocks 0, open 1. The update `0x4740e0`: the one shown is open by the progress's byte 10 + the cursor; its
 clocks (the arrows' +0x18, the pictures' +0x1c, +0x20) += dt; the panel's clocks; the base update. Up (`0x4748f0`)
 moves up and lights the upper arrow, down (`0x4748e0`) the lower; confirm (`0x474810`) on an open one plays the
-music (0x12 / 0x13, `0x42d300`) and the particles `0x49b710` at (135, 275), returning 0; back (`0x4748b0`) the menu's
+music (0x12 / 0x13, `0x42d300`) and, after `0x472e10(-1)`, the particles `0x49b710` at (135, 275) (the notes,
+[HUD.md](HUD.md) §8.1), returning 0; back (`0x4748b0`) the menu's
 music again and 0x1c. The draw `0x474150`: the panel (0, 0, 1, 0); t = +0x1c × 0.1 (back to 0 past 10 s): the level
 image 0's picture (298, 0) + (213, 131) at (1000 − ftol(2000 t), ftol(20 c0) + 160), 170 × 105, `0xfe606060`, and
 (0, 147) + (378, 199) at (1200 − ftol(1500 t), ftol(20 (1 − c1)) + 30), 302 × 159, `0xfe808080` (c0, c1 as the
@@ -919,11 +924,10 @@ as `--view` does after 3 s, and from 0x23 to RequestLevel(0.5, 16, 0, 1) after 5
 
 ## 9. Not ported
 
-- The music page's particles (`0x49b710`, `0x472d80`).
 - Page 4 after a level and page 0x21 while it counts are not checked against the original; the end of the game
-  (`0x407dd0`). The input recorder `[App+0xb8]` that page 0 waits on (§7.20) and its capture mode. Page 0x1f's ten
-  particles (`0x49b710`) and the credits' picture entries and other alignments (in no entry).
-- The tally's burst and the HUD particles (`0x4941c0`, `0x472d80`, `0x472e10`); `0x451ba0`'s model swap;
+  (`0x407dd0`). The input recorder `[App+0xb8]` that page 0 waits on (§7.20) and its capture mode. The
+  credits' picture entries and other alignments (in no entry).
+- `0x451ba0`'s model swap;
   the mini-game's countdown of `+0xb84` (`0x47e813`); `App+0x190` bit 0x20's reader.
 - The pad's value in the slots (`[0x559fd8]+4`): the recomp keeps what the file had.
 - The Garden's page 6 after Quit's Yes; the other fade starters (`0x45f36f`, `0x45f547`,
