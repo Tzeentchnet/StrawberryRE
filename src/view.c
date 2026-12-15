@@ -7330,10 +7330,9 @@ static void class_tick(World *w, float now, int mode)
             else seed_mg_tick(w, o, now, w->fdt);
         }
         if (o->type == 325 && o->sector >= 0 && o->stamp == w->stamp) wade_tick(w, o, w->fdt);
-        /* the gas jets: the frame's listed ones. Not before the port's first list (stamp 0: under --time the game
-         * camera is not live before the tick at 10), and not in the first frame under page 0x20, whose list is the
-         * "confirm" screen's last (type 200 below): Level_04's jets throw no puff in the original's first 10 s
-         * (tools/randcount.py), where the port would tick them all there */
+        /* the gas jets: the frame's listed ones. Not before the port's first list (stamp 0), and not in the first
+         * frame under page 0x20, whose list is the "confirm" screen's last (type 200 below): Level_04's jets throw
+         * no puff in the original's first 10 s (tools/randcount.py), where the port would tick them all there */
         if (o->type == 280 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             jet_tick(w, o, now);
         /* the blowers tick as the jets, the frame's listed ones */
@@ -7707,8 +7706,8 @@ static void class_tick(World *w, float now, int mode)
         }
         else {
             /* slot 6 (0x463a90) from 0x402990, which walks the frame's list only (gel+0x44): an NPC off it stands
-             * still. Before the first list (tick_list: none while the game camera has no motion, as on Level_04's
-             * walk at time 0) every attached one */
+             * still. Before the first list (stamp 0: live runs before their first drawn frame) every attached one;
+             * --time's ticks list from (0, 0, 0) until the game camera has a motion (tick_list) */
             if (o->npc && o->sector >= 0 && (!w->stamp || o->stamp == w->stamp)) npc_tick(w, o, now, t);
             else if (o->npc)   /* nor its controller (the step's), its clock (slot 3, 0x4438a0) or their events: back
                                 * on the list, its first clock carries the time since the last one on by one pass (the
@@ -11432,7 +11431,10 @@ static void obj_list(World *w, const VisEntry *e, int32_t floor, const CullView 
         memset(w->gmark, 0, w->gel.ngroup);
         for (uint32_t i = 0; i < w->nlist; i++) w->gmark[w->list[i]] = 1;
         ns = vis_sectors(&w->gel, &w->vis, e, floor, w->sect);
-    } else
+    } else if (w->have_vis)
+        return;   /* an eye with no .vis entry: 0x4145f0 keeps the lookup's 0 (0x4143c0) and 0x4147b0 lists nothing
+                   * (Level_05's (0, 0, 0) before the camera's first motion: an empty list, out/b170/py/ltr.py) */
+    else
         for (ns = 0; ns < w->nhead; ns++) w->sect[ns] = ns;
     for (uint32_t k = 0; k < ns; k++)
         for (int32_t i = w->head[w->sect[k]], nx; i != -1; i = nx) {
@@ -11454,21 +11456,24 @@ static void obj_list(World *w, const VisEntry *e, int32_t floor, const CullView 
 /* The frame's list in --time's ticks, which draw no frame: 0x4026a0, which Game::Frame (0x4030f1) calls after the
  * players' update (her volume query) and the cameras and before the walk 0x402990, from camera 0's eye as the tick's
  * cameras left it (the frame's cull, cull_world), then slot 18 for the objects that left it. The game camera's
- * holder once it has a motion (before that the original's list is not known: the ticks keep the last one, or every
- * attached object before the first); the free camera's eye with --cam, --vis-pos's point with it */
+ * holder once it has a motion, before that the point (0, 0, 0) with no view (camera 0's eye until its first motion:
+ * Level_04's list there steps 3 of its 31 NPCs, Level_05's (0, 0, 0) has no .vis entry and lists nothing); the free
+ * camera's eye with --cam, --vis-pos's point with it */
 static void tick_list(World *w)
 {
+    static const float origin[3] = { 0, 0, 0 };
     const float *at = w->pre_eye;
-    if (w->game_cam && !w->pre_eye_fixed) {
-        if (!cam_live(&w->camera)) return;
-        at = cam_cur(&w->camera)->eye;
-    }
+    int live = w->game_cam && !w->pre_eye_fixed && cam_live(&w->camera);
+    if (w->game_cam && !w->pre_eye_fixed)
+        at = live ? cam_cur(&w->camera)->eye : origin;   /* camera 0's eye before its first motion is (0, 0, 0):
+                                                          * 0x4026a0's point at 0x402722 on Level_04 until the walk
+                                                          * after the VM's tick at 10 (out/b170/py/ltr.py) */
     int32_t sect = -1, floor = -1;
     const VisEntry *e = cull_world(w, at, &sect, &floor);
     /* the list's cull with camera 0's view (its holder, as the window draws it) at the original's 640 x 480 (the
      * shots' frustum (P00, P11) = (1.428, 1.904)); only the free eye's point without it */
     CullView cv = { .now = w->vm ? vm_now(w, w->vm->time) : 0, .eye = at };
-    if (w->game_cam && !w->pre_eye_fixed) {
+    if (live) {
         const CamHolder *ch = cam_cur(&w->camera);
         float yaw = atan2f(ch->f[0], ch->f[2]), pitch = asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]);
         float fov = 2 * atanf(tanf(ch->fov * 3.14159265f / 360) * 0.75f);
@@ -11741,7 +11746,9 @@ static void shadow_build(World *w, float now)
     if (!w->obj || !w->pose || !w->astate) return;
     for (uint32_t i = 0; i < w->nlisted; i++)
         if (w->listed[i] >= 0 && w->obj[w->listed[i]].drawn) shadow_obj(w, w->listed[i], now);
-    if (w->player_slot >= 0) shadow_obj(w, w->player_slot, now);
+    /* her bodies (0x4031a4): Game::Frame casts them only while the VM's hold [0x5349b4]+8 is clear, read after the
+     * frame's walks (the lock's sequence 0x4674a0 states 1..5, message 1172): no shadow from her while a gate opens */
+    if (w->player_slot >= 0 && !w->hud.vm8) shadow_obj(w, w->player_slot, now);
 }
 
 /* 0x429b90 (the manager's slot 0, at the end of 0x40adf0's first pass over the views, before the instances): with a stencil (Renderer+0x28), per darkness of the list (the

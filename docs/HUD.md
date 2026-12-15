@@ -229,7 +229,8 @@ While `[0x5349b4]+8` is set (it is `App+0x94`'s `+8`), Game::Frame's player walk
 update (`0x4028bb`): her update `0x451e10` (the input, her requests, her face, the ride's frame) and `0x455ab0`; her
 bodies' clock and her slot 4 still run, and `0x4031aa` casts no shadow from her. So she stands still from state 1 to
 the end of state 5. The port kept the flag for the HUD only, and she could walk away while a gate opened (a
-playtester's report on 0.6.0); since step 169 `class_tick` skips her update while it is set.
+playtester's report on 0.6.0); since step 169 `class_tick` skips her update while it is set, and since step 170
+`shadow_build` casts no shadow from her then.
 
 The port lists the locks, their entries and the active one, and places the entries' objects (since 2026-12-12, step
 117: `--anim-log` `LOCKP t lock n placed pos axes scale`; a tracer after `0x4677f0`'s `0x413ab0` logs the same, and

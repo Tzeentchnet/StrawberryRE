@@ -3901,3 +3901,24 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       seed in them). **Not checked** against the original: the worn friend's pose and look (no trace of a run with a
       character), Level_08's 1190 (object 1114), her shadow during the hold (`0x4031aa` casts none; the port still
       does). The previous exe is out/b169/prev.exe.
+170. ~~Her shadow during the VM's hold (step 169's "not checked"), and the NPCs the port steps before its first list
+    (the ROADMAP's Phase 5 list, [docs/NPC.md](NPC.md) §8 item 1).~~ Done 2026-12-15 ([docs/NPC.md](NPC.md) §5.2, §7,
+    [docs/HUD.md](HUD.md) §7, [docs/RENDER_STATES.md](RENDER_STATES.md) §4.1).
+    - **Her shadow.** Game::Frame casts her bodies' shadows (`0x4031c2`..`0x4031ea`, `0x429620`) only while the VM's
+      hold `[0x5349b4]+8` is clear (`0x4031aa`), read after the frame's walks. `shadow_build` now skips her then. A
+      free camera on Level_03 during the lock's sequence (`--time 20 --set-pos 17:-46698,-1500,-29027 --press
+      19:right:3 --cam -46692,-1100,-29400,0,-45`): the previous build draws her shadow, this one none (601 pixels).
+    - **The first lists.** `out/b170/py/ltr.py LEVEL S DIR [T1]` logs `0x4026a0`'s points before `0x4145f0`, the
+      list at each walk `0x402990` and the NPC steps `0x462470`. Until camera 0 has a motion its eye is (0, 0, 0):
+      Level_04's list from there has 89 objects and the walks at 0 and at 0.10 step 358, 364 and 366; Level_05's
+      (0, 0, 0) has no `.vis` entry, `0x4145f0` keeps the lookup's 0 and `0x4147b0` lists nothing. The port kept no
+      list there and stepped every attached NPC (31 on Level_04 and on Level_05, three times). `tick_list` now
+      builds the list from (0, 0, 0) with no view until the camera's first motion, and `obj_list` lists nothing
+      for an eye with no entry when the level has `.vis` data (it listed every sector).
+    - **Checked.** Level_04's port list at 0 equals the original's but for object 896 (open, NPC.md §8); its NPC
+      lines at 0, 0.09 and 0.10 step 358, 364, 366, and npccmp `--view-only` and `--frames`: 5 NPCs stepped in the
+      original, 5 in the viewer (31 before), the bats' paths unchanged. Level_05 steps none. rand() draws in 30 s
+      against the census (`out/b129/rc`): Level_04 16129 → 16057 (the original 16077), Level_05 5287 → 5231
+      (5266; the confirm page's panel draws a machine-timed 16..37). The 60 s logs: 13 levels byte-equal, Level_04
+      and Level_05 without the NPCs' steps at 0 and their sounds' draws. The `--frames` suite's summaries equal but
+      for npccmp Level_04's count. The previous exe is out/b170/prev.exe.

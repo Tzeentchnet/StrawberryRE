@@ -276,10 +276,11 @@ graphics API directly.
       hurt and loss of kind 4 and its spin; [docs/WHIRLWIND.md](docs/WHIRLWIND.md), [docs/PARTICLE.md](docs/PARTICLE.md)
       §35), the NPCs' butterfly mode (what the wand makes of an NPC, [docs/NPC.md](docs/NPC.md) §5.5), the frame's two
       passes and where the objects go in them (before the world, after the shadows, after the second blended world,
-      after the depth clear: [docs/RENDER_STATES.md](docs/RENDER_STATES.md) §2.1) are done; see
-      workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115, 116–159, 165, 167, 168). Left:
-      - the other objects the classes move themselves; the NPCs the port steps before its first list (Level_04 and
-        Level_05's first ticks, [docs/NPC.md](docs/NPC.md) §8)
+      after the depth clear: [docs/RENDER_STATES.md](docs/RENDER_STATES.md) §2.1), the lists before the camera's first
+      motion (from (0, 0, 0), [docs/NPC.md](docs/NPC.md) §5.2) are done; see
+      workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115, 116–159, 165, 167, 168, 170). Left:
+      - the other objects the classes move themselves; Level_04's object 896, in the original's list at time 0 and
+        not in the port's ([docs/NPC.md](docs/NPC.md) §8)
       - the rand() draws that keep a stream off the original's: the census of step 129 (`tools/randcount.py`, 30 s
         of each level) has none left unported since step 158; the confirm page's panel sparkles (`0x44eba0`) draw a
         machine-timed number, so MG_04's dreams differ from a free run of the original (docs/DREAMTANK.md §8)
@@ -367,7 +368,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–169 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–170 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -389,7 +390,8 @@ world and the blended world twice, the casters after the shadows and the dialogu
 report on 0.6.0 was step 169: the clipped portraits were step 168's; the unlocked characters (`0x451ba0`'s swap
 and her box's look), the opening's missing characters (message 1190), her moving while a gate opened (the VM's hold
 skips her update) and the dropped seeds' sparkles (slot 33's `+0x174`) were ported; the held item did not
-reproduce. Next:
+reproduce. Step 170 took her shadow away during the VM's hold and built the lists before the camera's first motion
+from (0, 0, 0), as the original: Level_04 steps 3 of its 31 NPCs there, Level_05 none. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

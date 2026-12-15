@@ -171,9 +171,10 @@ pass.
 In the port, `npc_loop_start` and `npc_chatter` (src/npc.c) run at the end of `npc_tick` (src/view.c), and
 `npc_unlisted` plays the part of slot 18 after each `obj_list`. The viewer steps only the NPCs of its last list, as
 the original does, so only those make sounds. `--time`'s ticks build a list each from the game camera (`tick_list`),
-and one before the walk at time 0 (§6.1). Before the first list (the camera has no motion yet, as on Level_04 at time
-0) it steps every attached NPC. Slot 18 stops the loop of every NPC that is out of the list with its loop on, which
-covers the ones started before the first list.
+and one before the walk at time 0 (§6.1). Until the camera has a motion (Level_04 and Level_05 until the walk after the
+VM's tick at 10) the list is built from (0, 0, 0), camera 0's eye then (step 170): Level_04's has 89 objects and 3
+NPCs (358, 364, 366), Level_05's none, since (0, 0, 0) has no `.vis` entry there and `0x4147b0` lists nothing for a
+null entry. Slot 18 stops the loop of every NPC that is out of the list with its loop on.
 
 ### 5.3 The volumes (`+0x2fc`, `0x43ced0`)
 
@@ -414,8 +415,8 @@ NPCs never step; on Level_04 two bats step every frame, standing on their paths 
 six and five walk from 0.14 s. The viewer steps only the NPCs of its list, from the game camera (in `--time`'s ticks
 too, 2026-12-09). Over 60 s it steps none on Garden, Level_02, Level_03 and Level_06, Level_01's six only at time 0,
 Level_04's two bats (157, 167) every tick, Level_07's six (605, 611, 613, 1108, 1110, 1113) and Level_08's five (993,
-1004, 1006, 1937, 1946) every tick. Level_04's camera has no motion at the walk at time 0, so there it steps all 31
-once before its first list.
+1004, 1006, 1937, 1946) every tick. Before Level_04's camera has a motion it steps 358, 364 and 366 at time 0 and at
+the first walk at 0.10, as the original (`out/b170/py/ltr.py`; until step 170 it stepped all 31 there).
 
 - **Level_07**, 10 s: all 6 within 0.04 of the viewer's track (two at speed 1500 restarted by sub-id 45, four at
   400 round their closed paths), the viewer a constant 0.13–0.22 s ahead, the heading within 0.004 (0.15 in the
@@ -480,9 +481,9 @@ once before its first list.
 ## 8. Open
 
 1. ~~Type 102 (`0x4631a0`, `0x4634c0`, `0x463600`: message 302 sub-id 100 and message 436).~~ Ported 2026-12-15
-   ([WHIRLWIND.md](WHIRLWIND.md)). Before the port's first list (no camera yet: Level_04 and Level_05's first
-   ticks) the viewer steps every attached NPC, where the original steps a few (3 of 31 on Level_04, none on
-   Level_05); type 102 alone waits for a list.
+   ([WHIRLWIND.md](WHIRLWIND.md)). ~~Before the port's first list the viewer stepped every attached NPC~~ (step
+   170: the list from camera 0's eye (0, 0, 0) until its first motion, §5.2). Left: Level_04's object 896, in the
+   original's list at time 0 and not in the port's (MainLoad's own tick, item 5?).
 2. ~~The butterfly mode (`+0x2fa`, `0x462c80`, `0x462e10`).~~ Ported 2026-12-15 (§5.5).
 3. ~~The list (sub-id 50) and the path kinds 7 and 8~~ (ported 2026-12-14, §5.4); kind 2's object; the second
    table (kinds 5 and 6).

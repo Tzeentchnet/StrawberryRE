@@ -231,8 +231,8 @@ under it against the original's 0.7541 (median over 4,147 pixels; k = 0.2472, th
 #### Who casts a shadow (`0x429620`, `0x428e90`)
 
 The frame's update runs `0x429620(obj)` for the listed objects whose `+8` has 0x80 and kind 1 (`0x402fad`, after
-their slot 3 and after light 0 is placed, `0x402df0`) and for each player's bodies `0x452ee0(i)` (`0x4031da`), with
-vertex shaders. It builds nothing unless the model has hull nodes (`S+0x34`), `+0x148` differs from `+0x64` (it is set
+their slot 3 and after light 0 is placed, `0x402df0`) and for each player's bodies `0x452ee0(i)` (`0x4031da`; skipped while the VM's hold `[0x5349b4]+8` is
+set, `0x4031aa`: no shadow from her while a gate opens, HUD.md §7), with vertex shaders. It builds nothing unless the model has hull nodes (`S+0x34`), `+0x148` differs from `+0x64` (it is set
 to it: once a pose) and `+0x128` has bit 1. Through the parents (`+0x138`) to the root it reads the root's `+0x13c`
 (how many lights at most), `+0x140`, `+0x144` (a, b), its light record `+0x130` (list 2, FORMAT_VSH.md §4.4: none
 without `+0x128 & 0x41`) and its position `+0xc`. Per light of the record, at distance d and of range r: f = 1 − d / r
