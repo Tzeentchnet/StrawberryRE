@@ -384,6 +384,22 @@ walk reads an object's next (`+0x28`) before its cull. `Game::Frame` (`0x403000`
 `0x4026a0`) after the players' update (`0x4028b0`, her volume query included) and the cameras (`0x4025d0`), and before
 the walk `0x402990` that ticks it, so the walk ticks the list of its own frame.
 
+**The cameras in the lists** (step 166). The loader makes an object of each `.ins` camera too (`0x41e36f`: 0x30
+bytes, vtable `0x4bbeb8`; `+8` = (`+8` & 0xe3) | 3, its other bits left as the heap had them; `+4` the id, `+0xc` the
+position), puts it in the table (`0x41e3cd`) and attaches it (`0x413a50`; "A camera outside the world" when no
+sector holds it). So the cameras sit in the sector lists and the frame's list like the instances: Level_01's list at 5
+and 46 s holds five (slots 1811, 2286, 2287, 2293, 2294) that the viewer's lacks. They do nothing there. Their slots
+are stubs: slot 3 (the tick) `0x402ff0`, 4 and 5 `0x406450`, 6 and 17, 18 `0x42de10` (the empty DebugPrint), 7
+(the cull) and 8 `0x472f20` (return 0), 9 and 10 `0x4b7480`, 11 `0x484ec0`, 12 `0x413b60` and 13, 14 `0x413b70`
+(return 0), 15 (the messages) `0x4066d0` (returns false); only slot 16 `0x40dd20` gives the position, which message
+521 reads ([CAMERA.md](CAMERA.md) §3). Every walk of the frame's list (`0x402990`, `0x402df0`, Game::Frame's slot-5
+pass at `0x403207`, the builder `0x41c300`) either calls those stubs or skips the object, its bit 0x80 clear (the cull
+returns 0; with the heap's bit 0x20 set the bit is set and the walk calls stubs only); the passes for kind 1 (the
+player) skip kind 3; `0x456090`, under App+0x190 bit 0x40, compares pointers. The list's order of the other objects
+does not change (each is put at the head). Nothing else adds to the table at run time: its writers are the loader
+(instances `0x41e20f`, cameras `0x41e3cd`), the light's loader `0x41fa19` and SetTypeInstance (`0x4061ef`, in
+place). The port keeps the cameras out of its lists.
+
 **The sector lists' order.** The loader attaches every instance in file order (`0x41e27e` → `0x413a50`, each at its
 sector's head), and SetTypeInstance (message 1200) attaches its object afresh. After that the order changes through
 the clock `0x4438a0`:

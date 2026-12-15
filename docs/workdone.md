@@ -1898,7 +1898,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - **Tools.** `tools/pickfxcmp.py --list-at S[,S..]`: the original's whole list at its first walk from S (slot =
       `+4 & 0xffffff`, sector `+0x1c`), and the viewer's (`--list-log`).
     - **Checked.** Level_01 at 5 and 45.99 s: the same objects but for five the original makes at run time
-      (1811, 2286, 2287, 2293, 2294, not in the `.ins`), the sectors in the same order (before: reversed); within the
+      (1811, 2286, 2287, 2293, 2294; they are the `.ins` cameras, step 166), the sectors in the same order (before: reversed); within the
       sectors another order. `tools/shotcmp.py --view-only` on the ten saved shots: the same objects and cull as
       before, the sectors in the original's order on 9. The list at time 0 holds the six NPCs the original's first
       frame lists on Level_01 (1822, 1824, 1827, 1937, 1949, 1958) and the six birds on Level_07. Over 60 s the viewer
@@ -3803,3 +3803,14 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - Checked: the original's music page has 7 note quads whose scales and wobble fit the formulas (the youngest's
       speed 673); its credits page has none. The 15 levels' 60 s logs are byte-equal to the previous build's, and the
       12 saved menu pages compare as before.
+
+166. ~~The objects the original makes at run time.~~ Done 2026-12-15 ([docs/FORMAT_INS.md](FORMAT_INS.md) §9).
+    - **Found: none is made at run time.** The five slots that Level_01's list holds in the original and not in the
+      viewer (1811, 2286, 2287, 2293, 2294; step 90, and again at 5 s with this build: 214 against 209 objects, no
+      other difference) are `.ins` cameras. The loader makes an object of each (`0x41e36f`, vtable `0x4bbeb8`, kind 3)
+      and attaches it to its sector, so the cameras in the drawn sectors join the frame's list.
+    - **They do nothing.** Every slot of the vtable but 16 (the position, for message 521) is a stub that returns
+      0, false or nothing; the walks of the list call those or skip the object (the cull returns 0, so bit 0x80 stays
+      clear), and the passes for the player skip kind 3. The other objects keep their order. The table's only writers
+      are the loader, the light's loader and SetTypeInstance (in place), so no object joins it at run time.
+    - Nothing to port; the port keeps the cameras out of its lists.

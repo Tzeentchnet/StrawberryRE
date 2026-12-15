@@ -537,7 +537,8 @@ Each line is checked against its update's closed form. Results, 2026-12-09:
   1565, 1557 .. 1564), and Level_01's two in the cut-scene too (2181, 2182 at 12.13 / 12.04 s). At 46.00 the original
   throws 2182, 2181, 1129, 1095 and the viewer 2181, 2182, 1095, 1129: each sector's own order differs
   ([FORMAT_INS.md](FORMAT_INS.md), the sector lists' order). The lists hold the same objects on Level_01 at 5 and
-  46 s, but for five the original makes at run time (slots 1811, 2286, 2287, 2293, 2294, not in the `.ins`), and
+  46 s, but for five cameras of the `.ins` the original attaches too (slots 1811, 2286, 2287, 2293, 2294; inert,
+  [FORMAT_INS.md](FORMAT_INS.md) §9), and
   their sectors come in the same order.
 - The viewer's logs (60 s) were byte-equal to the last build's on Level_01–08, MG_01–06 and Garden, apart from the
   new `seed=` of the PORB and PBURST lines. With the lists in `--time` (step 90) MG_03 throws 148 times in 60 s
