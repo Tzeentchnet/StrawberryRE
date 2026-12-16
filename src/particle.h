@@ -23,14 +23,15 @@
  * (a splash's drop, 0x490350), 0x4907a0 / 0x490810 (its flash), 0x499e40 (a sparkle of a good dream's trail, type
  * 120), 0x49a0c0 (one of its catches' bursts), 0x493b50 / 0x493c30 (type 102's swirl and its ring at the
  * foot), 0x492d30 / 0x492c80 / 0x492870 (type 326's shards in a line, in a ring, and its puffs), 0x497760 (a
- * dandelion's seed, type 300's 0x4975d0) */
+ * dandelion's seed, type 300's 0x4975d0), 0x4999a0 (one of type 160's 0x499860) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
        PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT,
        PART_POWER_TRAIL, PART_LOCK, PART_DRIP, PART_WAND_TRAIL, PART_SEED_GLINT, PART_SEED_RING, PART_SEED_SPARK,
        PART_RIDE_SPARK, PART_SPLASH, PART_SPLASH_FLASH, PART_WADE_FLASH, PART_TANK_TRAIL, PART_TANK_BURST,
-       PART_TW_SWIRL, PART_TW_RING, PART_T326_SHARD, PART_T326_PUFF, PART_DANDELION };
+       PART_TW_SWIRL, PART_TW_RING, PART_T326_SHARD, PART_T326_PUFF, PART_DANDELION,
+       PART_T160 };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -69,6 +70,10 @@ typedef struct {
     float spin;             /* +0x74 in a puff of type 326's (0x492870): its turn as a float, ang = fistp of it */
     /* in a dandelion's seed (type 300, 0x4975d0): org = +0x58, its step a frame; phase = +0x68 (rand01), the wobble's;
      * flag = +0x6c, slowed */
+    /* in one of type 160's (0x499860): org = +0x58 the object's +0xc, dir = +0x64 its way, idx = +0x70 its place on
+     * the ring (a step of the 512-step tables), flag = +0x78 lit (its first update at age 0 or later), owner = +0x7c
+     * (the object, whose +0x174 it reads: the host's obj_seen), dying = +0x80 (that read gave 0 once) */
+    uint8_t dying;
 } Particle;
 
 /* a mark's state of the sprite module (src/sprite.c), 0x491de0 (0x18 bytes, 5 rand()): turn a, pulse phase b
@@ -410,6 +415,14 @@ void part_t326_puff(ParticlePool *pp, const float pos[3]);
  * age) x 1000; slowed to a quarter after 0.1 s; image 64 into 62 from 1.5 to 2.5 s (a second quad of 64 at 1 - u);
  * faded from 9 s; a step of its way */
 void part_dandelion(ParticlePool *pp, const float pos[3], const float way[3]);
+/* 0x499860(pos, way, &seen), type 160's start (slot 34 0x46a940): 100 of list B at pos (life 2, image 42, list 5, side
+ * 90, black, alpha 0xff, a turn of rand() % 512: one rand() each), ten rings of ten, ring k waiting k x 0.1 s (age
+ * -k x 0.1), each at its place idx = (i % 10 + 5) x 14 on the ring. Their update 0x4999a0: lit grey 0x80 at age 0;
+ * the owner's +0x174 (owner: its slot) read each frame, and once 0 the next pass of age 1 ends it (life 0), else age
+ * -= 1 (side 50, grey 0x80) and it goes round again; at its place on a ring about way, moved along way by (2 - 2.4
+ * age) 2.4 age, turned toward camera 0's eye and spread by age x 300 from pos; the side grows by 175 / (1 / dt); from
+ * 0.875 s faded out over 1/8 s */
+void part_t160(ParticlePool *pp, const float pos[3], const float way[3], int32_t owner);
 /* 0x4916b0(box), an opened gift box (type 27's take, docs/COLLECT.md §7): a timer of list T (life 3) whose update
  * 0x4916e0 counts its clock (1 at the start) down by dt and, when out (<= 0), adds 0.05 and throws one billboard
  * (life 0.7, image 67, list 5, side 30, grey 0x80, alpha 0xff, a turn of rand() % 512) from the box's first marker of

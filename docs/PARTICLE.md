@@ -1438,3 +1438,82 @@ which `game_frame` adds to the hives' list after the walk, so they are drawn and
 dandelions blown at 5.38, 6.40 and 7.41 s), `python out/b177/mk.py TRACE in.txt exp.txt; out/b177/chk.exe < in.txt >
 got.txt; python out/b177/cmp.py exp.txt got.txt`: the 60 seeds as made (seeds after each), their 24,700 updates and
 2,060 second quads, bit-exact.
+
+## 38. Type 160's spray (list B)
+
+Type 160 (class `0x46a820` on the sphere base `0x466260`, vtable `0x4be254`, size 0x190) is a spray of glowing rings
+that the scripts start with message 420 `[obj]`. There are five: Level_07's 1223, 1224 and 1225 (model 23, at the end
+of the level: when its global state 50 starts, 420 to 1223, to 1224 0.5 s later and to 1225 at 1 s) and MG_05's 1375
+and 1376 (model 38: when she enters volume 572, with message 1510's fireworks).
+
+**The class.** Slot 1 `0x46a870`: `+0x164` &= ~0x1f, `+0x179` = 0. Slot 2 `0x46a890`: the base reset `0x456840`, then
+`+0x174` = `+0x175` = `+0x178` = 0. Its handler `0x46aa20` (slot 15): 420 calls slot 34, 421 calls slot 2 (no script
+sends 421), and anything else goes to the base handler `0x456a40`. The radius `+0x170` stays the constructor's 40.
+
+- **The start**, slot 34 `0x46a940`: the object's first marker node of bit 1 (`0x4372c0(1, out, 0)`), the second point
+  less the first, normalized (the squares summed (z² + y²) + x²), kept at `+0x17c`; then `0x499860(+0xc, +0x17c,
+  &+0x174)` and `+0x178` = 1 (started).
+- **Its tick**, slot 6 `0x46a8b0` (the walk's, for the frame's listed objects). When started: if `+0x174` is set and
+  `+0x175` is not, the start again (slot 34 through the vtable); then the sphere tick `0x466390` (`+0x175` = `+0x174`,
+  `+0x174` = within 5000 of the camera and the sphere of radius 40 in its view). Then, if `+0x174` and `+0x178` are
+  both set, sound event 0x1e on the object (`0x456200`) unless `+0x179` already says it is on (`+0x179` = 1);
+  otherwise, if `+0x179` is set, the sound stopped (`0x456240`) and `+0x179` = 0. So the spray starts a second time
+  in the tick after the object first comes into view, and again each time it comes back into view.
+- **Slot 18** `0x46aa50`, when it leaves the frame's list: the base's `0x42de10`, the sound stopped, `+0x179` = 0.
+- Slot 35 `0x46aa00` clears `+0x174`, `+0x175` and `+0x178`. Slot 33 is the sphere classes' `0x466410`.
+
+**The spray** `0x499860(pos, way, flag)`: 100 of list B (`0x48ddc0`), i = 0..99, each:
+
+| Field | Value |
+|---|---|
+| `+0` life | 2 |
+| `+4` age | −(i / 10) × 0.1 (`0x4bb240`): ring i / 10 waits that long |
+| `+0x1c..+0x1f` | black, alpha 0xff (list 5 adds it, so it does not show while it waits) |
+| `+0x20` turn | `0x41ffd0(0, 0x200)`: rand() % 512, its one draw |
+| `+0x24` side | 90 |
+| `+0x30` image | 42 (`[0x50ba1c]` + 0x3330) |
+| `+0x34`, `+0x38` | uv 0, list 5 (added) |
+| `+0xc`, `+0x58` | pos (the object's `+0xc`) |
+| `+0x64` | way |
+| `+0x70` | its place on the ring, (i % 10 + 5) × 14 steps of the 512-step tables (70 to 196) |
+| `+0x78` | 1, not lit yet |
+| `+0x7c` | flag (the object's `+0x174`) |
+| `+0x80` | 0 |
+| `+0x88` | the update `0x4999a0` |
+
+**Its update** `0x4999a0`, with the walk's dt `[0x55a110]` (the frame's own, after Game::Frame's store) and its age:
+
+1. While its age is below 0 (`0x4bb23c`), nothing.
+2. The first time (`+0x78`): `+0x78` = 0, grey 0x80, alpha 0xff.
+3. If the byte at `+0x7c` (the object's `+0x174`) is 0, `+0x80` = 1, for good.
+4. Past age 1 (`0x4bb250`): with `+0x80` set its life = 0 and it returns (the walk takes it out at its next pass);
+   else age −= 1, pos = `+0x58`, side 50, grey 0x80, alpha 0xff. So each ring goes round once a second while the
+   object is in view, and ends at the end of its round once it is not.
+5. Its place: with k = `+0x70` & 0x1ff, A = cos[k] (`0x5cc814`), B = sin[k] (`0x5cb804`), n = √(B² + A²); if n > 0,
+   A and B are divided by it (× 1 / n). With a = age × 2.4 (`0x4bf0c0`), v = (0, A, (2 − a) × a + B) (`0x4bbdc0`).
+   F = `0x489640(way)` (the frame whose row 2 is the way); w = v.z F2 + v.y F1 + v.x F0, summed as (F2.x z + F1.x y)
+   + F0.x x for x, (F2.y z + F0.y x) + F1.y y for y and z.
+6. Toward the camera: e = `0x40c070(0, out)` (camera 0's eye), d = e − `+0x58`, normalized ((z² + y²) + x²); G =
+   `0x489640(d)`; r = w.z G2 + w.y G1 + w.x G0, summed (w.z G2 + w.y G1) + w.x G0 in each of x, y, z.
+7. pos = r × (age × 300) + `+0x58` (`0x4bbe10`, the product stored as a float first).
+8. side += 175 / (1 / dt) (`0x4befd8`; the division by 1 / dt, each step a float).
+9. From age 0.875 (`0x4bf0bc`): f = 1 − (age − 0.875) × 8 (`0x4bb230`): grey `_ftol`(f × 128), alpha `_ftol`(f × 255)
+   (`0x4bb234`, `0x4bbf60`): out over its last eighth of a second.
+
+So each ring of ten sits on a quarter circle about the way, rises along it and falls back ((2 − 2.4 age) 2.4 age
+peaks at age 0.42), all of it set in the frame that faces the camera, spreading 300 units a second while it grows
+175 units a second, and fades in its last 1/8 s; the ten rings follow each other 0.1 s apart.
+
+**The port** (step 178): `part_t160` and `t160_upd` (`PART_T160`) in `src/particle.c`, `Particle.dying` for `+0x80`
+(org, dir, idx, flag and owner for the others; the owner is the object's slot, its `+0x174` asked through the host's
+`obj_seen`, its eye through `eye`); the class in `src/view.c`: `t160_start` (messages 420 / 421 in the drain),
+`t160_tick` from `class_tick` for the listed ones, `spin_unlisted` for slot 18 (`Obj.pw_on` is `+0x178`, `pw_was`
+`+0x175`, `seen` `+0x174`, `t160_snd` `+0x179`). `--send T:ID,ARG,..` (a test) queues a message after the first VM
+tick at T s or later, as if a script had sent it then (`SENDTEST` in `--anim-log`).
+
+**Checked** with `python -I out/b178/py/ttr.py Level_07 76 DIR --setpos "70:122700,-3400,4200"` (her into the end's
+volume: the scripts send the three 420s at 70.08, 70.70 and 71.20 s there): `python out/b178/mk.py TRACE in.txt
+exp.txt; out/b178/chk.exe < in.txt > got.txt; python out/b178/cmp.py exp.txt got.txt` replays the 500 particles as
+made (the seed after each) and their 23,660 updates bit-exact. On the original's frames (`--vm-frames`, the port's
+`--set-pos 70.01:...`) the messages, the starts again, and the sound on come in the same frames for all three (1225
+is never in view there). MG_05's pair is not reached in a free run (the ride crashes without steering).

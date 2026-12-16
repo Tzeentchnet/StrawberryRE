@@ -4090,3 +4090,27 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       show the heads and the seeds alike. No dandelion is blown or seen in any level's first 60 s, so the 60 s logs
       of all 15 levels are byte-equal but for the new DANDELION make lines; toolcmp's four reference runs equal. The
       previous exe is out/b177/prev.exe.
+178. ~~Type 160, a spray of rings (ROADMAP §7 item 3: its update `0x4999a0`, under its start `0x499860`, read
+    `[0x55a110]` and was not ported).~~ Done 2026-12-16 ([docs/PARTICLE.md](PARTICLE.md) §38, [docs/VM.md](VM.md) §5;
+    src/particle.c, src/particle.h, src/view.c).
+    - **What it is.** Type 160 (class `0x46a820` on the sphere base) is a spray that message 420 starts: 100
+      billboards of the pool's (image 42, added) in ten rings of ten, 0.1 s apart, each on a quarter circle about the
+      way to its first marker, rising and falling along it, turned toward the camera, spreading 300 units a second
+      and going round once a second while the object is in view; it starts again the tick after the object comes
+      into view, with sound event 0x1e while it is in view. Level_07's 1223..1225 at the end of the level (global
+      state 50) and MG_05's 1375 and 1376 by volume 572; the port made them as plain objects.
+    - **The port.** `part_t160` / `t160_upd` (src/particle.c; `Particle.dying` is `+0x80`), `t160_start` (messages
+      420 / 421) and `t160_tick` (from `class_tick` for the listed ones) in src/view.c, slot 18's sound stop with the
+      pinwheels' (`spin_unlisted`). 420 and 421 join the one-argument ids the dispatcher lets through. A test flag:
+      `--send T:ID,ARG,..` queues a message after the first VM tick at T s or later (`SENDTEST` in `--anim-log`),
+      as a script would have.
+    - **Checked.** `python -I out/b178/py/ttr.py Level_07 76 DIR --setpos "70:122700,-3400,4200"` (the set-pos puts
+      her into the end's volume; the scripts send the three 420s at 70.08, 70.70 and 71.20 s; raw words of the
+      handler, starts, ticks, sounds, particles made, updates with the owner's flag and the eye):
+      `out/b178/chk.exe` (mk.py, cmp.py) replays the 500 particles made (with the seed after each) and their 23,660
+      updates bit-exact. On the original's frames (`--vm-frames`, `--set-pos 70.01:...`) the starts, the starts
+      again and the sound come in the same frames for all three. Shots at 70.65 s (out/b178/s7, port_70_65.png) show
+      the spray at the end gate's candy cane in both, nothing in the previous build. No 420 comes in any level's
+      first 60 s: the 60 s logs of all 15 levels are byte-equal; toolcmp's four reference runs equal. MG_05's pair is
+      not reached in a free run (the ride crashes without steering): `--send "10:420,16778591"` starts 1375 there.
+      The previous exe is out/b178/prev.exe.

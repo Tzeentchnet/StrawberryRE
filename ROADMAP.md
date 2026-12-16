@@ -368,7 +368,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–177 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–178 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -409,7 +409,9 @@ frame of a fresh Garden run. Step 176 ported type 326, the wand's planters that 
 those readers): out with their FX and sound the first frame they are listed, shut and back again after the wand's
 conversion, which can then take them again. Step 177 ported type 300, the dandelions (`0x4979c0` and its seeds'
 `0x497760`): the Garden's three by volume 72 and Level_01's twelve blow their seeds and stay bald, as the
-original's. Next:
+original's. Step 178 ported type 160, the spray of rings that message 420 starts (`0x499860` and its update
+`0x4999a0`): Level_07's three at the end of the level and MG_05's two by volume 572, with its sound while in view;
+`--send T:ID,ARG,..` queues a script message for tests. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
@@ -434,8 +436,8 @@ original's. Next:
    s off (item 5).
 3. The game's dt `[0x55a110]` under `--vm-frames`: every ported reader takes the dt of its side of the store since
    step 175 ([docs/VM.md](docs/VM.md) §5, "Who reads which"). Left: the readers not ported, most of them whole classes:
-   type 340's `0x4643b0` (the Garden's 12: a price in seeds, dialogue cards, voice lines, the seeds' flights),
-   type 160's `0x499860` (Level_07 3, MG_05 2), `0x45f000`, `0x48eb30`, ...; a frame replay for the faces and the dialogue in facecmp / dialcmp (only
+   type 340's `0x4643b0` (the Garden's 12: a price in seeds, dialogue cards, voice lines, the seeds' flights)
+   (type 160's `0x499860` since step 178); a frame replay for the faces and the dialogue in facecmp / dialcmp (only
    step 175's tracer `out/b175/py/ftr.py` pairs them per frame); and the load's frame on the Garden, MG_01 and MG_06,
    which the viewer spreads over ticks 1..9 where the original steps the pool, the interpolators and the walk once by
    0.1 s.

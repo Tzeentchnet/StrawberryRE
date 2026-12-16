@@ -339,7 +339,8 @@ controllers (`0x48a2f0`, `0x48aa70`, `0x489880`: toolcmp's fade then equals the 
 - *After it, so the frame's own:* the HUD's clocks and the voice lines (`0x402d10` at `0x4032f6`, `0x4908b0`), the
   music director and the sound events (`0x402b50` at `0x4032fd`), and what `0x487a70` calls (the pool's walk:
   type 326's timers `0x492910` / `0x4926c0` and their billboards', which the census counts under `0x492670`; a
-  dandelion's seeds `0x497760`, which it counts under `0x4975d0`, the dandelion's handler's).
+  dandelion's seeds `0x497760`, which it counts under `0x4975d0`, the dandelion's handler's; since step 178 type
+  160's spray `0x4999a0`, which it counts under `0x499860`, the class's start).
 - *Not `[0x55a110]` at all:* the plants' tick `0x46ca10`, the key `0x464d90`, the wade `0x466bd0`, the base fade
   `0x456920`, her update's own `+0x3ec` (the clock's `+0x28`, through `0x453340`): the frame's own.
 Her update runs once for the load's frame (0.1 s, ticks 1..9 in the viewer), so the frame after reads 0.1 there

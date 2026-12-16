@@ -1880,6 +1880,91 @@ static void dandelion_upd(ParticlePool *pp, Particle *p, float dt)
     for (int j = 0; j < 3; j++) p->pos[j] = p->pos[j] + p->org[j];
 }
 
+void part_t160(ParticlePool *pp, const float pos[3], const float way[3], int32_t owner)
+{
+    for (int i = 0; i < 100; i++) {   /* 0x64 */
+        Particle *p = part_take(pp);
+        if (!p) continue;   /* the original writes through 0x48ddc0's NULL */
+        p->age = -((float)(i / 10) * 0.1f);   /* 0x4bb240, fchs */
+        p->life = 2.0f;                       /* 0x40000000 */
+        p->size = 90.0f;                      /* 0x42b40000 */
+        p->kind = 5, p->uv = 0;
+        p->img = 42;                          /* the common bank's + 0x3330 */
+        p->fn = PART_T160;
+        p->ang = (int32_t)(crt_rand() % 0x200u);   /* 0x41ffd0(0, 0x200) */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0, p->rgba[3] = 0xff;
+        memcpy(p->pos, pos, sizeof p->pos);
+        memcpy(p->org, pos, sizeof p->org);   /* +0x58 */
+        memcpy(p->dir, way, sizeof p->dir);   /* +0x64 */
+        p->flag = 1;                          /* +0x78 */
+        p->owner = owner;                     /* +0x7c, its +0x174 */
+        p->dying = 0;                         /* +0x80 */
+        p->idx = (i % 10 + 5) * 14;           /* +0x70 */
+    }
+}
+
+/* 0x4999a0 */
+static void t160_upd(const ParticlePool *pp, Particle *p, float dt)
+{
+    if (p->age < 0.0f) return;   /* 0x4bb23c */
+    if (p->flag) {
+        p->flag = 0;
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+    }
+    const PartHost *h = &pp->host;
+    if (!(h->obj_seen && h->obj_seen(h->ctx, p->owner))) p->dying = 1;
+    if (p->age > 1.0f) {   /* 0x4bb250 */
+        if (p->dying) {
+            p->life = 0;
+            return;
+        }
+        p->age = p->age - 1.0f;
+        memcpy(p->pos, p->org, sizeof p->pos);
+        p->size = 50.0f;   /* 0x42480000 */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+    }
+    float age = p->age;
+    int k = p->idx & 0x1ff;
+    float A = hud_cos_table()[k], B = hud_sin_table()[k];   /* 0x5cc814, 0x5cb804 */
+    float y = A, zb = B;
+    float n = sqrtf(B * B + A * A);
+    if (n > 0.0f) {
+        float r = 1.0f / n;
+        y = r * A, zb = B * r;
+    }
+    float ak = age * 2.4f;   /* 0x4bf0c0 */
+    float z = (float)((float)(2.0f - ak) * ak) + zb;   /* 0x4bbdc0 */
+    float F[9], G[9];
+    way_frame(p->dir, F);   /* 0x489640 */
+    float wx = (F[6] * z + F[3] * y) + F[0] * 0.0f;
+    float wy = (F[7] * z + F[1] * 0.0f) + F[4] * y;
+    float wz = (F[8] * z + F[2] * 0.0f) + F[5] * y;
+    float e[3] = { 0, 0, 0 };
+    if (h->eye) h->eye(h->ctx, e);   /* 0x40c070(0, out) */
+    float d[3] = { e[0] - p->org[0], e[1] - p->org[1], e[2] - p->org[2] };
+    float l = sqrtf((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]);
+    if (l > 0.0f) {
+        float r = 1.0f / l;
+        d[0] = d[0] * r, d[1] = d[1] * r, d[2] = d[2] * r;
+    }
+    way_frame(d, G);
+    float rx = (wz * G[6] + wy * G[3]) + wx * G[0];
+    float ry = (wz * G[7] + G[4] * wy) + G[1] * wx;
+    float rz = (G[8] * wz + G[5] * wy) + G[2] * wx;
+    float s = age * 300.0f;   /* 0x4bbe10, stored */
+    p->pos[0] = rx * s + p->org[0];
+    p->pos[1] = ry * s + p->org[1];
+    p->pos[2] = rz * s + p->org[2];
+    float inv = 1.0f / dt;
+    p->size = (float)(175.0f / inv) + p->size;   /* 0x4befd8 over (1 / [0x55a110]) */
+    if (p->age > 0.875f) {   /* 0x4bf0bc */
+        float f = 1.0f - (float)((float)(p->age - 0.875f) * 8.0f);   /* 0x4bb230 */
+        uint8_t g = (uint8_t)ftol((float)(f * 128.0f));   /* 0x4bb234 */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = g;
+        p->rgba[3] = (uint8_t)ftol((float)(f * 255.0f));   /* 0x4bbf60 */
+    }
+}
+
 void part_gift_fx(ParticlePool *pp, int32_t box)
 {
     PartTimer *t = take_t(pp);
@@ -3085,6 +3170,7 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_T326_SHARD: crate_shard(p, dt, 60.0f, 128.0f); break;  /* 0x492d30 */
             case PART_T326_PUFF: t326_puff_upd(p, dt); break;
             case PART_DANDELION: dandelion_upd(pp, p, dt); break;
+            case PART_T160: t160_upd(pp, p, dt); break;
             case PART_SEED_GLINT: seed_glint(p, dt); break;
             case PART_SEED_SPARK: seed_spark(p, dt); break;
             case PART_RIDE_SPARK: ride_spark(p, dt); break;

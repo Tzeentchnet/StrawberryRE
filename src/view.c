@@ -268,7 +268,9 @@ typedef struct {
                               * sphere_seen); a pickup's sparkles start when it becomes set (pick_fx_tick) */
     uint8_t pw_on, pw_was;   /* type 240, the pinwheels (docs/PINWHEEL.md): +0x178 on (messages 465 / 466), +0x175
                               * seen the tick before (0x466390); seen is its +0x174 */
-    uint8_t pw_listed;       /* it ticked in the last list: slot 18 0x468870 stops its sound as it leaves */
+    uint8_t pw_listed;       /* it ticked in the last list: slot 18 0x468870 stops its sound as it leaves (type 160's
+                              * 0x46aa50 the same); type 160 also keeps pw_on (+0x178, started) and pw_was (+0x175) */
+    uint8_t t160_snd;        /* type 160: +0x179, its sound event 0x1e on */
     float pw_d2;             /* +0x17c: its distance to the eye, squared, from its sparks' timer (0x491060) */
     float wade_len;          /* type 325: +0x180, the wade it gives (10 s; message 493 [obj, n]: n s) */
     SeedFly seed;            /* type 20: a dropped seed's throw and flight; seed.left (+0x18c) is its retake delay */
@@ -478,6 +480,9 @@ typedef struct {
     FILE *wallrep;           /* --wall-replay: the original's WALL lines (tools/movecmp.py), asked again here */
     int32_t wand_log_spark;  /* the WAND lines: 1 + the last direct use's entry (+0xd14), 0 = none */
     double setpos_t;         /* --set-pos: the VM time (s) at which her feet are moved to setpos, once; -1 = none */
+    double send_t;           /* --send T:ID,ARG..: a test, the message queued after the first VM tick at T s or later
+                              * (as if a script had sent it then); -1 = none */
+    EkoMsg send_msg;
     float setpos[3];
     double setpos_more_t[3]; /* --set-pos's later points (T:X,Y,Z;T:X,Y,Z...), each taken up when one fires */
     float setpos_more[3][3];
@@ -6157,15 +6162,65 @@ static void spin_tick_obj(World *w, Obj *o)
 }
 
 /* slot 18 0x468870 for one that leaves the frame's list (0x4149d0): the base's 0x42de10, then sound event 0x1c
- * stopped */
+ * stopped; type 160's 0x46aa50 the same with 0x1e (+0x179 = 0) */
 static void spin_unlisted(World *w)
 {
     for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++) {
         Obj *o = &w->obj[i];
-        if (o->type != 240 || !o->pw_listed || o->stamp == w->stamp) continue;
+        if ((o->type != 240 && o->type != 160) || !o->pw_listed || o->stamp == w->stamp) continue;
         o->pw_listed = 0;
-        snd_event_stop(0x1c, o);
+        snd_event_stop(o->type == 240 ? 0x1c : 0x1e, o);
+        if (o->type == 160) o->t160_snd = 0;
     }
+}
+
+/* ---- type 160 (class 0x46a820 on the sphere base 0x466260; Level_07's 1223..1225 at its end, MG_05's 1375 and 1376
+ * at volume 572): a spray of rings that the scripts start with message 420 (docs/PARTICLE.md §38) ---- */
+
+/* its start, slot 34 0x46a940 (message 420): the way from its first marker of bit 1 (0x4372c0(1, out, 0): the second
+ * point less the first), normalized, kept at +0x17c; the pool's 100 (0x499860, part_t160) at its +0xc, which read its
+ * +0x174; +0x178 = 1. --anim-log: T160 t slot start seen was way seed */
+static void t160_start(World *w, Obj *o, float now)
+{
+    uint32_t slot = (uint32_t)(o - w->obj);
+    float p0[3], p1[3], at[3];
+    o->pw_on = 1;
+    if (o->model < 0 || !obj_marker_mask_pts(w, o, now, 1, 0, p0, p1)) return;   /* the original reads its stack */
+    float d[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
+    float l = sqrtf((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]);
+    if (l > 0) {
+        float r = 1.0f / l;
+        d[0] = d[0] * r, d[1] = d[1] * r, d[2] = d[2] * r;
+    }
+    obj_at(w, o, at);
+    if (w->part) part_t160(w->part, at, d, (int32_t)slot);
+    if (w->animlog)
+        fprintf(w->animlog, "T160 %d %u start seen=%d was=%d way=%.9g,%.9g,%.9g seed=%u\n", w->vm ? w->vm->time : 0,
+                slot, o->seen, o->pw_was, d[0], d[1], d[2], crt_rand_seed());
+}
+
+/* its tick, slot 6 0x46a8b0 (the frame's listed objects). Started (+0x178): the start again when +0x174 is set and
+ * +0x175 is not (the tick after it came into view), then the sphere tick 0x466390 (+0x175 = +0x174, +0x174 = within
+ * 5000 of the camera and the sphere of radius 40 in its view). Then sound event 0x1e (0x456200 / 0x456240) on while
+ * it is seen and started, off otherwise. --anim-log: T160 t slot seen was snd */
+static void t160_tick(World *w, Obj *o, float now)
+{
+    uint8_t s0 = o->seen, w0 = o->pw_was, n0 = o->t160_snd;
+    float at[3];
+    obj_at(w, o, at);
+    o->pw_listed = 1;
+    if (o->pw_on) {
+        if (o->seen && !o->pw_was) t160_start(w, o, now);
+        o->pw_was = o->seen;
+        o->seen = (uint8_t)sphere_seen(w, at, 40.0f);
+    }
+    if (o->seen && o->pw_on) {
+        if (!o->t160_snd) snd_event(0x1e, o, at), o->t160_snd = 1;
+    } else if (o->t160_snd)
+        snd_event_stop(0x1e, o), o->t160_snd = 0;
+    if (w->animlog && (o->seen != s0 || o->pw_was != w0 || o->t160_snd != n0))
+        fprintf(w->animlog, "T160 %d %u seen=%d was=%d snd=%d\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj),
+                o->seen, o->pw_was, o->t160_snd);
 }
 
 /* ---- type 302, the butterfly areas (src/flutter.c, docs/TOOLS.md §10.7): the class 0x466ce0 on the sphere base
@@ -7568,6 +7623,8 @@ static void class_tick(World *w, float now, int mode)
             firefly_tick_obj(w, o, now);
         if (o->type == 300 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             dandelion_tick_obj(w, o);
+        if (o->type == 160 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            t160_tick(w, o, now);
         if (o->type == 326 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             t326_tick(w, o, now);
         if (o->type == 11 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
@@ -9824,7 +9881,7 @@ static void script_drain(World *w, Script *sc)
                    m->id != 480 && m->id != 481 && m->id != 465 && m->id != 466 && m->id != 487 &&
                    m->id != 488 && m->id != 340 && m->id != 345 && m->id != 12 && m->id != 17 && m->id != 1510 &&
                    m->id != 1511 && m->id != 325 && m->id != 339 && m->id != 475 && m->id != 476 &&
-                   m->id != 477))
+                   m->id != 477 && m->id != 420 && m->id != 421))
             continue;
         switch (m->id) {
         case 115:   /* [inst, on] (the base handler 0x43a7d0, 0x43a7fa): +8 bit 0x40 = on != 0, so the floor, wall
@@ -10297,6 +10354,17 @@ static void script_drain(World *w, Script *sc)
         case 483:   /* [obj, on], type 303's handler 0x467f50 */
             if (o->type == 303) firefly_msg(w, o, m, vm->time);
             break;
+        case 420: case 421:   /* [obj], type 160's handler 0x46aa20: 420 its start (slot 34 0x46a940), 421 its reset
+                               * (slot 2 0x46a890: the base reset 0x456840, +0x174 = +0x175 = +0x178 = 0; no script
+                               * sends it) */
+            if (o->type == 160) {
+                if (m->id == 420) t160_start(w, o, vm_now(w, vm->time));
+                else {
+                    o->clear = o->clear_to = 0, o->gone = 0;
+                    o->seen = o->pw_was = o->pw_on = 0;
+                }
+            }
+            break;
         case 475: case 476: case 477:   /* [obj], type 300's handler 0x4686e0 */
             if (o->type == 300) dandelion_msg(w, o, m, vm->time, vm_now(w, vm->time));
             break;
@@ -10382,6 +10450,8 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 280) jet_make(w, slot, vm_now(w, vm->time));
             if (o->type == 170) wind_make(w, slot);
             if (o->type == 240) spin_make(w, o, slot);
+            if (o->type == 160)   /* slot 1 0x46a870 (+0x164 &= ~0x1f, +0x179 = 0), slot 2 0x46a890 */
+                o->pw_on = o->pw_was = o->pw_listed = o->t160_snd = o->seen = 0;
             if (o->type == 302) area_make(w, o);
             if (o->type == 301) hive_make(w, o, vm_now(w, vm->time));
             if (o->type == 303) firefly_make(w, o);
@@ -11465,6 +11535,12 @@ static void script_run(World *w, Script *sc, int32_t t)
                 }
                 if (k) w->nskip--;   /* a second frame at this time: obj_events count it */
                 if (sc->vm->time >= 0) eko_tick(sc->vm);
+                if (w->send_t >= 0 && sc->vm->time >= 0 && sc->vm->time * 0.01 >= w->send_t - 1e-9 &&
+                    sc->vm->nmsgs < EKO_MAX_MSGS) {   /* --send */
+                    sc->vm->msgs[sc->vm->nmsgs++] = w->send_msg;
+                    w->send_t = -1;
+                    if (w->animlog) fprintf(w->animlog, "SENDTEST %d %u\n", sc->vm->time, w->send_msg.id);
+                }
                 /* Game::VMFrame drains after it set the next tick's time (0x402600): what the drain plays carries it
                  * (SOUND.md §5). The VM's own time stays the tick's here (set to the next, camcmp Level_01 0.053 ->
                  * 0.283) */
@@ -13097,6 +13173,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int menu_page_set = 0, raw_page = -1, npress = 0, next_press = 0;
     int press_vm = 0;        /* --press-vm: --press counts the level's VM time */
     double setpos_t = -1;    /* --set-pos */
+    double send_t = -1;      /* --send */
+    EkoMsg send_msg = { 0 };
     int32_t list_log[8] = { 0 };   /* --list-log */
     int nlist_log = 0;
     int feed_log = 0;   /* --feed-log */
@@ -13178,6 +13256,17 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 if (swscanf(++q, L"%lf:%f,%f,%f", &setpos_more_t[nsetpos_more], &setpos_more[nsetpos_more][0],
                             &setpos_more[nsetpos_more][1], &setpos_more[nsetpos_more][2]) != 4)
                     break;
+        }
+        else if (!wcscmp(a, L"--send") && i + 1 < argc) {   /* T:ID,ARG,..: a test, a message queued at VM time T s */
+            const wchar_t *q = argv[++i];
+            unsigned id = 0;
+            int n = 0;
+            if (swscanf(q, L"%lf:%u%n", &send_t, &id, &n) < 2) send_t = -1;
+            send_msg.id = id, send_msg.nargs = 0;
+            for (q += n; send_t >= 0 && *q == L',' && send_msg.nargs < EKO_MAX_MSG_ARGS; send_msg.nargs++) {
+                long long v = wcstoll(q + 1, (wchar_t **)&q, 10);
+                send_msg.args[send_msg.nargs] = (uint32_t)v;
+            }
         }
         else if (!wcscmp(a, L"--feed-log")) feed_log = 1;   /* a test: the camera feed's ray, FRAY in --anim-log */
         else if (!wcscmp(a, L"--list-log") && i + 1 < argc) {   /* S[,S..], a test: the frame's list at VM time S */
@@ -13553,6 +13642,7 @@ next_level:
         return 1;
     }
     w.setpos_t = setpos_t;
+    w.send_t = send_t, w.send_msg = send_msg;
     memcpy(w.list_log, list_log, sizeof list_log);
     w.nlist_log = nlist_log;
     w.feed_log = feed_log;
