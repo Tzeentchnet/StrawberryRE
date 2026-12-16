@@ -3922,3 +3922,29 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       (5266; the confirm page's panel draws a machine-timed 16..37). The 60 s logs: 13 levels byte-equal, Level_04
       and Level_05 without the NPCs' steps at 0 and their sounds' draws. The `--frames` suite's summaries equal but
       for npccmp Level_04's count. The previous exe is out/b170/prev.exe.
+171. ~~The order of the objects in the frame's list (step 170's Level_04 object 896 and the order after the cull).~~
+    Done 2026-12-15 ([docs/FORMAT_INS.md](FORMAT_INS.md) §9, §9.1, [docs/NPC.md](NPC.md) §8).
+    - **896.** An `.ins` camera (`0x41e36f`), which step 166 left out of the port's lists on purpose.
+    - **The pose cache.** The clock `0x4438a0` takes a cached pose (`0x50cce8`: hit `0x434d70`, keep `0x434e50`,
+      the allocator `0x444820` over six buckets) for a still object with no path and then neither poses nor
+      relinks it; the cull `0x435590` keeps a still object's sphere (`+0xac` = 1) and poses only what passes the
+      frustum and distance tests (a model with no mesh or hull nodes when stale). Ported as `pc_test`, `pc_keep`
+      and the cull's `sph`; the loader's `+0xac` = 2 for models with light nodes needs `.ins`'s `S+0x24` count
+      (`InsModel.nlight`). Messages 3 and 4 clear it; message 122 kind 3 (the soft presses) clears the cache fields
+      and poses once (`0x4b25b0`).
+    - **Her re-cell.** Her update relinks her once a frame at (x, 43 + y, z) (`0x4537c0`), though her bit 0x20 skips
+      the clock's relink; `her_recell` after her tick (and the ride's). The markers' readers pose a stale object
+      (`0x4372c0`), as `traj_fresh` does now for models without a trajectory.
+    - **Her tools before the list.** Her slot 4 runs the tool controllers (`0x48aa70`, `0x48a2f0`, `0x489880`, in that
+      order) inside her update, before `Game::Frame` builds the list; the port ticked them after the walk, so tools 44,
+      50 and 51 were missing from Level_04's list at 0.10 s.
+    - **Checked.** Level_04 (`out/b170/py/ltr.py`) from 0 to 0.30 s: the same set as the original at every walk (the
+      previous build differed at 0.10), the order equal up to 261, which the camera feed's ray (`0x44c9bf`, not
+      ported) poses every frame. Level_03 `tools/pickfxcmp.py --frames --list-at 0.5,1,2,3`: the same sets; the
+      longest common order 122/119/120/122 of 171 (81/92/88/83 before); the soft presses' group in the reverse of the
+      original's order (open). toolcmp equal to the previous build; the `--frames` suite's summaries equal. 60 s
+      logs: MG_01, 02, 03, 05, 06 byte-equal; Garden, Level_02, 05, 06, MG_04 the same lines reordered; Level_01, 03,
+      04, 07, 08 differ in the walk's order (particles, sways, rand draws; Level_03 two more TRAJF at 0 from the
+      presses' pose). rand() draws in 30 s against the census: Level_01 11965 (orig 11968, was 11969), Level_03 5596
+      (5607, 5603), Level_04 16053 (16077, 16057), Level_07 6482 (6206, 6475), Level_08 21262 (21247, 21245). The
+      previous exe is out/b171/prev.exe.

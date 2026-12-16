@@ -156,7 +156,7 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     if (r->bad || nmarker > (r->n - r->o) / 4) return "bad marker list";
     if (!(m->marker = malloc((nmarker ? nmarker : 1) * sizeof *m->marker))) return "out of memory";
     for (uint32_t i = 0; i < nmarker; i++) m->marker[i] = u32(r);
-    skip_list(r);                             /* lights */
+    m->nlight = skip_list(r);                 /* lights (S+0x24) */
     uint32_t nvol = m->nvol = u32(r);
     if (r->bad || nvol > (r->n - r->o) / 4) return "bad volume list";
     if (!(m->volnode = malloc((nvol ? nvol : 1) * sizeof *m->volnode))) return "out of memory";

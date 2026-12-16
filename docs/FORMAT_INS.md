@@ -417,7 +417,9 @@ the clock `0x4438a0`:
   - her volume query (`0x43cf50`): slot 20 of each object of her cell's refs, then of the dynamic list. The base
     `0x437fd0` calls slot 3 when the pose is stale, and the pickups' `0x464f40` calls the clock itself;
   - an NPC's volume test (slot 19 `0x437df0`): slot 3 of each object of its cell's refs;
-  - the list's cull. The base cull `0x435590` poses every object with mesh or hull nodes, in view or not. The sphere
+  - the list's cull. The base cull `0x435590` poses a model with neither mesh nor hull nodes when stale and passes
+    it; the others it poses (`0x435897`) only when the frustum and distance tests pass, and an object whose sphere is
+    kept (`+0xac` = 1, §9.1) is not posed for its sphere either. The sphere
     cull `0x466430` calls slot 3 (`0x4664dd`) when the sphere is in view and the model has mesh or hull nodes;
   - the walk's second loop: slot 3 of each listed object whose cull passed (`+8 & 0x80`), in the list's order.
 - **What it does to the order.** Objects posed in the cull's walk go to their sector's head in the sector's order, so
@@ -427,8 +429,10 @@ the clock `0x4438a0`:
 - **Bit 0x20.** The original's object tables at the shots have it on every attached object of types 1, 100–102, 111,
   130 and 270, on the instances with a trajectory (`0x43fe40`, from the clock), on what the classes carry and on her
   tools (re-celled at her hand). Those are neither culled nor relinked.
-- **Her own draw.** Nothing re-cells the player as she moves, so her sector stays the one she was attached in, and
-  the list holds her only while that sector is in view. The list does not draw her: Game::Frame's `0x402d90`
+- **Her own draw.** Her bit 0x20 skips the clock's relink, but her update re-cells her once a frame (`0x4537c0`,
+  from `0x451e10` at `0x452326` or `0x45366a`, and from the ride's frame at `0x47ee45`): `+0xc` gets her feet and
+  `0x413ab0` relinks her at (x, 43 + y, z), before her tools' controllers. The list holds her only while that sector
+  is in view (the port before step 171 re-celled her never). The list does not draw her: Game::Frame's `0x402d90`
   (`0x403106`) calls slot 3 with 4 for each player's bodies (`0x452ee0`) every frame, and the render loop `0x402df0`
   skips the listed objects whose slot 8 has kind 1. Slot 3 `0x434950` draws nothing for a detached object (`+0x1c` =
   −1). The port drew her only when listed, so she vanished away from her start (a playtester's report on 0.3.1, step
@@ -500,6 +504,42 @@ The differences come from code the viewer does not run:
 One class start is modelled: type 70 is hidden from its first tick (init `0x46c370` sets `+0x180`, tick `0x46c040`
 detaches it while it is set) until another class calls `0x46c550(0)` (`0x45f1d0`, `0x45f320`). That accounts for the
 91 type-70 objects of MG_02.
+
+### 9.1 The pose cache and the kept sphere
+
+Ported to C in `src/view.c` (step 171, `pc_test`, `pc_keep`). The clock `0x4438a0` can take a pose from a cache
+(`0x50cce8`) instead of computing it, and when it does it neither poses nor relinks:
+
+- **Hit** `0x434d70`. Slot 3 (`0x434950`) tests it only when the fade `+0x78` < 0.01; the pickups' slot 20
+  (`0x464f40`) whatever the fade. A hit needs the speed `+0xc4` = 0, an entry `+0xa0`, and the entry's position,
+  frame and animation equal to `+0xc`, `+0xd0` and `+0xd4`. A hit makes the entry the bucket's newest (`0x4447c0`).
+  The clock's short path (`0x4439e5`): with no path (`+0x8c`) and a hit it copies the pose and returns without the
+  relink.
+- **Keep** `0x434e10` → `0x434e50`, after a pose: when the speed is 0 and `+0xa8` ≠ 0. The size is (3·nnode +
+  nmesh)·16 + 4 and must be below a bucket's size − 0x40. The buckets (count, size): (256, 0x100), (32, 0x400),
+  (16, 0x1000), (8, 0x1400), (8, 0x1800), (4, 0x2000). The allocator `0x444820` takes the bucket's least recently
+  used entry unless it was stamped in this frame, else the next bucket; with none `+0xa8` = 0 for good. Stamps start
+  at 0xffffffff; the ctor sets `+0xa8` = −1.
+- **The kept sphere** `+0xac`. The cull sets it to 1 (`0x435773`) when it is 0, the speed is 0, `+8` has no bit 0x20,
+  `+0xa8` ≠ 0 and `+0x128` has no bit 1; from then on it keeps the sphere and does not pose the object for it. The
+  full clock clears it (`0x443977`) unless it is 2, which the loader sets for the models with light nodes (`S+0x24`,
+  `0x41df73`); messages 3 and 4 clear it too (`0x43abb8`, `0x43ae9b`).
+- **The soft presses.** Message 122 kind 3's reset `0x4b25b0` clears `+0xa0` and `+0xa8`, sets `+0x64` = −1 and
+  calls slot 3, so a press is posed and relinked at time 0; its tick `0x4b3210` (behaviour `+0x98` slot 1, from the
+  walk `0x402ac0`) clears them again with `+0xac` = −1 and does not pose.
+
+So a still object leaves its sector's head after the frame it is first kept, and the cull's walk no longer flips the
+order of the still objects every frame. Other posers that call slot 3 when stale: the queries (floor `0x438bd0`,
+walls, the ray `0x439210`, the volumes `0x437fd0`), the markers `0x4372c0` (`0x43732e`), and the camera feed's ray
+(`0x44bc40` at `0x44c9bf`, `0x416410`: from the eye to 100 units above her, every frame; not ported, so Level_04's
+261 is posed in a different place of the order).
+
+**Checked** against the original's lists (`tools/pickfxcmp.py --list-at`, and `out/b170/py/ltr.py` on Level_04).
+Level_04 from 0 to 0.30 s: the same set at every walk (before, tools 44, 50 and 51 were missing at 0.10: her tools'
+tick now runs before the list, in the controllers' order +0xc7c, +0xc98, +0xcb8), the order equal up to object 261.
+Level_03 at 0.5, 1, 2 and 3 s: the same sets; the longest common order 122, 119, 120 and 122 of 171 (81, 92, 88 and 83
+before). The soft presses still come in the reverse of the original's order there (open). The `.ins` cameras are
+left out of the port's lists (§9): Level_04's 896 is one.
 
 
 ## 10. Volumes: the player's volume test

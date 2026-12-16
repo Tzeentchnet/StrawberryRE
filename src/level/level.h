@@ -150,6 +150,7 @@ typedef struct {
     uint32_t first_top;     /* S+0x68: the first top-level node, where the pose walk starts */
     uint32_t bbox;          /* S+0x20: the bounding-box node (kind 2), nnode + 1 = none */
     uint32_t nmesh, nhull;  /* S+0x2c, S+0x34: the cull 0x435590 passes a model with neither at once */
+    uint32_t nlight;        /* S+0x24: the light nodes; an instance of a model with any gets +0xac = 2 (0x41df73) */
     uint32_t *hull;         /* S+0x38: the hull nodes (kind 4), 1-based node numbers: the shadow meshes */
     uint32_t *mesh;         /* S+0x30: the mesh nodes, 1-based node numbers (0x435510 searches them) */
     uint32_t nvol;          /* S+0x44: the volume nodes (kind 8), 1-based node numbers in volnode (S+0x48) */

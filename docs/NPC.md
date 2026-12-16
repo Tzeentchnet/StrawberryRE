@@ -482,8 +482,8 @@ the first walk at 0.10, as the original (`out/b170/py/ltr.py`; until step 170 it
 
 1. ~~Type 102 (`0x4631a0`, `0x4634c0`, `0x463600`: message 302 sub-id 100 and message 436).~~ Ported 2026-12-15
    ([WHIRLWIND.md](WHIRLWIND.md)). ~~Before the port's first list the viewer stepped every attached NPC~~ (step
-   170: the list from camera 0's eye (0, 0, 0) until its first motion, §5.2). Left: Level_04's object 896, in the
-   original's list at time 0 and not in the port's (MainLoad's own tick, item 5?).
+   170: the list from camera 0's eye (0, 0, 0) until its first motion, §5.2). ~~Left: Level_04's object 896~~: an `.ins`
+   camera, which the port keeps out of its lists (step 171, [FORMAT_INS.md](FORMAT_INS.md) §9.1).
 2. ~~The butterfly mode (`+0x2fa`, `0x462c80`, `0x462e10`).~~ Ported 2026-12-15 (§5.5).
 3. ~~The list (sub-id 50) and the path kinds 7 and 8~~ (ported 2026-12-14, §5.4); kind 2's object; the second
    table (kinds 5 and 6).
