@@ -540,10 +540,25 @@ after her tools as the original does.
 Level_04 from 0 to 0.30 s: the same set at every walk (before, tools 44, 50 and 51 were missing at 0.10: her tools'
 tick now runs before the list, in the controllers' order +0xc7c, +0xc98, +0xcb8), the order equal up to object 261.
 Level_03 at 0.5, 1, 2 and 3 s: the same sets; the longest common order 122, 119, 120 and 122 of 171 (81, 92, 88 and 83
-before). The soft presses still come in the reverse of the original's order there (open). The `.ins` cameras are
+before). The `.ins` cameras are
 left out of the port's lists (§9): Level_04's 896 is one. With the camera feed's ray (step 172) Level_04's lists equal
 the original's, order included, at 0.10, 0.20, 0.22, 0.29 and 0.30 s (0.17: two objects of sector 29 swapped; 0: the
 confirm page's walks, machine-timed), and Level_03's longest common order is 126, 125, 129 and 125 of 171.
+
+**Every frame flips what it poses.** The cull's walk reads each sector's next object before the clock moves the
+current one to the head, so the objects posed in a frame come back in the reverse order the frame after. Level_03's
+presses 93..97 and 124..128 and the box 1401 are posed in every frame by the cull and the camera feed's ray (the
+reset leaves `+0xa8` = 0 and the press's tick sets `+0xac` = −1: never cached, never a kept sphere), so their order
+in sector 32 flips at every walk, also through the page 0x20 frames at time 0 (`out/b171/py/rtr.py`: 0A 0D 0A .. 0D,
+then 10A, 12D, 22A). How many such frames there are is the machine's: 28, 29, 30 and 35 in four traced runs, and two
+fresh runs had the presses in opposite orders at 0.51 s. The trace's `# F` lines do not count them (five at time 0),
+so `--frames` cannot replay that parity. The port's tick 9 under page 0x20 is a frame of its own (the one that
+closes the page, or with `--vm-frames` one more of the page's) and now counts as one (`game_frame`'s `pose_gen`; it
+shared tick 1's before, so its cull posed nothing and the flips lost a step). With that, step 172's saved Level_03
+run lists the presses in the original's order at 0.5, 1, 2 and 3 s, and the longest common order is 170, 169, 166
+and 161 of 171. Left: the type 170 blowers 1052 (sector 45, from 0.5 s) and 888 (sector 26, from 2 s), which have no
+mesh, so the cull poses them by its other path (`0x435897`); 1402 against 1401 (model 38) from 1 s; and at 3 s the
+groups in sectors 36, 38 and 45.
 
 
 ## 10. Volumes: the player's volume test

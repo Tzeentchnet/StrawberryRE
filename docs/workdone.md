@@ -3972,3 +3972,21 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       first TRAJF line, now at tick 1 instead of 9 (the original clocks them in its frames at time 0: the clock
       `0x4438a0` on Level_01's 1766 and 1064 in frames 0 to 3, `out/b172/py/tj.py`). The previous exe is
       out/b171/new.exe.
+173. ~~The soft presses' order on Level_03's list (step 171's open item).~~ Done 2026-12-15
+    ([docs/FORMAT_INS.md](FORMAT_INS.md) §9.1).
+    - **Every frame flips them.** The presses 93..97, 124..128 and the box 1401 are posed in every frame (by the cull
+      and the camera feed's ray: never cached, never a kept sphere), and the cull's walk sends each posed object to
+      its sector's head, so their order flips at every walk, through the page 0x20 frames at time 0 too
+      (`out/b171/py/rtr.py`). The count of those frames is the machine's: 28, 29, 30 and 35 walks at 0 in four traced
+      runs, and two fresh runs (out/b173/R1, R2) had the presses in opposite orders at 0.51 s. The trace's `# F` lines
+      hold five frames at 0, so `--frames` cannot replay that parity.
+    - **Tick 9 under page 0x20.** The port's frame at tick 9 (the one that closes the page, or under `--vm-frames` one
+      more of the page's) shared tick 1's `pose_gen`, so its cull posed nothing and the flips lost a step. It now
+      counts as a frame of its own (`game_frame`).
+    - **Checked.** Step 172's saved Level_03 run (`tools/pickfxcmp.py --frames --list-at 0.5,1,2,3`): the presses in
+      the original's order at all four times; the longest common order 170/169/166/161 of 171 (was 126/125/129/125),
+      the pickfx summary equal to step 172's. Left: the type 170 blowers 1052 and 888 (no mesh: the cull's other
+      path `0x435897`), 1402 against 1401 from 1 s, the groups of sectors 36, 38 and 45 at 3 s. toolcmp and the
+      `--frames` suite's summaries equal to step 172's. 60 s logs: 11 levels byte-equal; Level_01, 03, 07 and 08 add
+      the paths' clock at tick 9 (TRAJF; the original clocks them in its frames at time 0, step 172), and Level_01
+      swaps two NOCOL lines at 10. The previous exe is out/b173/prev.exe.

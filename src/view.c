@@ -10991,8 +10991,11 @@ static void game_frame(World *w, Script *sc)
 {
     char_tick(w);   /* 0x403228 of the frame before, after its tick: before the interpolators' step 0x4032c6 */
     const float now = frame_now(w, sc);
-    /* App::UpdateTime 0x402470: a new frame, whose count the clocks test (obj_clock); ticks 1..9 are the first */
-    if (sc->vm->time >= VM_FIRST_JUMP) w->pose_gen++;
+    /* App::UpdateTime 0x402470: a new frame, whose count the clocks test (obj_clock); ticks 1..9 are the first, but
+     * under page 0x20 tick 9 is a frame of its own (the one that closes the page, or with --vm-frames one more of
+     * the page's), after tick 1's: its cull and the feed's ray pose Level_03's presses again, which flips their
+     * order in sector 32 as every one of the original's frames does (FORMAT_INS.md §9.1) */
+    if (sc->vm->time >= VM_FIRST_JUMP || (w->page20 && w->first_frame)) w->pose_gen++;
     /* Game::Frame 0x4032c6 of the frame before: 0x44baf0 -> 0x472ca0 steps the VarInterpolators with that frame's dt
      * (the clock's +0x28), after its VMFrame 0x403223 ticked. The tick is the viewer's last step before this frame,
      * so the step comes here: an interpolator that tick started takes its first step in the same frame of the
