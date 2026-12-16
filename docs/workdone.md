@@ -3900,7 +3900,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - **Checked.** The 15 levels' 60 s logs byte-equal to step 168's (none picks a character, opens a lock or drops a
       seed in them). **Not checked** against the original: the worn friend's pose and look (no trace of a run with a
       character), Level_08's 1190 (object 1114), her shadow during the hold (`0x4031aa` casts none; the port still
-      does). The previous exe is out/b169/prev.exe.
+      does). The previous exe was out/b169/prev.exe (pruned 2026-12-15).
 170. ~~Her shadow during the VM's hold (step 169's "not checked"), and the NPCs the port steps before its first list
     (the ROADMAP's Phase 5 list, [docs/NPC.md](NPC.md) §8 item 1).~~ Done 2026-12-15 ([docs/NPC.md](NPC.md) §5.2, §7,
     [docs/HUD.md](HUD.md) §7, [docs/RENDER_STATES.md](RENDER_STATES.md) §4.1).
@@ -3921,7 +3921,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       against the census (`out/b129/rc`): Level_04 16129 → 16057 (the original 16077), Level_05 5287 → 5231
       (5266; the confirm page's panel draws a machine-timed 16..37). The 60 s logs: 13 levels byte-equal, Level_04
       and Level_05 without the NPCs' steps at 0 and their sounds' draws. The `--frames` suite's summaries equal but
-      for npccmp Level_04's count. The previous exe is out/b170/prev.exe.
+      for npccmp Level_04's count. The previous exe was out/b170/prev.exe (pruned 2026-12-15).
 171. ~~The order of the objects in the frame's list (step 170's Level_04 object 896 and the order after the cull).~~
     Done 2026-12-15 ([docs/FORMAT_INS.md](FORMAT_INS.md) §9, §9.1, [docs/NPC.md](NPC.md) §8).
     - **896.** An `.ins` camera (`0x41e36f`), which step 166 left out of the port's lists on purpose.
@@ -3947,7 +3947,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       04, 07, 08 differ in the walk's order (particles, sways, rand draws; Level_03 two more TRAJF at 0 from the
       presses' pose). rand() draws in 30 s against the census: Level_01 11965 (orig 11968, was 11969), Level_03 5596
       (5607, 5603), Level_04 16053 (16077, 16057), Level_07 6482 (6206, 6475), Level_08 21262 (21247, 21245). The
-      previous exe is out/b171/prev.exe.
+      previous exe was out/b171/prev.exe (pruned 2026-12-15).
 172. ~~The camera feed's ray (`0x44c9bf`) and the hold it calls (slot 31 `0x4568f0`, [docs/FADE.md](FADE.md) §6
     item 3).~~ Done 2026-12-15 ([docs/FADE.md](FADE.md) §2, [docs/RAY.md](RAY.md) §4, [docs/VM.md](VM.md),
     [docs/FORMAT_INS.md](FORMAT_INS.md) §9.1).
@@ -3970,8 +3970,8 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       the longest common order 126/125/129/125 of 171 (step 171: 122/119/120/122). toolcmp and the `--frames`
       suite equal to step 171's. 60 s logs: 11 levels byte-equal; Level_01, 03, 07 and 08 differ only in the paths'
       first TRAJF line, now at tick 1 instead of 9 (the original clocks them in its frames at time 0: the clock
-      `0x4438a0` on Level_01's 1766 and 1064 in frames 0 to 3, `out/b172/py/tj.py`). The previous exe is
-      out/b171/new.exe.
+      `0x4438a0` on Level_01's 1766 and 1064 in frames 0 to 3, `out/b172/py/tj.py`). The previous exe was
+      out/b171/new.exe (pruned 2026-12-15).
 173. ~~The soft presses' order on Level_03's list (step 171's open item).~~ Done 2026-12-15
     ([docs/FORMAT_INS.md](FORMAT_INS.md) §9.1).
     - **Every frame flips them.** The presses 93..97, 124..128 and the box 1401 are posed in every frame (by the cull

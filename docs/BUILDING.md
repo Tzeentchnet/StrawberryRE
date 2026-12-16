@@ -74,6 +74,11 @@ Visual checks use [Blender](https://www.blender.org) (5.x).
 
 Nothing from the disc is ever committed: the git-ignored folders above hold game data or code derived from it.
 
+`out\bNNN\` is step NNN's scratch folder. The docs cite the trace and compare scripts in it (`out/b157/str.py`, …), so
+they stay. The saved builds (`prev.exe`, `new*.exe`, …) and the port's run logs over 20 MB in `out\b94\`..`out\b171\`
+were pruned on 2026-12-15 (out/ went from 156 GB to 43 GB); the original's own recordings were kept. Only the last steps' folders
+keep their builds. Rebuild an older exe from its step's commit if a diff needs it.
+
 ## 5. Provenance
 
 The project is GPL-3.0-or-later. Code derived from WoodyRE (GPL-3.0-or-later) keeps a provenance header naming the
