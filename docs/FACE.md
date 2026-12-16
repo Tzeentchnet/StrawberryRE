@@ -72,7 +72,7 @@ timer 2.0), then timer 0, eyes open, the talking step and timer 0.
 
 **Tick** `0x47bf60` (the player: first in her frame update `0x451e10`; type 200: its tick `0x462080` after the
 base's `0x456920`), dt = the game's (`0x55a110`, 0 when paused), which Game::Frame sets to the clock's `+0x28` only
-after her update and the walk (`0x4032ef`): the frame before's, and the load's frame's 0.1 in the frame after it
+after her update and the walk (`0x4032ef`): the frame before's, 0 in the load's frame and its 0.1 in the frame after it
 ([VM.md](VM.md) §5; out/b175/py/ftr.py traces it):
 
 1. The holds: each with a timer above 0 counts down. When it runs out, or the owner's animation (`+0xd4`) is no longer

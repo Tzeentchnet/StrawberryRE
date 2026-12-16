@@ -345,9 +345,18 @@ controllers (`0x48a2f0`, `0x48aa70`, `0x489880`: toolcmp's fade then equals the 
   which it counts under `0x493ce0`).
 - *Not `[0x55a110]` at all:* the plants' tick `0x46ca10`, the key `0x464d90`, the wade `0x466bd0`, the base fade
   `0x456920`, her update's own `+0x3ec` (the clock's `+0x28`, through `0x453340`): the frame's own.
-Her update runs once for the load's frame (0.1 s, ticks 1..9 in the viewer), so the frame after reads 0.1 there
-without the page (`her_gdt`); the readers the viewer steps in each of ticks 1..9 (the pool, the interpolators, the
-walk) already spread it and keep tick 9's 0.01. With page 0x20 that frame reads 0.
+Without the page the load's frame (ticks 1..9 in the viewer) is one frame of 0.1 s whose readers before the store read
+what the menus left in `[0x55a110]`, 0 (the Garden's face tick: 0 in every step before the frame labelled 10), and
+whose steps after its VM tick at 0 (the interpolators and her loss clock `0x44baf0` at `0x4032c6`, the pool
+`0x487a70` at `0x4032ef`, with the clock's `+0x28`) take its 0.1 s once. The viewer runs those steps at the start of
+its next `game_frame` by `vip_dt`, so since step 181 `vip_dt` stays 0 through ticks 1..9 and is 0.1 at the second
+frame (`frame_x`): the walk's classes, the motes, the dialogue and the swarm step by 0 in the load's frame, as the
+original's, and the pool, the interpolators and the loss clock by 0.1 once, after the tick at 0 (before, by 0.01 in
+each of ticks 2..9 and 0.01 again in the second frame: MG_01's and MG_06's motes 0.01 s younger than the clock, her
+loss clock on the Garden a tick late). Type 8's first particles at 10: age 0.1, not yet moved, alpha 0, as the
+original's (wakecmp; the port's `FX` lines carry the pool's dt since). With page 0x20 that frame reads 0. Still
+spread over ticks 1..9: the readers of the frame's own dt there (the plants, the fades, the HUD's clocks, the voice
+lines, the soft presses: 9 × 0.01 where the original steps 0.1 once).
 
 `StrawberryRE.exe --view --vm-frames FILE` runs those frames (`vm_frames_load`, "T dt [C]" lines from the frame before
 the first at 10 on):

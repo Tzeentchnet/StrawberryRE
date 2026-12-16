@@ -4162,3 +4162,24 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       on MG_06 a press after it (`--press 25:enter`) ends the level with RequestLevel(0.5, 12, 1, 1), MG_06 again. The
       60 s logs of all 15 levels are byte-equal (no ride's time runs out that early). The previous exe is
       out/b180/prev.exe.
+
+181. ~~The load's frame on the Garden, MG_01 and MG_06 (ROADMAP §7 item 3: the viewer stepped the pool, the
+    interpolators and the walk in each of ticks 1..9 by its own 0.01 s).~~ Done 2026-12-16 ([docs/VM.md](VM.md) §5,
+    [docs/FACE.md](FACE.md); src/view.c).
+    - **What it was.** Without page 0x20 the load's frame is one Game::Frame of 0.1 s. What it reads before
+      `0x4032ef` stores the game dt `[0x55a110]` is what the menus left there, 0 (step 175's Garden face trace: 0 in
+      every step before the frame labelled 10); its steps after its VM tick at 0 (the interpolators and the loss
+      clock `0x44baf0` at `0x4032c6`, the pool `0x487a70` at `0x4032ef`) take its own 0.1 s once. The port runs those
+      steps at the start of its next `game_frame` by `vip_dt`, which was 0 in tick 1, 0.01 in ticks 2..9 and 0.01
+      (tick 9's) in the second frame: the walk's classes stepped 0.08 s in the load's frame, the pool and the
+      interpolators 0.09 s by the second frame's end, and only her update (`her_gdt`) read the 0.1.
+    - **The port.** `vip_dt` stays 0 through ticks 1..9 without the page and is 0.1 at the second frame (`frame_x`);
+      `her_gdt` is gone (it equals `vip_dt` now). The pool's `FX` log lines carry its dt, as the original's do.
+    - **Checked.** wakecmp MG_01 / MG_06 on the saved originals: type 8's first particles at 10 now as the
+      original's (age 0.1000, t 0, not yet moved, alpha 0; the previous build: age 0.09, already moved), a mote's age
+      equal to the clock after it; spawns, seeds and the rand() counts unchanged, the closed form's worst 0.078 /
+      0.080 (with the pool's dt in `FX`). The `--frames` suite (cam, npc, move, mg), toolcmp's four reference runs and
+      the A/B suite's other summaries equal to the previous build's. 60 s logs: 12 levels byte-equal, MG_03 and
+      MG_05 but for `FX`'s dt; the Garden's loss clock state 1 at 100, not 101; MG_01's and MG_06's particles 0.01 s
+      older. Left: the readers of the frame's own dt in the load's frame (the plants, the fades, the HUD's clocks, the
+      voice lines, the soft presses), still 9 × 0.01 s. The previous exe is out/b181/prev.exe.

@@ -4651,15 +4651,6 @@ static int wand_hud_replay_load(World *w, const wchar_t *path)
     return 0;
 }
 
-/* the game's dt [0x55a110] in her update (0x451e10), before Game::Frame's 0x487a70 sets it: the frame before's. Her
- * update runs once for the load's frame (ticks 1..9, with 0.1 s), so the frame after it (frame_x) reads that 0.1
- * without the page (the Garden's face tick 0x47bf60: out/b175/py/ftr.py), where the other readers, stepped by each
- * of ticks 1..9, keep tick 9's */
-static float her_gdt(const World *w)
-{
-    return w->frame_x && !w->page20 ? 0.1f : w->vip_dt;   /* [0x4bb240] */
-}
-
 /* what tool 3's HUD reads of the frame (0x48d060, [0x50d174]+0x20, [0x55a110], [0x4ec378]); its lists emptied */
 static void wand_hud_in(World *w, float now, int32_t t)
 {
@@ -4667,7 +4658,7 @@ static void wand_hud_in(World *w, float now, int32_t t)
     wandhud_clear(h);
     h->bank = w->have_text ? &w->bank : NULL;
     h->clock = now;
-    h->dt = her_gdt(w);   /* [0x55a110] in her update: the frame before's */
+    h->dt = w->vip_dt;   /* [0x55a110] in her update: the frame before's */
     h->screen_aspect = w->aspect_hw > 0 ? w->aspect_hw : 0.75f;
     for (int i = w->nwhrep - 1; i >= 0; i--)   /* the last frame of the tick, as the original's lines keep */
         if (w->whrep[i].t == t) {
@@ -5081,9 +5072,9 @@ static void seed_mg_tick(World *w, Obj *o, float now, float dt)
 static void part_log(World *w, int32_t t)
 {
     const ParticlePool *pp = w->part;
-    if (w->ride.on)   /* [0x559aa0], [0x559ac0], which type 8's particles read */
-        fprintf(w->animlog, "FX %d dir=%.5f,%.5f,%.5f pt=%.3f,%.3f,%.3f\n", t, pp->ride_dir[0], pp->ride_dir[1],
-                pp->ride_dir[2], pp->ride_pt[0], pp->ride_pt[1], pp->ride_pt[2]);
+    if (w->ride.on)   /* [0x559aa0], [0x559ac0], which type 8's particles read, and the pool's dt (tools/wakecmp.py) */
+        fprintf(w->animlog, "FX %d dir=%.5f,%.5f,%.5f pt=%.3f,%.3f,%.3f dt=%.6f\n", t, pp->ride_dir[0],
+                pp->ride_dir[1], pp->ride_dir[2], pp->ride_pt[0], pp->ride_pt[1], pp->ride_pt[2], w->vip_dt);
     for (int i = 0; i < pp->nt; i++) {
         const PartTimer *p = &pp->tl[i];
         if (p->fn == PART_T_JET || p->fn == PART_T_SPIN) continue;   /* the gas jets' puffs: out/b123's trace check;
@@ -7960,7 +7951,7 @@ static void class_tick(World *w, float now, int mode)
              * bodies' slot 3 (the clock, below) and her slot 4 still run. So she cannot move while a gate opens */
         } else if (me && w->ride.on) {
             /* 0x451e48, once in the load's frame as her update below (tick 1) */
-            if (o->face && !(w->first_frame && !w->page20 && t != 1)) face_tick(o->face, her_gdt(w), st->slot[0]);
+            if (o->face && !(w->first_frame && !w->page20 && t != 1)) face_tick(o->face, w->vip_dt, st->slot[0]);
             /* the load's frame is one frame of 0.1 s in the original, the viewer's ticks 1..9: the ride's frame runs
              * once, over all of it (MG_01's wait -0.1 and hold 0.4 at 10, and one turn of her facing; mgcmp's MGX
              * lines). Under page 0x20 script_run does the same */
@@ -7982,7 +7973,7 @@ static void class_tick(World *w, float now, int mode)
             }
             /* 0x451e48: first in her update; 0x47bf60 steps by the game's dt [0x55a110], not her +0x3ec: the frame
              * before's (docs/VM.md §5) */
-            if (o->face) face_tick(o->face, her_gdt(w), st->slot[0]);
+            if (o->face) face_tick(o->face, w->vip_dt, st->slot[0]);
             if (w->animlog)   /* her feet and this frame's walk as her update finds them (tools/movecmp.py) */
                 fprintf(w->animlog, "POS %d %.3f %.3f %.3f %g %d state=%d way=%d rev=%d dir=%.4f,%.4f,%.4f "
                         "face=%.4f,%.4f\n", t, w->player.pos[0], w->player.pos[1], w->player.pos[2], w->player.speed,
@@ -8063,7 +8054,7 @@ static void class_tick(World *w, float now, int mode)
                         WandHost wh = wand_host(w);
                         wand_hud_in(w, now, t);
                         wh.hud = &w->whud;
-                        tool_wand(&w->player, &w->wand, &wh, &wi, w->fdt, her_gdt(w));
+                        tool_wand(&w->player, &w->wand, &wh, &wi, w->fdt, w->vip_dt);
                         if (w->animlog) wand_hud_log(w, t), glow_log(w, t);
                     }
                     {   /* 0x47de5b: tool 4, the butterfly (src/tool.c tool_ride) */
@@ -11619,8 +11610,12 @@ static void game_frame(World *w, Script *sc)
     }
     lf_tick(w, w->vip_dt, now);   /* Game::Frame 0x40317c: type 210's 0x45bd10 with the frame before's dt */
     ripple_tick(w, w->vip_dt);    /* Game::Frame 0x403190: 0x45b940, the traps' ripples */
-    w->vip_dt = w->fdt;   /* the VarInterpolators' and the particles' step, after this frame's VM tick: at the next
-                           * game_frame's start */
+    /* without page 0x20 ticks 1..9 are the load's one frame, whose readers before the store read the game dt the
+     * menus left, 0 (the Garden's face tick 0x47bf8b: [0x55a110] 0 until the frame after the load; docs/VM.md §5):
+     * so they step by 0 in each of them, and by the load's 0.1 s in the second frame (script_run) */
+    w->vip_dt = w->first_frame && !w->page20 ? 0.0f : w->fdt;   /* the VarInterpolators' and the particles' step,
+                                                                  * after this frame's VM tick: at the next
+                                                                  * game_frame's start */
     if (hud_runs(w)) {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
         HudIn hi = hud_in(w);
         uint8_t was[20];
@@ -11794,9 +11789,9 @@ static void script_run(World *w, Script *sc, int32_t t)
                 /* what reads the frame before's game dt in it ([0x55a110]: the walk's classes, the particles, the
                  * fades) reads the page's, 0 (0x487a70 under App+0x190 bit 8): Level_08's type 303 ticks there with
                  * dt 0 in the original, where the page's skipped frames left the port's 0.01. Without the page it
-                 * is the load's frame's 0.1 s, which ticks 1..9 here spread over their own steps (the pool, the
-                 * interpolators, the walk): only her update, run once for all of it, reads it whole (her_gdt) */
-                if (w->page20) w->vip_dt = 0.0f;
+                 * is the load's frame's 0.1 s, whole: the readers before the store stepped by 0 in ticks 1..9, as
+                 * they do in the original's one load frame (the Garden's face tick 0x47bf8b and her update alike) */
+                w->vip_dt = w->page20 ? 0.0f : VM_FIRST_JUMP * 0.01f;   /* [0x4bb240] */
                 w->frame_x = 1;
                 game_frame(w, sc);
                 w->frame_x = w->frame_p = 0;
