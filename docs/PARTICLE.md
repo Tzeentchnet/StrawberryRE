@@ -1364,3 +1364,43 @@ is the frame's own dt. The strips are drawn with the eye of the frame being draw
 **Checked** with `out/b159/wtr.py` and `sh out/b159/run.sh TRACE` (`out/b159/chk.c`, WHIRLWIND.md §8). On Level_01:
 334 emitter runs (22 strips and 250 billboards with their seeds), 924 strip updates (12,187 points, each with its two
 vertices), 1,600 swirl and 4,200 ring updates, all bit-exact.
+
+## 36. Type 326 comes back: the shards and the puffs (lists T and B)
+
+Type 326 ([TOOLS.md](TOOLS.md) §9.5) starts two timers of list T as it comes back, both stepped by the pool's walk
+with the frame's own dt `[0x55a110]`:
+
+**`0x492670(pos, obj)`**, at its state 0's end: a timer of life 3 at the object's `+0xc`, `+0x1c` and `+0x20` 0,
+the object at `+0x24`, the update `0x492910`: `+0x1c` and `+0x20` −= dt (only `+0x1c` is read); when `+0x1c` is out:
+
+- while its age is 2 or less (`0x4bbdc0`): `+0x1c` += 0.13 (`0x4bf06c`) and 5 shards in a line, i = 0..4, each at f
+  = ((0.25 i) − 0.5) × 200 along the object's `+0x34` (its first axis) from the timer's point, along (cos 1.256 i, 0,
+  sin 1.256 i) normalized (`0x4bf000`) from its own point, with the update `0x492d30`;
+- after: `+0x1c` += 0.2 and 8 shards in a ring from the timer's point, along (cos 0.785 i, 0, sin 0.785 i), with the
+  update `0x492c80` (type 11's shard, [TOOLS.md](TOOLS.md) §10.9; unlike type 11's hit, no 50 along the way first).
+
+Each shard (`0x48ddc0`): life 0.8, list 4, uv 0, the turn rand() % 512, side 100, image 18 (`+ 0x15f0`), grey 0x80,
+alpha 0xff, its start `+0x64` = its point, both 50 up, `+0x70` = the timer's t. `0x492d30` is `0x492c80` with
+fistp((1 − t) × 128) (`0x4bb234`) for 255: at start + t 200 along the way, plus sin(3.14 t) × `+0x70` × 60 up, side
++= dt × 100.
+
+**`0x492630(pos)`**, at its state 1's end: a timer of life 1, the update `0x4926c0`: `+0x1c` and `+0x20` −= dt (only
+`+0x20` is read); when `+0x20` is out, += 0.1 (`0x4bb240`) and 3 puffs (`0x48ddc0`), i = 0..2: life 2, uv 0, odd i
+list 4, side 85, image 12 (`+ 0xea0`), even i list 5, side 35, image 16 (`+ 0x1380`), grey 0x80, alpha 0xff; a way
+(2r − 1, r − 0.5, 2r − 1) of three rand01 (`0x41fff0`) normalized (the squares summed (x² + y²) + z²); the
+timer's point with y = (rand01 × 230 + y) + 70 (`0x4bf068`, `0x4bd6f0`), then rand01 × 20 + 30 along the way; `+0x74`
+= rand01 × 512 (7 rand() a puff). Their update `0x492870`: grey (list 5, halved) or alpha fistp((1 − t) × 255),
+dt × 150 along the way (`0x4bbd8c`), `+0x74` += dt × 100 and the turn `+0x20` = fistp(`+0x74`).
+
+So a type 326 coming back throws a line of shards across itself for 2 s, then rings for 1 s, and puffs rise out of
+it for 1 s as it opens.
+
+**The port** (step 176): `part_t326_rise`, `t326_rise_t`, `part_t326_puff`, `t326_puff_t`, `t326_puff_upd`
+(`PART_T_T326_RISE`, `PART_T_T326_PUFF`, `PART_T326_SHARD`, `PART_T326_PUFF`; the ring is `PART_CRATE`;
+`crate_shard` takes the alpha's full value) in `src/particle.c`. The object's axis is kept in the timer (`vel`):
+type 326 never turns. `Particle.spin` is `+0x74`.
+
+**Checked** with `out/b176/py/str.py Level_04 80 DIR --setpos "65:-1400,100,-3000" --keys "66:NEXT 68:USE"` (the
+five planters 696..704 listed at 65 s, 700 converted at 68.79 s), `python out/b176/mk.py TRACE in.txt exp.txt;
+out/b176/chk.exe < in.txt > got.txt; python out/b176/cmp.py exp.txt got.txt`: 760 shards and 198 puffs as made,
+511 timer steps' seeds and 19,474 shard and puff updates, all bit-exact.

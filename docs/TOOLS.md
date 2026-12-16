@@ -614,7 +614,7 @@ conversion's bursts are `0x48f6d0` (PARTICLE.md §7).
 and not yet sparked (`+0xd`). Her target `+0xbe8`.
 
 **The conversion** `0x455de0`: the replacement is attached (`+8` | 0x20), fades in and grows (2 s). The object then
-goes by its class: an NPC gets slot 63 (`0x462c80`: three butterflies in its place, [NPC.md](NPC.md) §5.5) and sound `0x58`; a type 326 gets `0x4608c0` and sound `0x59`; a
+goes by its class: an NPC gets slot 63 (`0x462c80`: three butterflies in its place, [NPC.md](NPC.md) §5.5) and sound `0x58`; a type 326 gets `0x4608c0` (§9.5) and sound `0x59`; a
 plain object fades out (above) with `+8` | `0x40` and sound `0x59`.
 
 ### 9.2 The use `0x454fb0` and its states `+0xcf0`
@@ -713,10 +713,41 @@ The 2D pieces go to the frame's 2D list (`draw_2d`, before the swarm's icon). Th
 (10000, 9800, 9500, 9000) as EFFECT_BLEND before the models. The other objects are hidden in states 3..7
 (`wand_frozen`).
 
-### 9.5 Not ported
+### 9.5 Type 326, the planters that come back
 
-What a converted NPC (slot 63) or type 326 does after, and the class words of replacement types not seen on
-Level_07/08.
+Type 326 (vtable `0x4bb56c` on the sphere class `0x466260`; Level_01 1, Level_04 8, Level_05 3, Level_06 1: on
+Level_04 the planters in front of the doors) overrides slots 1, 6 and 7 only. Its init `0x460640` (slot 1, after the
+base's `0x456800`): state `+0x178` 0, `+0x17c` 0, `+0x180` 5, the sphere 200 (`0x466380`), class word 5 | `0x80`, and
+the wand's entry `0x455b20(it, 2, none)` kept at `+0x184` with its glow 150 up (`0x48e680`). Its tick `0x4606b0`
+(slot 6, from the walk over the frame's list, with the game's dt `[0x55a110]`: the frame before's, [VM.md](VM.md) §5)
+steps `+0x17c` down and, when it is out (≤ 0):
+
+| state | when out | next |
+|---|---|---|
+| 0 | clip 1 at speed 1, looped (`0x435d70(it, 1, 1, 1, 1, 1)`), the FX `0x492670(+0xc, it)` | 1, 2 s |
+| 1 | clip 2 then 3 looped (`0x435d70(it, 1, 2, 3, 3, 3)`), the FX `0x492630(+0xc)`, `+8` bit 0x40 off, sound `0x5a` at it | 2, clip 2's pass (`0x435e30`) less 2 |
+| 2 | its entry's `+0xd` cleared: the wand can spark it again | 3 |
+| 3 | nothing | |
+| 4 | before the step the fade (slot 29) 1 − 2 × `+0x17c` at once; when out clip 0 (`0x435d70(it, 1, 0, 0, 0, 0)`) | 5, 0.3 s |
+| 5 | before the step the fade `+0x17c` × 3.3333333 (`0x4bd3cc`) at once; when out the fade 0 | 0, `+0x180` less 2 |
+
+The conversion's `0x4608c0` sets state 4 with 0.5 s and `+8` bit 0x40 (no floor, no walls). So a planter is out
+the first frame it is listed (clips 1 and 2 with their FX, [PARTICLE.md](PARTICLE.md) §36, and the sound, 2 s apart);
+the wand fades it out in 0.5 s, shows it shut (clip 0) fading back in 0.3 s, and 3 s later it opens again and, 2 s
+after, can be taken again. Level_04's clip 2 is 4 s.
+
+**The port** (step 176): `t326_tick` and `wh_t326` (`WandHost.t326`) in `src/view.c`, `Obj.t326`; the walk ticks the
+listed ones (`class_tick`), as the other slot 6 classes. `--anim-log`: `T326 t slot from>to tm fade gone ax` at each
+change of state.
+
+**Checked** with `out/b176/py/str.py Level_04 80 DIR --setpos "65:-1400,100,-3000" --keys "66:NEXT 68:USE"` against
+the port on its frames (`--vm-frames`, `--press-vm --press "66:next:0.15,68:use:0.15" --set-pos
+"65:-1400,100,-3000"`): the five planters 696..704 out at 65.00 s, open at 67.01, still at 69.04; 700 converted at
+68.79 (in its state 2), shut at 69.19, waiting at 69.50, out at 72.50, open at 74.50 and still at 76.51, in the same
+frames with the same timers (−0.0267429 and −0.00813636 at the ends of state 2) and fades, and the axis `+0x34` the
+FX reads equal to the original's. The FX: PARTICLE.md §36. A free run converts 700 a second time at 78 s.
+
+Not ported: the class words of replacement types not seen on Level_07/08.
 
 ### 9.6 Checked
 

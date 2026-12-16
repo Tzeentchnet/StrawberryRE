@@ -1,8 +1,8 @@
 /* wand.c - tool 3, the dream wand (ROADMAP Phase 5, docs/TOOLS.md §9): the table of dream convertible objects
  * 0x534d48 (0x455b20, its tick 0x455ed0, the conversion 0x455de0) and tool 3's use 0x454fb0 with its four-key
  * sequence, with the glows behind the objects (0x48e080) and, through the particle pool (src/particle.c), the spark and
- * the conversion's bursts. The HUD it draws is src/wandhud.c. Not ported: what an NPC (slot 63) or a type 326 does
- * once converted.
+ * the conversion's bursts. The HUD it draws is src/wandhud.c. What a converted NPC (slot 63, wh_npc_convert) or type
+ * 326 (t326_tick) does next is src/view.c's.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "wand.h"
 
@@ -84,8 +84,8 @@ void wand_convert(WandList *l, const WandHost *h, int i)
         h->npc_convert(h->ctx, e->obj);
         h->sound(h->ctx, 0x58);
         break;
-    case WAND_T326:   /* 0x455e8c: 0x4608c0 (+0x178 = 4, +0x17c = 0.5; its tick is not ported), +8 bit 0x40 */
-        h->gone(h->ctx, e->obj);
+    case WAND_T326:   /* 0x455e8c: 0x4608c0 (+0x178 = 4, +0x17c = 0.5: its fade and its way back), +8 bit 0x40 */
+        h->t326(h->ctx, e->obj);
         h->sound(h->ctx, 0x59);
         break;
     case WAND_PLAIN:   /* 0x455ea6: 0x48e690(simple), +8 bit 0x40 */

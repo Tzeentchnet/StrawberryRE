@@ -4045,3 +4045,25 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       requests aligned (was 14), Level_07's 5 s offsets gone; soundcmp Level_01 / 07 moved by the faces' `rand()`
       (the same with the ambience on its old dt). 60 s logs: MG_01 and MG_06 byte-equal, the others from her first
       face step at 0.28 s. The previous exe is out/b175/prev.exe.
+176. ~~Type 326, the wand's planters that come back (ROADMAP §7 item 3: its slot 6 `0x4606b0` read `[0x55a110]` and
+    was not ported).~~ Done 2026-12-16 ([docs/TOOLS.md](TOOLS.md) §9.5, [docs/PARTICLE.md](PARTICLE.md) §36,
+    [docs/VM.md](VM.md) §5; src/view.c, src/particle.c, src/particle.h, src/wand.c, src/wand.h).
+    - **The readers left.** The five functions with a `[0x55a110]` operand that src never names are classes: type 326
+      (`0x4606b0`, its FX's timers under `0x492670`), type 300 (`0x4979c0`, `0x4975d0`), type 160 (`0x499860`); type
+      340's `0x4643b0` is named only in the docs. Type 326 overrides slots 1, 6 and 7: its init lists it with the wand,
+      its tick is a six-state machine (out, open, still; the conversion's fade out, shut, fade in) with two FX of the
+      pool, and the port had only hidden it (`+8` bit 0x40) at the conversion, for good, its entry never re-armed.
+    - **The port.** `t326_tick` from `class_tick` for the listed ones, by `vip_dt` (the walk's slot 6 runs before the
+      store: the trace's slot 6 dt is the pool's of the frame before), clips through `anim_play` / `anim_pass_len`,
+      the fade through `clear`, sound `0x5a` through `snd_event`; the wand's conversion calls `WandHost.t326`
+      (`wh_t326`: state 4, 0.5 s, `gone`). The FX: `part_t326_rise` (`0x492670` / `0x492910`: a line of 5 shards along
+      the object's first axis every 0.13 s for 2 s, then rings of 8 every 0.2 s) and `part_t326_puff` (`0x492630` /
+      `0x4926c0`: 3 puffs every 0.1 s for 1 s), `crate_shard` with the alpha's full value (`0x492d30` is `0x492c80`
+      at 128).
+    - **Checked.** `out/b176/py/str.py Level_04 80 DIR --setpos "65:-1400,100,-3000" --keys "66:NEXT 68:USE"` (raw
+      words: the slot 6 ticks, the conversion, clips, sounds, timers, each billboard made and each update): on the
+      original's frames the port's states change in the same frames for all five planters, with the same timers and
+      fades (TOOLS.md §9.5); `out/b176/chk.exe` (mk.py, cmp.py) replays the FX: 760 shards, 198 puffs, 511 seeds
+      and 19,474 updates bit-exact, the axis equal to the original's `+0x34`. A free run converts 700 again at 78 s.
+      No planter is listed in any level's first 60 s, so the 60 s logs of all 15 levels are byte-equal; toolcmp's
+      four reference runs equal. The previous exe is out/b176/prev.exe.

@@ -273,6 +273,11 @@ typedef struct {
     uint32_t mask;           /* +0x150: the draw skips the .hsm packs whose field4 has none of these bits (0x44283f);
                               * 0xffffffff from the base ctor 0x434600, type 60 picks its outfit's variant */
     PartMote mote;           /* type 8: +0x16c, +0x170, +0x174 (src/particle.c) */
+    struct {                 /* type 326, the wand's dream convertible that comes back (t326_tick, docs/TOOLS.md §9.5) */
+        int32_t state;       /* +0x178: 0 waiting, 1 coming back, 2 out, 3 still, 4 fading out, 5 fading in */
+        float timer;         /* +0x17c */
+        float back;          /* +0x180: 5 s, its wait from the conversion (less the 2 of state 1) */
+    } t326;
     int32_t shadow_n;        /* +0x13c: the most lights it casts a shadow from (0x429620); 0 = none (ctor 0x4345ee) */
     float shadow_a, shadow_b; /* +0x140, +0x144: the shadow's darkness a + (b - a) x the light's weight */
     uint32_t shadow_gen;     /* +0x148: the frame (World.shv_frame) its shadow was last built in */
@@ -3574,6 +3579,7 @@ static void class_start(World *w, Obj *o)
      * type 326 in its (0x46068a, a = 2) */
     if (o->type == 100 || o->type == 101 || o->type == 326)
         wand_register(w, (int32_t)(o - w->obj), o->type == 326 ? 2 : 0, -1);
+    o->t326.state = 0, o->t326.timer = 0, o->t326.back = 5.0f;   /* type 326's init 0x460640 */
     o->pick_clock = 0;   /* types 20, 21, 23: zeroed memory; type 20's reset 0x465350 and 21/23's 0x465f40 clear it */
     if (o->type >= 24 && o->type <= 26) o->pow_len = 10.0f;   /* the ctors 0x46de00, 0x46dff0, 0x46e1e0 */
     memset(&o->kfx, 0, sizeof o->kfx);   /* type 22's init 0x464cb0: 0x494b90 */
@@ -4510,6 +4516,16 @@ static void wh_gone(void *c, int32_t slot)
     Obj *o = wand_obj(c, slot);
     if (o) o->gone = 1;
 }
+/* the wand's conversion of a type 326, 0x4608c0: state 4 for 0.5 s, +8 bit 0x40 */
+static void wh_t326(void *c, int32_t slot)
+{
+    Obj *o = wand_obj(c, slot);
+    if (!o) return;
+    o->t326.state = 4;
+    o->t326.timer = 0.5f;
+    o->gone = 1;
+}
+
 /* the NPC's slot 63 0x462c80, the butterfly mode (docs/NPC.md §5.5): the fade snapped to 1 (slot 29), its clip's
  * speed 0 (0x434930) and its controller stopped (+0x32c slot 6), +0x2fa = 1, three butterflies about it (18 rand()),
  * then slot 60 0x462ff0: the list's current object let go (0x461d80) and the next one current */
@@ -4702,7 +4718,7 @@ static void wh_glow(void *c, const Particle *q)
 static WandHost wand_host(World *w)
 {
     WandHost h = { w, wh_pos, wh_attached, wh_clear, wh_posed, wh_kind, wh_scale, wh_detach, wh_appear, wh_grown,
-                   wh_gone, wh_npc_convert, wh_tip, wh_clip_len, wh_post, wh_blend, wh_layer, wh_sound, wh_sound_stop, wh_fov,
+                   wh_gone, wh_npc_convert, wh_t326, wh_tip, wh_clip_len, wh_post, wh_blend, wh_layer, wh_sound, wh_sound_stop, wh_fov,
                    wh_set_fov, wh_rand, NULL, w->part, wh_eye, wh_glow, w->wand_now, w->vm ? w->vm->time : 0 };
     return h;
 }
@@ -6993,6 +7009,78 @@ static void bolt_make(World *w, Obj *o)
  * module's statics, then the flash 0x491e60 at +0xc with its mark (the game's dt). Its cull, slot 7 0x466430, is
  * obj_cull's class_radius 100. Not ported: slot 33 0x466410 (+0x175 = +0x174, +0x174 = 0, detached), which no
  * ported message calls */
+/* type 326 (vtable 0x4bb56c on the sphere class 0x466260: Level_01 1, Level_04 8, Level_05 3, Level_06 1), slot 6
+ * 0x4606b0 from the walk, by the game's dt [0x55a110] (there the frame before's, docs/VM.md §5). Its init 0x460640
+ * lists it with the wand (a = 2) in state 0 with no wait, so the first tick it is listed in brings it out:
+ *   0: the wait out: clip 1 at speed 1 (0x435d70(1, 1, 1, 1)), 2 s, the FX 0x492670 at +0xc (part_t326_rise);
+ *   1: the 2 s out: clip 2 then 3 looped, the wait clip 2's pass less 2 (0x435e30), the FX 0x492630
+ *      (part_t326_puff), +8 bit 0x40 cleared (the queries see it again) and sound 0x5a at it;
+ *   2: the wait out: its wand entry's +0xd (the spark sent) cleared, so the wand can take it again; 3: nothing;
+ *   4 (from the wand's conversion 0x4608c0: 0.5 s, +8 bit 0x40): the fade 1 - 2 x the wait (slot 29 (v, 1), before the
+ *      step), out: clip 0, 0.3 s; 5: the fade the wait x 3.3333333, out: state 0, +0x180 less 2 (3 s), the fade 0 */
+static void t326_tick(World *w, Obj *o, float now)
+{
+    if (o->model < 0 || !w->astate) return;
+    InsAnimState *st = &w->astate[o->model][o->inst];
+    const InsModel *md = &w->ins.model[o->model];
+    float dt = w->vip_dt, at[3], ax[3] = { 0, 0, 0 };
+    int32_t s0 = o->t326.state;
+    switch (o->t326.state) {
+    case 0:
+        o->t326.timer = o->t326.timer - dt;
+        if (o->t326.timer > 0.0f) return;
+        o->t326.state = 1;
+        o->t326.timer = 2.0f;
+        anim_play(st, md, now, 1.0f, 1, 1, 1, 1);
+        float R[3][3];
+        instance_rot(&md->inst[o->inst], R);   /* +0x34: its first axis */
+        ax[0] = R[0][0], ax[1] = R[1][0], ax[2] = R[2][0];
+        obj_at(w, o, at);
+        if (w->part) part_t326_rise(w->part, at, ax);
+        break;
+    case 1:
+        o->t326.timer = o->t326.timer - dt;
+        if (o->t326.timer > 0.0f) return;
+        o->t326.state = 2;
+        anim_play(st, md, now, 1.0f, 2, 3, 3, 3);
+        o->t326.timer = anim_pass_len(st, md, 2) - 2.0f;   /* 0x4bbdc0 */
+        obj_at(w, o, at);
+        if (w->part) part_t326_puff(w->part, at);
+        o->gone = 0;
+        snd_event(0x5a, o, at);   /* 0x456200(0x5a, it) */
+        break;
+    case 2: {
+        o->t326.timer = o->t326.timer - dt;
+        if (o->t326.timer > 0.0f) return;
+        o->t326.state = 3;
+        int i = wand_find(&w->wand, (int32_t)(o - w->obj));   /* its entry, +0x184 */
+        if (i >= 0) w->wand.e[i].done = 0;
+        break;
+    }
+    case 4:
+        o->clear = o->clear_to = 1.0f - (float)(o->t326.timer + o->t326.timer);   /* slot 29 (v, 1) */
+        o->t326.timer = o->t326.timer - dt;
+        if (o->t326.timer > 0.0f) return;
+        o->t326.state = 5;
+        o->t326.timer = 0.3f;   /* 0x3e99999a */
+        anim_play(st, md, now, 1.0f, 0, 0, 0, 0);
+        break;
+    case 5:
+        o->clear = o->clear_to = o->t326.timer * 3.3333333f;   /* 0x4bd3cc */
+        o->t326.timer = o->t326.timer - dt;
+        if (o->t326.timer > 0.0f) return;
+        o->t326.state = 0;
+        o->t326.timer = o->t326.back - 2.0f;
+        o->clear = o->clear_to = 0;
+        break;
+    default:
+        return;
+    }
+    if (w->animlog)
+        fprintf(w->animlog, "T326 %d %u %d>%d tm=%.9g fade=%.9g gone=%d ax=%.9g,%.9g,%.9g\n", frame_t(w, now),
+                (unsigned)(o - w->obj), s0, o->t326.state, o->t326.timer, o->clear, o->gone, ax[0], ax[1], ax[2]);
+}
+
 static void bolt_tick_obj(World *w, Obj *o)
 {
     if (!o->mark || o->model < 0) return;
@@ -7398,6 +7486,8 @@ static void class_tick(World *w, float now, int mode)
             hive_tick_obj(w, o);
         if (o->type == 303 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             firefly_tick_obj(w, o, now);
+        if (o->type == 326 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            t326_tick(w, o, now);
         if (o->type == 11 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             crate_tick_obj(w, o);
         /* type 270 (what the NPCs carry): the frame's listed ones, in the list's order with the NPCs' steps */

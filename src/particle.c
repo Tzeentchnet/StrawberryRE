@@ -1691,6 +1691,140 @@ static void crate_hit_t(ParticlePool *pp, PartTimer *t, float dt)
     }
 }
 
+void part_t326_rise(ParticlePool *pp, const float pos[3], const float axis[3])
+{
+    PartTimer *t = take_t(pp);
+    if (!t) return;
+    memcpy(t->pos, pos, sizeof t->pos);
+    memcpy(t->vel, axis, sizeof t->vel);
+    t->age = 0;
+    t->life = 3.0f;   /* 0x40400000 */
+    t->fn = PART_T_T326_RISE;
+    t->kclock = 0;    /* +0x1c (and +0x20, counted down but not read) */
+}
+
+/* the shards' way (cos a, 0, sin a) normalized: the x87 sums 0 + cos, 0 + 0 and sin + 0 (each rounded to a float),
+ * then their squares (z^2 + y^2) + x^2 */
+static void t326_way(Particle *p, float a)
+{
+    float c = (float)cos((double)a), s = (float)sin((double)a), y = 0.0f;
+    p->org[0] = c, p->org[1] = y, p->org[2] = s;
+    float len = sqrtf((float)((float)(s * s) + (float)(y * y)) + (float)(c * c));
+    if (len > 0.0f) {
+        float inv = 1.0f / len;
+        p->org[0] = c * inv, p->org[1] = y * inv, p->org[2] = s * inv;
+    }
+}
+
+/* a shard of 0x492910: life 0.8, list 4, uv 0, one rand() % 512 (the turn), side 100, image 18 (the common bank's
+ * + 0x15f0), grey 0x80, alpha 0xff */
+static Particle *t326_shard(ParticlePool *pp, int fn)
+{
+    Particle *p = part_take(pp);
+    if (!p) return NULL;
+    p->age = 0;
+    p->life = 0.8f;   /* 0x3f4ccccd */
+    p->kind = 4, p->uv = 0;
+    p->ang = (int32_t)(crt_rand() % 0x200u);   /* 0x41ffc0(0x200) */
+    p->fn = fn;
+    p->size = 100.0f;   /* 0x42c80000 */
+    p->img = 18;
+    p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+    return p;
+}
+
+/* 0x492910 */
+static void t326_rise_t(ParticlePool *pp, PartTimer *t, float dt)
+{
+    t->kclock = t->kclock - dt;
+    if (t->kclock > 0.0f) return;
+    if (!(t->age > 2.0f)) {   /* 0x4bbdc0: the line, along the object's +0x34 */
+        t->kclock = t->kclock + 0.13f;   /* 0x4bf06c */
+        for (int i = 0; i < 5; i++) {
+            float fi = (float)i;
+            float f = (float)((float)(fi * 0.25f) - 0.5f) * 200.0f;   /* 0x4bbf5c, 0x4bbd50, 0x4bbd90 */
+            Particle *p = t326_shard(pp, PART_T326_SHARD);
+            if (!p) continue;
+            for (int j = 0; j < 3; j++) p->pos[j] = (float)(f * t->vel[j]) + t->pos[j];
+            t326_way(p, fi * 1.256f);   /* 0x4bf000 */
+            memcpy(p->dir, p->pos, sizeof p->dir);   /* +0x64: its start */
+            p->pos[1] = p->pos[1] + 50.0f;   /* 0x4bbdac */
+            p->dir[1] = p->dir[1] + 50.0f;
+            p->lift = t->t;   /* +0x70 */
+        }
+        return;
+    }
+    t->kclock = t->kclock + 0.2f;   /* 0x4bbde4: the ring */
+    for (int i = 0; i < 8; i++) {
+        Particle *p = t326_shard(pp, PART_CRATE);   /* 0x492c80, type 11's */
+        if (!p) continue;
+        t326_way(p, (float)i * 0.785f);   /* fild, 0x4bf070 */
+        memcpy(p->pos, t->pos, sizeof p->pos);
+        memcpy(p->dir, t->pos, sizeof p->dir);
+        p->pos[1] = p->pos[1] + 50.0f;
+        p->dir[1] = p->dir[1] + 50.0f;
+        p->lift = t->t;
+    }
+}
+
+void part_t326_puff(ParticlePool *pp, const float pos[3])
+{
+    PartTimer *t = take_t(pp);
+    if (!t) return;
+    memcpy(t->pos, pos, sizeof t->pos);
+    t->age = 0;
+    t->life = 1.0f;   /* 0x3f800000 */
+    t->fn = PART_T_T326_PUFF;
+    t->kclock = 0;    /* +0x20 (+0x1c counted down but not read) */
+}
+
+/* 0x4926c0 */
+static void t326_puff_t(ParticlePool *pp, PartTimer *t, float dt)
+{
+    t->kclock = t->kclock - dt;
+    if (t->kclock > 0.0f) return;
+    t->kclock = t->kclock + 0.1f;   /* 0x4bb240 */
+    for (int i = 0; i < 3; i++) {
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        p->age = 0;
+        p->life = 2.0f;   /* 0x40000000 */
+        p->uv = 0;
+        p->fn = PART_T326_PUFF;
+        if (i & 1) p->kind = 4, p->size = 85.0f, p->img = 12;   /* + 0xea0 */
+        else p->kind = 5, p->size = 35.0f, p->img = 16;          /* + 0x1380 */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+        float x = rand01f();   /* 0x41fff0, then fadd st0, st0 and less 1 */
+        x = (float)(x + x) - 1.0f;
+        float y = rand01f() - 0.5f;
+        float z = rand01f();
+        z = (float)(z + z) - 1.0f;
+        p->org[0] = x, p->org[1] = y, p->org[2] = z;
+        float len = sqrtf((float)((float)(x * x) + (float)(y * y)) + (float)(z * z));
+        if (len > 0.0f) {
+            float inv = 1.0f / len;
+            p->org[0] = inv * x, p->org[1] = inv * y, p->org[2] = z * inv;
+        }
+        memcpy(p->pos, t->pos, sizeof p->pos);
+        p->pos[1] = (float)((float)(rand01f() * 230.0f) + p->pos[1]) + 70.0f;   /* 0x4bf068, 0x4bd6f0 */
+        float s = (float)(rand01f() * 20.0f) + 30.0f;   /* 0x4bbdf4, 0x4bd470 */
+        for (int j = 0; j < 3; j++) p->pos[j] = (float)(s * p->org[j]) + p->pos[j];
+        p->spin = rand01f() * 512.0f;   /* 0x4bd4ac */
+    }
+}
+
+/* 0x492870 */
+static void t326_puff_upd(Particle *p, float dt)
+{
+    uint8_t c = (uint8_t)lrintf((float)((1.0f - p->t) * 255.0f));   /* 0x4bbf60, fistp */
+    if (p->kind == 5) p->rgba[0] = p->rgba[1] = p->rgba[2] = (uint8_t)(c >> 1);
+    else p->rgba[3] = c;
+    float d = dt * 150.0f;   /* 0x4bbd8c */
+    for (int j = 0; j < 3; j++) p->pos[j] = (float)(d * p->org[j]) + p->pos[j];
+    p->spin = (float)(dt * 100.0f) + p->spin;   /* 0x4bb258 */
+    p->ang = (int32_t)lrintf(p->spin);
+}
+
 void part_gift_fx(ParticlePool *pp, int32_t box)
 {
     PartTimer *t = take_t(pp);
@@ -2773,15 +2907,15 @@ static void fx1512_m(PartMat *p)
     memcpy(M + 3, r, sizeof r);
 }
 
-/* 0x492c80 (up 60), and 0x48a160 (up 30, lift 1: the seeds' ring) */
-static void crate_shard(Particle *p, float dt, float up)
+/* 0x492c80 (up 60), 0x48a160 (up 30, lift 1: the seeds' ring) and 0x492d30 (up 60, full 128: grey or alpha from 128) */
+static void crate_shard(Particle *p, float dt, float up, float full)
 {
     float d = p->t * 200.0f;   /* 0x4bbd90 */
     for (int j = 0; j < 3; j++) p->pos[j] = (float)(d * p->org[j]) + p->dir[j];
     float k = (float)((float)(sin((double)(float)(p->t * 3.14f)) * (double)p->lift) * up);   /* 0x4be38c, 0x4bd480 / 0x4bd470 */
     p->pos[1] = k + p->pos[1];
     p->size = (float)(dt * 100.0f) + p->size;   /* 0x4bb258 */
-    uint8_t c = (uint8_t)lrintf((float)((1.0f - p->t) * 255.0f));   /* 0x4bbf60, fistp */
+    uint8_t c = (uint8_t)lrintf((float)((1.0f - p->t) * full));   /* 0x4bbf60 (0x4bb234), fistp */
     if (p->kind == 5) p->rgba[0] = p->rgba[1] = p->rgba[2] = (uint8_t)(c >> 1);
     else p->rgba[3] = c;
 }
@@ -2824,6 +2958,8 @@ void part_frame(ParticlePool *pp, float dt)
             else if (t->fn == PART_T_SPIN) spin_t(pp, t, dt);
             else if (t->fn == PART_T_SPRFLASH) spr_flash_t(pp, t, dt);
             else if (t->fn == PART_T_CRATE) crate_hit_t(pp, t, dt);
+            else if (t->fn == PART_T_T326_RISE) t326_rise_t(pp, t, dt);
+            else if (t->fn == PART_T_T326_PUFF) t326_puff_t(pp, t, dt);
             else if (t->fn == PART_T_GIFT) gift_t(pp, t, dt);
             else if (t->fn == PART_T_SHOE) shoe_t(pp, t, dt);
             else if (t->fn == PART_T_SHIELD) shield_t(pp, t, dt);
@@ -2888,8 +3024,10 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_TW_SWIRL: twist_swirl(pp, p, dt); break;
             case PART_TW_RING: twist_ring(pp, p, dt); break;
             case PART_SPR_FOLLOW: spr_follow(pp, p); break;
-            case PART_CRATE: crate_shard(p, dt, 60.0f); break;
-            case PART_SEED_RING: crate_shard(p, dt, 30.0f); break;
+            case PART_CRATE: crate_shard(p, dt, 60.0f, 255.0f); break;
+            case PART_SEED_RING: crate_shard(p, dt, 30.0f, 255.0f); break;
+            case PART_T326_SHARD: crate_shard(p, dt, 60.0f, 128.0f); break;  /* 0x492d30 */
+            case PART_T326_PUFF: t326_puff_upd(p, dt); break;
             case PART_SEED_GLINT: seed_glint(p, dt); break;
             case PART_SEED_SPARK: seed_spark(p, dt); break;
             case PART_RIDE_SPARK: ride_spark(p, dt); break;

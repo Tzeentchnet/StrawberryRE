@@ -22,14 +22,14 @@
  * 0x48ad30 (a sparkle of tool 3's trail), 0x49c0b0 (one of tool 4's take-off's and landing's, 0x49ba20), 0x490580
  * (a splash's drop, 0x490350), 0x4907a0 / 0x490810 (its flash), 0x499e40 (a sparkle of a good dream's trail, type
  * 120), 0x49a0c0 (one of its catches' bursts), 0x493b50 / 0x493c30 (type 102's swirl and its ring at the
- * foot) */
+ * foot), 0x492d30 / 0x492c80 / 0x492870 (type 326's shards in a line, in a ring, and its puffs) */
 enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_ADD, PART_PETAL, PART_WAKE, PART_MOTE,
        PART_MOTE_ADD, PART_ORBIT, PART_ORBIT_FADE, PART_PICKBURST, PART_LOSSFADE,
        PART_KEY, PART_KEY_TAKE, PART_SPR_GLOW, PART_SPIN_NEAR, PART_SPIN_FAR, PART_FLUTTER, PART_SPR_FOLLOW,
        PART_CRATE, PART_FX1510, PART_FX1511_HEAD, PART_FX1511_SPOKE, PART_FX1511_TAIL, PART_GIFT_TRAIL, PART_GIFT,
        PART_POWER_TRAIL, PART_LOCK, PART_DRIP, PART_WAND_TRAIL, PART_SEED_GLINT, PART_SEED_RING, PART_SEED_SPARK,
        PART_RIDE_SPARK, PART_SPLASH, PART_SPLASH_FLASH, PART_WADE_FLASH, PART_TANK_TRAIL, PART_TANK_BURST,
-       PART_TW_SWIRL, PART_TW_RING };
+       PART_TW_SWIRL, PART_TW_RING, PART_T326_SHARD, PART_T326_PUFF };
 
 typedef struct {
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
@@ -65,6 +65,7 @@ typedef struct {
     /* the streak 0x487330 a star's update adds to list 5 (from org to pos), kept for the frame */
     uint8_t streak;
     uint8_t col[3];         /* +0x58..+0x5a in a sparkle of the gift's butterfly: its colour at the start */
+    float spin;             /* +0x74 in a puff of type 326's (0x492870): its turn as a float, ang = fistp of it */
 } Particle;
 
 /* a mark's state of the sprite module (src/sprite.c), 0x491de0 (0x18 bytes, 5 rand()): turn a, pulse phase b
@@ -87,10 +88,13 @@ typedef struct {
  * the FX of a bonus collectors' lock (0x494770), the object +0x2c in target, its clock +0x1c in kclock; the update
  * 0x49bc30: a spiral of tool 4's take-off or landing (0x49ba20); the blots' wipe (docs/PARTICLE.md §33): the update
  * 0x4901b0 with the end 0x490040 (a puff of foam), the update 0x4900e0 (a bubble: its way +0x1c..+0x24 in vel) and the
- * update 0x490240 (a glint of the wipe's end); pos is their point on the screen (640 x 480) */
+ * update 0x490240 (a glint of the wipe's end); pos is their point on the screen (640 x 480); the updates 0x492910 and
+ * 0x4926c0: type 326's (part_t326_rise, its clock +0x1c in kclock and the object's +0x34 in vel; part_t326_puff, its
+ * clock +0x20 in kclock) */
 enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN,
        PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT, PART_T_SHOE, PART_T_SHIELD, PART_T_BOUNCE, PART_T_LOCK,
-       PART_T_HELIX, PART_T_WADE, PART_T_FOAM, PART_T_BUBBLE, PART_T_GLINT, PART_T_TWIST, PART_T_TWSTRIP };
+       PART_T_HELIX, PART_T_WADE, PART_T_FOAM, PART_T_BUBBLE, PART_T_GLINT, PART_T_TWIST, PART_T_TWSTRIP,
+       PART_T_T326_RISE, PART_T_T326_PUFF };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -379,6 +383,19 @@ void part_spr_burst(ParticlePool *pp, const float pos[3], PartTimer *made[20]);
  * point. Their update 0x492c80: at start + t 200 along the way (+ sin(3.14 t) x the timer's t x 60 up), side +=
  * dt x 100, alpha fistp((1 - t) x 255) */
 void part_crate_hit(ParticlePool *pp, const float pos[3]);
+/* 0x492670(pos, obj), type 326 coming back (its state 0's end, src/view.c t326_tick): a timer of list T (life 3)
+ * whose update 0x492910 counts +0x1c down by dt; when out, while its age is <= 2, it adds 0.13 and lays 5 shards in
+ * a line along the object's +0x34 (axis, fixed: the class never turns), at (0.25 i - 0.5) x 200 from pos, each
+ * along (cos 1.256 i, 0, sin 1.256 i) from its own point 50 up (alpha x 128, update 0x492d30); after, it adds 0.2
+ * and throws 8 along (cos 0.785 i, 0, sin 0.785 i) from pos 50 up (update 0x492c80, type 11's shard). Each: life
+ * 0.8, image 18, list 4, side 100, grey 0x80, alpha 0xff, one rand() % 512 (the turn), lift = the timer's t */
+void part_t326_rise(ParticlePool *pp, const float pos[3], const float axis[3]);
+/* 0x492630(pos), type 326 out again (its state 1's end): a timer of list T (life 1) whose update 0x4926c0 counts
+ * +0x20 down by dt and, when out, adds 0.1 and makes 3 billboards (life 2; i odd: list 4, side 85, image 12; even:
+ * list 5, side 35, image 16; grey 0x80, alpha 0xff): a way of three rand01 (2r - 1, r - 0.5, 2r - 1) normalized,
+ * pos (rand01 x 230 + y) + 70 up, then rand01 x 20 + 30 along the way, the turn rand01 x 512 (7 rand()). Their
+ * update 0x492870: grey or alpha fistp((1 - t) x 255), dt x 150 along the way, the turn += dt x 100 */
+void part_t326_puff(ParticlePool *pp, const float pos[3]);
 /* 0x4916b0(box), an opened gift box (type 27's take, docs/COLLECT.md §7): a timer of list T (life 3) whose update
  * 0x4916e0 counts its clock (1 at the start) down by dt and, when out (<= 0), adds 0.05 and throws one billboard
  * (life 0.7, image 67, list 5, side 30, grey 0x80, alpha 0xff, a turn of rand() % 512) from the box's first marker of

@@ -46,7 +46,7 @@ typedef struct {
 enum {
     WAND_PLAIN = 0,     /* none: 0x48e690 fades it out, +8 bit 0x40 */
     WAND_NPC,           /* 2 | 0x60, types 100 and 101: their slot 63 (0x462c80) */
-    WAND_T326,          /* 5 | 0x80, type 326: 0x4608c0, +0x178 = 4, +0x17c = 0.5, +8 bit 0x40 */
+    WAND_T326,          /* 5 | 0x80, type 326: 0x4608c0 (h->t326) */
     WAND_OTHER          /* any other class word: nothing is done to it */
 };
 
@@ -66,6 +66,7 @@ typedef struct {
     void (*grown)(void *ctx, int32_t slot);               /* the grow's end: posed (slot 3), +8 bit 0x20 off */
     void (*gone)(void *ctx, int32_t slot);                /* +8 bit 0x40: no floor, no walls */
     void (*npc_convert)(void *ctx, int32_t slot);         /* an NPC's slot 63, 0x462c80: the butterfly mode */
+    void (*t326)(void *ctx, int32_t slot);                /* a type 326's 0x4608c0: +0x178 = 4, +0x17c = 0.5, +8 bit 0x40 */
     /* her side */
     int (*tip)(void *ctx, float out[3]);                  /* the wand's marker 1 (her +0xc80, 0x4372c0(1)) */
     double (*clip_len)(void *ctx, int32_t clip);          /* 0x435bf0(clip, 0) */

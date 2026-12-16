@@ -368,7 +368,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–175 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–176 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -405,7 +405,9 @@ the parity of the groups posed every frame, which is the machine's. Step 175 sor
 `[0x55a110]` by where they run: what runs before Game::Frame stores it (her face, the wand list, tool 3's HUD, the
 walk's box, respawn clocks, seeds and motes, the swarm, the dialogue, the ambience) now steps by the frame before's,
 and her update by the load's 0.1 s in the frame after it: her face's dt and blink timer equal the original's in every
-frame of a fresh Garden run. Next:
+frame of a fresh Garden run. Step 176 ported type 326, the wand's planters that come back (slot 6 `0x4606b0`, one of
+those readers): out with their FX and sound the first frame they are listed, shut and back again after the wand's
+conversion, which can then take them again. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
@@ -429,8 +431,10 @@ frame of a fresh Garden run. Next:
    landing blends and Level_07's sound event 33 are at the original's frame under `--frames`, without it 0.01 to 0.03
    s off (item 5).
 3. The game's dt `[0x55a110]` under `--vm-frames`: every ported reader takes the dt of its side of the store since
-   step 175 ([docs/VM.md](docs/VM.md) §5, "Who reads which"). Left: the readers not ported (`0x4606b0`, `0x4643b0`,
-   `0x45f000`, `0x492670`, `0x48eb30`, ...); a frame replay for the faces and the dialogue in facecmp / dialcmp (only
+   step 175 ([docs/VM.md](docs/VM.md) §5, "Who reads which"). Left: the readers not ported, most of them whole classes:
+   type 340's `0x4643b0` (the Garden's 12: a price in seeds, dialogue cards, voice lines, the seeds' flights),
+   type 300's `0x4979c0` / `0x4975d0` (Garden 3, Level_01 12), type 160's `0x499860` (Level_07 3, MG_05 2),
+   `0x45f000`, `0x48eb30`, ...; a frame replay for the faces and the dialogue in facecmp / dialcmp (only
    step 175's tracer `out/b175/py/ftr.py` pairs them per frame); and the load's frame on the Garden, MG_01 and MG_06,
    which the viewer spreads over ticks 1..9 where the original steps the pool, the interpolators and the walk once by
    0.1 s.
