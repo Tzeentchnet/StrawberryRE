@@ -229,6 +229,8 @@ typedef struct {
     int32_t hv_mode;         /* +0x424: 1 from its ctor, message 485 [obj, on] */
     Firefly *firefly;        /* type 303, the fireflies: its +0x17c (src/flutter.c); NULL = none */
     uint8_t ff_on;           /* type 303: +0x178, 1 from its ctor and slot 2; message 483 [obj, on] */
+    Dandelion *dandelion;    /* type 300, a dandelion: its +0x17c (src/flutter.c); NULL = none */
+    uint8_t dd_on;           /* type 300: +0x178, 1 from its ctor, slot 2 and message 476; 477 sets 0 */
     Crate *crate;            /* type 11, an exploding box: +0x170.. (src/crate.c); NULL = none */
     struct {                 /* type 27, a gift box (docs/COLLECT.md §7) */
         int32_t state;       /* +0x178: 0 shut, 1 opening, 2 the butterfly flies, 3 its seeds given, 4 empty */
@@ -709,6 +711,7 @@ static void world_free(RhiDevice *dev, World *w)
             free(w->obj[i].farea);
             free(w->obj[i].hive);
             free(w->obj[i].firefly);
+            free(w->obj[i].dandelion);
             if (w->obj[i].crate) crate_free(w->obj[i].crate);
             free(w->obj[i].crate);
         }
@@ -928,8 +931,9 @@ static SprFrame g_spr;
 #define AREAQ_MAX 512
 static FlutterQuad g_areaq[AREAQ_MAX];
 static int g_nareaq;
-/* types 301's and 303's billboards of the frame (0x4971d0, 0x496c00 -> 0x486d90; lists 4 and 5), made by the walk
- * (hive_tick_obj, firefly_tick_obj). Level_08's 25 objects of type 303 make 8 each */
+/* types 301's, 303's and 300's billboards of the frame (0x4971d0, 0x496c00, 0x4979c0 -> 0x486d90; lists 4 and 5),
+ * made by the walk (hive_tick_obj, firefly_tick_obj, dandelion_tick_obj), and the pool's second quads (a dandelion's
+ * seeds, 0x497760), made by its walk. Level_08's 25 objects of type 303 make 8 each */
 #define HIVEQ_MAX 512
 static Particle g_hiveq[HIVEQ_MAX];
 static int g_nhive;
@@ -3536,6 +3540,8 @@ static void class_start(World *w, Obj *o)
     o->hive = NULL;
     free(o->firefly);
     o->firefly = NULL;
+    free(o->dandelion);
+    o->dandelion = NULL;
     if (o->crate) crate_free(o->crate);
     free(o->crate);
     o->crate = NULL;
@@ -6394,6 +6400,80 @@ static void firefly_tick_obj(World *w, Obj *o, float now)
                 (uint32_t)(o - w->obj), crt_rand_seed(), w->vip_dt, f->b[0].pos[0], f->b[0].pos[1], f->b[0].pos[2]);
 }
 
+/* ---- type 300, the dandelions (src/flutter.c, docs/TOOLS.md §10.11): the class 0x4684c0 on the sphere base
+ * 0x466260, a billboard over the object that blows its seeds. Its billboards of the frame go to list 4 with the
+ * hives' (g_hiveq) ---- */
+/* its +0xc and +0x228: the first bit-1 marker's second point (0x4372c0(1, out, 0)) less +0xc, normalized */
+static void dandelion_way(World *w, Obj *o, float now, float pos[3], float way[3])
+{
+    obj_at(w, o, pos);
+    float p0[3], p1[3];
+    way[0] = way[1] = way[2] = 0;
+    if (!obj_marker_mask_pts(w, o, now, 1, 0, p0, p1)) return;
+    for (int k = 0; k < 3; k++) way[k] = p1[k] - pos[k];
+    float l = sqrtf((way[0] * way[0] + way[1] * way[1]) + way[2] * way[2]);
+    if (l > 0) {
+        float r = 1.0f / l;
+        way[0] = r * way[0], way[1] = r * way[1], way[2] = r * way[2];
+    }
+}
+
+/* SetTypeInstance: the ctor 0x4684c0 (+0x178 = 1), slot 1 0x4685b0 (+0x170 = 100 (0x466380), +0x164 &= ~0x1f,
+ * attached (0x413a50); +0x228 its way; the set 0x497930(+0xc, +0x228)), slot 2 0x468680 (the base reset 0x456840,
+ * +0x178 = 1). Nothing moves it. --anim-log: DANDELION t slot what seed */
+static void dandelion_make(World *w, Obj *o, float now)
+{
+    if (o->model < 0 || !(o->dandelion = calloc(1, sizeof *o->dandelion))) return;
+    float pos[3], way[3];
+    dandelion_way(w, o, now, pos, way);
+    dandelion_set(o->dandelion, pos, way);
+    o->dd_on = 1;
+    o->seen = 0;
+    if (w->animlog)
+        fprintf(w->animlog, "DANDELION %d %u make pos=%.9g,%.9g,%.9g way=%.9g,%.9g,%.9g\n", w->vm ? w->vm->time : 0,
+                (uint32_t)(o - w->obj), pos[0], pos[1], pos[2], way[0], way[1], way[2]);
+}
+
+/* its handler 0x4686e0: 475 [obj] the burst 0x497b00; 476 [obj] +0x178 = 1 and the set 0x497930(+0xc, +0x228) again;
+ * 477 [obj] +0x178 = 0. Other messages go to the base handler 0x456a40 */
+static void dandelion_msg(World *w, Obj *o, const EkoMsg *m, int32_t t, float now)
+{
+    if (!o->dandelion) return;
+    if (m->id == 475) {
+        if (w->part) dandelion_blow(o->dandelion, w->part);
+    } else if (m->id == 476) {
+        float pos[3], way[3];
+        o->dd_on = 1;
+        dandelion_way(w, o, now, pos, way);
+        dandelion_set(o->dandelion, pos, way);
+    } else
+        o->dd_on = 0;
+    if (w->animlog)
+        fprintf(w->animlog, "DANDELION %d %u m%u on=%d seed=%u\n", t, (uint32_t)(o - w->obj), m->id, o->dd_on,
+                crt_rand_seed());
+}
+
+/* its tick, slot 6 0x4686a0 (the frame's listed objects): +0x178 = 1, the sphere tick 0x466390 (radius 100) and, when
+ * seen, 0x4979c0 with the game's dt of the frame before; otherwise +0x174 = 0.
+ * --anim-log: DANDELIONF t slot dt on timer alpha */
+static void dandelion_tick_obj(World *w, Obj *o)
+{
+    Dandelion *f = o->dandelion;
+    if (!f) return;
+    if (o->dd_on != 1) {
+        o->seen = 0;
+        return;
+    }
+    float pos[3];
+    obj_at(w, o, pos);
+    o->seen = (uint8_t)sphere_seen(w, pos, 100.0f);
+    if (!o->seen) return;
+    g_nhive += dandelion_tick(f, w->vip_dt, g_hiveq + g_nhive, HIVEQ_MAX - g_nhive);
+    if (w->animlog)
+        fprintf(w->animlog, "DANDELIONF %d %u dt=%.9g on=%d %.9g %u\n", w->vm ? w->vm->time : 0, (uint32_t)(o - w->obj),
+                w->vip_dt, f->on, f->timer, f->q.rgba[3]);
+}
+
 /* ---- type 370, the sound emitters (Level_02's 15, model 23: a node that flies a 15 s loop) ---- */
 
 /* rand() / 32767 (0x41fff0: fild, fdiv 0x4ca688) */
@@ -7486,6 +7566,8 @@ static void class_tick(World *w, float now, int mode)
             hive_tick_obj(w, o);
         if (o->type == 303 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             firefly_tick_obj(w, o, now);
+        if (o->type == 300 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            dandelion_tick_obj(w, o);
         if (o->type == 326 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             t326_tick(w, o, now);
         if (o->type == 11 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
@@ -9741,7 +9823,8 @@ static void script_drain(World *w, Script *sc)
                    m->id != 418 && m->id != 419 && m->id != 406 && m->id != 457 &&
                    m->id != 480 && m->id != 481 && m->id != 465 && m->id != 466 && m->id != 487 &&
                    m->id != 488 && m->id != 340 && m->id != 345 && m->id != 12 && m->id != 17 && m->id != 1510 &&
-                   m->id != 1511 && m->id != 325 && m->id != 339))
+                   m->id != 1511 && m->id != 325 && m->id != 339 && m->id != 475 && m->id != 476 &&
+                   m->id != 477))
             continue;
         switch (m->id) {
         case 115:   /* [inst, on] (the base handler 0x43a7d0, 0x43a7fa): +8 bit 0x40 = on != 0, so the floor, wall
@@ -10214,6 +10297,9 @@ static void script_drain(World *w, Script *sc)
         case 483:   /* [obj, on], type 303's handler 0x467f50 */
             if (o->type == 303) firefly_msg(w, o, m, vm->time);
             break;
+        case 475: case 476: case 477:   /* [obj], type 300's handler 0x4686e0 */
+            if (o->type == 300) dandelion_msg(w, o, m, vm->time, vm_now(w, vm->time));
+            break;
         case 490: case 491:   /* [obj, n] / [obj, on], type 302's handler 0x466ea0 */
             if (o->type == 302) area_msg(w, o, m, vm->time);
             break;
@@ -10299,6 +10385,7 @@ static void script_drain(World *w, Script *sc)
             if (o->type == 302) area_make(w, o);
             if (o->type == 301) hive_make(w, o, vm_now(w, vm->time));
             if (o->type == 303) firefly_make(w, o);
+            if (o->type == 300) dandelion_make(w, o, vm_now(w, vm->time));
             if (o->type == 11) crate_make(w, o);
             if (o->type == 27) o->gift.state = o->gift.n = o->gift.next = 0;   /* slot 1 0x46dde0 */
             if (o->type == 270) {   /* slot 1 0x461cd0, then SetTypeInstance's 0x413a50 above */
@@ -11125,6 +11212,7 @@ static void game_frame(World *w, Script *sc)
     g_spr.nq = g_spr.nm = 0;   /* the sprite module's quads are made again: by the pool's timers (type 130's landing
                                 * flashes), then by the walk */
     part_frame(w->part, w->vip_dt);
+    for (int i = 0; w->part && i < w->part->nxq && g_nhive < HIVEQ_MAX; i++) g_hiveq[g_nhive++] = w->part->xq[i];
     spr_clock(w->vip_dt);   /* 0x492130, the end of 0x487a70: the sprite module's clock */
     if (w->animlog) part_log(w, sc->vm->time);
     /* Game::Frame 0x403000 from here (the VM's tick above ends the last one, 0x402600): the dynamic list

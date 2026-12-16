@@ -1825,6 +1825,61 @@ static void t326_puff_upd(Particle *p, float dt)
     p->ang = (int32_t)lrintf(p->spin);
 }
 
+void part_dandelion(ParticlePool *pp, const float pos[3], const float way[3])
+{
+    for (int i = 0; i < 20; i++) {   /* 0x14 */
+        Particle *p = part_take(pp);
+        if (!p) continue;
+        memcpy(p->pos, pos, sizeof p->pos);
+        p->age = 0;
+        p->pos[1] = p->pos[1] + 10.0f;   /* 0x4bb238 */
+        p->life = 10.0f;                 /* 0x41200000 */
+        p->kind = 4, p->uv = 1;
+        p->size = 30.0f;                 /* 0x41f00000 */
+        p->img = 64;                     /* the common bank's + 0x4e00 */
+        p->rgba[0] = p->rgba[1] = p->rgba[2] = 0x80, p->rgba[3] = 0xff;
+        p->fn = PART_DANDELION;
+        int32_t r = (int32_t)(crt_rand() % 0x80u);   /* 0x41ffd0(0, 0x80) */
+        float x = (float)(rand01f() * 0.5f) + way[0];   /* 0x4bbd50 */
+        float y = (float)(rand01f() * 0.5f) + way[1];
+        float z = (float)((float)(rand01f() * 0.5f) + way[2]) - 0.25f;   /* 0x4bbf5c */
+        float len = sqrtf((float)((float)(z * z) + (float)(y * y)) + (float)(x * x));
+        if (len > 0.0f) {
+            float inv = 1.0f / len;
+            x = inv * x, y = inv * y, z = z * inv;
+        }
+        float v = (float)(rand01f() * 7.0f) + 1.0f;   /* 0x4bbe14 */
+        p->org[0] = v * x, p->org[1] = v * y, p->org[2] = v * z;
+        p->ang = 0x80 - r;
+        p->flag = 0;   /* +0x6c (and +0x6d) */
+        p->phase = rand01f();   /* +0x68 */
+    }
+}
+
+/* 0x497760 */
+static void dandelion_upd(ParticlePool *pp, Particle *p, float dt)
+{
+    if (p->ang > -10) p->ang -= (int32_t)lrintf(dt * 80.0f);   /* 0x4bd4b0 */
+    int32_t k = (int32_t)lrintf((float)(p->phase + p->age) * 1000.0f) & 0x1ff;   /* 0x4bbe20 */
+    float s = (float)(hud_sin_table()[k] * 2.5f) + p->phase;   /* 0x5cb804, 0x4bd784 */
+    p->ang += 1 - (int32_t)lrintf(s);
+    if (!p->flag && p->age > 0.1f) {   /* 0x4bb240 */
+        p->flag = 1;
+        for (int j = 0; j < 3; j++) p->org[j] = p->org[j] * 0.25f;
+    }
+    if (!(p->age < 1.5f) && !(p->age > 2.5f)) {   /* 0x4bbdec, 0x4bd784 */
+        float u = p->age - 1.5f;
+        p->img = 64;
+        p->rgba[3] = (uint8_t)lrintf((float)(1.0f - u) * 255.0f);   /* 0x4bbf60 */
+        if (pp->nxq < PART_XQ_MAX) pp->xq[pp->nxq++] = *p;   /* 0x486d90(p, 0, 0) */
+        p->img = 62;   /* + 0x4b90 */
+        p->rgba[3] = (uint8_t)lrintf(u * 255.0f);
+    }
+    if (!(p->age < 9.0f))   /* 0x4bbe04 */
+        p->rgba[3] = (uint8_t)lrintf((float)(1.0f - (float)(p->age - 9.0f)) * 255.0f);
+    for (int j = 0; j < 3; j++) p->pos[j] = p->pos[j] + p->org[j];
+}
+
 void part_gift_fx(ParticlePool *pp, int32_t box)
 {
     PartTimer *t = take_t(pp);
@@ -2945,6 +3000,7 @@ static void spr_follow(ParticlePool *pp, Particle *p)
 void part_frame(ParticlePool *pp, float dt)
 {
     pp->nspr = 0;
+    pp->nxq = 0;
     pp->fdt = dt;
     part_blots_tick(pp, dt);    /* 0x48f8e0 */
     part_splats_tick(pp, dt);   /* 0x495e00, before the walk */
@@ -3028,6 +3084,7 @@ void part_frame(ParticlePool *pp, float dt)
             case PART_SEED_RING: crate_shard(p, dt, 30.0f, 255.0f); break;
             case PART_T326_SHARD: crate_shard(p, dt, 60.0f, 128.0f); break;  /* 0x492d30 */
             case PART_T326_PUFF: t326_puff_upd(p, dt); break;
+            case PART_DANDELION: dandelion_upd(pp, p, dt); break;
             case PART_SEED_GLINT: seed_glint(p, dt); break;
             case PART_SEED_SPARK: seed_spark(p, dt); break;
             case PART_RIDE_SPARK: ride_spark(p, dt); break;

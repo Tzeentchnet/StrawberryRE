@@ -647,3 +647,47 @@ int firefly_tick(Firefly *f, float dt, float clock, Particle *out, int max)
     }
     return n;
 }
+
+void dandelion_set(Dandelion *f, const float pos[3], const float way[3])
+{
+    f->on = 0;
+    memcpy(f->q.pos, pos, sizeof f->q.pos);
+    memcpy(f->way, way, sizeof f->way);
+    f->q.age = 0;
+    f->q.pos[1] = f->q.pos[1] + 50.0f;   /* 0x4bbdac */
+    f->q.life = 1.0f;
+    f->q.kind = 4, f->q.uv = 1;
+    f->q.size = 100.0f;   /* 0x42c80000 */
+    f->q.ang = 0;
+    f->q.img = 61;        /* the common bank's + 0x4a58 */
+    f->q.rgba[0] = f->q.rgba[1] = f->q.rgba[2] = 0x80, f->q.rgba[3] = 0xff;
+    f->q.mask = -1;
+}
+
+void dandelion_blow(Dandelion *f, ParticlePool *pp)
+{
+    part_dandelion(pp, f->q.pos, f->way);
+    f->on = 1;
+    f->timer = 0;
+}
+
+int dandelion_tick(Dandelion *f, float dt, Particle *out, int max)
+{
+    int n = 0;
+    if (f->on) {
+        float t = f->timer;
+        if (!(t > 1.0f)) {   /* 0x4bb250 */
+            f->q.img = 61;
+            f->q.rgba[3] = (uint8_t)lrintf((float)(1.0f - t) * 255.0f);   /* 0x4bbf60, fistp */
+            if (n < max) out[n++] = f->q;   /* 0x486d90(this, 0, 0) */
+            f->q.img = 63;   /* + 0x4cc8 */
+            f->q.rgba[3] = (uint8_t)lrintf(t * 255.0f);
+        } else if (!(t < 10.0f) && !(t > 11.0f))   /* 0x4bb238, 0x4bf0b0 */
+            f->q.rgba[3] = (uint8_t)lrintf((float)(1.0f - (float)(t - 10.0f)) * 255.0f);
+        else if (!(t < 11.0f))
+            f->on = 0;
+        f->timer = dt + f->timer;
+    }
+    if (n < max) out[n++] = f->q;
+    return n;
+}

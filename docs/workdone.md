@@ -4067,3 +4067,26 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       and 19,474 updates bit-exact, the axis equal to the original's `+0x34`. A free run converts 700 again at 78 s.
       No planter is listed in any level's first 60 s, so the 60 s logs of all 15 levels are byte-equal; toolcmp's
       four reference runs equal. The previous exe is out/b176/prev.exe.
+177. ~~Type 300, the dandelions (ROADMAP §7 item 3: its tick `0x4979c0` and its seeds' update `0x497760`, under
+    `0x4975d0`, read `[0x55a110]` and were not ported).~~ Done 2026-12-16 ([docs/TOOLS.md](TOOLS.md) §10.11,
+    [docs/PARTICLE.md](PARTICLE.md) §37, [docs/VM.md](VM.md) §5; src/flutter.c, src/flutter.h, src/particle.c,
+    src/particle.h, src/view.c).
+    - **What it is.** Type 300 (class `0x4684c0`) is a dandelion: a billboard 50 over the object (the head, image
+      61) that message 475 blows (20 seeds of the pool's along the object's marker way, image 64 into 62) and turns
+      bald (image 63) over 1 s, faded out from 10 to 11 s; 476 sets it again. The Garden's 3 (643..645, blown one
+      second apart by volume 72, set again 20 s later) and Level_01's 12; the port made them as plain objects with
+      nothing drawn.
+    - **The port.** `Dandelion` (`dandelion_set`, `dandelion_blow`, `dandelion_tick`) in src/flutter.c, ticked from
+      the walk by `vip_dt` as the fireflies are, its billboards into the hives' list; the seeds `part_dandelion` /
+      `dandelion_upd` in src/particle.c. The seeds' update draws a second quad (`0x486d90` from `0x497760`): the
+      pool now keeps such quads in `xq`, which `game_frame` adds to the same list after the walk. Messages 475..477
+      join the one-argument ids the dispatcher lets through.
+    - **Checked.** `out/b177/py/ptr.py Garden 20 DIR --setpos "5:12613.8,506.7,181.8"` (raw words of the handler,
+      sets, blows, seeds made, ticks and updates): `out/b177/chk.exe` (mk.py, cmp.py) replays the 2,747 ticks, the
+      60 seeds made (with the seed after each), their 24,700 updates and 2,060 second quads bit-exact. On the
+      original's frames 2,410 of the 2,423 (object, VM time) tick groups are equal (count and dt, `out/b177/pair.py`);
+      the rest are at 5.38..5.46 s, where her camera after the set-pos differs (the original stalls 10 VM times after
+      it and she walks on before falling, so 475 comes at 5.38 s there, 5.27 s in the port). Shots of both at 6.5 s
+      show the heads and the seeds alike. No dandelion is blown or seen in any level's first 60 s, so the 60 s logs
+      of all 15 levels are byte-equal but for the new DANDELION make lines; toolcmp's four reference runs equal. The
+      previous exe is out/b177/prev.exe.

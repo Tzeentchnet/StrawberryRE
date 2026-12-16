@@ -1404,3 +1404,37 @@ type 326 never turns. `Particle.spin` is `+0x74`.
 five planters 696..704 listed at 65 s, 700 converted at 68.79 s), `python out/b176/mk.py TRACE in.txt exp.txt;
 out/b176/chk.exe < in.txt > got.txt; python out/b176/cmp.py exp.txt got.txt`: 760 shards and 198 puffs as made,
 511 timer steps' seeds and 19,474 shard and puff updates, all bit-exact.
+
+## 37. A dandelion's seeds (list B)
+
+A dandelion (type 300, [TOOLS.md](TOOLS.md) §10.11) blows its seeds on message 475 (`0x497b00` → `0x4975d0(pos,
+way)`, from its handler, so in the VM's tick): 20 of list B (`0x48ddc0`), each at the head's point (`+0xc` of its
+billboard, 50 over the object) + 10 up (`0x4bb238`), life 10, list 4, uv 1, side 30, image 64 (`+ 0x4e00`), grey
+0x80, alpha 0xff, the update `0x497760`. Their draws, 6 rand() a seed: the turn `+0x20` = 0x80 − `0x41ffd0(0, 0x80)`
+(rand() % 128); its way `+0x58` = the dandelion's way + (r × 0.5, r × 0.5, r × 0.5 − 0.25) (`0x4bbd50`, `0x4bbf5c`),
+normalized (the squares summed (z² + y²) + x²), × (r × 7 + 1) (`0x4bbe14`); `+0x6c` = `+0x6d` = 0; the phase `+0x68`
+= r.
+
+Its update `0x497760`, with the walk's dt `[0x55a110]` and its age before the step:
+
+- while the turn is above −10, it goes down by fistp(dt × 80) (`0x4bd4b0`); then it wobbles: k = fistp((phase + age) ×
+  1000) & 511 (`0x4bbe20`, the sign kept as `%` keeps it, then masked), turn += 1 − fistp(sin[k] × 2.5 + phase)
+  (the table `0x5cb804`, `0x4bd784`);
+- the first time its age is past 0.1 (`0x4bb240`), `+0x6c` = 1 and its way × 0.25;
+- from 1.5 to 2.5 s (`0x4bbdec`, `0x4bd784`), with u = age − 1.5: image 64 at alpha fistp((1 − u) × 255), drawn at
+  once (`0x486d90(this, 0, 0)`: a second quad), then image 62 (`+ 0x4b90`) at alpha fistp(u × 255), which the walk
+  draws; after 2.5 s it stays image 62 at the last alpha;
+- from 9 s (`0x4bbe04`), alpha fistp((1 − (age − 9)) × 255);
+- then a step of its way: pos += way, a frame's, not dt's.
+
+So the seeds fly off along the dandelion's way, slow to a quarter at once, turn and sway as they drift, change from
+image 64 to 62 in their second second and fade out in their last.
+
+**The port** (step 177): `part_dandelion` and `dandelion_upd` (`PART_DANDELION`) in `src/particle.c`; the way is
+`Particle.org`, the phase `phase`, `+0x6c` `flag`. The second quads go to the pool's `xq` (cleared by each walk),
+which `game_frame` adds to the hives' list after the walk, so they are drawn and sorted with the walk's.
+
+**Checked** with `out/b177/py/ptr.py Garden 20 DIR --setpos "5:12613.8,506.7,181.8"` (her into volume 72, the three
+dandelions blown at 5.38, 6.40 and 7.41 s), `python out/b177/mk.py TRACE in.txt exp.txt; out/b177/chk.exe < in.txt >
+got.txt; python out/b177/cmp.py exp.txt got.txt`: the 60 seeds as made (seeds after each), their 24,700 updates and
+2,060 second quads, bit-exact.

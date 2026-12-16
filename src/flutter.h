@@ -153,4 +153,23 @@ void firefly_set(Firefly *f);
  * uv 3 heading +x else 1); returns the billboards made (at most max) */
 int firefly_tick(Firefly *f, float dt, float clock, Particle *out, int max);
 
+/* Type 300, the dandelions (class 0x4684c0, vtable 0x4bdf58, on the sphere base 0x466260; docs/TOOLS.md §10.11): its
+ * +0x17c is a billboard 50 over the object, the head (image 61, list 4, side 100). Message 475 blows 20 seeds of the
+ * pool's out of it along its way (part_dandelion) and turns it bald (image 63) over 1 s, which fades out from 10 to
+ * 11 s; 476 sets it again. The Garden's 3 (objects 643..645, volume 72) and Level_01's 12 (2332 never blown) */
+typedef struct Dandelion {
+    Particle q;         /* +0x17c: the billboard as 0x486d90 takes it (life 1, pos, rgba, side, image, uv 1, list 4) */
+    float way[3];       /* +0x94: the owner's +0x228, its first bit-1 marker's second point less +0xc, normalized */
+    float timer;        /* +0xa0: from 0 at the burst */
+    uint8_t on;         /* +0xa4: from the burst until 11 s */
+} Dandelion;
+
+/* 0x497930(pos, way) */
+void dandelion_set(Dandelion *f, const float pos[3], const float way[3]);
+/* 0x497b00, message 475: the seeds 0x4975d0 at its +0xc and way (120 rand()), then on, timer 0 */
+void dandelion_blow(Dandelion *f, ParticlePool *pp);
+/* 0x4979c0 with the game's dt of the frame before: on, images 61 and 63 crossed over its first second (two
+ * billboards), image 63 faded out from 10 to 11 s, off from 11; then the billboard. Returns the billboards made */
+int dandelion_tick(Dandelion *f, float dt, Particle *out, int max);
+
 #endif

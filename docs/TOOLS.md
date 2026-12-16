@@ -1137,6 +1137,47 @@ original's. Under the original's frames (`--vm-frames`, `out/b140/pair.py`) the 
 moved (message 1510's `0x49d650`, [VM.md](VM.md) §6). The original's shot at 6 s and the port's at 7 s both show them glowing
 by the tree right of her start.
 
+### 10.11 Type 300, the dandelions
+
+Not a tool either, but the same family of FX (`0x4975d0` .. `0x497b00`): type 300 (class `0x4684c0`, vtable
+`0x4bdf58`, 0x23c bytes, on the sphere base `0x466260`) is a dandelion: a billboard over the object, the head, that
+blows its seeds when she passes and stays bald. Ported in `src/flutter.c` (`dandelion_*`), `src/particle.c`
+(`part_dandelion`, [PARTICLE.md](PARTICLE.md) §37) and `src/view.c` (`dandelion_*`; step 177). The scripts make 3 on
+the Garden (643..645, in volume 72) and 12 on Level_01 (2214, 2228, 2328, 2329, 2331 .. 2335, 2385, 2387, 2397), each
+with 1200 [obj, 300]. The Garden's volume 72 blows 643, 644 and 645 one second apart (475) as she enters it, and
+sets them again 20 s later (476); Level_01's volumes only blow theirs, and nothing blows 2332.
+
+- **The class.** The ctor sets `+0x178` = 1. Slot 1 `0x4685b0`: the sphere's radius 100 (`0x466380`), `+0x164 &=
+  ~0x1f`, attached (`0x413a50`); the way `+0x228` = its first bit-1 marker's second point (`0x4372c0(1, out, 0)`)
+  less `+0xc`, normalized (the squares summed (x² + y²) + z²); then the set `0x497930(+0xc, +0x228)`. Slot 2 is type
+  301's `0x468680` (the base reset `0x456840`, `+0x178` = 1); slot 33 `0x466410` the sphere base's.
+- **The handler** `0x4686e0`: 475 [obj] the blow `0x497b00`; 476 [obj] `+0x178` = 1 and the set again; 477 [obj]
+  `+0x178` = 0 (no script sends it). Other messages go to the base handler `0x456a40`.
+- **The tick** `0x4686a0` (slot 6, the frame's listed objects): with `+0x178` = 1, the sphere tick `0x466390` and,
+  when seen, `0x4979c0` with the game's dt `[0x55a110]` of the frame before; otherwise `+0x174` = 0.
+- **The head** `+0x17c` (0xa8 bytes): a billboard as `0x486d90` takes it (life, age, pos, rgba `+0x1c`, turn `+0x20`,
+  side `+0x24`, image `+0x30`, uv `+0x34`, list `+0x38`), the way `+0x94`, a timer `+0xa0` and a flag `+0xa4`.
+  - The set `0x497930(pos, way)`: the flag 0, its point pos + 50 up (`0x4bbdac`), the way kept, life 1, age 0, list 4,
+    uv 1, side 100, turn 0, image 61 (`+ 0x4a58`), grey 0x80, alpha 0xff. The timer is left as it was.
+  - The blow `0x497b00`: the seeds `0x4975d0(+0xc, +0x94)` ([PARTICLE.md](PARTICLE.md) §37: 20, 120 rand()), the
+    flag 1, the timer 0.
+  - The tick `0x4979c0`: with the flag, by the timer t: up to 1 s (`0x4bb250`) image 61 at alpha fistp((1 − t) ×
+    255) drawn at once (`0x486d90(this, 0, 0)`), then image 63 (`+ 0x4cc8`) at alpha fistp(t × 255); from 10 to 11 s
+    (`0x4bb238`, `0x4bf0b0`) alpha fistp((1 − (t − 10)) × 255); past 11 s the flag 0. Then the timer += dt. With or
+    without the flag, the billboard (`0x486d90(this, 0, 0)`): the head, the bald head crossing over it, or nothing
+    once faded (alpha 0).
+
+**Checked** (step 177). `out/b177/py/ptr.py LEVEL S DIR [--setpos T:X,Y,Z] [--shot T]` traces the original's
+handler, sets, blows, each seed made, the ticks and the seeds' updates as raw words; `out/b177/chk.exe` (`mk.py`,
+`cmp.py`, `chk.c`: `src/particle.c` and `src/flutter.c` on the traced inputs) replays them. The Garden, her put into
+volume 72 at 5 s, 20 s: the 2,747 ticks of the three heads bit-exact (timer, flag, alpha, image), and their seeds
+([PARTICLE.md](PARTICLE.md) §37). On the original's frames (`--vm-frames`, `out/b177/pair.py TRACE LOG`): 2,410 of
+the 2,423 (object, VM time) groups tick in the same frames with the same dt (the frame before's); the 13 others are
+from 5.38 to 5.46 s, where the camera differs after the set-pos (in the original she stalls 10 VM times after it
+and walks on before she falls, so she enters volume 72 at 5.38 s, the port at 5.27). The shots at 6.5 s show the same
+picture: 643's head bald with its seeds drifting off to the right, 644's just blown, 645's still whole; the step-176
+build drew none of them.
+
 ## 11. Open
 
 - The outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's glows
