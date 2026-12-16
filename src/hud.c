@@ -589,6 +589,40 @@ void hud_tank_draw(TextList *l, TextFont *f, const TextBank *b, uint32_t alpha, 
     text_font_draw(f, l, &xy[2], &xy[3], s);
 }
 
+/* 0x459750(price, pulse), a stand's price (type 340): "Seeds needed:" (string 0x20300) and the second code of string
+ * 0x20018 (a space) at size 30, its right end at x 500 (0x4bd4f4): shadowed at +2 (y 32, 0xc8330033), then at y 30 in
+ * 0xaaff66cc; after it the price's digits at size 30 + 30 pulse, shadowed the same, then in 0xaaff66cc less
+ * fistp(102 pulse) green and fistp(204 pulse) blue (0x4bd4f0, 0x4bd4ec): the price grows and reddens as it pulses */
+void hud_price_draw(TextList *l, TextFont *f, const TextBank *b, int32_t price, float pulse)
+{
+    const uint16_t *lb = text_string(b, 0x20300), *sp = text_string(b, 0x20018), *dg = text_string(b, 0x20000);
+    if (!f || !lb || !sp || !sp[0] || !dg) return;
+    uint16_t s[0x104];
+    int n = 0;
+    while (lb[n] && n < 0x100) s[n] = lb[n], n++;   /* 0x4287d0 */
+    s[n++] = sp[1], s[n] = 0;                      /* 0x428810 */
+    text_font_size(f, 30.0f);   /* 0x41f00000 */
+    float w = 0, h = 0;
+    text_font_measure(f, s, &w, &h);
+    float x0 = 500.0f - w;      /* 0x4bd4f4 */
+    float x = x0 + 2.0f, y = 32.0f;   /* 0x4bbdc0 */
+    f->colour = 0xc8330033u;
+    text_font_draw(f, l, &x, &y, s);
+    x = x0, y = 30.0f;
+    f->colour = 0xaaff66ccu;
+    text_font_draw(f, l, &x, &y, s);
+    digits(s, price, dg);       /* 0x4288f0 */
+    text_font_size(f, (float)(pulse * 30.0f) + 30.0f);   /* 0x4bd470 */
+    float xe = x;
+    x = xe + 2.0f, y = 32.0f;
+    f->colour = 0xc8330033u;
+    text_font_draw(f, l, &x, &y, s);
+    int32_t g = (int32_t)lrintf((float)(pulse * 102.0f)), bl = (int32_t)lrintf((float)(pulse * 204.0f));
+    x = xe, y = 30.0f;
+    f->colour = 0xaaff66ccu - ((uint32_t)g << 8) - (uint32_t)bl;
+    text_font_draw(f, l, &x, &y, s);
+}
+
 void hud_ride_draw(TextList *l, TextFont *f, const TextBank *b, const HudIn *in)
 {
     if (!in->ride) return;

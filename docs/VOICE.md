@@ -37,7 +37,7 @@ from the level table `0x4c585c` (VM.md 9.1).
 ## 3. The calls
 
 - **Start `0x471c80`** (message 1061 [line, text 2, text 3, var] from the App `0x44b275`; also types 321 and 111,
-  and `0x4643b0` / `0x4649e0`): stores the three text ids and the variable. If the line is in the table, any line
+  and type 340's `0x4643b0` / `0x4649e0`, [COLLECT.md](COLLECT.md) §9): stores the three text ids and the variable. If the line is in the table, any line
   still playing is stopped (`0x42da50(0)`), the new one is queued (`0x42d8d0`) with volume 0.5 over 0.5 s
   (`0x42da00`), `+0xc` is set, `+0xd` and the clock are cleared, and `+0x14` = length + 0.5. If nothing is queued
   or playing, the speaker is reset. From states 2, 3 or 4 the controller goes to state 4: from 2 the box hides
@@ -104,5 +104,5 @@ Results (2026-12-05, ENG, 25 s each):
 ## 6. Not ported
 
 - The box's portrait (`+0x28`, message 1063). The clouds and the text are drawn since 2026-12-05 (TEXT.md).
-- The other callers of the start: type 111, `0x4643b0` / `0x4649e0` (type 321's since step 157,
-  [SPLATBIRD.md](SPLATBIRD.md)).
+- The other callers of the start are all ported: type 111's since step 145 ([COLLECT.md](COLLECT.md) §7), type 321's
+  since step 157 ([SPLATBIRD.md](SPLATBIRD.md)), type 340's `0x4643b0` / `0x4649e0` since step 179 (COLLECT.md §9).

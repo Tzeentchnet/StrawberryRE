@@ -4114,3 +4114,35 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       first 60 s: the 60 s logs of all 15 levels are byte-equal; toolcmp's four reference runs equal. MG_05's pair is
       not reached in a free run (the ride crashes without steering): `--send "10:420,16778591"` starts 1375 there.
       The previous exe is out/b178/prev.exe.
+179. ~~Type 340, the Garden's gift stands (ROADMAP §7 item 3: its tick `0x4643b0` read `[0x55a110]` and was the last
+    reader not ported).~~ Done 2026-12-16 ([docs/COLLECT.md](COLLECT.md) §9, [docs/PARTICLE.md](PARTICLE.md) §39,
+    [docs/VM.md](VM.md) §5, HUD.md §8, DIALOG.md, VOICE.md, TOOLS.md; src/view.c, src/hud.c, src/hud.h,
+    src/particle.c, src/particle.h).
+    - **What it is.** Type 340 (vtable `0x4bb4dc` on the base `0x4345b0`) is where the seeds a game keeps buy its
+      sixteen bonus bytes: twelve stands in the Garden, the five friends at 300 seeds, a video at 400, the four
+      recipes at 200 and two songs at 150. While she stands in its volume (message 352 every tick) the dialogue
+      holder's card 0 shows with the stand's line ("Here you can unlock Lemon Meringue to use in the game.") and
+      "Seeds needed: 300" at the top right (`0x459750`); the use buys it: the seeds fly from the count to it each
+      frame, the sparkle `0x493ce0`, the price off the progress and its byte set, and the stand (a flower plant, at
+      scale 0.01 until then) grows from the ground with a wobble in 1.5 s and opens its bud; the gift on top fades
+      back in, and when she climbs onto it (355) "Great! You have unlocked a new gift!" with a jingle. Without the
+      seeds, "I'm sorry! You don't have enough seeds..." and the price pulses bigger and redder. The port had them as
+      plain objects at full size, and their messages were dropped.
+    - **The port.** `t340_tick` / `t340_msg` / `t340_set` / `t340_buy` / `gift_price` (src/view.c, `Obj.t340`), the
+      tick from `class_tick` for the listed ones by `vip_dt`; 352 and 355 join the one-argument ids the drain lets
+      through. The price is queued by the walk (`World.price`, cleared at the walk's start so `--time` shots keep it)
+      and drawn by `hud_price_draw` (src/hud.c). The sparkle: `part_sparkle` / `sparkle_t` (src/particle.c), its
+      billboards type 11's shards and type 326's puffs (the same updates); tool 2's planting now throws it too. A test
+      flag: `--seeds N` sets the progress's seeds for a `--view` run.
+    - **Checked.** `python -I out/b179/py/gtr.py Garden 18 DIR --setpos "5:-1681,900,-143;11:-3057,10,957;12:-1523,
+      1000,-233" --seeds 5:1000 --keys "9:USE"` (raw words of the tick, the messages and every call it makes) and the
+      port on its frames (`--vm-frames`, each `--set-pos` 0.01 s later, `--seeds 1000 --press-vm --press
+      "9:use:0.15"`), `python out/b179/py/pair.py TRACE PORTLOG`: the states, timers and scales equal the original's
+      bit for bit in 185 of 186 ticks (the last a log artifact), the card at 5.33 s, the buy at 9.00 s, the reveal at
+      12.48 s and the end at 16.48 s in the same frames; the flights at the same distances, their screen x 1 ulp off
+      (the projection). The scale's `0x4bd9ec` is 31.415998 (`0x41fb53f7`): typed as 31.416f it was 1 ulp off.
+      `out/b179/chk.exe` (mk.py, cmp.py) replays the sparkle's 111 billboards bit-exact. Shots at the original's
+      camera: at 7 s the price, card and line as the original's (the first build lost the price in `--time` shots:
+      the draw cleared the queue before the shot's frame); at 9.6 s the plant growing in its sparkle. The 60 s logs:
+      14 levels byte-equal, the Garden's but for its 36 `T340MSG` lines; toolcmp's four reference runs and plantcmp's
+      saved Level_07 run equal. The previous exe is out/b179/prev.exe.

@@ -1517,3 +1517,34 @@ exp.txt; out/b178/chk.exe < in.txt > got.txt; python out/b178/cmp.py exp.txt got
 made (the seed after each) and their 23,660 updates bit-exact. On the original's frames (`--vm-frames`, the port's
 `--set-pos 70.01:...`) the messages, the starts again, and the sound on come in the same frames for all three (1225
 is never in view there). MG_05's pair is not reached in a free run (the ride crashes without steering).
+
+## 39. The sparkle (list T, then list B)
+
+`0x493ce0(pos)` has two callers: tool 2's planting of a dream plant (`0x483f1c`, at the point the plant starts at,
+before its sound event 9) and a gift stand's buy (type 340's `0x464350`, at the stand's `+0xc`, [COLLECT.md](COLLECT.md)
+§9). It takes a timer of list T (`0x48dd80`): life 1, age 0, pos, both clocks `+0x1c` and `+0x20` at 0, the update
+`0x493d20`.
+
+**Its update** `0x493d20`, with the game's dt `[0x55a110]`: both clocks −= dt. When `+0x1c` is at 0 or below, it
+adds 0.2 (`0x4bbde4`) and throws a ring of 8 (i = 0..7) of list B: life 0.8, age 0, list 4, uv 0, the turn rand() %
+512 (`0x41ffc0(0x200)`, its one draw), the update `0x494040`, side 100, image 18 (`[0x50ba1c]` + 0x15f0), grey 0x80,
+alpha 0xff; its way (cos 0.785 i, 0, sin 0.785 i) normalized as type 326's ring (§36; no 50 up here), pos and its
+start `+0x64` = the timer's pos, its lift `+0x70` = the timer's t. When `+0x20` is at 0 or below, it adds 0.05
+(`0x4bbd98`) and makes 3 (i = 0..2): life 2, uv 0, the update `0x4940f0`; i odd: list 4, side 85, image 12 (+ 0xea0),
+even: list 5, side 35, image 16 (+ 0x1380); grey 0x80, alpha 0xff; a way of three rand01 (2r − 1, r − 0.5, 2r − 1,
+`0x41fff0`) normalized, pos = the timer's with y = (rand01 × 350 + y) + 150 (`0x4bc4d8`, `0x4bbd8c`), then rand01 ×
+20 + 30 along the way, the turn `+0x74` = rand01 × 512 (7 draws each). Both clocks start at 0, so the first tick
+throws a ring and three: the traced buy's made 6 rings (48 shards) and 21 threes (63) in its second.
+
+`0x494040` is type 11's shard update `0x492c80` instruction for instruction (at start + t 200 along the way, + sin(3.14
+t) × lift × 60 up, side += dt × 100, alpha `fistp`((1 − t) × 255), or grey half that in list 5), and `0x4940f0` type
+326's puff update `0x492870` (§36).
+
+**The port** (step 179): `part_sparkle` and `sparkle_t` (`PART_T_SPARKLE`; `+0x20` in `PartTimer.pw_a`) in
+`src/particle.c`, the billboards as `PART_CRATE` and `PART_T326_PUFF`; `src/view.c` calls it from `tool_plant` and
+`t340_buy`.
+
+**Checked** with step 179's trace of a stand's buy (`out/b179/py/gtr.py`, its SU / SA lines: each timer update's words
+and seed, each billboard as made): `python out/b179/mk.py TRACE in.txt exp.txt; out/b179/chk.exe < in.txt > got.txt;
+python out/b179/cmp.py exp.txt got.txt` replays the 111 billboards made bit-exact (and the seed after each update but
+two, where another caller drew once in between). plantcmp's saved Level_07 run is unchanged.

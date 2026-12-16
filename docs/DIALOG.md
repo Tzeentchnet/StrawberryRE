@@ -67,7 +67,9 @@ sub-kind `0x40` (`& 0x7e0`). Type 200, the friends, passes.
 (`[0x558638]`). Types 321 (`0x456fa0`), 111 (`0x45e450`, which picks a friend with `0x45cc60`: the five indices
 shuffled once, then one in turn, skipping the player's character `+0xba4`) and the slots `0x4643b0`/`0x4649e0` start
 and stop cards directly. Type 111's, the gift's butterfly, is ported since step 145 ([COLLECT.md](COLLECT.md) §7:
-`0x45c6c0(friend, the line's length + 0.5 s)`, `dialog_start`); the others are not.
+`0x45c6c0(friend, the line's length + 0.5 s)`, `dialog_start`), type 321's since step 157, and the slots
+`0x4643b0` / `0x4649e0` (type 340, the Garden's gift stands: `0x45c6c0(0, 1e10)`, then `0x45c750`, [COLLECT.md](COLLECT.md)
+§9) since step 179.
 
 ## 2. Where the card goes (`0x45c920`)
 
@@ -223,7 +225,7 @@ voice line from the table `0x4cfed8` (32 bytes per line, one length per language
 `App+0x18c`) on the stream `[0x50ba54]`, and draws its subtitle box (`0x471fc0`, colours `0xffff0000` and
 `0xffff66cc`). When a line starts it makes the speaker talk (`0x471de0` → `0x45cdb0`). When the line ends it resets
 the face (`0x471e60`). While no line is starting or playing (`+0xc` and `+0xd` clear) it resets the speaker's face
-every frame. `0x471c80` starts a line; its callers are `0x44aab0` (the App), types 321 and 111, and `0x4643b0`/`0x4649e0`.
+every frame. `0x471c80` starts a line; its callers are `0x44aab0` (the App), types 321 and 111, and type 340's `0x4643b0`/`0x4649e0`.
 
 So in the original a friend talks for as long as her voice lines last: twice on Garden (1.29 s from the holder, 1.26 s
 from the voice), on Level_03 through several lines. Since 2026-12-05 the controller's timing and talking are

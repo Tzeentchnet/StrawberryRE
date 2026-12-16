@@ -2,8 +2,8 @@
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This is how Strawberry.exe lets the player take the seeds
 (type 20), which the HUD counts, and the energy pickups (types 21 and 23), which fill her tools' gauge; also the
-bonus collectors (type 22, §6), the gift boxes with their butterfly (types 27 and 111, §7) and the power-ups (types
-24..26, §8). It is ported in
+bonus collectors (type 22, §6), the gift boxes with their butterfly (types 27 and 111, §7), the power-ups (types
+24..26, §8) and the Garden's gift stands, where the seeds buy the bonuses (type 340, §9). It is ported in
 `src/collect.c` and `src/view.c` (`--view`) and checked against the original on Level_07 (§5). Written for ROADMAP
 Phase 5 (2026-12-05).
 
@@ -416,3 +416,94 @@ the port), meets the hazard 1946 at 16.4 s and is pushed back four times in both
 (resting at x 10760.1 / 10752.0). Level_03's type 26 0x224 (305 [.., 1000]): she bounces about 830 high every 2 s
 for 10 s. The 60 s logs: byte-equal on 14 levels; Level_08's power-up 1935 comes into view at 11.50 s and throws its
 three sparkles, 3 rand() draws the original's census also has (`0x49a9df`, `out/b129/rc/Level_08.txt`).
+
+## 9. The gift stands of the Garden (type 340)
+
+The seeds a game keeps (the progress `App+0xc0`, `+4`; [MENU.md](MENU.md) §10) buy its sixteen bonus bytes (`+0xc`)
+at twelve stands in the Garden. Type 340 (vtable `0x4bb4dc` on the base `0x4345b0`, size 0x1a8; slots 1 `0x464310`,
+6 `0x4643b0`, 15 `0x4649e0`) is the stand, model 16 of the Garden (a flower plant with a bud on top, 9 clips). The
+Garden's scripts make each with 1200 `[obj, 340]` and 0.1 s later send it 351 `[obj, i]`, 354 `[obj, gift]` and 353
+`[obj, 209]` (209 is the level's dialogue holder, type 110, [DIALOG.md](DIALOG.md)); two scripts per stand send 352
+`[obj]` every tick she is in its first volume (`VOL_FLAG5`: Garden volumes 5, 9, 13, ..) and 355 `[obj]` when she
+enters its second (`VOL_FLAG4`: 7, 10, ..), which sits on top of the gift. The stands, their bonus and price:
+
+| bonus i (351) | stands | price (`0x45eaf0`) | line (`+0x188`) | sign |
+|---|---|---|---|---|
+| 0..4, the friends (Lemon Meringue, Ginger Snap, Raspberry Torte, Angel Cake, Orange Blossom) | 188, 222, 218, 213, 226 | 300 | `0x202be`, `0x202c1`, `0x202b8`, `0x202b5`, `0x202bb` "Here you can unlock X to use in the game." | 2 |
+| 5, a video | 570 | 400 | `0x202c7` | 0 |
+| 6..9, the recipes (page 0x28) | 230, 547, 551, 555 | 200 | `0x202e5` "Here you can unlock a recipe." | 1 |
+| 10, 11, the songs | 560, 565 | 150 | `0x202c4` "Here you can unlock a song." | 3 |
+
+- **Init** (slot 1 `0x464310`): `+0x170` = the progress, `+0x18c` (owned) = `+0x18d` (she in) = 0, `+0x190` (the
+  pulse) = `+0x198` (the state) = `+0x174` = `+0x184` = `+0x194` = 0. `+0x19c` (the timer) keeps what was there.
+- **The handler** `0x4649e0`, messages 351..355 (anything else to the base `0x456a40`): 351 `0x464840(i)` (i above
+  15: 3): `+0x16c` = i, owned = the progress's byte i (`0x45eb90`); owned: clips 8, 8, 8, 8 at speed 3
+  (`0x435d70`), else clips 0 and the scale `+0x58..+0x60` = 0.01 (`0x3c23d70a`): the plant is not there until it is
+  bought. `+0x184` = 0, its line `+0x188` by the table `0x4649d0` / `0x4649b0`, and when it has a texture list
+  (`+0x124`) its first three entries show the sign of the bonus's kind (mode 7, the frame in the table's last column).
+  `+0x17c` = the voice controller `App+0x132c`, `+0x180` = player 0's input table (`+0x3e4`). 352 sets `+0x18d`. 353
+  `[obj, holder]` keeps the holder at `+0x174`; 354 `[obj, gift]` the gift at `+0x178` and calls its slot 29 (1, 0)
+  (`0x4568c0`: `+0x158` = 1, fade toward gone, `+0x160` = `+0x161` = 0). 355, in state 6 only: the gift's clips 1,
+  −1, −1, −1 at speed 3, state 7, the line `0x202a9` "Great! You have unlocked a new gift!" (`0x471c80`), the
+  holder's card 0 again (`0x45c6c0(0, 1e10)`), owned = 1, the timer 4 (`0x40800000`) and the music director's mode 3
+  (`0x456ce0(3)`, a jingle).
+- **The tick**, slot 6 `0x4643b0`, from the walk 0x402990 (the frame's listed objects; it is listed from the start,
+  scale 0.01 or not), by the game's dt `[0x55a110]` (there the frame before's, [VM.md](VM.md) §5):
+  - 0: the pulse = 0; she out: return (nothing after). She in: state 2; the timer = the holder's 0x45c6c0(0, 1e10)
+    (card 0, held for good, returns its intro's length: 1.33 s); her line: owned, `0x202ca` "You have already
+    unlocked this gift!", else `+0x188`, `+0x188` + 1, + 2;
+  - 2: not owned, the price `0x459750(0x45eaf0(i), pulse)`; the timer −= dt; at 0 or below: 3;
+  - 3: not owned, the pulse −= dt while above 0 (else 0) and the price; she out: the holder's outro `0x45c750` (its
+    length to the timer), the line's end `0x471e60`, state 4;
+  - 4: the timer −= dt; at 0 or below: 0;
+  - 5 (bought): a seed flies from the panel (70, 150) to it: its `+0xc` on camera 0's screen (`0x40c270`,
+    `0x413790`) × (640, 480), its distance from the eye `[0x55a118]` (summed (z² + y²) + x²) as d0 of `0x4941c0(70,
+    150, 0, x, y, d0)`, so its size (0 − d0) × 0.0005 is negative: it shrinks on the way ([HUD.md](HUD.md) §8). The
+    timer −= dt, u = timer × 0.6666667 (`0x4bd474`), and the scale (all three) = cos(u × 1.5708) + 0.15 sin((1 − u)
+    u × 31.415998) (`0x4bd9e8`, `0x4bd9ec` = `0x41fb53f7`, not 31.416f; `0x4bb284`), at least 0.01: it grows from
+    the ground in 1.5 s with a wobble. At 0 or below: state 6, the scale 1, clips 1, 2, 2, 2 at speed 3, and the
+    gift's slot 29 (0, 0): it fades back in;
+  - 6: nothing (355 moves it on); 7: the timer −= dt; at 0 or below: state 1, the outro, the line's end and the level's
+    music (`0x456ce0(1)`); 1: nothing, for good.
+  
+  Then (`0x4646fb`) the timer `+0x194` −= dt while above 0, and when she is in, the use pressed
+  (`0x484210(4)`), not owned and not in state 5 or 6: with her seeds (`0x45eb80`) at least the price, the buy
+  `0x464350`, `+0x18d` = 0 and return; else, when `+0x194` is out, `+0x194` = `0x471bc0(0x202af)` (the line's length
+  + 1.5 s), the pulse 1, sound event `0x72` (`0x456200(0x72, 0)`) and the line `0x202af` "I'm sorry! You don't have
+  enough seeds to unlock this gift!". Last, `+0x18d` = 0.
+- **The buy** `0x464350`: state 5, the timer 1.5, the sparkle `0x493ce0(+0xc)` ([PARTICLE.md](PARTICLE.md) §39), the
+  outro (its length dropped) and the line's end, `0x45eb50(i, 0)` (the byte set, the price taken off the seeds) and
+  sound event `0x2a`.
+- **The price** `0x459750(price, pulse)`: "Seeds needed:" (string `0x20300`) and the second code of string `0x20018`
+  (a space) in the common font `[0x5451a0]` at size 30, its right end at x 500 (`0x4bd4f4`): at (x + 2, 32) in
+  `0xc8330033`, then at (x, 30) in `0xaaff66cc`; after it the digits (`0x4288f0`) at size 30 + 30 pulse, shadowed
+  the same, then in `0xaaff66cc` less `fistp`(102 pulse) × 256 and `fistp`(204 pulse) (`0x4bd4f0`, `0x4bd4ec`): asked
+  without the seeds, the price grows to twice its size and reddens, and shrinks back in 1 s.
+
+So she walks up to a stand: its friend's card and the line; with the price shown, the use buys it: the seeds fly
+from the count to the spot, a plant grows there with a burst of sparkles and opens its bud; the gift on top fades in,
+and when she climbs onto it the card says "Great!" over a jingle. Without the seeds, "I'm sorry!" and the price
+pulses. A bonus bought before shows its plant (clip 8) from the start, its gift faded out for good (354), and the
+card says so.
+
+**The port** (step 179): `src/view.c` `t340_tick` (from `class_tick` for the listed ones, by `vip_dt`), `t340_msg`
+(messages 351..355; 352 and 355 carry one argument, so the drain lets them through), `t340_set`, `t340_buy`,
+`gift_price`; `Obj.t340`; the holder is `World.dial` (`dialog_start`'s intro, `dialog_outro`'s hold), the voice
+`voice_start` / `voice_len` / `voice_end`, the flight `hud_dash_seed`, the scale through the rows (`wh_scale`). The
+price is queued by the walk (`World.price`, cleared at each walk's start) and drawn by `hud_price_draw`
+(`src/hud.c`) after MG_04's count. `--seeds N` (a test) sets the progress's seeds for a `--view` run.
+`--anim-log`: `T340MSG t slot id a item owned state`, `T340 t slot state>state tm pulse cool sc seeds` (each change
+and each tick of state 5), `T340FL t slot x y dist` (the flights), `T340ASK t slot cool seeds`.
+
+**Checked** with `python -I out/b179/py/gtr.py Garden 18 DIR --setpos "5:-1681,900,-143;11:-3057,10,957;12:-1523,
+1000,-233" --seeds 5:1000 --keys "9:USE"` (her into stand 188's volumes, 1000 seeds, the use at 9 s; away at 11 s and
+dropped onto the gift at 12 s; raw words of the tick, the messages, the card, voice, price, flight and sparkle calls),
+then the port on the run's frames (`--vm-frames`, `--set-pos` each 0.01 s later, `--seeds 1000 --press-vm --press
+"9:use:0.15"`) and `python out/b179/py/pair.py TRACE PORTLOG`: the state changes and every tick of state 5 (timer and
+scale) equal the original's bit for bit, 185 of 186 (the last is the log's: the port prints the wobble's value before
+the scale is set to 1); the card at 5.33 s, the buy at 9.00 s (seeds 1000 → 700), the gift's 355 at 12.48 s and the
+end at 16.48 s in the same frames. The 183 flights: the same distances, their screen points 1 ulp off in x (the
+port's projection, as for the pickups' flights). Pictures at the original's camera (`--size 1024x768 --fov 55.4129
+--cam ...` from the shot's `.png.txt`): at 7 s the price, the card and the line as the original's; at 9.6 s the plant
+growing with the sparkle. The 60 s logs: byte-equal on 14 levels, the Garden's but for its 36 `T340MSG` lines (she
+reaches no stand in 60 s).

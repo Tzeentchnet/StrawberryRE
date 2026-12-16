@@ -98,11 +98,12 @@ typedef struct {
  * 0x4901b0 with the end 0x490040 (a puff of foam), the update 0x4900e0 (a bubble: its way +0x1c..+0x24 in vel) and the
  * update 0x490240 (a glint of the wipe's end); pos is their point on the screen (640 x 480); the updates 0x492910 and
  * 0x4926c0: type 326's (part_t326_rise, its clock +0x1c in kclock and the object's +0x34 in vel; part_t326_puff, its
- * clock +0x20 in kclock) */
+ * clock +0x20 in kclock); the update 0x493d20: the sparkle (part_sparkle, its clocks +0x1c in kclock, +0x20 in
+ * pw_a) */
 enum { PART_T_NONE, PART_T_SPARK, PART_T_BURST, PART_T_SHAKE, PART_T_LOSSFADE, PART_T_JET, PART_T_KEY, PART_T_SPIN,
        PART_T_SPRFLASH, PART_T_CRATE, PART_T_GIFT, PART_T_SHOE, PART_T_SHIELD, PART_T_BOUNCE, PART_T_LOCK,
        PART_T_HELIX, PART_T_WADE, PART_T_FOAM, PART_T_BUBBLE, PART_T_GLINT, PART_T_TWIST, PART_T_TWSTRIP,
-       PART_T_T326_RISE, PART_T_T326_PUFF };
+       PART_T_T326_RISE, PART_T_T326_PUFF, PART_T_SPARKLE };
 typedef struct {
     float life, age, t;     /* +0, +4, +8 */
     float pos[3];           /* +0xc: the second burst's point */
@@ -408,6 +409,13 @@ void part_t326_rise(ParticlePool *pp, const float pos[3], const float axis[3]);
  * pos (rand01 x 230 + y) + 70 up, then rand01 x 20 + 30 along the way, the turn rand01 x 512 (7 rand()). Their
  * update 0x492870: grey or alpha fistp((1 - t) x 255), dt x 150 along the way, the turn += dt x 100 */
 void part_t326_puff(ParticlePool *pp, const float pos[3]);
+/* 0x493ce0(pos), the sparkle: a planted dream plant (tool 2, src/view.c tool_plant) and a gift bought at a stand of the
+ * Garden (type 340's 0x464350). A timer of list T (life 1) whose update 0x493d20 counts both its clocks (+0x1c, +0x20)
+ * down by dt; when the first is out it adds 0.2 and throws 8 shards along (cos 0.785 i, 0, sin 0.785 i) from pos (life
+ * 0.8, list 4, side 100, image 18, one rand() % 512, lift = the timer's t; update 0x494040 = type 11's 0x492c80);
+ * when the second is, it adds 0.05 and makes 3 puffs as type 326's (0x4940f0 = 0x492870), pos (rand01 x 350 + y) +
+ * 150 up. Both clocks start at 0: the first tick throws both */
+void part_sparkle(ParticlePool *pp, const float pos[3]);
 /* 0x4975d0(pos, way), a dandelion's seeds (type 300, message 475, src/flutter.c dandelion_blow): 20 of list B at pos
  * + 10 up (life 10, image 64, list 4, uv 1, side 30, grey 0x80, alpha 0xff, a turn of 0x80 - rand() % 128), each
  * flying along way spread by (r x 0.5, r x 0.5, r x 0.5 - 0.25), normalized, x (r x 7 + 1) a frame, and a phase r:

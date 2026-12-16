@@ -418,7 +418,7 @@ length (`0x435bf0`: anim 1032 at priority 2605, 2.6667 s), the gauge −0.25, th
 clip 29 asked for and sound `0x1b`. Without room: sound `0x66`, or `0x65` when the gauge is short (when nothing else
 runs). While `+0xbb0` > 0 it counts down, clip 29 is asked for each frame, and when it passes the length − 0.3 (0.3 s
 in) the plant starts at A = (P.x − 100 N.z, P.y + 2, P.z + 100 N.x), facing B = −N, with P = `+0xbb4`, N = `+0xbc0`,
-the probe point `+0xbcc` and her reversed flag `+0x29f`; the sparkle `0x493ce0` (not ported), sound event 9 on the
+the probe point `+0xbcc` and her reversed flag `+0x29f`; the sparkle `0x493ce0` ([PARTICLE.md](PARTICLE.md) §39, since step 179), sound event 9 on the
 plant, and kind 0's timer `+0xc98` = 0.
 
 ### 7.3 Type 60, the dream plant

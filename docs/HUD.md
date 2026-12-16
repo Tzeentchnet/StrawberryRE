@@ -306,8 +306,9 @@ the fill (§6.1, step 4). The menus run the pool too (§8.1).
 | `0x4943a0(x, y, dist)`, an energy pickup | as above with (tx, ty) = (520, 60), `+0x2c` dist · 0.0005 | `0x494410`, 0.3 s | sprite 37 with its corner at `fistp`((dx − 32) u + x), `fistp`((dy − 32) u + y), scale u, `0x107`; sprite 32 at (dx − 128, dy − 128), 2u, added (`0x457b50`) |
 | a flight's callback, when its `+0x30` ≤ 0 (then `+0x30` = 0.04; after, `+0x30` −= dt) | group 0; `+0x14` / `+0x18` the flight's point now, `+0x1c` / `+0x20` its dx, dy, `+0x30` its u, `+0x2c` its k, `+0x24` = rand 0..511, `+0x28` = rand 128..511 | `0x4945a0` (seed) or `0x4946a0` (energy), 0.5 s | v = 2t, m = 1 − v, at (v · dx / 3 · (1 − w) + x, v · dy / 3 · (1 − w) + y) (`0x4bf098`), grey `fistp`(255m), turned by a + `fistp`(b · v) (seed) or a − (energy); scale k + (2 − k) w m when k > 0, else k − (k + 2)(1 − w) m (seed), 1.5 m w + 0.5 (energy); sprites 38 and 39, added (`0x457d20`) |
 
-Two more callers launch flights: type 22's `0x4643b0` (`0x4941c0` from the panel (70, 150) to the collector), which
-the port does not run, and the gift box's tick `0x46dbe0` (`0x494190(150, 350, 1000)` for each seed it gives,
+Two more callers launch flights: type 340's tick `0x4643b0` (a gift stand of the Garden, [COLLECT.md](COLLECT.md) §9:
+in its state 5, every frame, `0x4941c0(70, 150, 0, x, y, d0)` from the panel to the stand on the screen, d0 its
+distance from the eye; ported in step 179), and the gift box's tick `0x46dbe0` (`0x494190(150, 350, 1000)` for each seed it gives,
 [COLLECT.md](COLLECT.md) §7; ported in step 145).
 
 The rand() draws make the pool part of the CRT's stream: in Level_07's first 20 s the original draws 9 for the gauge's

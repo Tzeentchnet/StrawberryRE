@@ -282,6 +282,18 @@ typedef struct {
         float timer;         /* +0x17c */
         float back;          /* +0x180: 5 s, its wait from the conversion (less the 2 of state 1) */
     } t326;
+    struct {                 /* type 340, a gift stand of the Garden (t340_tick, docs/COLLECT.md §11) */
+        int32_t item;        /* +0x16c: the progress's bonus byte it sells (message 351) */
+        int32_t holder;      /* +0x174: the dialogue holder (type 110, message 353), -1 = none */
+        int32_t gift;        /* +0x178: what it shows once bought (message 354), -1 = none */
+        uint32_t text;       /* +0x188: its line, three text ids from here (0x464840) */
+        uint8_t owned;       /* +0x18c: the progress's byte (0x45eb90), or bought */
+        uint8_t in;          /* +0x18d: she is in its volume this frame (message 352, cleared by each tick) */
+        float pulse;         /* +0x190: the price's pulse, 1 when she asked without the seeds */
+        float cool;          /* +0x194: the time before "I'm sorry!" again */
+        int32_t state;       /* +0x198 */
+        float timer;         /* +0x19c */
+    } t340;
     int32_t shadow_n;        /* +0x13c: the most lights it casts a shadow from (0x429620); 0 = none (ctor 0x4345ee) */
     float shadow_a, shadow_b; /* +0x140, +0x144: the shadow's darkness a + (b - a) x the light's weight */
     uint32_t shadow_gen;     /* +0x148: the frame (World.shv_frame) its shadow was last built in */
@@ -386,6 +398,11 @@ typedef struct {
     SplatBird sbird;         /* type 321, [0x545184] (src/splatbird.c, docs/SPLATBIRD.md): slot -1 = none */
     float sb_now;            /* the clock its tick runs with (its bird's clip, the presses' +0x1b0) */
     int sb_prompt;           /* its prompt is drawn this frame (0x457a40) */
+    struct {                 /* a stand's price (0x459750 from type 340's tick, in the walk): drawn by this frame's */
+        uint8_t on;
+        int32_t price;
+        float pulse;
+    } price;
     DreamTank dtank;         /* type 120, MG_04's game, [0x5595e0] (src/dreamtank.c, docs/DREAMTANK.md): slot -1 = none */
     float tk_now;            /* the clock its tick runs with */
     FILE *tk_seeds;          /* --tank-seeds FILE, a test: the original's "TK t .. seed=S" lines (out/b158/ttr.py);
@@ -3591,6 +3608,8 @@ static void class_start(World *w, Obj *o)
     if (o->type == 100 || o->type == 101 || o->type == 326)
         wand_register(w, (int32_t)(o - w->obj), o->type == 326 ? 2 : 0, -1);
     o->t326.state = 0, o->t326.timer = 0, o->t326.back = 5.0f;   /* type 326's init 0x460640 */
+    memset(&o->t340, 0, sizeof o->t340);   /* type 340's init 0x464310 */
+    o->t340.holder = o->t340.gift = -1;
     o->pick_clock = 0;   /* types 20, 21, 23: zeroed memory; type 20's reset 0x465350 and 21/23's 0x465f40 clear it */
     if (o->type >= 24 && o->type <= 26) o->pow_len = 10.0f;   /* the ctors 0x46de00, 0x46dff0, 0x46e1e0 */
     memset(&o->kfx, 0, sizeof o->kfx);   /* type 22's init 0x464cb0: 0x494b90 */
@@ -4214,7 +4233,8 @@ static void tool_plant(World *w, float now, const float at[3], const float b[3],
         l->gone = 1;
     }
     o->moves = 1;   /* 0x46c9b5: +8 |= 0x20, the plant on the dynamic list (its leaves have it since message 360) */
-    snd_event(9, o, p->pos);   /* 0x483f2d, after the sparkle 0x493ce0 (not ported) */
+    if (w->part) part_sparkle(w->part, at);   /* 0x493ce0 */
+    snd_event(9, o, p->pos);   /* 0x483f2d */
     if (w->animlog)
         fprintf(w->animlog, "PLANTED %d %d %.3f %.3f %.3f %.4f %.4f %.4f %.3f %.3f %.3f %d\n",
                 (int)frame_t(w, now), p->slot, at[0], at[1], at[2], b[0], b[1], b[2], probe[0], probe[1],
@@ -7216,6 +7236,254 @@ static void t326_tick(World *w, Obj *o, float now)
                 (unsigned)(o - w->obj), s0, o->t326.state, o->t326.timer, o->clear, o->gone, ax[0], ax[1], ax[2]);
 }
 
+/* ---- type 340, a gift stand of the Garden (vtable 0x4bb4dc on the base 0x4345b0; docs/COLLECT.md §11) ---- */
+
+static DialogHost dial_host(World *w);
+static VoiceHost voice_host(World *w);
+
+/* 0x45eaf0(i): a bonus's price, 300 (0..4, the friends), 400 (5, a video), 200 (6..9, the recipes), 150 (10..15, the
+ * songs) */
+static int32_t gift_price(int32_t i)
+{
+    static const uint8_t k[16] = { 0, 0, 0, 0, 0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3 };   /* 0x45eb40 */
+    static const int32_t p[4] = { 300, 400, 200, 150 };
+    return i >= 0 && i < 16 ? p[k[i]] : 0;
+}
+
+static Obj *t340_other(World *w, int32_t slot)
+{
+    return slot >= 0 && w->obj && (uint32_t)slot < w->ins.nslots ? &w->obj[slot] : NULL;
+}
+
+/* +0x58..+0x60 = s: the rows' columns rescaled (wh_scale) */
+static void wh_scale(void *c, int32_t slot, const float s[3]);
+static void t340_scale(World *w, Obj *o, float s)
+{
+    const float v[3] = { s, s, s };
+    wh_scale(w, (int32_t)(o - w->obj), v);
+}
+
+static void t340_play(World *w, Obj *o, float now, float speed, int32_t a, int32_t b, int32_t c, int32_t d)
+{
+    if (!o || o->model < 0 || !w->astate) return;
+    anim_play(&w->astate[o->model][o->inst], &w->ins.model[o->model], now, speed, a, b, c, d);   /* 0x435d70 */
+}
+
+/* 0x45c6c0(0, 1e10) on the holder: the intro's length; 0x45c750: the outro's */
+static float t340_card(World *w, const Obj *o, int out, float now)
+{
+    if (o->t340.holder < 0 || !w->dial) return 0;
+    DialogHost h = dial_host(w);
+    if (out) {
+        dialog_outro(w->dial, &h, now);
+        return w->dial->hold;
+    }
+    dialog_start(w->dial, &h, 0, 1e10f, now);   /* 0x51ba43b7; +0x184 is 0 */
+    return w->dial->intro;
+}
+
+static void t340_voice(World *w, uint32_t a, uint32_t b, uint32_t c)
+{
+    VoiceHost vh = voice_host(w);
+    voice_start(&w->voice, &vh, a, b, c, -1);   /* 0x471c80 */
+}
+
+static void t340_voice_end(World *w)
+{
+    VoiceHost vh = voice_host(w);
+    voice_end(&w->voice, &vh);   /* 0x471e60 */
+}
+
+/* 0x464840(i), message 351 [obj, i] (i above 15: 3): the bonus it sells; bought, clip 8 at speed 3 (0x435d70), else clip
+ * 0 and the scale 0.01 (+0x58..+0x60): it is not there until bought. Its line by the bonus (0x202b5 + ..: the friends,
+ * a video, a recipe, a song), and its texture list's first three entries show the sign of that kind (+0x124: mode 7,
+ * frame 2, 0, 1 or 3) */
+static void t340_set(World *w, Obj *o, int32_t i, float now)
+{
+    o->t340.item = i;
+    o->t340.owned = w->menu.game.owned[i & 15] != 0;   /* 0x45eb90 */
+    if (o->t340.owned) t340_play(w, o, now, 3.0f, 8, 8, 8, 8);
+    else {
+        t340_play(w, o, now, 3.0f, 0, 0, 0, 0);
+        t340_scale(w, o, 0.01f);   /* 0x3c23d70a */
+    }
+    static const uint8_t k[16] = { 0, 1, 2, 3, 4, 5, 6, 6, 6, 6, 7, 7, 7, 7, 7, 7 };   /* 0x4649d0 */
+    static const uint32_t text[8] = { 0x202be, 0x202c1, 0x202b8, 0x202b5, 0x202bb, 0x202c7, 0x202e5, 0x202c4 };
+    static const uint32_t sign[8] = { 2, 2, 2, 2, 2, 0, 1, 3 };
+    uint32_t v = 2;
+    o->t340.text = 0x202b5;
+    if (i >= 0 && i < 16) o->t340.text = text[k[i]], v = sign[k[i]];
+    for (uint32_t e = 0; e < 3 && e < o->tex.n; e++) o->tex.e[e].mode = 7, o->tex.e[e].frame = v;
+}
+
+/* 0x464350, the buy: state 5 for 1.5 s, the sparkle at it (0x493ce0), the card's outro and the line's end, the bonus
+ * owned and its price taken off the seeds (0x45eb50(i, 0)), sound event 0x2a */
+static void t340_buy(World *w, Obj *o, float now)
+{
+    o->t340.state = 5;
+    o->t340.timer = 1.5f;   /* 0x3fc00000 */
+    float at[3];
+    obj_at(w, o, at);
+    if (w->part) part_sparkle(w->part, at);
+    t340_card(w, o, 1, now);
+    t340_voice_end(w);
+    int32_t i = o->t340.item;
+    if (i >= 0 && i < 16) {
+        w->menu.game.owned[i] = 1;
+        w->menu.game.seeds -= gift_price(i);
+    }
+    snd_event(0x2a, NULL, NULL);
+}
+
+/* its tick, slot 6 0x4643b0 from the walk (the frame's listed objects), by the game's dt [0x55a110] (there the frame
+ * before's, docs/VM.md §5). Message 352 sets +0x18d while she is in its volume; each tick clears it.
+ *   0: the pulse 0; she in: state 2, the holder's card 0 held (0x45c6c0(0, 1e10)) for its intro's length, and its line
+ *      (owned: "You have already unlocked this gift!", 0x202ca)
+ *   2: the price (0x459750) unless owned; the intro out: 3
+ *   3: the pulse down to 0 and the price unless owned; she out: the card's outro (0x45c750) for its length, the line's
+ *      end (0x471e60), 4
+ *   4: the outro out: 0
+ *   5 (the buy): a seed flies from the panel (70, 150) to it on the screen (0x4941c0 with its distance as d0: it
+ *      shrinks), and it grows to its size, cos(1.5708 u) + 0.15 sin(31.416 u (1 - u)) at least 0.01 with u the
+ *      time left / 1.5; out: 6, scale 1, clips 1, 2, 2, 2 at speed 3, the gift shown again (slot 29 (0, 0))
+ *   6: until message 355; 7: 4 s, then 1 (done), the card's outro, the line's end and the level's music (0x456ce0(1))
+ * Then, past state 0 with her out: the time before "I'm sorry!" down, and with her in, the use pressed (0x484210(4))
+ * and not owned, nor in 5 or 6: with the seeds (0x45eb80) the buy, else (that time out) 0x471bc0's length + 1.5 s,
+ * the pulse 1, sound event 0x72 and "I'm sorry! You don't have enough seeds to unlock this gift!". --anim-log: T340
+ * t slot state>state timer pulse scale */
+static void t340_tick(World *w, Obj *o, float now)
+{
+    float dt = w->vip_dt;
+    int32_t s0 = o->t340.state;
+    float sc = -1;
+    switch (o->t340.state) {
+    case 0:
+        o->t340.pulse = 0;
+        if (!o->t340.in) return;
+        o->t340.state = 2;
+        o->t340.timer = t340_card(w, o, 0, now);
+        if (o->t340.owned) t340_voice(w, 0x202ca, 0x202cb, 0x202cc);
+        else t340_voice(w, o->t340.text, o->t340.text + 1, o->t340.text + 2);
+        break;
+    case 2:
+        if (!o->t340.owned) w->price.on = 1, w->price.price = gift_price(o->t340.item), w->price.pulse = o->t340.pulse;
+        o->t340.timer = o->t340.timer - dt;
+        if (!(o->t340.timer > 0.0f)) o->t340.state = 3;
+        break;
+    case 3:
+        if (!o->t340.owned) {
+            o->t340.pulse = o->t340.pulse > 0.0f ? o->t340.pulse - dt : 0.0f;
+            w->price.on = 1, w->price.price = gift_price(o->t340.item), w->price.pulse = o->t340.pulse;
+        }
+        if (o->t340.in) break;
+        o->t340.state = 4;
+        o->t340.timer = t340_card(w, o, 1, now);
+        t340_voice_end(w);
+        break;
+    case 4:
+        o->t340.timer = o->t340.timer - dt;
+        if (!(o->t340.timer > 0.0f)) o->t340.state = 0;
+        break;
+    case 5: {
+        float at[3], s[2] = { 0, 0 }, eye[3] = { 0, 0, 0 };
+        obj_at(w, o, at);
+        mh_project(w, at, s);   /* 0x40c270, 0x413790 */
+        wh_eye(w, eye);
+        float dx = at[0] - eye[0], dy = at[1] - eye[1], dz = at[2] - eye[2];
+        float dist = sqrtf((dz * dz + dy * dy) + dx * dx);
+        hud_dash_seed(&w->hud, 70.0f, 150.0f, 0.0f, s[0] * 640.0f, s[1] * 480.0f, dist);   /* 0x4941c0 */
+        if (w->animlog)
+            fprintf(w->animlog, "T340FL %d %u %.9g %.9g %.9g\n", frame_t(w, now), (unsigned)(o - w->obj),
+                    s[0] * 640.0f, s[1] * 480.0f, dist);
+        o->t340.timer = o->t340.timer - dt;
+        float u = o->t340.timer * 0.6666667f;   /* 0x4bd474 */
+        float a = (float)((float)(1.0f - u) * u) * 31.415998f;   /* 0x4bd9ec: 0x41fb53f7, not 31.416f */
+        float sn = (float)(sin((double)a) * (double)0.15f);   /* 0x4bb284: fsin stays extended, the fmul rounds */
+        float b = u * 1.5708f;   /* 0x4bd9e8 */
+        sc = (float)(cos((double)b) + (double)sn);
+        if (sc < 0.01f) sc = 0.01f;   /* 0x4bb28c */
+        t340_scale(w, o, sc);
+        if (o->t340.timer > 0.0f) break;
+        o->t340.state = 6;
+        t340_scale(w, o, 1.0f);
+        t340_play(w, o, now, 3.0f, 1, 2, 2, 2);
+        Obj *g = t340_other(w, o->t340.gift);
+        if (g) g->clear_to = 0, g->hold0 = g->hold1 = 0;   /* slot 29 (0, 0) */
+        break;
+    }
+    case 7:
+        o->t340.timer = o->t340.timer - dt;
+        if (o->t340.timer > 0.0f) break;
+        o->t340.state = 1;
+        t340_card(w, o, 1, now);
+        t340_voice_end(w);
+        snd_director(1);   /* 0x456ce0(1) */
+        break;
+    default:
+        break;
+    }
+    if (o->t340.cool > 0.0f) o->t340.cool = o->t340.cool - dt;
+    if (o->t340.in && input_pressed(&w->in, ACT_USE) && !o->t340.owned && o->t340.state != 5 &&
+        o->t340.state != 6) {
+        if (gift_price(o->t340.item) <= w->menu.game.seeds) {
+            t340_buy(w, o, now);
+        } else if (!(o->t340.cool > 0.0f)) {
+            VoiceHost vh = voice_host(w);
+            o->t340.cool = voice_len(&w->voice, &vh, 0x202af, -1);   /* 0x471bc0 */
+            o->t340.pulse = 1.0f;
+            snd_event(0x72, NULL, NULL);
+            t340_voice(w, 0x202af, 0x202b0, 0x202b1);
+            if (w->animlog)
+                fprintf(w->animlog, "T340ASK %d %u cool=%.9g seeds=%d\n", frame_t(w, now), (unsigned)(o - w->obj),
+                        o->t340.cool, w->menu.game.seeds);
+        }
+    }
+    o->t340.in = 0;
+    if (w->animlog && (s0 != o->t340.state || o->t340.state == 5))
+        fprintf(w->animlog, "T340 %d %u %d>%d tm=%.9g pulse=%.9g cool=%.9g sc=%.9g seeds=%d\n", frame_t(w, now),
+                (unsigned)(o - w->obj), s0, o->t340.state, o->t340.timer, o->t340.pulse, o->t340.cool, sc,
+                w->menu.game.seeds);
+}
+
+/* its handler 0x4649e0: 351 [obj, i] the bonus (0x464840); 352 [obj] she is in its volume (+0x18d); 353 [obj, holder]
+ * the dialogue holder (+0x174); 354 [obj, gift] what it shows once bought (+0x178), faded out now (its slot 29 (1, 0):
+ * +0x158 = 1, toward gone); 355 [obj], in state 6 (the script: she in the gift's volume): the gift's clip 1 at speed 3,
+ * "Great! You have unlocked a new gift!", the card for good, owned, state 7 for 4 s and the jingle (0x456ce0(3)) */
+static void t340_msg(World *w, Obj *o, const EkoMsg *m, float now)
+{
+    int32_t a = m->nargs >= 2 ? (int32_t)(m->args[1] & 0xffffff) : -1;
+    switch (m->id) {
+    case 351:
+        t340_set(w, o, m->nargs >= 2 && (uint32_t)m->args[1] <= 15 ? (int32_t)m->args[1] : 3, now);
+        break;
+    case 352:
+        o->t340.in = 1;
+        break;
+    case 353:
+        o->t340.holder = a;
+        break;
+    case 354: {
+        o->t340.gift = a;
+        Obj *g = t340_other(w, a);
+        if (g) g->clear_to = 1.0f, g->hold0 = g->hold1 = 0;
+        break;
+    }
+    case 355:
+        if (o->t340.state != 6) break;
+        t340_play(w, t340_other(w, o->t340.gift), now, 3.0f, 1, -1, -1, -1);
+        o->t340.state = 7;
+        t340_voice(w, 0x202a9, 0x202aa, 0x202ab);
+        t340_card(w, o, 0, now);
+        o->t340.owned = 1;
+        o->t340.timer = 4.0f;   /* 0x40800000 */
+        snd_director(3);
+        break;
+    }
+    if (w->animlog)
+        fprintf(w->animlog, "T340MSG %d %u %u a=%d item=%d owned=%d state=%d\n", w->vm ? w->vm->time : 0,
+                (unsigned)(o - w->obj), (unsigned)m->id, a, o->t340.item, o->t340.owned, o->t340.state);
+}
+
 static void bolt_tick_obj(World *w, Obj *o)
 {
     if (!o->mark || o->model < 0) return;
@@ -7585,6 +7853,7 @@ static void class_tick(World *w, float now, int mode)
     for (uint32_t k = 0; k < ns; k++)
         if (!seen[k]) w->tick_order[n++] = k;
     free(seen);
+    if (mode != CT_NPC && mode != CT_HER) w->price.on = 0;   /* a stand's price: queued again by this walk */
     for (uint32_t kk = 0; kk < n; kk++) {
         uint32_t i = w->tick_order[kk];
         Obj *o = &w->obj[i];
@@ -7627,6 +7896,8 @@ static void class_tick(World *w, float now, int mode)
             t160_tick(w, o, now);
         if (o->type == 326 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             t326_tick(w, o, now);
+        if (o->type == 340 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+            t340_tick(w, o, now);
         if (o->type == 11 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             crate_tick_obj(w, o);
         /* type 270 (what the NPCs carry): the frame's listed ones, in the list's order with the NPCs' steps */
@@ -9881,7 +10152,7 @@ static void script_drain(World *w, Script *sc)
                    m->id != 480 && m->id != 481 && m->id != 465 && m->id != 466 && m->id != 487 &&
                    m->id != 488 && m->id != 340 && m->id != 345 && m->id != 12 && m->id != 17 && m->id != 1510 &&
                    m->id != 1511 && m->id != 325 && m->id != 339 && m->id != 475 && m->id != 476 &&
-                   m->id != 477 && m->id != 420 && m->id != 421))
+                   m->id != 477 && m->id != 420 && m->id != 421 && m->id != 352 && m->id != 355))
             continue;
         switch (m->id) {
         case 115:   /* [inst, on] (the base handler 0x43a7d0, 0x43a7fa): +8 bit 0x40 = on != 0, so the floor, wall
@@ -10364,6 +10635,9 @@ static void script_drain(World *w, Script *sc)
                     o->seen = o->pw_was = o->pw_on = 0;
                 }
             }
+            break;
+        case 351: case 352: case 353: case 354: case 355:   /* type 340's handler 0x4649e0 (docs/COLLECT.md §11) */
+            if (o->type == 340) t340_msg(w, o, m, vm_now(w, vm->time));
             break;
         case 475: case 476: case 477:   /* [obj], type 300's handler 0x4686e0 */
             if (o->type == 300) dandelion_msg(w, o, m, vm->time, vm_now(w, vm->time));
@@ -12587,6 +12861,8 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         hud_tank_draw(&w->q2d, &w->font, &w->bank, w->dtank.hud.alpha, w->dtank.hud.left, w->dtank.hud.size,
                       w->dtank.hud.col);
     w->dtank.hud.on = 0;   /* queued by this frame's tick only */
+    if (!w->paused && w->price.on)   /* a stand's price (0x459750), queued by the last walk */
+        hud_price_draw(&w->q2d, &w->font, &w->bank, w->price.price, w->price.pulse);
     if (!w->paused && w->ride.on && w->ride.drawn) {   /* her frame's bar (0x47f9b0), then the forks' (0x45de60) */
         HudIn hi = hud_in(w);
         hud_ride_draw(&w->q2d, &w->font, &w->bank, &hi);
@@ -13185,6 +13461,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int npc_logx = 0;   /* --npc-log */
     int tool_logx = 0;   /* --tool-log */
     int give_n = 0;          /* --give-seeds */
+    int seeds_n = -1;        /* --seeds */
     int character = -1;      /* --character: page 0x20's character (0..5), put on as the level starts under the page */
     const wchar_t *tank_seeds = NULL;   /* --tank-seeds */
     int32_t tank_target = 0;            /* --tank-target */
@@ -13293,6 +13570,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--vm-frames") && i + 1 < argc) vmframes = argv[++i];   /* the original's frames */
         else if (!wcscmp(a, L"--vm-frames-label")) vmframes_label = 1;   /* a test: the tick before at the frame's own */
         else if (!wcscmp(a, L"--give-seeds") && i + 1 < argc) give_n = _wtoi(argv[++i]);   /* a test, with --set-pos */
+        else if (!wcscmp(a, L"--seeds") && i + 1 < argc) seeds_n = _wtoi(argv[++i]);   /* a test: the progress's seeds */
         else if (!wcscmp(a, L"--character") && i + 1 < argc) {   /* a test: 0 her own, 1..5 the friends' (0x44fc30) */
             character = _wtoi(argv[++i]);
             if (character < 0 || character > 5) {
@@ -13653,6 +13931,7 @@ next_level:
     w.npc_logx = npc_logx;
     w.tool_logx = tool_logx;
     w.give_seeds = give_n;
+    if (seeds_n >= 0) w.menu.game.seeds = seeds_n;   /* App+0xc0's +4: the Garden's count, its stands' price */
     if (character >= 0) w.menu.page[0x20].chr = character;
     w.tk_target = tank_target;
     if (tank_seeds && !(w.tk_seeds = _wfopen(tank_seeds, L"r"))) say_err(L"%ls: cannot read\n", tank_seeds);

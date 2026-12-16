@@ -333,14 +333,16 @@ controllers (`0x48a2f0`, `0x48aa70`, `0x489880`: toolcmp's fade then equals the 
   / `0x48d250`); type 111 and the bird (`0x403115`, `0x403133`); the walk's slot 6
   ticks (the box `0x45f990`, the respawn clocks `0x465f60` / `0x46de60` / `0x46e050` / `0x46e260`, the seeds' flight
   `0x465830` / `0x465dd0`, the motes `0x46e980`, the lock `0x4674a0`, type 27, 70, 71, 120, 303 and the others the
-  port already gave it, type 326 `0x4606b0` since step 176, type 300's dandelions `0x4979c0` since step 177); the swarm `0x45d190` (`0x40315e`), the dialogue `0x45c5c0` / `0x45cb80` (`0x40316d`), type
+  port already gave it, type 326 `0x4606b0` since step 176, type 300's dandelions `0x4979c0` since step 177, type 340's gift stands `0x4643b0` since step 179: the last
+  reader not ported); the swarm `0x45d190` (`0x40315e`), the dialogue `0x45c5c0` / `0x45cb80` (`0x40316d`), type
   210's fade (`0x40317c`), the ambience `0x45b9d0` (`0x40318b`), the ripples (`0x40319a`); the script handlers of the
   VM's tick (`0x403223`).
 - *After it, so the frame's own:* the HUD's clocks and the voice lines (`0x402d10` at `0x4032f6`, `0x4908b0`), the
   music director and the sound events (`0x402b50` at `0x4032fd`), and what `0x487a70` calls (the pool's walk:
   type 326's timers `0x492910` / `0x4926c0` and their billboards', which the census counts under `0x492670`; a
   dandelion's seeds `0x497760`, which it counts under `0x4975d0`, the dandelion's handler's; since step 178 type
-  160's spray `0x4999a0`, which it counts under `0x499860`, the class's start).
+  160's spray `0x4999a0`, which it counts under `0x499860`, the class's start; since step 179 the sparkle `0x493d20`,
+  which it counts under `0x493ce0`).
 - *Not `[0x55a110]` at all:* the plants' tick `0x46ca10`, the key `0x464d90`, the wade `0x466bd0`, the base fade
   `0x456920`, her update's own `+0x3ec` (the clock's `+0x28`, through `0x453340`): the frame's own.
 Her update runs once for the load's frame (0.1 s, ticks 1..9 in the viewer), so the frame after reads 0.1 there
