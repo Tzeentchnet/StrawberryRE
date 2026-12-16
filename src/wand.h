@@ -116,7 +116,8 @@ typedef struct {
 } WandIn;
 
 /* 0x454fb0 from 0x47dc90, after tool 1's use: the table's tick 0x455c80, then with tool 3 picked its state +0xcf0.
- * dt is the frame's (her +0x3ec; the table's tick reads the global 0x55a110, the same) */
-void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, float dt);
+ * dt is the frame's (her +0x3ec); gdt the game's [0x55a110], which the table's tick reads: in her update, before
+ * Game::Frame's 0x487a70 sets it, the frame before's (docs/VM.md §5) */
+void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, float dt, float gdt);
 
 #endif

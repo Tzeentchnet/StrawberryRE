@@ -4016,3 +4016,32 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       of 171; the previous build 169..170, 1052 and 888 out of place); the saved run, F1 and F2: per sector equal or
       flipped, nothing else. toolcmp and the `--frames` suite's summaries equal to step 173's; 60 s logs of all 15
       levels byte-equal. The previous exe is out/b174/prev.exe.
+175. ~~The game's dt `[0x55a110]` under `--vm-frames` (ROADMAP §7 item 3): what reads it before Game::Frame's
+    `0x487a70` sets it steps by the frame before's.~~ Done 2026-12-16 ([docs/VM.md](VM.md) §5, [docs/FACE.md](FACE.md),
+    [docs/DIALOG.md](DIALOG.md); src/view.c, src/wand.c, src/wand.h).
+    - **The census.** `out/b175/py/dtf.py` lists the 98 functions with a `[0x55a110]` operand (function starts: the
+      call targets and the class slots of out/classes.json), `roots.py` their callers up to Game::Frame's call sites
+      or a slot. Before the store (`0x4032ef`): her update (`0x4030d4`), the walk's slot 6 ticks, `0x403115` ..
+      `0x40319a`, the VM's tick (`0x403223`); after it: `0x402d10` and `0x402b50`. Checked against each port reader's
+      dt: the key `0x464d90`, the plants `0x46ca10` and the wade `0x466bd0` read the clock's `+0x28` (the frame's own,
+      as the port had).
+    - **Changed to the frame before's** (`vip_dt`): her face and type 200's (`0x47bf60`), the wand list's tick
+      `0x455ed0` (`tool_wand` takes it apart from her `+0x3ec`, which the use `0x454fb0` steps by), tool 3's HUD
+      (`0x48d060` .. in her update), the box `0x45f990`, the respawn clocks `0x465f60` / `0x46de60` / `0x46e050` /
+      `0x46e260`, the seeds' flight `0x465830` / `0x465dd0`, the motes `0x46e980`, the swarm `0x45d190`, the dialogue
+      `0x45c5c0`, and the ambience `0x45b9d0` (Game::Frame `0x40318b`: the port ran it after `vip_dt` took the frame's
+      own, so `game_frame` keeps the frame before's as `gdt`).
+    - **The load's frame.** A fresh Garden run of the original (`out/b175/py/ftr.py LEVEL S DIR`: toolcmp's run with
+      `0x47bf60`'s timer `+0x18` and `[0x55a110]` at `0x47bf8b`) reads 0.1 in the frame after the load: her update
+      ran once for it with 0.1 s. Her update, the ride's face (now also once, at tick 1) and what they read take it
+      there (`her_gdt`); the pool, the interpolators and the walk, which the port steps in each of ticks 1..9, keep
+      tick 9's (0.1 there doubled MG_01's and MG_06's type 8 draws: wakecmp's 282/282 at 200 went to 282/307).
+    - **Checked.** On the original's frames (`--vm-frames`, `out/b175/py/fcmp2.py ORIG VIEW OWNER`): the Garden's
+      547 face steps equal the original's, dt and timer bit for bit (the previous build: the frame's own dt in each);
+      Level_02's 808 steps all at the original's dt, the timer from the first blink on a `rand()` draw away (page
+      0x20's machine-timed draws). toolcmp's four reference runs and the `--frames` suite's summaries equal to step
+      174's. Free runs: facecmp nearer the original on the Garden (0 blinks off, was 1), Level_02 (82 faces set of 83,
+      was 92), Level_03 (125 of 127, was 121), Level_08 and MG_02, Level_07 42 of 37 (was 40); animcmp MG_02 16 of 16
+      requests aligned (was 14), Level_07's 5 s offsets gone; soundcmp Level_01 / 07 moved by the faces' `rand()`
+      (the same with the ambience on its old dt). 60 s logs: MG_01 and MG_06 byte-equal, the others from her first
+      face step at 0.28 s. The previous exe is out/b175/prev.exe.

@@ -295,9 +295,9 @@ static float zoom(Player *p, const WandHost *h, double t, int out)
     return f;   /* states 4 and 6 hand it to the HUD too (0x48c4a0) */
 }
 
-void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, float dt)
+void tool_wand(Player *p, WandList *l, const WandHost *h, const WandIn *in, float dt, float gdt)
 {
-    wand_tick(l, h, p, dt);
+    wand_tick(l, h, p, gdt);
     if (p->tool != 3) {   /* 0x454fdc */
         p->wand_near = -1;
         return;

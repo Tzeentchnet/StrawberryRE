@@ -42,7 +42,7 @@ clip 19) at speed 1, with 1020 queued three times (`0x435d70`). `+0x290` = one p
 over the speed, −1 when the card cannot play it), `+0x294` = t, and the queue is emptied.
 
 **Tick** `0x45c5c0`. Game::Frame calls it at `0x40316d`, after the objects' ticks (`0x402990`) and the camera. Here dt
-is the frame's (`0x55a110`):
+is the game's (`0x55a110`), which Game::Frame sets only later (`0x4032ef`): the frame before's ([VM.md](VM.md) §5):
 
 - *state 1*: `+0x290` −= dt. When it goes from above 0.25 to 0.25 or less (`0x4bbf5c`), the card's face talks
   (`0x45cdb0`). At 0 or less, state 2. Then the card is placed.

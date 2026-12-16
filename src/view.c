@@ -4604,6 +4604,15 @@ static int wand_hud_replay_load(World *w, const wchar_t *path)
     return 0;
 }
 
+/* the game's dt [0x55a110] in her update (0x451e10), before Game::Frame's 0x487a70 sets it: the frame before's. Her
+ * update runs once for the load's frame (ticks 1..9, with 0.1 s), so the frame after it (frame_x) reads that 0.1
+ * without the page (the Garden's face tick 0x47bf60: out/b175/py/ftr.py), where the other readers, stepped by each
+ * of ticks 1..9, keep tick 9's */
+static float her_gdt(const World *w)
+{
+    return w->frame_x && !w->page20 ? 0.1f : w->vip_dt;   /* [0x4bb240] */
+}
+
 /* what tool 3's HUD reads of the frame (0x48d060, [0x50d174]+0x20, [0x55a110], [0x4ec378]); its lists emptied */
 static void wand_hud_in(World *w, float now, int32_t t)
 {
@@ -4611,7 +4620,7 @@ static void wand_hud_in(World *w, float now, int32_t t)
     wandhud_clear(h);
     h->bank = w->have_text ? &w->bank : NULL;
     h->clock = now;
-    h->dt = w->fdt;
+    h->dt = her_gdt(w);   /* [0x55a110] in her update: the frame before's */
     h->screen_aspect = w->aspect_hw > 0 ? w->aspect_hw : 0.75f;
     for (int i = w->nwhrep - 1; i >= 0; i--)   /* the last frame of the tick, as the original's lines keep */
         if (w->whrep[i].t == t) {
@@ -5420,7 +5429,7 @@ static void swarm_frame(World *w, float now)
     if (!w->swarm.alive) return;
     w->sw_now = now;
     SwarmHost h = swarm_host(w);
-    swarm_tick(&w->swarm, &h, w->fdt, now);
+    swarm_tick(&w->swarm, &h, w->vip_dt, now);   /* [0x55a110] before 0x487a70 sets it: the frame before's */
     if (w->animlog && w->swarm.state) {   /* tools/swarmcmp.py */
         const Swarm *s = &w->swarm;
         fprintf(w->animlog, "SWARM %d st=%d left=%d ht=%.4f stt=%.4f blink=%d n=%d", w->vm ? w->vm->time : 0, s->state,
@@ -5464,7 +5473,7 @@ static void box_tick(World *w, float now)
     if (w->sbox < 0 || !w->box_fall) return;
     Obj *o = &w->obj[w->sbox];
     if (o->model < 0) return;
-    const float dt = w->fdt, r = 50.0f;
+    const float dt = w->vip_dt, r = 50.0f;   /* the game's dt [0x55a110], in the walk the frame before's */
     float p[3];
     memcpy(p, box_pos(w, o), sizeof p);
     w->box_vy = (float)((double)w->box_vy - (double)dt * 500.0f);
@@ -7362,9 +7371,10 @@ static void class_tick(World *w, float now, int mode)
         const InsModel *md = &w->ins.model[o->model];
         int me = o->type == 1 && (int32_t)i == w->player_slot;
         int32_t t = frame_t(w, now);
-        if (o->type == 20 && o->seed.fly && o->sector >= 0) {
-            if (!mini_game(w->level_index)) seed_tick(w, o, now, w->fdt);
-            else seed_mg_tick(w, o, now, w->fdt);
+        if (o->type == 20 && o->seed.fly && o->sector >= 0) {   /* 0x465830 / 0x465dd0 with the game's dt [0x55a110],
+                                                                  * in the walk the frame before's (docs/VM.md §5) */
+            if (!mini_game(w->level_index)) seed_tick(w, o, now, w->vip_dt);
+            else seed_mg_tick(w, o, now, w->vip_dt);
         }
         if (o->type == 325 && o->sector >= 0 && o->stamp == w->stamp) wade_tick(w, o, w->fdt);
         /* the gas jets: the frame's listed ones. Not before the port's first list (stamp 0), and not in the first
@@ -7410,10 +7420,10 @@ static void class_tick(World *w, float now, int mode)
         if ((o->type == 21 || o->type == 23 || (o->type >= 24 && o->type <= 26)) && o->pick_clock > 0 && o->sector >= 0 &&
             w->player_slot >= 0) {
             /* slot 6 0x465f60 (the power-ups' 0x46de60, 0x46e050, 0x46e260 the same): the respawn clock; back (0x465f40
-             * -> 0x456840, 0x46e240) once she is 130 away */
+             * -> 0x456840, 0x46e240) once she is 130 away; by the game's dt [0x55a110], the frame before's */
             const float *p = md->inst[o->inst].pos, *f = w->player.pos;
             float dx = f[0] - p[0], dy = f[1] + 70.0f - p[1], dz = f[2] - p[2];
-            if (energy_tick(&o->pick_clock, w->fdt, dx * dx + dy * dy + dz * dz)) {
+            if (energy_tick(&o->pick_clock, w->vip_dt, dx * dx + dy * dy + dz * dz)) {
                 o->clear = o->clear_to = 0;
                 o->gone = 0;
                 if (w->animlog) fprintf(w->animlog, "BACK %d %u\n", t, i);
@@ -7436,7 +7446,7 @@ static void class_tick(World *w, float now, int mode)
                 (!(w->first_frame || w->frame_x) || !w->stamp || o->stamp == w->stamp)) {
                 int a;
                 float f;
-                face_tick(o->face, w->fdt, st->slot[0]);
+                face_tick(o->face, w->vip_dt, st->slot[0]);   /* 0x47bf60: the game's dt, the frame before's */
                 anim_clock(st, md, now, w->fdt, &a, &f);
                 obj_events(w, o, st, t);
             }
@@ -7449,7 +7459,8 @@ static void class_tick(World *w, float now, int mode)
              * (the input 0x453370, her requests 0x47c6c0, her face, the ride's frame) and 0x455ab0 are skipped; her
              * bodies' slot 3 (the clock, below) and her slot 4 still run. So she cannot move while a gate opens */
         } else if (me && w->ride.on) {
-            if (o->face) face_tick(o->face, w->fdt, st->slot[0]);   /* 0x451e48 */
+            /* 0x451e48, once in the load's frame as her update below (tick 1) */
+            if (o->face && !(w->first_frame && !w->page20 && t != 1)) face_tick(o->face, her_gdt(w), st->slot[0]);
             /* the load's frame is one frame of 0.1 s in the original, the viewer's ticks 1..9: the ride's frame runs
              * once, over all of it (MG_01's wait -0.1 and hold 0.4 at 10, and one turn of her facing; mgcmp's MGX
              * lines). Under page 0x20 script_run does the same */
@@ -7469,7 +7480,9 @@ static void class_tick(World *w, float now, int mode)
                 if (t != 1) goto her_done;
                 w->fdt = 0.1f;   /* [0x4bb240] */
             }
-            if (o->face) face_tick(o->face, w->fdt, st->slot[0]);   /* 0x451e48: first in her update */
+            /* 0x451e48: first in her update; 0x47bf60 steps by the game's dt [0x55a110], not her +0x3ec: the frame
+             * before's (docs/VM.md §5) */
+            if (o->face) face_tick(o->face, her_gdt(w), st->slot[0]);
             if (w->animlog)   /* her feet and this frame's walk as her update finds them (tools/movecmp.py) */
                 fprintf(w->animlog, "POS %d %.3f %.3f %.3f %g %d state=%d way=%d rev=%d dir=%.4f,%.4f,%.4f "
                         "face=%.4f,%.4f\n", t, w->player.pos[0], w->player.pos[1], w->player.pos[2], w->player.speed,
@@ -7550,7 +7563,7 @@ static void class_tick(World *w, float now, int mode)
                         WandHost wh = wand_host(w);
                         wand_hud_in(w, now, t);
                         wh.hud = &w->whud;
-                        tool_wand(&w->player, &w->wand, &wh, &wi, w->fdt);
+                        tool_wand(&w->player, &w->wand, &wh, &wi, w->fdt, her_gdt(w));
                         if (w->animlog) wand_hud_log(w, t), glow_log(w, t);
                     }
                     {   /* 0x47de5b: tool 4, the butterfly (src/tool.c tool_ride) */
@@ -10995,6 +11008,7 @@ static void game_frame(World *w, Script *sc)
 {
     char_tick(w);   /* 0x403228 of the frame before, after its tick: before the interpolators' step 0x4032c6 */
     const float now = frame_now(w, sc);
+    const float gdt = w->vip_dt;   /* the game's dt [0x55a110] until 0x487a70 (0x4032ef) sets it: the frame before's */
     /* App::UpdateTime 0x402470: a new frame, whose count the clocks test (obj_clock); ticks 1..9 are the first, but
      * under page 0x20 tick 9 is a frame of its own (the one that closes the page, or with --vm-frames one more of
      * the page's), after tick 1's: its cull and the feed's ray pose Level_03's presses again, which flips their
@@ -11045,8 +11059,9 @@ static void game_frame(World *w, Script *sc)
     class_tick(w, now, CT_WALK);
     for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)   /* 0x402990 after her update: type 8's slot 6 */
         if (w->obj[i].type == 8) {   /* --anim-log: MOTE t slot idx n phase seed, on each spawn (tools/wakecmp.py) */
-            int fire = !((float)((double)w->obj[i].mote.clock - w->fdt) > 0);
-            part_mote_tick(w->part, &w->obj[i].mote, w->nmote, w->fdt);
+            /* 0x46e980 (0x46e540, 0x46e770) with the game's dt [0x55a110]: the frame before's */
+            int fire = !((float)((double)w->obj[i].mote.clock - w->vip_dt) > 0);
+            part_mote_tick(w->part, &w->obj[i].mote, w->nmote, w->vip_dt);
             if (fire && w->animlog)
                 fprintf(w->animlog, "MOTE %d %u idx=%d n=%d phase=%.4f seed=%u\n", sc->vm->time, i,
                         w->obj[i].mote.idx, w->nmote, w->obj[i].mote.phase, crt_rand_seed());
@@ -11072,7 +11087,7 @@ static void game_frame(World *w, Script *sc)
     if (w->dial) {   /* Game::Frame 0x40316d: after the objects' ticks (0x402990) and the camera */
         DialogHost h = dial_host(w);
         DialogCam gc;
-        dialog_tick(w->dial, &h, cam_obj(w, &gc), w->fdt, now);
+        dialog_tick(w->dial, &h, cam_obj(w, &gc), w->vip_dt, now);   /* [0x55a110]: the frame before's */
         dial_log_cam(w);
     }
     lf_tick(w, w->vip_dt, now);   /* Game::Frame 0x40317c: type 210's 0x45bd10 with the frame before's dt */
@@ -11118,7 +11133,7 @@ static void game_frame(World *w, Script *sc)
         snd_events_tick(w->fdt);
         snd_set_time(sc->vm->time);
     }
-    if (!(w->first_frame && w->page20)) snd_amb_tick(w->fdt);
+    if (!(w->first_frame && w->page20)) snd_amb_tick(gdt);
     if (w->animlog) snd_frame(w->fdt);
     if (w->preroll) {   /* no frame drawn: App::Frame's 0x44d1c0 would have moved them by the frames' dt; in the
                          * menus App::StateMachine draws them with dt 0 (0x408079) */
@@ -11251,7 +11266,9 @@ static void script_run(World *w, Script *sc, int32_t t)
                 }
                 /* what reads the frame before's game dt in it ([0x55a110]: the walk's classes, the particles, the
                  * fades) reads the page's, 0 (0x487a70 under App+0x190 bit 8): Level_08's type 303 ticks there with
-                 * dt 0 in the original, where the page's skipped frames left the port's 0.01 */
+                 * dt 0 in the original, where the page's skipped frames left the port's 0.01. Without the page it
+                 * is the load's frame's 0.1 s, which ticks 1..9 here spread over their own steps (the pool, the
+                 * interpolators, the walk): only her update, run once for all of it, reads it whole (her_gdt) */
                 if (w->page20) w->vip_dt = 0.0f;
                 w->frame_x = 1;
                 game_frame(w, sc);

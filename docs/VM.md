@@ -324,8 +324,25 @@ at `0x4032ef` (`0x487a70`, 0 under a page), after the players' update `0x4028b0`
 (`0x461740`, `0x49c300`, `0x48f8e0`, `0x495e00`, `0x48d700`, `0x461a50`, `0x492130`) by the frame's own. About 130
 functions read `[0x55a110]`. With the viewer's 0.01 s ticks both are the same; under `--vm-frames` they are not. The
 viewer gives the frame before's (`vip_dt`) to the VarInterpolators, the particles and, since step 108, her tool
-controllers (`0x48a2f0`, `0x48aa70`, `0x489880`: toolcmp's fade then equals the original's in every frame). The
-others are left to check one by one, each with its tool (the faces, the plants, the box, the HUD, the dialogue).
+controllers (`0x48a2f0`, `0x48aa70`, `0x489880`: toolcmp's fade then equals the original's in every frame).
+
+**Who reads which** (2026-12-16, step 175). The 98 functions that read `[0x55a110]`, by where they run
+(`out/b175/py`'s census: each reader's callers up to Game::Frame's call sites or a class slot):
+- *Before the store, so the frame before's dt* (the port's `vip_dt`): her update `0x4028b0` (`0x4030d4`: the face
+  tick `0x47bf60`, the wand list `0x455ed0` with its glows `0x48e080` and flights `0x48e6c0`, tool 3's HUD `0x48c3c0`
+  / `0x48d250`); type 111 and the bird (`0x403115`, `0x403133`); the walk's slot 6
+  ticks (the box `0x45f990`, the respawn clocks `0x465f60` / `0x46de60` / `0x46e050` / `0x46e260`, the seeds' flight
+  `0x465830` / `0x465dd0`, the motes `0x46e980`, the lock `0x4674a0`, type 27, 70, 71, 120, 303 and the others the
+  port already gave it); the swarm `0x45d190` (`0x40315e`), the dialogue `0x45c5c0` / `0x45cb80` (`0x40316d`), type
+  210's fade (`0x40317c`), the ambience `0x45b9d0` (`0x40318b`), the ripples (`0x40319a`); the script handlers of the
+  VM's tick (`0x403223`).
+- *After it, so the frame's own:* the HUD's clocks and the voice lines (`0x402d10` at `0x4032f6`, `0x4908b0`), the
+  music director and the sound events (`0x402b50` at `0x4032fd`), and what `0x487a70` calls.
+- *Not `[0x55a110]` at all:* the plants' tick `0x46ca10`, the key `0x464d90`, the wade `0x466bd0`, the base fade
+  `0x456920`, her update's own `+0x3ec` (the clock's `+0x28`, through `0x453340`): the frame's own.
+Her update runs once for the load's frame (0.1 s, ticks 1..9 in the viewer), so the frame after reads 0.1 there
+without the page (`her_gdt`); the readers the viewer steps in each of ticks 1..9 (the pool, the interpolators, the
+walk) already spread it and keep tick 9's 0.01. With page 0x20 that frame reads 0.
 
 `StrawberryRE.exe --view --vm-frames FILE` runs those frames (`vm_frames_load`, "T dt [C]" lines from the frame before
 the first at 10 on):
