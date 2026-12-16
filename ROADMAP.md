@@ -368,7 +368,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–179 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–180 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -414,7 +414,8 @@ original's. Step 178 ported type 160, the spray of rings that message 420 starts
 `--send T:ID,ARG,..` queues a script message for tests. Step 179 ported type 340, the Garden's twelve gift stands
 (`0x4643b0`, the last reader of the game's dt not ported): the seeds buy the friends, the video, the recipes and the
 songs there, with the friend's card and lines, the price at the top right, the seeds' flights and the sparkle
-`0x493ce0` (which tool 2's planting throws too). Next:
+`0x493ce0` (which tool 2's planting throws too). The report of 2026-12-16 (the rides never failed when their time ran out) was
+step 180: the scripts' poll of the time, message 348, had been dropped. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

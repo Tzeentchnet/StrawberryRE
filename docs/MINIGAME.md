@@ -22,6 +22,7 @@ Her other messages in the ride:
 | 336 | [player, n] | `0x4545d7` | the speed `+0xa90` = n; the scripts send it every tick, often from a VarInterpolator (§5) |
 | 337 | [player] | `0x45480d` → `0x47f750` | the hop (§1.3) |
 | 349 | [player, n] | `0x454599` | the time `+0xb84` = n seconds |
+| 348 | [player, var] | `0x45457a` | SENDNOW: var = `_ftol(+0xb84)` (`VM::SetVar` `0x4493e0`); see §1.6 |
 | 310 | [player, n] | `0x4547f2` | the hold `+0x278` = n / 100 s, forced (the scripts start with 0x3b9ac9ff) |
 | 311 | [player, inst, mode] | `0x45464c` | the teleport (PLAYER_MOVE.md §4), which ends with `0x47f950`: her point `+0xa80` = the instance's place. The next frame snaps it to the trajectory. MG_05's restart at 20.70 s (311 [1, 1417, 1]) puts her back 353 units this way |
 
@@ -152,6 +153,22 @@ reads entry k (−1 when unset), and `0x45ef00(s, volume, pitch)` plays it in 2D
 
 The Level_02 object type of `0x466130` / `0x4661a0` (type 370, the sound emitters: [SOUND.md](SOUND.md) §12) reads
 entries 5..9; its slot 4 asks `0x4353f0` with the same test (w = 1, mask 2).
+
+### 1.6 The time running out
+
+The time is the scripts' to end. At the start, after 349, each mini-game's script stores the time in var 5 (MG_01's
+140, 130, 118 or 110 s by the difficulty 1..4). Its object 1 (MG_03: the player is instance 0, so `0x1000000`) then
+sends SENDNOW 348 [player, var 5] every tick while its vars 6 and 10 are 0, and once var 5 is 0, that is once the
+time is below 1 s (`_ftol`, so the timer reads 0:00):
+
+- 310 [player, 9999999] holds her, and a VarInterpolator (1100) takes the speed (var 1) to 0 over 1 s;
+- var 6 = 1 (no more polls) and global 1 = 2, and the dialogue routine at the end of the script (MG_01's word 16872)
+  plays the time-up line (1061, 373, 1064);
+- 2 s later var 8 = 1: the button (SENDNOW 1175 into var 7) sends 1076 [0], the level's end `0x4079f0`, which plays
+  the mini-game again since the time is at most 0 (MENU.md §7.11).
+
+The bar's `0x47f9b0` (§1.4) also draws string 0x2001c once the time is 0. The port had no 348 until 2026-12-16
+(the playtest report: the rides never failed): var 5 kept its start value and none of this ran.
 
 ## 2. The HUD `0x4908b0`, `0x458b30`
 

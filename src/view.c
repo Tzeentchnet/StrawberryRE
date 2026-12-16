@@ -10887,6 +10887,11 @@ static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
     Script *sc = user;
     if (m->id == 1100 && sc->w) vip_start(sc->w, vm, m);
     if (m->id == 1181 && m->nargs >= 1) eko_set_var(vm, m->args[0], sc->difficulty);
+    /* 348 [player, var] (her handler's case 0x45457a): var = _ftol(+0xb84), the mini-game's time. MG_01, 03, 05 and
+     * 06 poll it each tick; at 0 she is held and stopped, the time-up dialogue plays and the button's 1076 plays the
+     * mini-game again (0x4079f0) */
+    if (m->id == 348 && m->nargs >= 2 && sc->w && (int32_t)(m->args[0] & 0xffffff) == sc->w->player_slot)
+        eko_set_var(vm, m->args[1], (int32_t)sc->w->mg_time);
     if (m->id == 482 && m->nargs >= 3 && sc->w) {   /* type 22's handler 0x464e80 */
         World *w = sc->w;
         const Obj *o = msg_obj(w, m->args[0]);

@@ -4146,3 +4146,19 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       the draw cleared the queue before the shot's frame); at 9.6 s the plant growing in its sparkle. The 60 s logs:
       14 levels byte-equal, the Garden's but for its 36 `T340MSG` lines; toolcmp's four reference runs and plantcmp's
       saved Level_07 run equal. The previous exe is out/b179/prev.exe.
+
+180. ~~The playtest report of 2026-12-16: the rides (MG_01's car chase, MG_03's butterfly, MG_05, MG_06's dream
+    boat) never failed when the time ran out, at any difficulty.~~ Done 2026-12-16 ([docs/MINIGAME.md](MINIGAME.md)
+    §1.6; src/view.c).
+    - **What it was.** The time is the scripts' to end: each ride's object 1 polls it every tick with SENDNOW 348
+      [player, var 5] (her handler's case `0x45457a`: `VM::SetVar(var, _ftol(+0xb84))`) and, at 0, holds her, takes
+      the speed to 0, plays the time-up line (global 1 = 2) and after 2 s waits for the button, whose 1076 plays the
+      mini-game again (`0x4079f0`, already ported). The port dropped 348, so var 5 kept the start time the script had
+      stored and the branch never ran.
+    - **The port.** `script_now` handles 348 for the player: `eko_set_var(var, (int32_t)mg_time)`.
+    - **Checked.** Each ride with the time set to 3 s at 15 s (`--send 15:349,16777217,3`, MG_03's player
+      16777216): she stops when the time is below 1 s (the timer at 0:00), the speed ramps to 0 and the time-up
+      dialogue starts (MG_01 at tick 2651, MG_03 2051, MG_05 2271, MG_06 1701), none of which the previous build did;
+      on MG_06 a press after it (`--press 25:enter`) ends the level with RequestLevel(0.5, 12, 1, 1), MG_06 again. The
+      60 s logs of all 15 levels are byte-equal (no ride's time runs out that early). The previous exe is
+      out/b180/prev.exe.
