@@ -46,8 +46,18 @@ set:
 
 **The hold**, slot 31 `0x4568f0`: rate 4, target 0.75, `+0x160` = `+0x161` = 1. Whatever calls it every frame keeps
 the object fading toward 0.75; the frame it stops, the tick sends it back to 0. Its one caller is the camera code at
-`0x44c9f8`: with the camera mode `[0x4ec1f0]` = 3, the object `[0x4ec204]` whose slot 8 record has bit `0x1000` is
-held. Not ported.
+`0x44c9f8`, at the end of the camera feed `0x44bc40`: after the cameras ran (`0x40c300`) it casts a ray (`0x416410`,
+mask −1) from her camera's eye pushed back 50 units (`0x4bbdac`) to her `+0xc` plus 100 (`0x4bb258`) times her
+`+0x4c` (her up), every frame while there is a player. When it hits an object (`[0x4ec1f0]` = 3), the object
+`[0x4ec204]` names is held if its class word (slot 8, `+0x164`) has `0x1000`. Message 1201 [inst, flags]
+(SetTypeInstance `0x404f44`) sets that bit for flag 4 (flags 1 and 8 set `0x800` and `0x2000`, flag 2 `+8` bit
+`0x100`; 1202 clears them): the scripts send 423 of them, all with flag 4, on MG_01 (145), MG_03 (121), MG_05 (7),
+MG_06 (145) and Level_06 (5). So the scenery between the camera and her fades to a quarter while it is in the way.
+Ported in step 172 (`feed_ray`, `clear_step` in `src/view.c`). Checked: `out/b172/py/fray.py` logs the original's ray
+(FRAY, FHIT, FHOLD); on MG_01 the port's rays (`--feed-log`) are the original's, and the objects it holds over 97 s
+are the original's, in the same order and for the same spans a tick earlier (11, 53, 434, 82, 425, 419, 105, 113).
+The byte `0x545160` that skips the whole tick is Game::Frame's copy of App+0x190 bit 3 (`0x403077`), cleared by
+the base init `0x456800`.
 
 Classes set `+0x78` on themselves or on the objects they carry: type 110's card holder (0 before it draws a card in
 front of the camera, `0x45c920`, then 10), type 310 (`0x4674a0`: 1 − its own fraction on the object of its list),
@@ -122,6 +132,7 @@ the same as before on Garden, Level_01–08, MG_02, MG_03 and MG_05.
    `0x425bd0`; `0x50c5bc` holds the parallax's packets (`0x433c5b`, the only other caller of `0x434280`)
    ([RENDER_STATES.md](RENDER_STATES.md) §2.1).
 2. Render mode 1 draw by draw: a shot on MG_05 or MG_06 with an object inside the distance cut's last 400 units.
-3. The hold (`0x4568f0`) and the camera mode 3 that calls it; the byte `0x545160`.
+3. ~~The hold (`0x4568f0`) and the camera mode 3 that calls it; the byte `0x545160`.~~ The camera feed's ray, ported
+   in step 172 (§2).
 4. The `*_2S` variants (`SKIN_BLEND_ALPHAONLY_2S`, MG_03 only) and `SKIN_BLEND_A` / `SKIN_ADD_A` (the other lists of
    `0x425c00`).

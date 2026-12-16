@@ -65,7 +65,7 @@ posed first if its pose is stale (`+0x64`). Then for each press node whose `N+4`
 
 | caller | function | ray |
 |---|---|---|
-| `0x44c9bf` | the frame's camera feed `0x44bc40` | every frame |
+| `0x44c9bf` | the frame's camera feed `0x44bc40` | every frame: from the eye pushed back 50 to 100 above her feet; it holds the object hit (FADE.md §2). Ported in step 172 |
 | `0x4519ff` | her slot 4 `0x451870` | twice a frame (her decal target) |
 | `0x4b725a` | the ground test `0x4b7210` (PLAYER_MOVE.md §8) | from 43 along her floor's normal to 2.2 below her feet |
 | `0x4b7b5f` | the sweep `0x4b7490` (PLAYER_MOVE.md §8) | the head check |

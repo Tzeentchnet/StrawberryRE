@@ -197,6 +197,9 @@ typedef struct {
     float fade;              /* +0x7c: 0, or how far into the last 400 units before the cut */
     float clear;             /* +0x78: how far faded out (0 = opaque), moved toward clear_to by the tick 0x456920 */
     float clear_to, clear_rate; /* +0x158, +0x15c: message 320's target (n / 100) and 321's rate (n / 100 per s) */
+    uint8_t hold0, hold1;    /* +0x160, +0x161: the camera's hold (slot 31 0x4568f0) of the last frame and of this one */
+    uint32_t cword;          /* the class word's (+0x164, slot 8) bits that message 1201 sets and 1202 clears: 0x800,
+                              * 0x1000 (the camera's hold, 0x44c9ef), 0x2000 */
     uint8_t gone;            /* +8 bit 0x40: faded past 0.9 (clear_tick_all); the floor and wall queries skip it */
     uint8_t moves;           /* +8 bit 0x20, as far as ported: the dream plant (0x46c9b5) and its leaves (360); dyn_list */
     int drawn;               /* +8 bit 0x80 this frame */
@@ -455,6 +458,7 @@ typedef struct {
     PoseCacheEntry *pc;      /* the pose cache 0x50cce8: PC_N entries, bucket after bucket (pc_test, pc_keep) */
     uint32_t pc_use;         /* its LRU order: an entry's use is the count when it was last taken or hit */
     int her_ran;             /* her update (or the ride's frame) ran in this frame's class_tick: her_recell */
+    int feed_log;            /* --feed-log: FRAY lines (feed_ray) in --anim-log */
     uint32_t *cell_stamp;    /* per .gel cell, the wall query whose flood reached it last (cell+4, 0x4ec21c) */
     int32_t *wall_cell;      /* the cells the wall query's flood listed (0x4ec210 / 0x4ec20c) */
     int32_t wall_inst;       /* 0x4ec204 after a wall hit of type 3: the object's slot */
@@ -2088,13 +2092,15 @@ static void traj_step(World *w, Obj *o, float now)
                 o->rows[0][3], o->rows[1][3], o->rows[2][3]);
 }
 
-/* The queries of the base class (the floor 0x438bd0, the walls, the ray) call slot 3 when +0x64 is not this frame's,
- * so the clock 0x4438a0 moves an instance along its path (0x43fe40) before they test it. The port's queries pose
- * without the clock; for an instance with a path it runs here (its bit 0x20 keeps it from the relink) */
+/* The queries of the base class (the floor 0x438bd0, the walls, the ray 0x439210 at 0x43926b, the volumes) call slot 3
+ * (1) when +0x64 is not this frame's, so the clock 0x4438a0 moves an instance along its path (0x43fe40) and relinks it
+ * (step 172: the camera feed's ray poses Level_04's 261 so, after her tools) before they test it. Not for the classes
+ * whose slot 3 is the stub 0x402ff0 (slot3_stub), unless it has a path */
 static int obj_clock(World *w, int32_t slot, float now);
 static void traj_fresh(World *w, Obj *o, float now)
 {
-    if (o->pgen != w->pose_gen && w->ins.model[o->model].inst[o->inst].traj) obj_clock(w, (int32_t)(o - w->obj), now);
+    if (o->pgen != w->pose_gen && (w->ins.model[o->model].inst[o->inst].traj || !slot3_stub(o->type)))
+        obj_clock(w, (int32_t)(o - w->obj), now);
 }
 
 /* 0x4169e0: the floor under p. The world's (0x416ad0), then each instance named by the .col refs of the cells it
@@ -7792,9 +7798,10 @@ static void class_tick(World *w, float now, int mode)
 
 /* The fade, in the base tick 0x456920 (slot 6 of 0x4bbc0c; the classes' own ticks call it too: the player 0x44a690,
  * the sphere classes 0x466390, types 11, 60, 130, 150, 200, 270): +0x78 moves toward +0x158 by dt x +0x15c and stops
- * there. The draw then gives the object the alpha (1 - +0x78)(1 - +0x7c) (0x442790). Not ported: the hold of slot 31
- * 0x4568f0 (target 0.75 at 4 per s while something calls it every frame, else back to 0 at 4 per s), which the camera
- * code 0x44c9f8 calls on the object in front of it. Crossing 0.9 upward sets +8 bit 0x40 and crossing it downward
+ * there. The draw then gives the object the alpha (1 - +0x78)(1 - +0x7c) (0x442790). First, the hold of slot 31
+ * 0x4568f0 (target 0.75 at 4 per s while the camera feed's ray hits the object every frame, feed_ray): when +0x161 is
+ * clear and +0x160 set it ends (0x4568c0(0, 0) at 4 per s); +0x160 = +0x161, +0x161 = 0. The whole tick is skipped
+ * while the byte 0x545160 (Game::Frame's copy of App+0x190 bit 3, 0x403077) is set. Crossing 0.9 upward sets +8 bit 0x40 and crossing it downward
  * clears it: the queries of the base class (the floor 0x438bd0, the walls 0x439950 and 0x438520, 0x439210, 0x43c180,
  * 0x43ca80) skip such an object, so one faded out can no longer be stood on. The draw does not test it (0x402f4c).
  * The original ticks the frame's listed objects (0x402990), the viewer every attached one. A plain .ins instance
@@ -7803,6 +7810,8 @@ static void class_tick(World *w, float now, int mode)
 static void clear_step(Obj *o, float dt)
 {
     float old = o->clear;
+    if (!o->hold1 && o->hold0) o->clear_rate = 4, o->clear_to = 0;   /* the hold ended: 0x4568c0(0, 0) at 4 per s */
+    o->hold0 = o->hold1, o->hold1 = 0;
     if (o->clear < o->clear_to) {
         o->clear += dt * o->clear_rate;
         if (o->clear > o->clear_to) o->clear = o->clear_to;
@@ -10071,6 +10080,16 @@ static void script_drain(World *w, Script *sc)
         case 320:   /* [obj, n], the base handler 0x456a40 -> slot 29 0x4568c0(n * 0.01, 0): fade toward n % (100 =
                      * gone), no snap; the tick moves +0x78 there */
             if (m->nargs >= 2) o->clear_to = (float)m->args[1] * 0.01f;
+            o->hold0 = o->hold1 = 0;   /* 0x4568c0 clears +0x160 and +0x161 */
+            break;
+        case 1201: case 1202:   /* [inst, flags], SetTypeInstance 0x404ea0 (0x404f44, 0x404ed8): on the class word
+                                 * slot 8 gives (none for a plain instance, 0x472f20), flags 1, 4 and 8 set (1201) or
+                                 * clear (1202) 0x800, 0x1000 and 0x2000; flag 2 sets or clears +8 bit 0x100. The
+                                 * scripts send 1201 with 4 only: 423 on MG_01, MG_03, MG_05, MG_06 and Level_06 */
+            if (m->nargs >= 2 && o->type != 0xFFFFFFFFu) {
+                uint32_t f = (uint32_t)m->args[1], b = (f & 1 ? 0x800u : 0) | (f & 4 ? 0x1000u : 0) | (f & 8 ? 0x2000u : 0);
+                o->cword = m->id == 1201 ? o->cword | b : o->cword & ~b;
+            }
             break;
         case 321:   /* [obj, n], 0x456a40 -> slot 28 0x4065d0: the fade's rate +0x15c = n * 0.01 per second */
             if (m->nargs >= 2) o->clear_rate = (float)m->args[1] * 0.01f;
@@ -10150,6 +10169,8 @@ static void script_drain(World *w, Script *sc)
             break;
         case 1200:
             o->type = m->args[1];
+            o->cword = 0;   /* a new object: its ctor's word */
+            o->hold0 = o->hold1 = 0;
             obj_detach(w, slot);
             class_start(w, o);
             if (o->type == 5 && o->model >= 0) {   /* WAY_2D: its ctor 0x46e9f0 lists it (way.h) */
@@ -10562,6 +10583,45 @@ static float frame_now(const World *w, const Script *sc)
     return (float)sc->vm->time * 0.01f - (w->frame_x ? 0.0025f : 0.0f) + (w->vf_off < 0.009f ? w->vf_off : 0.009f) * 0.5f;
 }
 
+/* The end of the camera feed 0x44bc40 (0x44c83c..0x44c9f8), after the cameras ran (0x40c300): a ray (0x416410, mask -1)
+ * from her camera's eye (0x40c070 on her slot 0xd4's, (0, 0, 0) before its first motion) pushed back 50 units, to
+ * her +0xc plus 100 times her +0x4c (her up, (0, 1, 0)), every frame while there is a player. It poses what it tests
+ * (slot 3 when stale: Level_04's 261). When it hits an object (type 3) whose class word has 0x1000 (message 1201's
+ * flag 4), that object's slot 31 0x4568f0 holds it: +0x15c = 4, 0x4568c0(0.75, 0), +0x160 = +0x161 = 1, so it
+ * fades toward 0.75 while the ray keeps hitting it, and back to 0 at 4 per s the frame after (clear_step).
+ * out/b172/py/fray.py logs the original's (FRAY, FHIT, FHOLD); --anim-log the port's */
+static void feed_ray(World *w, Script *sc)
+{
+    if (w->player_slot < 0 || !w->obj) return;
+    static const float origin[3] = { 0, 0, 0 };
+    const float *e = cam_live(&w->camera) ? cam_cur(&w->camera)->eye : origin;
+    const float *f = w->player.pos;
+    const float B[3] = { f[0], f[1] + 100.0f, f[2] };   /* her +0x4c x 100 (0x4bb258) */
+    float d[3] = { B[0] - e[0], B[1] - e[1], B[2] - e[2] };
+    float l1 = sqrtf((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]) + 50.0f;
+    float l2 = sqrtf((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]);
+    if (l2 > 0) {
+        float inv = 1.0f / l2;
+        for (int k = 0; k < 3; k++) d[k] = d[k] * inv;
+    }
+    const float s = -l1;
+    const float A[3] = { d[0] * s + B[0], d[1] * s + B[1], d[2] * s + B[2] };
+    GelRay r;
+    ray_test(w, A, B, frame_now(w, sc), &r);
+    int held = -1;
+    if (r.type == 3 && r.inst < w->ins.nslots) {
+        Obj *o = &w->obj[r.inst];
+        if (o->type != 0xFFFFFFFFu && (o->cword & 0x1000)) {
+            o->clear_rate = 4, o->clear_to = 0.75f;
+            o->hold0 = o->hold1 = 1;
+            held = (int)r.inst;
+        }
+    }
+    if (w->animlog && w->feed_log)
+        fprintf(w->animlog, "FRAY %d %.4f %.4f %.4f %.4f %.4f %.4f %d %.5f %d %d\n", sc->vm->time, A[0], A[1], A[2],
+                B[0], B[1], B[2], r.type, r.frac, r.type == 3 ? (int)r.inst : -1, held);
+}
+
 /* The cameras' step of a frame (0x4025d0, after the players' update and before the list): see script_run. paused:
  * a frame under page 0x20 (App+0x190 bit 8), whose cameras run with dt 0 (docs/VM.md §5) */
 static void cam_frame(World *w, Script *sc, int paused)
@@ -10597,6 +10657,7 @@ static void cam_frame(World *w, Script *sc, int paused)
                 fprintf(w->animlog, "STICK %d %d\n", sc->vm->time, w->cam_stick), w->cam_stick_log = w->cam_stick;
         }
     }
+    feed_ray(w, sc);
 }
 
 /* Game::Frame 0x403228, after its VMFrame: App+0x17c counts the frames down (page 0x20's confirm sets 5, 0x40818d);
@@ -11654,6 +11715,7 @@ static int obj_bit20(const World *w, int32_t slot)
  * sector's head only in the frame its pose is filed, and not again while the entry lasts (FORMAT_INS.md §9.1) */
 static int pc_test(World *w, Obj *o);
 static void pc_keep(World *w, Obj *o);
+
 static int obj_clock(World *w, int32_t slot, float now)
 {
     Obj *o = &w->obj[slot];
@@ -12827,6 +12889,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     double setpos_t = -1;    /* --set-pos */
     int32_t list_log[8] = { 0 };   /* --list-log */
     int nlist_log = 0;
+    int feed_log = 0;   /* --feed-log */
     uint32_t soft_log[8] = { 0 };   /* --soft-log */
     int nsoft_log = 0;
     int ride_log = 0;   /* --ride-log */
@@ -12906,6 +12969,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                             &setpos_more[nsetpos_more][1], &setpos_more[nsetpos_more][2]) != 4)
                     break;
         }
+        else if (!wcscmp(a, L"--feed-log")) feed_log = 1;   /* a test: the camera feed's ray, FRAY in --anim-log */
         else if (!wcscmp(a, L"--list-log") && i + 1 < argc) {   /* S[,S..], a test: the frame's list at VM time S */
             for (wchar_t *q = argv[++i]; *q && nlist_log < 8;) {
                 list_log[nlist_log++] = (int32_t)lround(wcstod(q, &q) * 100);
@@ -13281,6 +13345,7 @@ next_level:
     w.setpos_t = setpos_t;
     memcpy(w.list_log, list_log, sizeof list_log);
     w.nlist_log = nlist_log;
+    w.feed_log = feed_log;
     memcpy(w.soft_log, soft_log, sizeof soft_log);
     w.nsoft_log = nsoft_log;
     w.ride_log = ride_log;

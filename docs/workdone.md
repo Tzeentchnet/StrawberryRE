@@ -3948,3 +3948,27 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       presses' pose). rand() draws in 30 s against the census: Level_01 11965 (orig 11968, was 11969), Level_03 5596
       (5607, 5603), Level_04 16053 (16077, 16057), Level_07 6482 (6206, 6475), Level_08 21262 (21247, 21245). The
       previous exe is out/b171/prev.exe.
+172. ~~The camera feed's ray (`0x44c9bf`) and the hold it calls (slot 31 `0x4568f0`, [docs/FADE.md](FADE.md) §6
+    item 3).~~ Done 2026-12-15 ([docs/FADE.md](FADE.md) §2, [docs/RAY.md](RAY.md) §4, [docs/VM.md](VM.md),
+    [docs/FORMAT_INS.md](FORMAT_INS.md) §9.1).
+    - **The ray.** The end of `0x44bc40`, after the cameras ran: from her camera's eye pushed back 50 units to her
+      `+0xc` plus 100 times her `+0x4c` (up), mask −1, every frame while there is a player (`out/b172/py/fray.py`
+      logs it: FRAY, FHIT, FHOLD). `feed_ray` at the end of `cam_frame`; `--feed-log` writes the port's FRAY lines.
+    - **The hold.** A hit object (type 3) whose class word has `0x1000` gets slot 31: rate 4, target 0.75, `+0x160`
+      = `+0x161` = 1; the tick ends the hold the frame after the ray stops hitting it (`clear_step`). Message 320
+      clears both flags. The bit comes from message 1201 [inst, flags] (`0x404f44`: flags 1, 4, 8 set `0x800`,
+      `0x1000`, `0x2000`, flag 2 `+8` bit `0x100`; 1202 `0x404ed8` clears them), which the port ignored: 423 in the
+      scripts, all flag 4, on MG_01, MG_03, MG_05, MG_06 and Level_06 (`out/b172/py/m1201.py`). The byte `0x545160`
+      that skips the fade tick is App+0x190 bit 3 (`0x403077`).
+    - **The queries' clock.** `traj_fresh` now runs slot 3 for every stale object but the classes with the stub slot
+      3, as `0x439210` (`0x43926b`) and the other queries do (step 171's entry said so; the change was not in it).
+      So the ray relinks Level_04's 261 after her tools.
+    - **Checked.** MG_01 over 97 s: the port's rays equal the original's (A, B, the hit and its fraction), and the
+      objects held are the original's in order, each for the same span a tick earlier (11, 53, 434, 82, 425, 419, 105,
+      113). Level_04's lists (`out/b170/py/ltr.py`) equal the original's, order included, at 0.10, 0.20, 0.22, 0.29
+      and 0.30 s (0.17: 266 and 168 of sector 29 swapped). Level_03 `pickfxcmp --list-at 0.5,1,2,3`: the same sets,
+      the longest common order 126/125/129/125 of 171 (step 171: 122/119/120/122). toolcmp and the `--frames`
+      suite equal to step 171's. 60 s logs: 11 levels byte-equal; Level_01, 03, 07 and 08 differ only in the paths'
+      first TRAJF line, now at tick 1 instead of 9 (the original clocks them in its frames at time 0: the clock
+      `0x4438a0` on Level_01's 1766 and 1064 in frames 0 to 3, `out/b172/py/tj.py`). The previous exe is
+      out/b171/new.exe.

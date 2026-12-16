@@ -399,7 +399,8 @@ The VM does not tick while a menu is open (App `+0x190` bit 3), or while the win
 
 `Game::DrainMessages` (`0x402640`) walks the queue in order:
 
-- ids **1200..1300** go to **`SetTypeInstance` `0x404ea0`**;
+- ids **1200..1300** go to **`SetTypeInstance` `0x404ea0`** (1200 [inst, type] makes the class object; 1201 and 1202 [inst, flags] set
+  and clear bits of its class word, flag 4 the camera's hold, [FADE.md](FADE.md) §2; the others do nothing);
 - every other id goes to **`Game::RouteMessage` `0x401c40`**.
 
 A record the router returns true for is **deferred** (`0x401b20`) and retried each frame (`0x401b70`). Message 6

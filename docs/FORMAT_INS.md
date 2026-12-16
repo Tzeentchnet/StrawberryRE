@@ -531,15 +531,19 @@ Ported to C in `src/view.c` (step 171, `pc_test`, `pc_keep`). The clock `0x4438a
 So a still object leaves its sector's head after the frame it is first kept, and the cull's walk no longer flips the
 order of the still objects every frame. Other posers that call slot 3 when stale: the queries (floor `0x438bd0`,
 walls, the ray `0x439210`, the volumes `0x437fd0`), the markers `0x4372c0` (`0x43732e`), and the camera feed's ray
-(`0x44bc40` at `0x44c9bf`, `0x416410`: from the eye to 100 units above her, every frame; not ported, so Level_04's
-261 is posed in a different place of the order).
+(`0x44bc40` at `0x44c9bf`, `0x416410`: from the eye to 100 units above her, every frame, after her tools; ported in
+step 172, [FADE.md](FADE.md) §2). The port's queries clock a stale object through `traj_fresh` (step 172: every
+class but those with the stub slot 3; before, only the instances with a path), so the ray relinks Level_04's 261
+after her tools as the original does.
 
 **Checked** against the original's lists (`tools/pickfxcmp.py --list-at`, and `out/b170/py/ltr.py` on Level_04).
 Level_04 from 0 to 0.30 s: the same set at every walk (before, tools 44, 50 and 51 were missing at 0.10: her tools'
 tick now runs before the list, in the controllers' order +0xc7c, +0xc98, +0xcb8), the order equal up to object 261.
 Level_03 at 0.5, 1, 2 and 3 s: the same sets; the longest common order 122, 119, 120 and 122 of 171 (81, 92, 88 and 83
 before). The soft presses still come in the reverse of the original's order there (open). The `.ins` cameras are
-left out of the port's lists (§9): Level_04's 896 is one.
+left out of the port's lists (§9): Level_04's 896 is one. With the camera feed's ray (step 172) Level_04's lists equal
+the original's, order included, at 0.10, 0.20, 0.22, 0.29 and 0.30 s (0.17: two objects of sector 29 swapped; 0: the
+confirm page's walks, machine-timed), and Level_03's longest common order is 126, 125, 129 and 125 of 171.
 
 
 ## 10. Volumes: the player's volume test

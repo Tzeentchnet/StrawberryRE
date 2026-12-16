@@ -368,7 +368,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–171 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–172 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -394,8 +394,10 @@ reproduce. Step 170 took her shadow away during the VM's hold and built the list
 from (0, 0, 0), as the original: Level_04 steps 3 of its 31 NPCs there, Level_05 none. Step 171 ported the pose
 cache and the kept sphere (a still object is posed and relinked once, not every frame), her re-cell once a frame and
 her tools' tick before the list: Level_04's lists hold the original's objects at every walk (896 is a camera).
-Next: the camera feed's ray (`0x44c9bf`, which poses Level_04's 261 every frame) and the occluder hold (slot 31
-`0x4568f0`, [docs/FADE.md](docs/FADE.md)); the soft presses' order on Level_03's list. Then:
+Step 172 ported the camera feed's ray (`0x44c9bf`) and the hold it puts on the scenery in the way (slot 31
+`0x4568f0`, message 1201's flag 4: the mini-games' and Level_06's objects fade to a quarter between the camera and
+her); with it Level_04's lists equal the original's, order included, from 0.10 s. Next: the soft presses' order on
+Level_03's list. Then:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
