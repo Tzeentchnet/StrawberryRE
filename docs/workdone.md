@@ -3990,3 +3990,29 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       `--frames` suite's summaries equal to step 172's. 60 s logs: 11 levels byte-equal; Level_01, 03, 07 and 08 add
       the paths' clock at tick 9 (TRAJF; the original clocks them in its frames at time 0, step 172), and Level_01
       swaps two NOCOL lines at 10. The previous exe is out/b173/prev.exe.
+174. ~~The rest of Level_03's list order (step 173's open items: the blowers 1052 and 888, the box 1402, sectors 36, 38
+    and 45).~~ Done 2026-12-16 ([docs/FORMAT_INS.md](FORMAT_INS.md) §9, §9.1, [docs/WIND.md](WIND.md) §3).
+    - **The blowers.** The sphere cull `0x466430` ends (`0x4665d3`) as the base cull's `0x435897`: slot 3 when the
+      frustum and distance tests passed and the object was not posed in this frame. The port's sphere cull posed only
+      models with mesh or hull nodes (`0x4664dd`), so it never posed the type 170 blowers. Their tick `0x46a280`
+      writes `+0xc4` = −1 first (`0x46a28f`), so the clock never takes a cached pose for them; the original's walk
+      runs it in the frames under page 0x20 too (`+0xc4` = −1 from the second frame at time 0, `out/b174/py/ctr.py`,
+      which logs slot 3's, the clock's and message 3's callers with the cache fields). `obj_cull` now clocks a
+      sphere-class object at its end, and `class_tick` writes the blowers' speed for every listed one, the page's
+      frames included.
+    - **Which frame's list.** `tools/pickfxcmp.py` read the original's list in `0x487a70`, after the frame's VMFrame
+      (`0x4032ef` after `0x403223`), where the time is already the next tick's: its OLIST t was the list of the frame
+      before the first frame at t (`out/b174/py/ptr.py`: pickfxcmp's run with the relinks per frame), the port's the
+      list of that first frame, written twice for two frames at one time. For what is posed every frame that is one
+      flip: step 173's "presses in the original's order" on the saved run compared two frames. The tool now reads it
+      at the walk `0x402990` (as `out/b170/py/ltr.py`), and the port writes it once.
+    - **1402 and the groups.** 1402's animation starts with message 3 from the tick at 0.50 s (`DELAY 50` in its
+      init), and the next frame's cull poses it: on both sides. Read at the right frame, every difference left in
+      sectors 32, 34, 44, 45 and 46 is the groups posed every frame at the other parity (`out/b174/flipcmp.py ORIG
+      VIEW LEVEL`), the machine's count of page 0x20's frames (step 173): the saved run and fresh F2 at the other
+      parity, fresh F1 and F3 at the port's.
+    - **Checked.** Fresh Level_03 run F3 (`tools/pickfxcmp.py Level_03 --frames --list-at
+      0.49,0.5,0.51,0.52,0.53,1,2,3`): the port's lists equal the original's, order included, at all eight times (171
+      of 171; the previous build 169..170, 1052 and 888 out of place); the saved run, F1 and F2: per sector equal or
+      flipped, nothing else. toolcmp and the `--frames` suite's summaries equal to step 173's; 60 s logs of all 15
+      levels byte-equal. The previous exe is out/b174/prev.exe.

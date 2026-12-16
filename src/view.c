@@ -7372,9 +7372,13 @@ static void class_tick(World *w, float now, int mode)
          * no puff in the original's first 10 s (tools/randcount.py), where the port would tick them all there */
         if (o->type == 280 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             jet_tick(w, o, now);
-        /* the blowers tick as the jets, the frame's listed ones */
-        if (o->type == 170 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
-            wind_tick_obj(w, o);
+        /* the blowers tick as the jets, the frame's listed ones. Their slot 6 0x46a280 first writes +0xc4 = -1
+         * (0x46a28f): the original's walk runs it in the frames under page 0x20 too (+0xc4 = -1 in the second frame
+         * at time 0, out/b174/py/ctr.py), so the cull poses them from then on (obj_cull, 0x4665d3) */
+        if (o->type == 170 && o->sector >= 0 && w->stamp && o->stamp == w->stamp) {
+            w->astate[o->model][o->inst].speed = -1.0f;   /* +0xc8 kept */
+            if (!(w->first_frame && w->page20)) wind_tick_obj(w, o);
+        }
         /* the pinwheels too, and the lightning marks and the bags (types 360, 130) */
         if (o->type == 240 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
             spin_tick_obj(w, o);
@@ -11611,8 +11615,12 @@ static void tick_list(World *w)
     npc_unlisted(w);
     spin_unlisted(w);
     hive_unlisted(w);
+    /* OLIST t n slot:sector .. in the list's order (tools/pickfxcmp.py, out/b170/py/ltr.py): the list of the first
+     * frame at S or later, as the original's at its walk 0x402990; once (a second frame at the same time wrote it
+     * again before step 174) */
     for (int k = 0; w->animlog && w->vm && k < w->nlist_log; k++)
-        if (w->list_log[k] == w->vm->time) {   /* OLIST t n slot:sector .. in the list's order (tools/pickfxcmp.py) */
+        if (w->list_log[k] <= w->vm->time) {
+            w->list_log[k] = INT32_MAX;
             fprintf(w->animlog, "OLIST %d %u", w->vm->time, w->nlisted);
             for (uint32_t i = 0; i < w->nlisted; i++)
                 fprintf(w->animlog, " %d:%d", w->listed[i], w->obj[w->listed[i]].sector);
@@ -12052,7 +12060,11 @@ static int obj_cull(World *w, Obj *o, const Mat4 *vp, float xs, float ys, const 
         if (!in_frustum(vp, xs, ys, md->inst[o->inst].pos, cr)) return 0;
         if ((md->nmesh || md->nhull) && !slot3_stub(o->type))   /* 0x4664dd: in view, slot 3 (1) */
             obj_clock(w, (int32_t)(o - w->obj), now);
-        return distance_cut(w, o, eye);
+        if (!distance_cut(w, o, eye)) return 0;
+        /* 0x4665d3: passed, slot 3 (1) when not posed in this frame, as the base cull's 0x435897: so a model with
+         * no mesh (Level_03's blowers 1052 and 888, type 170) is posed and relinked while it is in view */
+        if (!slot3_stub(o->type)) obj_clock(w, (int32_t)(o - w->obj), now);
+        return 1;
     }
     const int32_t slot = (int32_t)(o - w->obj);
     if (!md->nmesh && !md->nhull) {   /* 0x4355ab -> 0x435897: slot 3 (1) when not posed in this frame, then in */

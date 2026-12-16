@@ -53,7 +53,11 @@ In the scripts:
 
 It runs for the frame's listed objects, with the game's dt `[0x50d174]+0x28`:
 
-1. `+0xc4` = −1.
+1. `+0xc4` = −1 (the clock's speed; `+0xc8` is kept). Its animation then runs backwards, so the clock never takes a
+   cached pose for it ([FORMAT_INS.md](FORMAT_INS.md) §9.1), and the sphere cull's end (`0x4665d3`) poses and relinks it
+   in every frame it is in view. The walk runs it under page 0x20 too: `+0xc4` is −1 from the second frame at time 0
+   (step 174, `out/b174/py/ctr.py`). Ported (`class_tick`): the port writes it for every listed blower, the frames
+   under page 0x20 included, where it skips the rest of the tick.
 2. When the strength `+0x19c` is not its target: toward a target under 5 it falls by dt × rate and stops at 0;
    otherwise it rises by dt × rate and stops at 100.
 3. `0x466380(+0x198)`: the sphere's radius `+0x170` becomes the length.
@@ -192,5 +196,4 @@ blower).
 
 ## 8. Not ported
 
-- `+0xc4` = −1 in the tick: nothing the port runs reads it.
 - The other bits of the class word `+0x164`.

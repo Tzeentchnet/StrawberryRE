@@ -36,6 +36,7 @@ BP_BURST = 0x4954f0       # (at, id)
 BP_DASH = 0x495781        # 0x495620 at u >= 0.2 with +0x5c set (esi = the particle)
 BP_CAUGHT = 0x452110      # her update 0x451e10, after 0x454d40 (ebp = the player)
 BP_FRAME = 0x487abf       # 0x487a70, just after the pool's walk 0x48d700
+BP_WALK = 0x402990        # the walk of the frame's list, before the frame's VMFrame (--list-at)
 POOL = 0x5cd0cc
 IMAGES = 0x50ba1c
 SEED = 0x4d2470
@@ -118,13 +119,6 @@ def run_original(a, path):
                 out.write('EYE %d %s\n' % (t, v3(vec(cam + 0x38))))
             gel = dbg.u32(OBJECTS)
             table = dbg.u32(gel + 0x40)
-            while st['list_at'] and t >= st['list_at'][0]:   # OLIST t n slot:sector .. (+4 & 0xffffff, +0x1c)
-                st['list_at'].pop(0)
-                o, ent = dbg.u32(gel + 0x44), []
-                while o and len(ent) < 5000:
-                    ent.append('%d:%d' % (dbg.u32(o + 4) & 0xffffff, struct.unpack('<i', dbg.read(o + 0x1c, 4))[0]))
-                    o = dbg.u32(o + 0x2c)
-                out.write('OLIST %d %d %s\n' % (t, len(ent), ' '.join(ent)))
             listed, o, n = set(), dbg.u32(gel + 0x44), 0
             while o and n < 5000 and watch:   # the frame's list (+0x44, next +0x2c) the walk 0x402990 ticks
                 listed.add(o)
@@ -179,6 +173,27 @@ def run_original(a, path):
         dbg.pre_bps[BP_DASH] = on_dash
         dbg.pre_bps[BP_CAUGHT] = on_caught
         dbg.pre_bps[BP_FRAME] = on_frame
+
+        def on_walk(ctx):   # OLIST t n slot:sector .. (+4 & 0xffffff, +0x1c): the frame's own list at its walk, before
+            # its VMFrame (0x487a70 runs after it, where the time is already the next tick's: one frame later)
+            if not st['lvl'] or st['done'] or not st['list_at']:
+                return
+            t = dbg.u32(vmtrace.VAR_TIME)
+            if t < st['list_at'][0]:
+                return
+            gel = dbg.u32(OBJECTS)
+            o, ent = dbg.u32(gel + 0x44), []
+            while o and len(ent) < 5000:
+                ent.append('%d:%d' % (dbg.u32(o + 4) & 0xffffff, struct.unpack('<i', dbg.read(o + 0x1c, 4))[0]))
+                o = dbg.u32(o + 0x2c)
+            while st['list_at'] and t >= st['list_at'][0]:
+                st['list_at'].pop(0)
+                out.write('OLIST %d %d %s\n' % (t, len(ent), ' '.join(ent)))
+        if BP_WALK in dbg.pre_bps:
+            prev_walk = dbg.pre_bps[BP_WALK]
+            dbg.pre_bps[BP_WALK] = lambda ctx: (on_walk(ctx), prev_walk(ctx))[1]
+        else:
+            dbg.pre_bps[BP_WALK] = on_walk
 
     argv = [a.gamedir, '--level', a.level, '--seconds', str(a.seconds + 90), '--quiet-ticks',
             '--out', os.path.join(a.out, 'trace_pickfx_%s.txt' % a.level)]
@@ -295,7 +310,7 @@ def main():
                     help='slots whose +0x174 and place on the frame\'s list the original\'s run logs (PSEEN, PLIST)')
     ap.add_argument('--list-at', default='',
                     help='S[,S..]: both runs write the frame\'s whole list (OLIST, slot:sector in its order) at the '
-                         'first walk from VM time S')
+                         'first walk from VM time S (the original\'s at 0x402990, before its VMFrame)')
     a = ap.parse_args()
     if a.set_pos is None and a.level.lower() == 'level_01':
         a.set_pos = '14:2934.14,120,-1.10'

@@ -420,7 +420,10 @@ the clock `0x4438a0`:
   - the list's cull. The base cull `0x435590` poses a model with neither mesh nor hull nodes when stale and passes
     it; the others it poses (`0x435897`) only when the frustum and distance tests pass, and an object whose sphere is
     kept (`+0xac` = 1, §9.1) is not posed for its sphere either. The sphere
-    cull `0x466430` calls slot 3 (`0x4664dd`) when the sphere is in view and the model has mesh or hull nodes;
+    cull `0x466430` calls slot 3 (`0x4664dd`) when the sphere is in view and the model has mesh or hull nodes, and
+    again at its end (`0x4665d3`, as `0x435897`) when the frustum and distance tests passed and the object was not
+    posed in this frame: so the blowers (type 170, a model with no mesh) are posed and relinked while in view
+    (step 174; the port posed them never);
   - the walk's second loop: slot 3 of each listed object whose cull passed (`+8 & 0x80`), in the list's order.
 - **What it does to the order.** Objects posed in the cull's walk go to their sector's head in the sector's order, so
   they reverse it every frame; their order on the list depends on how many frames the original has drawn. Objects
@@ -554,11 +557,27 @@ then 10A, 12D, 22A). How many such frames there are is the machine's: 28, 29, 30
 fresh runs had the presses in opposite orders at 0.51 s. The trace's `# F` lines do not count them (five at time 0),
 so `--frames` cannot replay that parity. The port's tick 9 under page 0x20 is a frame of its own (the one that
 closes the page, or with `--vm-frames` one more of the page's) and now counts as one (`game_frame`'s `pose_gen`; it
-shared tick 1's before, so its cull posed nothing and the flips lost a step). With that, step 172's saved Level_03
-run lists the presses in the original's order at 0.5, 1, 2 and 3 s, and the longest common order is 170, 169, 166
-and 161 of 171. Left: the type 170 blowers 1052 (sector 45, from 0.5 s) and 888 (sector 26, from 2 s), which have no
-mesh, so the cull poses them by its other path (`0x435897`); 1402 against 1401 (model 38) from 1 s; and at 3 s the
-groups in sectors 36, 38 and 45.
+shared tick 1's before, so its cull posed nothing and the flips lost a step).
+
+**Which frame's list.** Until step 174 `tools/pickfxcmp.py` read the original's list in `0x487a70` (`0x4032ef`), which
+runs after the frame's VMFrame (`0x403223`) has set the time for the next tick: its "OLIST t" was the list of the
+frame before the first frame at t, and the port's the list of that first frame (twice when two frames share the
+time). For the objects posed in every frame that is one flip, so step 173's reading of the saved run (the presses
+in the original's order) compared two frames. pickfxcmp now reads it at the walk `0x402990`, as `out/b170/py/ltr.py`
+does, and the port writes it once. Read so, the saved run and a fresh one (out/b174/F2) hold the groups posed every
+frame (sectors 32, 34, 44, 45, 46) at the other parity than the port's, and two fresh runs (F1, F3) at the port's:
+the machine's count of page 0x20's frames, as above.
+
+**The blowers** (type 170, 1052 in sector 45 and 888 in sector 26; step 174). Their model has no mesh, so the sphere
+cull's first pose (`0x4664dd`) skips them, but its end (`0x4665d3`) poses them when they pass, and their tick writes
+the speed `+0xc4` = −1 (`0x46a28f`), so the clock never takes a cached pose for them: from the second frame at time 0
+they are posed and relinked in every frame they are in view and join the flips of their sectors (1052 among 1161 ..
+1167). The port posed them never. With both ported, a fresh Level_03 run (`tools/pickfxcmp.py Level_03 --frames
+--list-at 0.49,0.5,0.51,0.52,0.53,1,2,3`, out/b174/F3) lists every object in the original's order at all eight
+times (171 of 171; the previous build 169 or 170 of 171, 1052 and 888 out of place), and the saved run and F1, F2
+differ from the port only by the flips' parity (`out/b174/flipcmp.py ORIG VIEW LEVEL`: per sector equal, flipped, or
+other; none other). 1402 (model 38, its animation started by message 3 at 0.5 s) joins the presses' flips from the
+frame after; whether it then sits next to 1401 or at the other end follows the same parity.
 
 
 ## 10. Volumes: the player's volume test

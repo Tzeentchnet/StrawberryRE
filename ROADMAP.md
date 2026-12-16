@@ -368,7 +368,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–173 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–174 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -398,8 +398,10 @@ Step 172 ported the camera feed's ray (`0x44c9bf`) and the hold it puts on the s
 `0x4568f0`, message 1201's flag 4: the mini-games' and Level_06's objects fade to a quarter between the camera and
 her); with it Level_04's lists equal the original's, order included, from 0.10 s. Step 173 found that the soft
 presses' order flips with every frame, so in the original it follows the machine-timed count of page 0x20's frames,
-and counted the port's tick 9 under the page as a frame: Level_03's saved run lists them in the original's order.
-Next: the rest of Level_03's list order (the type 170 blowers 1052 and 888, the box 1402). Then:
+and counted the port's tick 9 under the page as a frame. Step 174 ported the sphere cull's last pose and the blowers'
+speed (type 170 is posed and relinked while in view) and read the original's list at its walk, not after its VMFrame
+(one frame later): a fresh Level_03 run's lists equal the original's, order included, and the others differ only in
+the parity of the groups posed every frame, which is the machine's. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
