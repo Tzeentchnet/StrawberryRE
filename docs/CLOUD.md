@@ -122,6 +122,12 @@ quad, in floats in the original's order. `src/view.c`:
 
 Not traced: the puffs' points and quads against the original's memory, and her jump up through a cloud.
 
+Her jump up through a cloud (step 182): a jump that just reaches the lift's top leaves her feet inside its box, and
+the ground test's ray starts inside the press node. The original keeps the last plane a query wrote then
+([RAY.md](RAY.md) §3) and lifts her out onto the top; the port had a zero plane there, so her normal was 0 and the
+slide started with no direction and never stopped, and she kept the fall's animation on the ground. Under the lift
+(`--set-pos 65.5:8050,250,-90`, a jump at 67.00..68.75 s) she now lands on it and stands after walking off.
+
 The clouds with a trajectory move along it ([FORMAT_INS.md](FORMAT_INS.md) §4.1, step 136): Level_01's 27 of
 them, among them the lift before the first gate (0x6e6: 4 s down and up, there and back). Their puffs follow their
 press node. Set on the lift at 60.5 s, she rides it between y 326 and 605.

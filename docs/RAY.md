@@ -59,7 +59,12 @@ posed first if its pose is stale (`+0x64`). Then for each press node whose `N+4`
   sees b − a on the positive side (((v[k] − a) × (v[k+1] − a)) · (b − a) > 0, in the node's frame) at the fraction
   −(n·a + d) / (n·(b − a)). It is kept when no hit of type 2 or 3 came before or when it is nearer. Its plane is taken
   to world space: the normal through the node's matrix, normalized, d from vertex 0;
-- a node with a behind every one of its polygons holds a: type 3, fraction 0, polygon 0.
+- a node with a behind every one of its polygons holds a: type 3, fraction 0, polygon 0 (`0x4398e1`). It does not
+  write the plane `0x4ec1e0`, which keeps the plane of the last hit any query wrote: the world's halves of the ray
+  and of the floor query write it only on a hit (`0x41695c`, `0x416cf9`), and `0x414b10` sets (0, 1, 0, 0) at the
+  load. The ground test reads it as the floor's normal, so a ray that starts inside a cloud's box keeps her contact's
+  normal and puts her feet at the ray's start, 43 higher each frame until she is out (step 182). The port keeps it
+  in `World.qplane` (`ray_test`, `floor_query`).
 
 ## 4. Callers seen
 

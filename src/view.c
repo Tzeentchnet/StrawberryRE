@@ -478,6 +478,8 @@ typedef struct {
     Ways ways;           /* the WAY_2D objects (type 5) in the order messages 1200 made them (src/way.c) */
     uint32_t *floor_stamp;   /* per .gel polygon, the floor query that tested it last (poly+4) */
     uint32_t floor_gen;      /* 0x4ec268 */
+    float qplane[4];         /* 0x4ec1e0: the plane of the last hit any ray or floor query wrote (ray_test, floor_query);
+                              * a miss and a ray that starts inside an object's press node leave it as it was */
     uint32_t vol_gen;        /* 0x4eb190 as the player's volume query 0x43cf50 bumps it (Obj.vstamp) */
     uint32_t pose_gen;       /* [[0x50d174]]: the frame count App::UpdateTime 0x402470 bumps, which the clocks' +0x64
                               * is tested against (obj_clock) */
@@ -2139,6 +2141,7 @@ static void traj_fresh(World *w, Obj *o, float now)
 static void floor_query(World *w, const float p[3], float now, GelFloor *f)
 {
     gel_floor_world(&w->gel, p, -1, w->floor_stamp, ++w->floor_gen, f);
+    if (f->type != 2) memcpy(f->plane, w->qplane, sizeof f->plane);   /* 0x416cf9 writes it only on a hit */
     for (uint32_t c = 0; c < f->ncell && w->obj; c++) {
         const GelCell *cl = &w->gel.cell[f->cells[c]];
         for (uint32_t k = 0; k < cl->nref; k++) {
@@ -2149,6 +2152,7 @@ static void floor_query(World *w, const float p[3], float now, GelFloor *f)
     for (uint32_t k = 0; k < w->ndyn; k++)   /* every phase: the ref +4 | 0xffff0000 */
         inst_floor(w, &w->obj[w->dyn[k]], p, (uint32_t)w->dyn[k] | 0xffff0000u, now, f);
     f->height = p[1] - f->dist;
+    memcpy(w->qplane, f->plane, sizeof w->qplane);
 }
 
 /* 0x4a9b80 (inst, prim): the ring of the last 16 contacts the walls' objects gave, each stamped with 0x4c613c, which
@@ -2550,7 +2554,7 @@ static void inst_ray(World *w, Obj *o, const float A[3], const float B[3], uint3
             r->node = (int32_t)i;
             r->inst = ref & 0xffff;
         }
-        if (n->npoly && behind == n->npoly) {   /* 0x4398d4: a inside the node */
+        if (n->npoly && behind == n->npoly) {   /* 0x4398d4: a inside the node; the plane 0x4ec1e0 is not written */
             r->type = 3;
             r->frac = 0;
             r->poly = 0;
@@ -2570,6 +2574,7 @@ static void ray_test(World *w, const float A[3], const float B[3], float now, Ge
         return;
     }
     gel_ray_world(&w->gel, A, B, -1, w->floor_stamp, ++w->floor_gen, r);
+    if (r->type != 2) memcpy(r->plane, w->qplane, sizeof r->plane);   /* 0x41695c writes it only on a hit */
     ++w->floor_gen;   /* 0x416441: the instances' stamp 0x4eb190 */
     for (uint32_t c = 0; c < r->ncell && w->obj; c++) {
         const GelCell *cl = &w->gel.cell[r->cells[c]];
@@ -2580,6 +2585,7 @@ static void ray_test(World *w, const float A[3], const float B[3], float now, Ge
     }
     for (uint32_t k = 0; k < w->ndyn && w->obj; k++)   /* every phase: the ref +4 | 0xffff0000 */
         inst_ray(w, &w->obj[w->dyn[k]], A, B, (uint32_t)w->dyn[k] | 0xffff0000u, now, r);
+    memcpy(w->qplane, r->plane, sizeof w->qplane);
 }
 
 /* Her body (docs/PLAYER_MOVE.md §3, §8): +0x184 = 43 (column 0 of 0x4d11d4), the height the drop and the ground test
@@ -13978,7 +13984,8 @@ next_level:
     if (use_vis) {
         _snwprintf(path, MAX_PATH * 2 - 1, L"%ls\\StrawData\\%ls\\%ls.gel", gamedir, level, level);
         if (gel_load(path, &w.gel, err, sizeof err)) say_err(L"%ls: %hs; no culling\n", path, err);
-        else if (!(w.floor_stamp = calloc(w.gel.npoly ? w.gel.npoly : 1, sizeof *w.floor_stamp)) ||
+        else if ((w.qplane[0] = w.qplane[2] = w.qplane[3] = 0, w.qplane[1] = 1,   /* 0x414b10 at the load (0x406a5d) */
+                  !(w.floor_stamp = calloc(w.gel.npoly ? w.gel.npoly : 1, sizeof *w.floor_stamp))) ||
                  !(w.cell_stamp = calloc(w.gel.ncell ? w.gel.ncell : 1, sizeof *w.cell_stamp)) ||
                  !(w.wall_cell = calloc(w.gel.ncell ? w.gel.ncell : 1, sizeof *w.wall_cell))) {
             say_err(L"out of memory\n");

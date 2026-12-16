@@ -368,7 +368,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–181 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–182 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -417,7 +417,9 @@ songs there, with the friend's card and lines, the price at the top right, the s
 `0x493ce0` (which tool 2's planting throws too). The report of 2026-12-16 (the rides never failed when their time ran out) was
 step 180: the scripts' poll of the time, message 348, had been dropped. Step 181 gave the load's frame on the
 Garden, MG_01 and MG_06 the original's game dt: 0 for the walk's readers in it, and its 0.1 s once for the pool,
-the interpolators and her loss clock after the tick at 0. Next:
+the interpolators and her loss clock after the tick at 0. The report of 2026-12-16 (she stayed in the fall after
+jumping up onto a moving cloud, even off it) was step 182: a ray that starts inside an object's press node leaves the
+plane global `0x4ec1e0` as it was, which the port had zeroed. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

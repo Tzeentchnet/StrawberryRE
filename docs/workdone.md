@@ -4183,3 +4183,29 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       MG_05 but for `FX`'s dt; the Garden's loss clock state 1 at 100, not 101; MG_01's and MG_06's particles 0.01 s
       older. Left: the readers of the frame's own dt in the load's frame (the plants, the fades, the HUD's clocks, the
       voice lines, the soft presses), still 9 × 0.01 s. The previous exe is out/b181/prev.exe.
+
+182. ~~Stuck in the fall after jumping up onto a moving cloud (the playtest report of 2026-12-16: she jumps up onto
+    a Level_01 cloud, plays the fall and keeps it after she has left the cloud).~~ Done 2026-12-16
+    ([docs/RAY.md](RAY.md) §3, [docs/CLOUD.md](CLOUD.md) §7; src/view.c).
+    - **What it was.** The clouds are on her no-collide list, so she rises through one from below; the ground test
+      then finds its top. Under Level_01's lift 1766 (the ground at 60, the lift's top at 326 and up) a jump that
+      just reaches it puts her feet inside the cloud's press box, so the ground test's ray (43 along her contact's
+      normal, to 2.2 below her feet) starts inside the node. The original's `0x439210` then sets type 3, fraction 0,
+      the object and the node (`0x4398e1`..`0x43991c`) and leaves the plane `0x4ec1e0` as it was: the plane of the
+      last hit any ray or floor query wrote (the world's halves write it only on a hit, `0x416397`, `0x41695c`,
+      `0x416cf9`; `0x414b10` at the load sets (0, 1, 0, 0)). Her feet go to the ray's start, so she rises 43 a frame
+      out of the box onto its top. The port's `GelRay` started at zero, so the plane was (0, 0, 0): her contact's
+      normal became 0, every later ray had length 0 and hit the same way, and with n.y = 0 below the slide's
+      limit the slide started with a zero direction (speed 800, mode 2). Off the cloud in the air the slide's
+      ramp is left as it is, and the 10 frames that reset it need |speed × dir| > 0.01 (`0x47b5c0`), so it never
+      fell back: with the slide's speed not 0, `0x47cf10` posts the fall (21) on the ground too, for good.
+    - **The port.** `World.qplane` is the global: `ray_test` and `floor_query` take it into a result whose world
+      half did not hit, and leave theirs in it; `inst_ray`'s inside case does not write the plane.
+    - **Checked.** `--set-pos 65.5:8050,250,-90` and a jump at each of 67.00..68.75 s by 0.25 under the lift: the
+      previous build kept a zero normal and the slide's 800 in 6 of the 8 and ended in the fall (anim 1008) on the
+      ground after walking off; now none, she stands on the lift and on the ground after it (anim 1000). The
+      ray-replay runs of the A/B suite against the original's recorded rays: the misses' plane now equals the
+      original's in 1,022 of Level_01's 1,212 (Garden 1,840 / 2,082, Level_03 1,570 / 2,797, Level_07 2,056 /
+      2,064; none before; the replay casts the recorded rays alone, not the floor queries between them), the hits'
+      unchanged; the suite's other summaries equal. The 60 s logs of all 15 levels are byte-equal. The previous
+      exe is out/b182/prev.exe.
