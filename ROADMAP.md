@@ -368,7 +368,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–182 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–183 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -419,7 +419,9 @@ step 180: the scripts' poll of the time, message 348, had been dropped. Step 181
 Garden, MG_01 and MG_06 the original's game dt: 0 for the walk's readers in it, and its 0.1 s once for the pool,
 the interpolators and her loss clock after the tick at 0. The report of 2026-12-16 (she stayed in the fall after
 jumping up onto a moving cloud, even off it) was step 182: a ray that starts inside an object's press node leaves the
-plane global `0x4ec1e0` as it was, which the port had zeroed. Next:
+plane global `0x4ec1e0` as it was, which the port had zeroed. Step 183 gave that load frame's readers of its own dt
+its 0.1 s once (the walk's in tick 9, the HUD's clocks and the voice lines after the tick at 0): the rides' HUD
+clock equals the original's in every frame. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
@@ -445,10 +447,10 @@ plane global `0x4ec1e0` as it was, which the port had zeroed. Next:
 3. The game's dt `[0x55a110]` under `--vm-frames`: every ported reader takes the dt of its side of the store since
    step 175 ([docs/VM.md](docs/VM.md) §5, "Who reads which"), and since step 179 every reader is ported (the last
    classes: types 326, 300, 160 and 340, steps 176..179), and since step 181 the load's frame on the Garden, MG_01
-   and MG_06 reads 0 and steps the pool, the interpolators and her loss clock by its 0.1 s once. Left: a frame replay
-   for the faces and the dialogue in facecmp / dialcmp (only step 175's tracer `out/b175/py/ftr.py` pairs them per
-   frame); and the readers of the frame's own dt in that load frame (the plants, the fades, the HUD's clocks, the
-   voice lines, the soft presses), which the viewer still steps in each of ticks 1..9.
+   and MG_06 reads 0 and steps the pool, the interpolators and her loss clock by its 0.1 s once, and since step 183
+   the readers of that frame's own dt too (the plants, the fades, the soft presses, the HUD's clocks, the voice
+   lines). Left: a frame replay for the faces and the dialogue in facecmp / dialcmp (only step 175's tracer
+   `out/b175/py/ftr.py` pairs them per frame).
 4. Fresh runs of the original with the `# F` lines for the tools that log per tick, not per frame (camcmp, animcmp,
    npccmp, soundcmp, voicecmp, wakecmp), then the whole compare suite with `--frames`. None of the saved traces in
    `out/shots` has them; only blendcmp Level_03's and camcmp MG_05's fresh runs do. `--frames` also settles the old

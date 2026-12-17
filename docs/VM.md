@@ -354,9 +354,15 @@ frame (`frame_x`): the walk's classes, the motes, the dialogue and the swarm ste
 original's, and the pool, the interpolators and the loss clock by 0.1 once, after the tick at 0 (before, by 0.01 in
 each of ticks 2..9 and 0.01 again in the second frame: MG_01's and MG_06's motes 0.01 s younger than the clock, her
 loss clock on the Garden a tick late). Type 8's first particles at 10: age 0.1, not yet moved, alpha 0, as the
-original's (wakecmp; the port's `FX` lines carry the pool's dt since). With page 0x20 that frame reads 0. Still
-spread over ticks 1..9: the readers of the frame's own dt there (the plants, the fades, the HUD's clocks, the voice
-lines, the soft presses: 9 × 0.01 where the original steps 0.1 once).
+original's (wakecmp; the port's `FX` lines carry the pool's dt since). With page 0x20 that frame reads 0. The
+readers of the frame's own dt (the clock's `+0x28`) take its 0.1 s once too, since step 183: in the walk (the plants,
+the fades, the soft presses, the NPCs' step) the viewer's frame dt is 0 in ticks 1..8 and 0.1 in tick 9, after the
+cameras, whose list is the original's frame's (her update keeps its 0.1 s in tick 1); `0x402d10` (the HUD's clocks,
+the voice lines and the text box, type 321's prompt), which runs after the VM's tick at 0 (`0x4032f6`), runs there
+once (`frame_hud`), before the sound step. Before, all of them stepped 0.01 in each of ticks 1..9: the HUD's clock
+`[0x54519c]+0xc` (mgcmp's fourth `ring` field) was 0.09 at 10 and 0.01 behind the original's for the whole ride on
+MG_01 and MG_06 (2,760 of 2,761 frames off; now 1, a rounding, and 0), and the Garden's first voice step (VIDLE) at
+0.01 s where the original's is at 0.10 s (voicecmp).
 
 `StrawberryRE.exe --view --vm-frames FILE` runs those frames (`vm_frames_load`, "T dt [C]" lines from the frame before
 the first at 10 on):

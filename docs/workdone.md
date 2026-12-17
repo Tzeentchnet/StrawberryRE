@@ -4209,3 +4209,22 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       2,064; none before; the replay casts the recorded rays alone, not the floor queries between them), the hits'
       unchanged; the suite's other summaries equal. The 60 s logs of all 15 levels are byte-equal. The previous
       exe is out/b182/prev.exe.
+183. ~~The load's frame's own dt on the Garden, MG_01 and MG_06 (ROADMAP §7 item 3: the readers of the clock's
+    `+0x28` stepped 0.01 in each of the viewer's ticks 1..9, where the original's one load frame steps 0.1 once).~~
+    Done 2026-12-17 ([docs/VM.md](VM.md) §5; src/view.c).
+    - **What it was.** Step 181 gave the readers of the game's dt `[0x55a110]` the original's 0 and 0.1; those of the
+      frame's own dt kept the viewer's 0.01 a tick. In the walk (the plants, the fades, the soft presses, the NPCs'
+      step) that is 0.09 s where the original has 0.1 s (a soft press: 4 steps of 0.02, not 5); `0x402d10` (the
+      HUD's clocks, the voice lines, the text box, type 321's prompt) runs at Game::Frame's `0x4032f6`, after the
+      VM's tick at 0, so the port also ran it before that tick.
+    - **The port.** Without page 0x20 the frame dt of ticks 1..8 is 0 and that of tick 9 the load's 0.1 s (tick 9
+      runs after the cameras, so its walk has the original's list; her update keeps its 0.1 s in tick 1). game_frame
+      skips `0x402d10` (now `frame_hud`) in ticks 1..9; script_run runs it once after the tick at 0's drain with 0.1,
+      before the load frame's sound step (`0x4032fd`).
+    - **Checked.** mgcmp `--frames` on the saved MG_01 / MG_06: the HUD's clock `[0x54519c]+0xc` (the fourth `ring`
+      field) was 0.09 at 10 and 0.01 behind the original's to the end (2,760 of 2,761 and 2,773 of 2,774 frames
+      below 20 s off; MG_01's largest gap 4.995 at the clock's wrap); now 1 (a rounding) and 0, largest 0.01.
+      voicecmp Garden: the first VIDLE at the original's 0.10 s (was 0.01 s). The `--frames` suite's other summaries,
+      toolcmp's four reference runs and the A/B suite's other summaries equal to step 182's. 60 s logs: the 12 page
+      levels byte-equal; the Garden's and the rides' only differences are the voice step's VRESET lines (once at 10,
+      not at 1..9) and the ring clock. The previous exe is out/b183/prev.exe.

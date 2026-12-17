@@ -11527,6 +11527,32 @@ static void her_recell(World *w)
     obj_attach_at(w, (uint32_t)w->player_slot, p);
 }
 
+/* 0x402d10 at Game::Frame's 0x4032f6, after its VM tick and 0x487a70's store of the game's dt (the frame's own, dt):
+ * the HUD's clocks (0x458da0, before 0x44cac0), the voice lines and the text box (0x44cac0), type 321's prompt
+ * (0x402d84 -> 0x457a40) */
+static void frame_hud(World *w, Script *sc, float dt)
+{
+    if (hud_runs(w)) {
+        HudIn hi = hud_in(w);
+        uint8_t was[20];
+        for (int k = 0; k < 20; k++) was[k] = w->hud.dash[k].used;
+        hud_tick(&w->hud, &hi, dt);
+        for (int k = 0; k < 20 && w->animlog; k++) {   /* --anim-log: DASHS t kind slot x y angle (a new dashboard particle) */
+            const DashPart *p = &w->hud.dash[k];
+            if (!p->used || (was[k] && p->t > dt)) continue;
+            if (p->kind == DASH_SPARK)
+                fprintf(w->animlog, "DASHS %d %d %d %d %d %d\n", sc->vm->time, p->kind, k, p->ix, p->iy, p->ang);
+            else
+                fprintf(w->animlog, "DASHS %d %d %d %.2f %.2f %d\n", sc->vm->time, p->kind, k, p->x, p->y, p->a);
+        }
+        if (hud_shown(&w->hud) && w->difficulty == 0) keyfinder_tick(w, sc->vm->time);
+    }
+    VoiceHost vh = voice_host(w);
+    voice_tick(&w->voice, &vh, dt);
+    if (w->have_text) textbox_tick(&w->box, &w->font, dt, voice_get_var, w);
+    w->sb_prompt = w->sbird.slot >= 0 && sbird_prompt(&w->sbird, dt);
+}
+
 static void game_frame(World *w, Script *sc)
 {
     char_tick(w);   /* 0x403228 of the frame before, after its tick: before the interpolators' step 0x4032c6 */
@@ -11622,28 +11648,8 @@ static void game_frame(World *w, Script *sc)
     w->vip_dt = w->first_frame && !w->page20 ? 0.0f : w->fdt;   /* the VarInterpolators' and the particles' step,
                                                                   * after this frame's VM tick: at the next
                                                                   * game_frame's start */
-    if (hud_runs(w)) {   /* 0x402d10: the HUD's clocks (0x458da0, before 0x44cac0) */
-        HudIn hi = hud_in(w);
-        uint8_t was[20];
-        for (int k = 0; k < 20; k++) was[k] = w->hud.dash[k].used;
-        hud_tick(&w->hud, &hi, w->fdt);
-        for (int k = 0; k < 20 && w->animlog; k++) {   /* --anim-log: DASHS t kind slot x y angle (a new dashboard particle) */
-            const DashPart *p = &w->hud.dash[k];
-            if (!p->used || (was[k] && p->t > w->fdt)) continue;
-            if (p->kind == DASH_SPARK)
-                fprintf(w->animlog, "DASHS %d %d %d %d %d %d\n", sc->vm->time, p->kind, k, p->ix, p->iy, p->ang);
-            else
-                fprintf(w->animlog, "DASHS %d %d %d %.2f %.2f %d\n", sc->vm->time, p->kind, k, p->x, p->y, p->a);
-        }
-        if (hud_shown(&w->hud) && w->difficulty == 0) keyfinder_tick(w, sc->vm->time);
-    }
-    {   /* 0x44cac0 from 0x402d10, the end of Game::Frame (0x4032f6): the voice lines, then the text box */
-        VoiceHost vh = voice_host(w);
-        voice_tick(&w->voice, &vh, w->fdt);
-        if (w->have_text) textbox_tick(&w->box, &w->font, w->fdt, voice_get_var, w);
-    }
-    /* 0x402d84 -> 0x457a40, after 0x44cac0: type 321's prompt, with this frame's dt */
-    w->sb_prompt = w->sbird.slot >= 0 && sbird_prompt(&w->sbird, w->fdt);
+    /* without page 0x20 the load's frame runs 0x402d10 once, after its VM tick at 0: script_run, with its 0.1 s */
+    if (!(w->first_frame && !w->page20)) frame_hud(w, sc, w->fdt);
     /* under page 0x20 with --vm-frames the presses' first tick is in the frame that closes the page (frame_p), with
      * its dt (movecmp's acc: B+0x24 is that frame's 0.0070425 s at Level_03's next frame), not in tick 9's 0.01 s
      * (SOFT_PRESS.md §4) */
@@ -11763,6 +11769,10 @@ static void script_run(World *w, Script *sc, int32_t t)
                 eko_tick(sc->vm);
                 sc->vm->time = now;   /* Game::VMFrame sets the next tick's time before it drains (0x402600) */
                 script_drain(w, sc);
+                /* without the page that frame's 0x402d10 (0x4032f6) runs here, after its tick at 0, over its 0.1 s:
+                 * the HUD's clocks, the voice lines and the text box (game_frame skipped it in ticks 1..9). Under
+                 * the page the frame that closes it is tick 9's, a frame of its own */
+                if (!w->page20) frame_hud(w, sc, VM_FIRST_JUMP * 0.01f);
                 {   /* that frame's 0x402b50 (below): the queue plays what its walk at time 0 queued (Level_01's
                      * NPCs' loops at 0.10 s, which the threads at 10 stop) and the director counts its dt: the load's
                      * 0.1 s, or under page 0x20 the machine's (0.007 s under the debugger; a tick here), as page
@@ -11839,6 +11849,11 @@ static void script_run(World *w, Script *sc, int32_t t)
             }
         }
         w->fdt = vm_frame_dt(w, sc->vm->time);   /* its dt: a tick's, or the original's long frame (--vm-gaps) */
+        /* without page 0x20 ticks 1..9 are the load's one frame of 0.1 s ([0x4bb240]): what reads its own dt (the
+         * clock's +0x28: the plants, the fades, the soft presses, the NPCs' step) takes the 0.1 once, in tick 9,
+         * after the cameras (the list of the original's frame); 0 in ticks 1..8. Her update runs in tick 1 with its
+         * own 0.1 (class_tick), 0x402d10 after the tick at 0 (above) */
+        if (w->first_frame && !w->page20) w->fdt = sc->vm->time == VM_FIRST_JUMP - 1 ? VM_FIRST_JUMP * 0.01f : 0.0f;
         w->clock = -1.0f;   /* the viewer's own frames */
         game_frame(w, sc);
         continue;
