@@ -81,6 +81,7 @@
 
 static FILE *g_facelog;      /* --anim-log: the FACE lines go here too */
 static int32_t g_facetime;   /* the VM time they are logged at */
+static int g_facelogx;       /* --face-log: and each face's step as an FT line (tools/facecmp.py --frames) */
 static uintptr_t g_obj0;     /* the address of World.obj, to name the object */
 
 void say(const wchar_t *fmt, ...);
@@ -595,6 +596,8 @@ typedef struct {
         CamInterp ip;
     } vip[64];
     float vip_dt;        /* the last frame's dt, for their step after its VM tick (game_frame) */
+    float hud_dt;        /* and 0x402d10's (frame_hud), which runs after that tick too: hud_due */
+    int hud_due;
     Ride ride;           /* the mini-games' ride, her +0xa78.. (message 335, src/ride.c, docs/MINIGAME.md) */
     Forks forks;         /* type 330 */
     float ride_scale[3]; /* her +0x58..+0x60, which the ride sets */
@@ -1360,6 +1363,25 @@ static void face_rand_logged(void *user, int kind)
                 crt_rand_seed(), kind);
 }
 
+/* FT t slot state closed blinks timer talk talk_timer hold0..4 dt own_dt: a face at its step 0x47bf75 (before the
+ * holds and the timers take their dt), the floats as raw words, as facecmp's breakpoint there reads the original's
+ * +0xc..+0x24, +0x34.., [0x55a110] and the clock's +0x28 */
+static void face_step_logged(void *user, const void *face, float dt, float own_dt)
+{
+    const Obj *o = user;
+    const Face *f = face;
+    uint32_t u[9];
+    memcpy(&u[0], &f->timer, 4);
+    memcpy(&u[1], &f->talk_timer, 4);
+    for (int k = 0; k < 5; k++) memcpy(&u[2 + k], &f->hold[k].timer, 4);
+    memcpy(&u[7], &dt, 4);
+    memcpy(&u[8], &own_dt, 4);
+    if (g_facelog)
+        fprintf(g_facelog, "FT %d %u %d %d %d %08x %d %08x %08x %08x %08x %08x %08x %08x %08x\n", g_facetime,
+                (uint32_t)(((uintptr_t)o - g_obj0) / sizeof *o), f->state, f->closed, f->blinks, u[0], f->talk, u[1],
+                u[2], u[3], u[4], u[5], u[6], u[7], u[8]);
+}
+
 /* SetTypeInstance's face (types 1 and 200): 0x47beb0 finds the eyes and the mouth by their materials' tags */
 static void obj_face(World *w, Obj *o)
 {
@@ -1371,6 +1393,7 @@ static void obj_face(World *w, Obj *o)
         if (w->animlog) {   /* each 0x47c090 as FACE lines (tools/facecmp.py) */
             o->face->on_set = face_logged;
             o->face->on_rand = face_rand_logged;
+            if (g_facelogx) o->face->on_step = face_step_logged;
             o->face->user = o;
         }
         face_init(o->face, &o->tex, tag);
@@ -7943,7 +7966,8 @@ static void class_tick(World *w, float now, int mode)
                 (!(w->first_frame || w->frame_x) || !w->stamp || o->stamp == w->stamp)) {
                 int a;
                 float f;
-                face_tick(o->face, w->vip_dt, st->slot[0]);   /* 0x47bf60: the game's dt, the frame before's */
+                face_tick(o->face, w->vip_dt, w->fdt, st->slot[0]);   /* 0x47bf60: the game's dt, the frame
+                                                                        * before's; the mouth the frame's own */
                 anim_clock(st, md, now, w->fdt, &a, &f);
                 obj_events(w, o, st, t);
             }
@@ -7957,7 +7981,7 @@ static void class_tick(World *w, float now, int mode)
              * bodies' slot 3 (the clock, below) and her slot 4 still run. So she cannot move while a gate opens */
         } else if (me && w->ride.on) {
             /* 0x451e48, once in the load's frame as her update below (tick 1) */
-            if (o->face && !(w->first_frame && !w->page20 && t != 1)) face_tick(o->face, w->vip_dt, st->slot[0]);
+            if (o->face && !(w->first_frame && !w->page20 && t != 1)) face_tick(o->face, w->vip_dt, w->fdt, st->slot[0]);
             /* the load's frame is one frame of 0.1 s in the original, the viewer's ticks 1..9: the ride's frame runs
              * once, over all of it (MG_01's wait -0.1 and hold 0.4 at 10, and one turn of her facing; mgcmp's MGX
              * lines). Under page 0x20 script_run does the same */
@@ -7979,7 +8003,7 @@ static void class_tick(World *w, float now, int mode)
             }
             /* 0x451e48: first in her update; 0x47bf60 steps by the game's dt [0x55a110], not her +0x3ec: the frame
              * before's (docs/VM.md §5) */
-            if (o->face) face_tick(o->face, w->vip_dt, st->slot[0]);
+            if (o->face) face_tick(o->face, w->vip_dt, w->fdt, st->slot[0]);
             if (w->animlog)   /* her feet and this frame's walk as her update finds them (tools/movecmp.py) */
                 fprintf(w->animlog, "POS %d %.3f %.3f %.3f %g %d state=%d way=%d rev=%d dir=%.4f,%.4f,%.4f "
                         "face=%.4f,%.4f\n", t, w->player.pos[0], w->player.pos[1], w->player.pos[2], w->player.speed,
@@ -11587,6 +11611,14 @@ static void game_frame(World *w, Script *sc)
     for (int i = 0; w->part && i < w->part->nxq && g_nhive < HIVEQ_MAX; i++) g_hiveq[g_nhive++] = w->part->xq[i];
     spr_clock(w->vip_dt);   /* 0x492130, the end of 0x487a70: the sprite module's clock */
     if (w->animlog) part_log(w, sc->vm->time);
+    /* Game::Frame 0x4032f6 of the frame before, after its VM tick and 0x487a70: 0x402d10 with that frame's dt. So a
+     * voice line the tick's drain starts (message 1061) counts that frame's dt in its box's rise, as the original's
+     * 0x4718b0 does (the Garden's first line: shown at 1.14 s, not a frame later; its FACE lines before the
+     * friend's face step at that time: facecmp --frames) */
+    if (w->hud_due) {
+        w->hud_due = 0;
+        frame_hud(w, sc, w->hud_dt);
+    }
     /* Game::Frame 0x403000 from here (the VM's tick above ends the last one, 0x402600): the dynamic list
      * (0x402780), the players' update with her volume query (0x4028b0), the cameras (0x4025d0), the frame's list
      * and its cull (0x4026a0), then the walk 0x402990 over that list */
@@ -11648,8 +11680,9 @@ static void game_frame(World *w, Script *sc)
     w->vip_dt = w->first_frame && !w->page20 ? 0.0f : w->fdt;   /* the VarInterpolators' and the particles' step,
                                                                   * after this frame's VM tick: at the next
                                                                   * game_frame's start */
-    /* without page 0x20 the load's frame runs 0x402d10 once, after its VM tick at 0: script_run, with its 0.1 s */
-    if (!(w->first_frame && !w->page20)) frame_hud(w, sc, w->fdt);
+    /* 0x402d10 runs after this frame's VM tick: at the next game_frame's start (hud_due). Without page 0x20 the
+     * load's frame runs it once, after its VM tick at 0: script_run, with its 0.1 s */
+    if (!(w->first_frame && !w->page20)) w->hud_due = 1, w->hud_dt = w->fdt;
     /* under page 0x20 with --vm-frames the presses' first tick is in the frame that closes the page (frame_p), with
      * its dt (movecmp's acc: B+0x24 is that frame's 0.0070425 s at Level_03's next frame), not in tick 9's 0.01 s
      * (SOFT_PRESS.md §4) */
@@ -11772,13 +11805,13 @@ static void script_run(World *w, Script *sc, int32_t t)
                 /* without the page that frame's 0x402d10 (0x4032f6) runs here, after its tick at 0, over its 0.1 s:
                  * the HUD's clocks, the voice lines and the text box (game_frame skipped it in ticks 1..9). Under
                  * the page the frame that closes it is tick 9's, a frame of its own */
-                if (!w->page20) frame_hud(w, sc, VM_FIRST_JUMP * 0.01f);
+                if (!w->page20) frame_hud(w, sc, 0.1f);   /* [0x4bb240] */
                 {   /* that frame's 0x402b50 (below): the queue plays what its walk at time 0 queued (Level_01's
                      * NPCs' loops at 0.10 s, which the threads at 10 stop) and the director counts its dt: the load's
                      * 0.1 s, or under page 0x20 the machine's (0.007 s under the debugger; a tick here), as page
                      * 0x20's frames have none. Level_01's and Level_07's music at 0.59 / 0.60 s, MG_01's at 0.50, in
                      * the frame that ends at that time (game_frame's sound step logs its next tick's) */
-                    float fdt = w->page20 ? 0.01f : VM_FIRST_JUMP * 0.01f;
+                    float fdt = w->page20 ? 0.01f : 0.1f;   /* [0x4bb240] */
                     snd_director_tick(fdt, snd_level(w));
                     snd_events_tick(fdt);
                 }
@@ -11807,7 +11840,7 @@ static void script_run(World *w, Script *sc, int32_t t)
                  * dt 0 in the original, where the page's skipped frames left the port's 0.01. Without the page it
                  * is the load's frame's 0.1 s, whole: the readers before the store stepped by 0 in ticks 1..9, as
                  * they do in the original's one load frame (the Garden's face tick 0x47bf8b and her update alike) */
-                w->vip_dt = w->page20 ? 0.0f : VM_FIRST_JUMP * 0.01f;   /* [0x4bb240] */
+                w->vip_dt = w->page20 ? 0.0f : 0.1f;   /* [0x4bb240]; not 10 x 0.01f, 0x3dcccccc */
                 w->frame_x = 1;
                 game_frame(w, sc);
                 w->frame_x = w->frame_p = 0;
@@ -11853,7 +11886,7 @@ static void script_run(World *w, Script *sc, int32_t t)
          * clock's +0x28: the plants, the fades, the soft presses, the NPCs' step) takes the 0.1 once, in tick 9,
          * after the cameras (the list of the original's frame); 0 in ticks 1..8. Her update runs in tick 1 with its
          * own 0.1 (class_tick), 0x402d10 after the tick at 0 (above) */
-        if (w->first_frame && !w->page20) w->fdt = sc->vm->time == VM_FIRST_JUMP - 1 ? VM_FIRST_JUMP * 0.01f : 0.0f;
+        if (w->first_frame && !w->page20) w->fdt = sc->vm->time == VM_FIRST_JUMP - 1 ? 0.1f : 0.0f;
         w->clock = -1.0f;   /* the viewer's own frames */
         game_frame(w, sc);
         continue;
@@ -13481,6 +13514,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int cam_logx = 0;   /* --cam-log */
     int npc_logx = 0;   /* --npc-log */
     int tool_logx = 0;   /* --tool-log */
+    int face_logx = 0;   /* --face-log */
     int give_n = 0;          /* --give-seeds */
     int seeds_n = -1;        /* --seeds */
     int character = -1;      /* --character: page 0x20's character (0..5), put on as the level starts under the page */
@@ -13584,6 +13618,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--cam-log")) cam_logx = 1;   /* a test: the camera's CAMX lines (tools/camcmp.py) */
         else if (!wcscmp(a, L"--npc-log")) npc_logx = 1;   /* a test: the NPCs' NPCX lines (tools/npccmp.py) */
         else if (!wcscmp(a, L"--tool-log")) tool_logx = 1;   /* a test: the tools' TOOLX lines (tools/toolcmp.py) */
+        else if (!wcscmp(a, L"--face-log")) face_logx = 1;   /* a test: the faces' FT lines (tools/facecmp.py) */
         else if (!wcscmp(a, L"--ride-log")) ride_log = 1;   /* a test: the ride's MGX lines (tools/mgcmp.py) */
         else if (!wcscmp(a, L"--seed-replay") && i + 1 < argc) seedrep = argv[++i];   /* a test */
         else if (!wcscmp(a, L"--wand-hud-replay") && i + 1 < argc) whrep = argv[++i];   /* a test */
@@ -13951,6 +13986,7 @@ next_level:
     w.cam_logx = cam_logx;
     w.npc_logx = npc_logx;
     w.tool_logx = tool_logx;
+    g_facelogx = face_logx;
     w.give_seeds = give_n;
     if (seeds_n >= 0) w.menu.game.seeds = seeds_n;   /* App+0xc0's +4: the Garden's count, its stands' price */
     if (character >= 0) w.menu.page[0x20].chr = character;

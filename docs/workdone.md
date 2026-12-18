@@ -4228,3 +4228,40 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       toolcmp's four reference runs and the A/B suite's other summaries equal to step 182's. 60 s logs: the 12 page
       levels byte-equal; the Garden's and the rides' only differences are the voice step's VRESET lines (once at 10,
       not at 1..9) and the ring clock. The previous exe is out/b183/prev.exe.
+184. ~~A frame replay for the faces in facecmp (ROADMAP §7 item 3: only step 175's tracer paired them per frame).~~
+    Done 2026-12-17 ([docs/FACE.md](FACE.md) §2, §6, [docs/VM.md](VM.md) §5; src/face.c, src/view.c,
+    tools/facecmp.py).
+    - **The tool.** facecmp's original run logs an FT line at each face step `0x47bf60` past its texture check
+      (`0x47bf75`): the state, the shut eyes, the blinks left, the timer, the mouth's step and timer, the five holds'
+      timers, the game's dt `[0x55a110]` and the frame's own (the clock's `+0x28`), the floats as raw words. The
+      viewer writes the same with `--face-log` (Face.on_step). Under `--frames` (a fresh run's trace has the frames)
+      they are paired by (slot, VM time, nth step) after 10, every field exact, and the blinks' rand() seeds are
+      counted (a seed that differs makes the waits after it differ: not the face's).
+    - **What it found.** (1) The load frame's game dt in the second frame (`vip_dt`) was `10 × 0.01f`, which rounds
+      to 0x3dcccccc, one ulp below the 0.1f of `[0x4bb240]` (0x3dcccccd): her face's timer an ulp off from 0.16 to
+      0.23 s on the Garden. The load frame's other 0.1 s (`frame_hud`, the sound step, tick 9's frame dt) were the
+      same product: all are 0.1f now. (2) `0x402d10` (`frame_hud`: the HUD's clocks, the voice lines, the text box,
+      type 321's prompt) runs at Game::Frame's `0x4032f6`, after the frame's VMFrame `0x403223` and its drain; the
+      port ran it at the end of `game_frame`, before the tick that follows. So a voice line that a tick's message
+      1061 started counted its first dt a frame late: its box showed a frame after the original's (out/b184/py/vtr.py
+      traces `0x4718b0` per frame: the original's first count is the dt of the frame whose VMFrame started it), and
+      the friend's talk (VTALK, which resets her face) came after her face's step in that frame, where the original's
+      comes before. `frame_hud` now runs at the next `game_frame`'s start, after the pool's step, with the frame
+      before's dt (`hud_due`, `hud_dt`), as the interpolators and the pool already did. (3) The talking mouth's timer
+      (`0x47bff0`) steps by the clock's `+0x28`, the frame's own dt, not `[0x55a110]` as the rest of the face:
+      `face_tick` takes both.
+    - **Checked.** facecmp `--frames` on a fresh Garden run (20 s): the FT lines equal in 1,293 of 1,293 steps (her
+      face and the friend's, every field), the 24 blink seeds equal (before: 228 of 1,190, the friend's talk 9 steps
+      late, the mouth's timer off from it). Level_02, Level_03 and Level_06 (page 0x20) equal up to the first blink
+      draw after the page, whose seed differs (the page's frames at time 0 draw a machine-timed number of rand());
+      the talk fields (state, mouth step and timer) equal in all 1,820 of Level_03's steps. MG_01's friend equal up
+      to its first draw at 6.88 s, whose seed differs (left). voicecmp `--frames` on a fresh Garden run: all six
+      events at the original's labels (the second line's box was 0.01 s early on these frames). The `--frames`
+      suite (cam, npc, move, mg), toolcmp's four reference runs: summaries equal to step 183's. A/B suite: equal but
+      animcmp Level_06 (12 of 12 fidget requests aligned, within 0.24 s; was 12 of 13, 5.75 s) and MG_02 (14 of 16,
+      a fidget pick moved: the rand() stream, as below), facecmp Level_03 (121 faces, was 125, original 127) and
+      wakecmp MG_06 (draw counts +1 or 2 at 18 s). 60 s logs: the HUD's lines (VRESET, DASHS, VSHOW, VTALK, VEND,
+      KEYF) carry the next tick's time, as the original's; where a voice line's face reset now comes before a
+      friend's blink, that blink's rand() draw moves a tick and the levels' later draws with it (Level_03 from
+      13.53 s, Level_06 from 11.11 s); MG_01's and MG_06's first type-8 particles' angle by the 0.1f. The previous
+      exe is out/b184/prev.exe.

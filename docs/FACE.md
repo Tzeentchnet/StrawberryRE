@@ -80,6 +80,8 @@ after her update and the walk (`0x4032ef`): the frame before's, 0 in the load's 
 2. The timer goes down by dt.
 3. State 0: blink. States 1 and 2: back to rest when the timer is out (`0x47c2e0`). State 3: blink, then the mouth
    steps every 0.1 s through frames 8, 7, 8, 4, 7, 8, 7, 8, 4 (mouth frames 4, 3, 4, 0, 3, 4, 3, 4, 0), from the second.
+   The mouth's timer `+0x24` goes down by the frame's own dt, the clock's `+0x28` (`0x47bff0`), not the game's dt
+   the holds and the timer take: under the original's frames the two differ (since 2026-12-17, step 184).
 
 **Blink** `0x47c310`. With the eyes open and the timer out: shut them (1) for 0.2 s. When no blinks are left, a new
 run starts: 1, and `rand() % 8` (`0x41ffc0`) gives 3 blinks for 0, 2 for 1..2. With the eyes shut and the timer out:
@@ -171,6 +173,17 @@ The original runs under `tools/vmtrace.py` with breakpoints on `0x47c090` (FACE:
 clip, time, type). `StrawberryRE.exe --view LEVEL --time S --anim-log FILE` writes the same lines. The two `rand()`
 streams differ, so each side's blinks are checked against the formula of §2 from its own seeds; the events are
 compared in order and time.
+
+**Frame by frame** (2026-12-17, step 184; `--frames`). Both sides also write an FT line at each step `0x47bf60` past
+its texture check (`0x47bf75`): state, shut eyes, blinks left, timer, the mouth's step and timer, the five holds'
+timers, the game's dt and the frame's own, the floats as raw words (the viewer with `--face-log`). With `--frames` the
+viewer runs the original's frames (a fresh run's `trace_face_LEVEL.txt` has them) and the FT lines are paired by
+(slot, VM time, nth step) after 10, every field exact; the blinks' seeds are counted, since a seed that differs
+makes every wait after it differ. On a fresh 20 s Garden run all 1,293 steps (her face and the friend's) and all 24
+seeds equal the original's. On the page levels (Level_02, Level_03, Level_06) the steps equal the original's up to
+the first blink draw after the page, whose seed differs: page 0x20's frames at time 0 draw a machine-timed number of
+`rand()` ([VM.md](VM.md) §5); the talk's fields equal throughout (Level_03: 1,820 of 1,820). MG_01's friend: equal up
+to its first draw at 6.88 s, whose seed differs.
 
 Results (2026-12-04; Level_07 and MG_02 20–30 s, the others 10–30 s):
 

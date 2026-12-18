@@ -44,6 +44,9 @@ typedef struct {
     struct { float timer; int32_t anim; } hold[5];   /* +0x34: an event's frame, held while the clip plays */
     void (*on_set)(void *user, int32_t k);           /* the port's log of each 0x47c090(k) (tools/facecmp.py) */
     void (*on_rand)(void *user, int kind);           /* and of each rand() of a blink: 8 the run, 0 the wait */
+    /* and of each step 0x47bf60 past its texture check (0x47bf75), before the holds and the timer take dt: the
+     * port's FT line (--face-log; tools/facecmp.py --frames) */
+    void (*on_step)(void *user, const void *face, float dt, float own_dt);
     void *user;
 } Face;
 
@@ -51,8 +54,9 @@ typedef struct {
 void face_init(Face *f, TexList *tex, const uint32_t *tag);
 void face_reset(Face *f);                         /* 0x47bef0 */
 void face_expr(Face *f, int32_t expr, float t);   /* 0x47bf20: 9 = talk, else expression expr (0x47c090) for t s */
-/* 0x47bf60, once a frame: dt = the frame's (0x55a110 / clock +0x28), anim = the owner's animation (+0xd4) */
-void face_tick(Face *f, float dt, int32_t anim);
+/* 0x47bf60, once a frame: dt = the game's [0x55a110] (the holds, the timer), own_dt = the frame's own, the clock's
+ * +0x28 (the talking mouth's timer, 0x47bff0), anim = the owner's animation (+0xd4) */
+void face_tick(Face *f, float dt, float own_dt, int32_t anim);
 /* 0x47c3d0, messages 450 [obj, expr, t in 1/100 s], 451 [obj], 452 [obj]; 1 = handled */
 int face_msg(Face *f, uint32_t id, const uint32_t *arg, uint32_t nargs);
 /* 0x47c5b0, a CSTM event of type 7 {u32 k, f32 seconds, u32 frame}: k 3 talks, 4 resets, 0..2 holds the mouth or

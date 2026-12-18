@@ -363,6 +363,17 @@ once (`frame_hud`), before the sound step. Before, all of them stepped 0.01 in e
 `[0x54519c]+0xc` (mgcmp's fourth `ring` field) was 0.09 at 10 and 0.01 behind the original's for the whole ride on
 MG_01 and MG_06 (2,760 of 2,761 frames off; now 1, a rounding, and 0), and the Garden's first voice step (VIDLE) at
 0.01 s where the original's is at 0.10 s (voicecmp).
+That frame's 0.1 s is the constant `[0x4bb240]`, 0.1f (0x3dcccccd), everywhere the viewer gives it: `10 × 0.01f`
+rounds to 0x3dcccccc, which put her face's timer an ulp off on the Garden (step 184, facecmp `--frames`).
+
+**`0x402d10` after the tick** (2026-12-17, step 184). In every frame, not only the load's, `0x402d10` (the HUD's
+clocks, the voice lines, the text box, type 321's prompt) runs after Game::VMFrame (`0x403223`) and its drain, with
+the frame's own dt, and logs under the time VMFrame set (out/b184/py/vtr.py: walk, VMFrame, then `0x4718b0`). The
+viewer ran it at the end of `game_frame`, before the tick that ends the frame: a voice line message 1061 started
+counted its first dt a frame late (its box shown a frame after the original's), and the friend's talk it starts came
+after her face's step in that frame instead of before. It runs now at the next `game_frame`'s start, after the
+interpolators and the pool (`hud_due`, with the frame before's dt `hud_dt`), as those already did; voicecmp `--frames`
+and facecmp `--frames` on fresh Garden runs then equal the original's (FACE.md §6).
 
 `StrawberryRE.exe --view --vm-frames FILE` runs those frames (`vm_frames_load`, "T dt [C]" lines from the frame before
 the first at 10 on):

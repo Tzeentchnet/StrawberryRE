@@ -104,9 +104,10 @@ void face_init(Face *f, TexList *tex, const uint32_t *tag)
 {
     void (*on_set)(void *, int32_t) = f->on_set;
     void (*on_rand)(void *, int) = f->on_rand;
+    void (*on_step)(void *, const void *, float, float) = f->on_step;
     void *user = f->user;
     memset(f, 0, sizeof *f);
-    f->on_set = on_set, f->on_rand = on_rand, f->user = user;
+    f->on_set = on_set, f->on_rand = on_rand, f->on_step = on_step, f->user = user;
     f->tex = tex;
     f->eye_a = 2, f->eye_b = 1, f->mouth = 0, f->blinks = 1;
     for (uint32_t i = 0; i < tex->n; i++) {   /* 0x47c410: the last entry with each tag */
@@ -158,10 +159,11 @@ static void blink(Face *f)
     if (--f->blinks > 0) f->timer = 0.1f;
 }
 
-void face_tick(Face *f, float dt, int32_t anim)
+void face_tick(Face *f, float dt, float own_dt, int32_t anim)
 {
     static const int8_t talk[9] = { 8, 7, 8, 4, 7, 8, 7, 8, 4 };   /* mouth frames 4, 3, 4, 0, 3, 4, 3, 4, 0 */
     if (!f->tex || f->tex->n < 1) return;
+    if (f->on_step) f->on_step(f->user, f, dt, own_dt);
     const int32_t idx[3] = { f->mouth, f->eye_b, f->eye_a };
     int held = 0;
     for (int k = 0; k < 5; k++) {   /* 0x47c4e0, then 0x47c580: while any hold runs, nothing else */
@@ -184,7 +186,7 @@ void face_tick(Face *f, float dt, int32_t anim)
     case 3:
         blink(f);
         f->unused1c = 0;
-        f->talk_timer -= dt;
+        f->talk_timer -= own_dt;   /* [0x50d174]+0x28, not [0x55a110] */
         if (!(f->talk_timer > 0)) {
             if (++f->talk >= 9) f->talk = 0;
             face_set(f, talk[f->talk]);

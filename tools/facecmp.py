@@ -5,10 +5,17 @@
 # wait), on the event window 0x435200 (whose instance) and on 0x4aa3cc (each CSTM event it sends). Then
 # StrawberryRE.exe --view LEVEL --time S --anim-log FILE logs the same lines (src/face.c, src/view.c). Written for
 # ROADMAP Phase 5 (docs/FACE.md).
+# Both sides also write an FT line at each face's step 0x47bf60, past its texture check (0x47bf75): the state +0xc,
+# the eyes' shut +0x10, the blinks left +0x14, the timer +0x18, the mouth's step +0x20 and its timer +0x24, the five
+# holds' timers +0x34.., the game's dt [0x55a110] they and the timer step by and the frame's own (the clock's +0x28)
+# the mouth's timer steps by, the floats as raw words (the viewer with
+# --face-log); under --frames they are compared frame by frame (compare_x).
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/facecmp.py LEVEL [GAME_DIR] [--seconds N] [--out DIR] [--exe PATH] [--view-only]
   LEVEL: Garden, Level_01..08, MG_01..06. N: seconds of level time (default 30).
   Writes DIR/face_orig_LEVEL.txt and DIR/face_view_LEVEL.txt (default out/shots), then compares them.
+  --frames: the viewer runs the original's frames (a fresh run's trace_face_LEVEL.txt has them) and the FT lines are
+  paired frame by frame.
 
 The two rand() streams differ (the engine draws from the same rand() as the VM), so each side's blinks are checked
 against the formula of 0x47c310 from its own seeds: shut for 0.2 s; a new run of rand() % 8 -> 3, 1..2 -> 2, else 1
@@ -31,6 +38,11 @@ BP_WAIT = 0x47c39b     # 0x47c310 at its call 0x41fff0(); esi = face
 BP_WINDOW = 0x435200   # the event window; ecx = the instance
 BP_EVENT = 0x4aa3cc    # 0x4aa350 before it calls the listener: [esp+0x14] clip, +0x18 time, +0x1c type
 BP_CHOICE = 0x47c6c0   # her animation choice (ecx = player): her tool, once
+BP_STEP = 0x47bf75     # 0x47bf60 past its check of the owner's +0x120, before 0x47c4e0 (the holds); esi = face
+VAR_GDT = 0x55a110     # the game's dt
+VAR_CLOCK = 0x50d174   # the clock: +0x28 the frame's own dt
+FT = ('state', 'closed', 'blinks', 'timer', 'talk', 'talk_timer', 'hold0', 'hold1', 'hold2', 'hold3', 'hold4', 'dt',
+      'own_dt')
 
 
 def f32(dbg, a):
@@ -90,7 +102,20 @@ def run_original(a, path):
                 out.write('player tool=%d slot=%d\n' % (dbg.u32(ctx.Ecx + 0xba8), dbg.u32(ctx.Ecx + 4) & 0xffffff))
                 st['first'] = False
 
+        def on_step(ctx):
+            if not st['lvl'] or st['done']:
+                return
+            b = dbg.read(ctx.Esi, 0x5c)
+            if len(b) < 0x5c:
+                return
+            w = struct.unpack('<23I', b)
+            out.write('FT %d %d %d %d %d %08x %d %08x %s %08x %08x\n' % (
+                now(), slot(ctx.Esi), w[3], w[4] & 0xff, w[5], w[6], w[8], w[9],
+                ' '.join('%08x' % w[13 + 2 * k] for k in range(5)), dbg.u32(VAR_GDT),
+                dbg.u32(dbg.u32(VAR_CLOCK) + 0x28)))
+
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
+        dbg.pre_bps[BP_STEP] = on_step
         dbg.pre_bps[BP_SET] = on_set
         dbg.pre_bps[BP_RUN] = on_rand(8)
         dbg.pre_bps[BP_WAIT] = on_rand(0)
@@ -121,6 +146,70 @@ def load(path):
         elif w[0] == 'player':
             info.update(kv.split('=') for kv in w[1:])
     return info, faces, rands, evs
+
+
+def load_x(path):
+    """the FT lines: {(slot, VM time, nth step of that slot at that time): [13 fields as ints, floats as raw words]}"""
+    rows, nth = {}, {}
+    for line in open(path):
+        if not line.startswith('FT '):
+            continue
+        w = line.split()
+        if len(w) != 16:
+            continue
+        t, s = int(w[1]), int(w[2])
+        n = nth[(s, t)] = nth.get((s, t), -1) + 1
+        rows[(s, t, n)] = [int(w[3]), int(w[4]), int(w[5]), int(w[6], 16), int(w[7]), int(w[8], 16)] + [
+            int(x, 16) for x in w[9:16]]
+    return rows
+
+
+def compare_x(level, orig, view, show=5):
+    """under --frames the viewer runs the original's frames: each face's FT lines against the original's, step by
+    step from the first after the VM's time 10 (the original labels the frame that closes page 0x20 at 0, the viewer
+    at 10), every field exact"""
+    def fl(u):
+        return struct.unpack('<f', struct.pack('<I', u))[0]
+
+    def txt(i, u):
+        return '%.9g' % fl(u) if i in (3, 5, 6, 7, 8, 9, 10, 11, 12) else '%d' % u
+    o, v = load_x(orig), load_x(view)
+    if not o:
+        print('%s: no FT lines in the original\'s log (a run from before 2026-12-17)' % level)
+        return
+    ks = [k for k in sorted(o, key=lambda k: (k[1], k[0], k[2])) if k[1] > 10 and k in v]
+    per = {}
+    exact, count, first = 0, {}, {}
+    for k in ks:
+        bad = [i for i in range(len(FT)) if o[k][i] != v[k][i]]
+        per.setdefault(k[0], [0, 0])[1] += 1
+        if not bad:
+            exact += 1
+            per[k[0]][0] += 1
+            continue
+        for i in bad:
+            count[i] = count.get(i, 0) + 1
+            first.setdefault(i, k[1])
+        if show > 0:
+            show -= 1
+            print('  slot %d at %d.%d: %s' % (k[0], k[1], k[2], ' '.join(
+                '%s %s/%s' % (FT[i], txt(i, o[k][i]), txt(i, v[k][i])) for i in bad)))
+    later = [k for k in o if k[1] > 10]
+    print('  FT: %d steps of the original after 10, %d of the viewer, %d paired' % (
+        len(later), sum(1 for k in v if k[1] > 10), len(ks)))
+    for s in sorted(per):
+        print('  slot %d: %d of %d steps equal' % (s, per[s][0], per[s][1]))
+    print('%s: the FT lines equal in %d of %d steps%s' % (level, exact, len(ks), ''.join(
+        '; %s in %d (from %d)' % (FT[i], count[i], first[i]) for i in sorted(count))))
+    # the blinks' draws: a seed that differs makes the next wait differ (under page 0x20 the original's frames at
+    # time 0 draw a machine-timed number of rand(): docs/VM.md 5), which is not the face's
+    orr = [r for r in load(orig)[2] if r[0] > 10]
+    vr = {(t, s, k): seed for t, s, seed, k in load(view)[2] if t > 10}
+    same = [r for r in orr if vr.get((r[0], r[1], r[3])) == r[2]]
+    diff = [r for r in orr if (r[0], r[1], r[3]) in vr and vr[(r[0], r[1], r[3])] != r[2]]
+    print('%s: the blinks\' rand() seeds equal in %d of %d draws after 10%s' % (
+        level, len(same), len(orr), (', the first that differs at %d (slot %d): the steps after it differ by the '
+                                     'draw' % diff[0][:2]) if diff else ''))
 
 
 def rand(seed):
@@ -182,7 +271,7 @@ def main():
         sys.exit('no StrawberryRE.exe: build.bat dev')
     oi, ofaces, orands, oevs = load(orig)
     cmd = [exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
-           '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view]
+           '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view] + (['--face-log'] if a.frames else [])
     if oi.get('tool') == '0':
         cmd.append('--early-save')
     rc = subprocess.call(cmd, stdout=subprocess.DEVNULL)
@@ -194,7 +283,7 @@ def main():
         a.level, len(ofaces), len(vfaces),
         ', '.join('%d:%d' % (s, sum(1 for f in ofaces if f[1] == s)) for s in sorted({f[1] for f in ofaces})),
         ', '.join('%d:%d' % (s, sum(1 for f in vfaces if f[1] == s)) for s in sorted({f[1] for f in vfaces}))))
-    for name, faces, rands, slack in (('original', ofaces, orands, 4), ('viewer', vfaces, vrands, 1)):
+    for name, faces, rands, slack in (('original', ofaces, orands, 4), ('viewer', vfaces, vrands, 4 if a.frames else 1)):
         n, bad, notes = check_blinks(name, faces, rands, slack)
         for line in notes[:12]:
             print(line)
@@ -219,6 +308,8 @@ def main():
     mouth = [(t, s, k) for t, s, k in ofaces if k >= 4], [(t, s, k) for t, s, k in vfaces if k >= 4]
     print('%s: mouth frames set (talking, 0x47c090 4..8): %d in the original, %d in the viewer' % (
         a.level, len(mouth[0]), len(mouth[1])))
+    if a.frames:
+        compare_x(a.level, orig, view)
 
 
 if __name__ == '__main__':
