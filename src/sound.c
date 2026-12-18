@@ -1,6 +1,7 @@
 /* sound.c - the sound manager of Strawberry.exe and the game's sound paths (see sound.h, docs/SOUND.md).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "sound.h"
+#include "ekovm.h"
 
 #include <windows.h>
 #include <math.h>
@@ -558,7 +559,7 @@ int snd_script(uint32_t id, const uint32_t *a, int n, const float *(*inst_pos)(v
         if (n >= 2) snd_music_play((int)(int32_t)a[0], a[1] == 1);
         break;
     case 1756:   /* [t]: the music's fade out over t / 100 s */
-        snd_music_stop((float)(int32_t)a[0] * 0.01f);
+        snd_music_stop(eko_arg_k(a[0], 0.01f));
         break;
     default:
         break;

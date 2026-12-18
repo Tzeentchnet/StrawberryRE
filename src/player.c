@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "player.h"
+#include "ekovm.h"
 #include "crtrand.h"
 #include "way.h"
 
@@ -494,7 +495,7 @@ int player_msg(Player *p, uint32_t id, const uint32_t *args, uint32_t nargs)
     case 310:   /* 0x4547f2: no fidget for args[1] / 100 s (0x454b30 -> 0x4541d0 forced); the scripts hold her with
                  * 10000 while they steer her and let her go with -1 */
         if (nargs < 2) return 0;
-        p->land = (float)(int32_t)args[1] * 0.01f;
+        p->land = eko_arg_k(args[1], 0.01f);
         return 1;
     case 331:   /* 0x454621: walk at speed this frame; the scripts send it every tick of a DURING */
         if (nargs < 2) return 0;

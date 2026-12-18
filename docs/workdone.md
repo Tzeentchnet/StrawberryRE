@@ -4265,3 +4265,26 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       friend's blink, that blink's rand() draw moves a tick and the levels' later draws with it (Level_03 from
       13.53 s, Level_06 from 11.11 s); MG_01's and MG_06's first type-8 particles' angle by the 0.1f. The previous
       exe is out/b184/prev.exe.
+185. ~~A frame replay for the dialogue cards in dialcmp (ROADMAP §7 item 3: its DCARD lines were the port's rows and
+    the original's axes and scale, once a second, at 4 decimals).~~
+    Done 2026-12-17 ([docs/DIALOG.md](DIALOG.md) §6; src/dialog.c, src/dialog.h, src/ekovm.h, src/view.c,
+    src/dreamtank.c, src/player.c, src/sound.c, tools/dialcmp.py).
+    - **The tool.** dialcmp's original run writes a DX line at each placement once the card is posed (`0x45cb6d`):
+      the holder's state `+0x28c`, the intro's timer `+0x290`, the hold `+0x294`, the game's dt `[0x55a110]`, the
+      camera `0x45c920` read (from `0x45ca54`: fov, eye, c0..c2) and the card's `+0xc`, axes `+0x34..+0x54` and scales
+      `+0x58..+0x60`, the floats as raw words. The viewer writes the same with `--dial-log` (the host's `trace`;
+      `dialog_place_parts` gives the axes and scales apart, and `dialog_place` builds the rows from them, bit for bit
+      as before). Under `--frames` they are paired by (card, VM time, nth placement) after 10, every field exact.
+    - **What it found.** MG_04's second card (373 with t = 99999999): the original holds it 999998.9375 s, the port
+      999999. `0x45c853` loads t with `fild`, which is exact, and `fmul 0.01f` rounds the product once to 24 bits; the
+      port's `(float)t * 0.01f` rounded t to 1e8 first. `eko_arg_k` (`src/ekovm.h`, a double product, exact for |t| <
+      2^29) is now used by the 16 handlers that scale a message's int by 0.01f: 373 and 375 (the cards), NpcPath's
+      304 (`0x46da13`: MG_05's point value 999999.938, as the original's), the dream tank's, her landing's, the
+      music's and the voice's stops, the ambience's 1120..1122, the screen fades' 1080..1085, 1512's, type 210's 456
+      and the VarInterpolators'. Below 2^24 nothing changes.
+    - **Checked.** dialcmp `--frames` on fresh runs: Garden (25 s) 1,888 of 1,888 placements equal, Level_02 759 of
+      759, Level_03 1,414 of 1,414, Level_06 1,212 of 1,212, MG_01 3,778 of 3,778, MG_04 2,440 of 2,440 (1,497 before
+      the fix: the hold from 19.21 s), MG_05 1,630 of 1,630; all 66 events at the original's labels. The `--frames`
+      suite (cam, npc, move, mg) and toolcmp's four reference runs: summaries equal to step 184's. 60 s logs: 12
+      levels byte-equal; MG_02's and MG_04's DSTART hold and MG_05's NPC point value 1000000 → 999999.938. The
+      previous exe is out/b185/prev.exe.

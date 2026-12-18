@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 #include "dreamtank.h"
+#include "ekovm.h"
 #include "crtrand.h"
 #include "sprite.h"
 
@@ -119,11 +120,11 @@ int dtank_msg(DreamTank *g, const TankHost *h, uint32_t id, const uint32_t *arg,
         break;
     case 383:   /* [game, p_good, target, lanes, speed, period, penalty], x 0.01 for the floats (0x4bb28c) */
         if (nargs < 7) break;
-        g->p_good = (float)(int32_t)arg[1] * 0.01f;
+        g->p_good = eko_arg_k(arg[1], 0.01f);
         g->target = (int32_t)arg[2];
         g->lanes_on = (int32_t)arg[3];
-        g->speed = (float)(int32_t)arg[4] * 0.01f;
-        g->period = (float)(int32_t)arg[5] * 0.01f;
+        g->speed = eko_arg_k(arg[4], 0.01f);
+        g->period = eko_arg_k(arg[5], 0.01f);
         g->penalty = (int32_t)arg[6];
         break;
     case 384:   /* [game, var] */

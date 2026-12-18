@@ -82,6 +82,7 @@
 static FILE *g_facelog;      /* --anim-log: the FACE lines go here too */
 static int32_t g_facetime;   /* the VM time they are logged at */
 static int g_facelogx;       /* --face-log: and each face's step as an FT line (tools/facecmp.py --frames) */
+static int g_diallogx;       /* --dial-log: each dialogue card's placement as a DX line (tools/dialcmp.py --frames) */
 static uintptr_t g_obj0;     /* the address of World.obj, to name the object */
 
 void say(const wchar_t *fmt, ...);
@@ -8836,9 +8837,26 @@ static void dial_log(void *user, const char *tag, int32_t card, int32_t a, float
         fprintf(w->animlog, "%s %d %d %d\n", tag, g_facetime, w->dial->self, card);
 }
 
+/* DX t holder card state intro hold dt fov eye c0 c1 c2 pos ax0 ax1 ax2 sc: a placement once the card is posed
+ * (0x45cb6d), the floats as raw words, as dialcmp's breakpoints read the original's holder +0x28c..+0x294,
+ * [0x55a110], the camera 0x45c920 read and the card's +0xc, +0x34.. and +0x58.. */
+static void dial_trace(void *user, const Dialog *d, const DialogCam *cam, const DialogPlace *pl, float dt)
+{
+    World *w = user;
+    if (!w->animlog) return;
+    fprintf(w->animlog, "DX %d %d %d %d %08x %08x %08x %08x", g_facetime, d->self, d->cur, d->state, f2u(d->intro),
+            f2u(d->hold), f2u(dt), f2u(cam->fov));
+    for (int k = 0; k < 3; k++) fprintf(w->animlog, " %08x", f2u(cam->eye[k]));
+    for (int k = 0; k < 9; k++) fprintf(w->animlog, " %08x", f2u(cam->c[k / 3][k % 3]));
+    for (int k = 0; k < 3; k++) fprintf(w->animlog, " %08x", f2u(pl->pos[k]));
+    for (int k = 0; k < 9; k++) fprintf(w->animlog, " %08x", f2u(pl->ax[k / 3][k % 3]));
+    for (int k = 0; k < 3; k++) fprintf(w->animlog, " %08x", f2u(pl->sc[k]));
+    fputc('\n', w->animlog);
+}
+
 static DialogHost dial_host(World *w)
 {
-    DialogHost h = { w, dial_card, dial_detach, dial_place, dial_log };
+    DialogHost h = { w, dial_card, dial_detach, dial_place, dial_log, g_diallogx ? dial_trace : NULL };
     return h;
 }
 
@@ -10014,7 +10032,7 @@ static void script_drain(World *w, Script *sc)
         if (m->id >= 1080 && m->id <= 1085 && w->in_game) {   /* App's screen fades (0x44ae33 .. 0x44ae9b) */
             uint32_t colour = m->id >= 1083 ? 0xffffffu : 0;
             int k = (m->id - 1080) % 3;
-            float len = m->nargs >= 1 ? (float)(int32_t)m->args[0] * 0.01f : 0;
+            float len = m->nargs >= 1 ? eko_arg_k(m->args[0], 0.01f) : 0;
             if (k == 0 && m->nargs >= 1) menu_fade_in(&w->menu, len, colour);          /* 0x401e20 */
             else if (k == 1 && m->nargs >= 1) menu_fade_out(&w->menu, len, colour);    /* 0x401e70 */
             else if (k == 2 && w->nscreen < 8) w->screen[w->nscreen++] = colour;     /* 0x401ec0, 0x401ed0 */
@@ -10063,7 +10081,7 @@ static void script_drain(World *w, Script *sc)
                 snd_voice_play();
                 snd_music_duck(0.5f, 0.5f);
             } else if (m->id == 1197 && m->nargs >= 1) {
-                snd_voice_stop((float)(int32_t)m->args[0] * 0.01f);
+                snd_voice_stop(eko_arg_k(m->args[0], 0.01f));
                 snd_music_duck(1.0f, 0.5f);
             }
             continue;
@@ -10071,9 +10089,9 @@ static void script_drain(World *w, Script *sc)
         if (m->id >= 1120 && m->id <= 1122) {   /* the ambience (0x44b31a, 0x44b361, 0x44b3a3): x / 100 */
             const uint32_t *g = m->args;
             if (m->id == 1120 && m->nargs >= 4)
-                snd_amb_add(g[0], (float)(int32_t)g[1] * 0.01f, (float)(int32_t)g[2] * 0.01f, (float)(int32_t)g[3] * 0.01f);
-            else if (m->id == 1121 && m->nargs >= 2) snd_amb_loop(g[0], (float)(int32_t)g[1] * 0.01f);
-            else if (m->id == 1122) snd_amb_volume((float)(int32_t)g[0] * 0.01f);
+                snd_amb_add(g[0], eko_arg_k(g[1], 0.01f), eko_arg_k(g[2], 0.01f), eko_arg_k(g[3], 0.01f));
+            else if (m->id == 1121 && m->nargs >= 2) snd_amb_loop(g[0], eko_arg_k(g[1], 0.01f));
+            else if (m->id == 1122) snd_amb_volume(eko_arg_k(g[0], 0.01f));
             continue;
         }
         if (m->id >= 1700 && m->id <= 1756) {   /* the sound's (0x42a750); 1701 is a SENDNOW (script_now) */
@@ -10204,7 +10222,7 @@ static void script_drain(World *w, Script *sc)
                 else if (m->id == 1511) part_fx1511(w->part, p0, d);
                 else if (m->nargs >= 6 && m->args[5] == 1)   /* +0x1c == 1: list M (list B's 0x49cb10: not ported) */
                     snd_event(part_fx1512(w->part, p0, d, (float)(int32_t)m->args[1],
-                                          (float)(int32_t)m->args[2] * 0.01f, (int32_t)m->args[3],
+                                          eko_arg_k(m->args[2], 0.01f), (int32_t)m->args[3],
                                           (int32_t)m->args[4]), NULL, NULL);
                 if (w->animlog)
                     fprintf(w->animlog, "FX%u %d %u %.9g,%.9g,%.9g %.9g,%.9g,%.9g\n", m->id, vm->time, slot, p0[0],
@@ -10419,7 +10437,7 @@ static void script_drain(World *w, Script *sc)
             break;
         case 456:   /* [fade, n]: 0x45bd50(n x 0.01, not below 0); no script sends it */
             if (o->type == 210 && (int32_t)slot == w->lf.self) {
-                float len = (float)(int32_t)m->args[1] * 0.01f;
+                float len = eko_arg_k(m->args[1], 0.01f);
                 lf_start(w, len < 0 ? 0 : len);
             }
             break;
@@ -10501,7 +10519,7 @@ static void script_drain(World *w, Script *sc)
                 uint32_t k = m->args[1], kind = m->args[2];
                 if (k < in->ntraj && kind <= 8 && kind != 5 && kind != 6) {
                     o->npts[k].kind = (int32_t)kind;
-                    if (kind >= 1 && kind <= 4 && m->nargs >= 4) o->npts[k].value = (float)(int32_t)m->args[3] * 0.01f;
+                    if (kind >= 1 && kind <= 4 && m->nargs >= 4) o->npts[k].value = eko_arg_k(m->args[3], 0.01f);
                     if (kind == 2 && m->nargs >= 5) o->npts[k].obj = (int32_t)(m->args[4] & 0xffffff);
                 }
             }
@@ -10899,7 +10917,7 @@ static void vip_start(World *w, EkoVM *vm, const EkoMsg *m)
     if (kind == 0)
         cam_interp_start(&w->vip[k].ip, (float)(int32_t)m->args[4], 0, from, w->vip[k].to, 1);
     else if (kind >= 1 && kind <= 3)
-        cam_interp_start(&w->vip[k].ip, (float)(int32_t)m->args[4] * 0.01f, kind - 1, from, w->vip[k].to, 0);
+        cam_interp_start(&w->vip[k].ip, eko_arg_k(m->args[4], 0.01f), kind - 1, from, w->vip[k].to, 0);
     eko_set_var(vm, m->args[0], (int32_t)m->args[1]);
 }
 
@@ -13515,6 +13533,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int npc_logx = 0;   /* --npc-log */
     int tool_logx = 0;   /* --tool-log */
     int face_logx = 0;   /* --face-log */
+    int dial_logx = 0;   /* --dial-log */
     int give_n = 0;          /* --give-seeds */
     int seeds_n = -1;        /* --seeds */
     int character = -1;      /* --character: page 0x20's character (0..5), put on as the level starts under the page */
@@ -13619,6 +13638,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--npc-log")) npc_logx = 1;   /* a test: the NPCs' NPCX lines (tools/npccmp.py) */
         else if (!wcscmp(a, L"--tool-log")) tool_logx = 1;   /* a test: the tools' TOOLX lines (tools/toolcmp.py) */
         else if (!wcscmp(a, L"--face-log")) face_logx = 1;   /* a test: the faces' FT lines (tools/facecmp.py) */
+        else if (!wcscmp(a, L"--dial-log")) dial_logx = 1;   /* a test: the cards' DX lines (tools/dialcmp.py) */
         else if (!wcscmp(a, L"--ride-log")) ride_log = 1;   /* a test: the ride's MGX lines (tools/mgcmp.py) */
         else if (!wcscmp(a, L"--seed-replay") && i + 1 < argc) seedrep = argv[++i];   /* a test */
         else if (!wcscmp(a, L"--wand-hud-replay") && i + 1 < argc) whrep = argv[++i];   /* a test */
@@ -13987,6 +14007,7 @@ next_level:
     w.npc_logx = npc_logx;
     w.tool_logx = tool_logx;
     g_facelogx = face_logx;
+    g_diallogx = dial_logx;
     w.give_seeds = give_n;
     if (seeds_n >= 0) w.menu.game.seeds = seeds_n;   /* App+0xc0's +4: the Garden's count, its stands' price */
     if (character >= 0) w.menu.page[0x20].chr = character;

@@ -264,6 +264,30 @@ stood in front of the free camera's corner (−10085.8, 4183.0, −12240.2). On 
 the original's and its fov ramp runs 0.1 s early (the VM clock), and the card follows it. The formula's fit is 0.04 in
 both, the 4-decimal print's limit.
 
+**Frame by frame** (2026-12-17, step 185; `--frames`). Both sides also write a DX line at each placement once the
+card is posed (`0x45cb6d`): the holder's state `+0x28c`, the intro's timer `+0x290` and the hold `+0x294`, the game's
+dt `[0x55a110]`, the camera `0x45c920` read (fov, eye, c0..c2; the original's from `0x45ca54`) and the card's `+0xc`,
+axes `+0x34`, `+0x40`, `+0x4c` and scales `+0x58..`, the floats as raw words (the viewer with `--dial-log`, through
+the host's `trace` and `dialog_place_parts`). With `--frames` the viewer runs the original's frames (a fresh run's
+`trace_dial_LEVEL.txt` has them) and the DX lines are paired by (card, VM time, nth placement) after 10, every field
+exact. Fresh runs, each card's every placement equal to the original's:
+
+| level (s) | events orig / viewer / same | DX placements equal |
+|---|---|---|
+| Garden (25) | 6 / 6 / 6 | 1,888 of 1,888 |
+| Level_02 (10) | 6 / 6 / 6 | 759 of 759 |
+| Level_03 (17) | 6 / 6 / 6 | 1,414 of 1,414 |
+| Level_06 (22) | 8 / 8 / 8 | 1,212 of 1,212 |
+| MG_01 (40) | 18 / 18 / 18 | 3,778 of 3,778 |
+| MG_04 (29) | 16 / 16 / 16 | 2,440 of 2,440 |
+| MG_05 (18) | 6 / 6 / 6 | 1,630 of 1,630 |
+
+All events come at the original's labels. MG_04's second card (373 with t = 99999999) was held 999999 s in the port
+and 999998.9375 in the original: `0x45c853` loads t with `fild` (exact) and multiplies by 0.01f with one rounding to 24
+bits, where the port's `(float)t * 0.01f` rounded t to 1e8 first. The handlers that scale a message's int this way
+(373, 375, NpcPath's 304, the dream tank's, the music's and the ambience's) use `eko_arg_k` now (`src/ekovm.h`), the
+same as before for |t| up to 2^24.
+
 **Faces** (`tools/facecmp.py --view-only`): Garden's friend now changes face 132 times in the viewer and 125 in the
 original (20 before the port). Level_06's speaker: 77 and 76. Level_03's: 26 and 92, because there the voice lines make
 her talk again (§5).

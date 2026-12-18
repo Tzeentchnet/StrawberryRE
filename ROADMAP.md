@@ -368,7 +368,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–184 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–185 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -424,7 +424,10 @@ its 0.1 s once (the walk's in tick 9, the HUD's clocks and the voice lines after
 clock equals the original's in every frame. Step 184 gave facecmp a frame replay (FT lines, `--face-log`): it found
 the load frame's 0.1 s one ulp short (`10 × 0.01f`), `0x402d10` (the HUD, the voice lines) run before the tick that
 ends its frame instead of after it, and the talking mouth's timer on the game's dt instead of the frame's own: a fresh
-Garden run's face steps now equal the original's in all 1,293 frames, and voicecmp's events on its frames. Next:
+Garden run's face steps now equal the original's in all 1,293 frames, and voicecmp's events on its frames. Step 185
+gave dialcmp a frame replay (DX lines, `--dial-log`): the cards' every placement equals the original's on fresh runs
+of seven levels, and it found that the handlers' `fild` × 0.01f keeps a script's 99999999 exact where the port rounded
+it to a float first (`eko_arg_k`). Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
@@ -452,10 +455,10 @@ Garden run's face steps now equal the original's in all 1,293 frames, and voicec
    classes: types 326, 300, 160 and 340, steps 176..179), and since step 181 the load's frame on the Garden, MG_01
    and MG_06 reads 0 and steps the pool, the interpolators and her loss clock by its 0.1 s once, and since step 183
    the readers of that frame's own dt too (the plants, the fades, the soft presses, the HUD's clocks, the voice
-   lines). Since step 184 facecmp `--frames` pairs the faces frame by frame. Left: a frame replay for the dialogue
-   cards in dialcmp (its DCARD matrix is the port's rows, the original's axes and scale: log both the same way
-   first), and the blinks' rand() draws on the page levels and MG_01, whose seeds differ from the first draw after
-   the page (the page's machine-timed frames) or at MG_01's 6.88 s.
+   lines). Since step 184 facecmp `--frames` pairs the faces frame by frame, and since step 185 dialcmp `--frames`
+   the dialogue cards (every placement equal on seven levels). Left: the blinks' rand() draws on the page levels and
+   MG_01, whose seeds differ from the first draw after the page (the page's machine-timed frames) or at MG_01's
+   6.88 s.
 4. Fresh runs of the original with the `# F` lines for the tools that log per tick, not per frame (camcmp, animcmp,
    npccmp, soundcmp, voicecmp, wakecmp), then the whole compare suite with `--frames`. None of the saved traces in
    `out/shots` has them; only blendcmp Level_03's and camcmp MG_05's fresh runs do. `--frames` also settles the old

@@ -155,6 +155,11 @@ static inline const char *eko_str(const EkoVM *vm, uint32_t v)     /* a PUSHSTR 
     return (v & 0xff000000u) == EKO_STR_TAG && (v & 0xffffffu) < vm->nstr ? vm->str[v & 0xffffffu] : NULL;
 }
 
+/* a message's int argument times a float constant as the handlers compute it: fild (exact) then fmul, rounded once
+ * to 24 bits (e.g. 373's 0x45c853). (float)i * k rounds i first when |i| > 2^24 (a script's 99999999 becomes 1e8);
+ * the double product is exact for |i| < 2^29 */
+static inline float eko_arg_k(uint32_t arg, float k) { return (float)((double)(int32_t)arg * k); }
+
 /* outgoing queue (Game::DrainMessages 0x402640: count 0x4498d0, record i 0x4498e0, reset 0x4498f0) */
 static inline int eko_msg_count(const EkoVM *vm) { return vm->nmsgs; }
 static inline const EkoMsg *eko_msg_get(const EkoVM *vm, int i) { return &vm->msgs[i]; }

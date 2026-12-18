@@ -3,6 +3,7 @@
  * it plays MocapCha's intro (clip 19), talks over clip 20 with the clips 375 queued, and leaves with clip 23.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "dialog.h"
+#include "ekovm.h"
 #include <math.h>
 #include <string.h>
 
@@ -104,7 +105,7 @@ int dialog_msg(Dialog *d, const DialogHost *h, uint32_t id, const uint32_t *arg,
         return 1;
     case 373: {   /* [holder, i, t in 1/100 s] (0x45c853): held t x 0.01 - 1 s, at least 0 */
         if (nargs < 3) return 1;
-        float t = (float)(int32_t)arg[2] * 0.01f - 1.0f;
+        float t = eko_arg_k(arg[2], 0.01f) - 1.0f;
         start(d, h, (int32_t)arg[1], t < 0 ? 0 : t, now);
         return 1;
     }
@@ -114,7 +115,7 @@ int dialog_msg(Dialog *d, const DialogHost *h, uint32_t id, const uint32_t *arg,
     case 375:   /* [holder, anim, t in 1/100 s] (0x45c8a2): played t s into the talk */
         if (nargs >= 3 && d->nqueue < DIALOG_QUEUE) {
             d->queue[d->nqueue].anim = (int32_t)arg[1];
-            d->queue[d->nqueue].t = (float)(int32_t)arg[2] * 0.01f;
+            d->queue[d->nqueue].t = eko_arg_k(arg[2], 0.01f);
             d->nqueue++;
         }
         return 1;
@@ -136,28 +137,44 @@ float dialog_scale(float fov)
     return tx / tan17;
 }
 
-void dialog_place(const DialogCam *cam, float rows[3][4])
+void dialog_place_parts(const DialogCam *cam, DialogPlace *pl)
 {
     float s = dialog_scale(cam->fov);
     const float *c0 = cam->c[0], *c1 = cam->c[1], *c2 = cam->c[2];
     for (int r = 0; r < 3; r++) {
-        rows[r][0] = -c0[r] * s;   /* +0x34 = -c0, x +0x58 */
-        rows[r][1] = c2[r];        /* +0x40 = c2, x +0x5c = 1 */
-        rows[r][2] = c1[r] * s;    /* +0x4c = c1, x +0x60 */
+        pl->ax[0][r] = c0[r] * -1.0f;   /* +0x34 = c0 x [0x4bbd94] */
+        pl->ax[1][r] = c2[r];           /* +0x40 */
+        pl->ax[2][r] = c1[r];           /* +0x4c */
         float p = cam->eye[r];
         p += 100.0f * s * c0[r];   /* 0x4ce388 */
         p += -190.0f * s * c1[r];  /* 0x4ce38c */
         p += 540.0f * c2[r];       /* 0x4ce390 */
-        rows[r][3] = p;
+        pl->pos[r] = p;
+    }
+    pl->sc[0] = s, pl->sc[1] = 1.0f, pl->sc[2] = s;   /* +0x58, +0x5c, +0x60 */
+}
+
+void dialog_place(const DialogCam *cam, float rows[3][4])
+{
+    DialogPlace pl;
+    dialog_place_parts(cam, &pl);
+    for (int r = 0; r < 3; r++) {
+        for (int k = 0; k < 3; k++) rows[r][k] = pl.ax[k][r] * pl.sc[k];
+        rows[r][3] = pl.pos[r];
     }
 }
 
-static void place(const Dialog *d, const DialogHost *h, const DialogCam *cam, float now)
+static void place(const Dialog *d, const DialogHost *h, const DialogCam *cam, float dt, float now)
 {
     float rows[3][4];
     if (d->cur < 0) return;
     dialog_place(cam, rows);
     h->place(h->user, d->cur, rows, cam->eye, now);   /* then +0x64 = 0, the pose (slot 3), +0x78 = 10 */
+    if (h->trace) {
+        DialogPlace pl;
+        dialog_place_parts(cam, &pl);
+        h->trace(h->user, d, cam, &pl, dt);
+    }
 }
 
 /* 0x45cb80: each queued clip whose time runs out starts, the talk loop queued behind it */
@@ -186,14 +203,14 @@ void dialog_tick(Dialog *d, const DialogHost *h, const DialogCam *cam, float dt,
         d->intro -= dt;
         if (!(d->intro > TALK_LEAD) && before) face_talk(d, h, 1);
         if (!(d->intro > 0)) d->state = 2;
-        place(d, h, cam, now);
+        place(d, h, cam, dt, now);
         break;
     }
     case 2:
         play_queue(d, h, dt, now);
         d->hold -= dt;
         if (!(d->hold > 0)) outro(d, h, now);
-        place(d, h, cam, now);
+        place(d, h, cam, dt, now);
         break;
     case 3:
         d->hold -= dt;
@@ -203,7 +220,7 @@ void dialog_tick(Dialog *d, const DialogHost *h, const DialogCam *cam, float dt,
             d->state = 0;
             break;
         }
-        place(d, h, cam, now);
+        place(d, h, cam, dt, now);
         break;
     }
 }

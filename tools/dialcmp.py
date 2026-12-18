@@ -6,6 +6,10 @@
 # the pose blender's start 0x442390, and the card's placement 0x45c920 (the camera it read and the matrix it wrote).
 # StrawberryRE.exe --view LEVEL --time S --anim-log FILE writes the same lines (src/dialog.c). Written for ROADMAP
 # Phase 5 (docs/DIALOG.md).
+# Both sides also write a DX line at each placement once the card is posed (0x45cb6d): the holder's state +0x28c, the
+# intro's timer +0x290 and the hold +0x294, the game's dt [0x55a110], the camera 0x45c920 read (fov, eye, rows) and
+# the card's +0xc, axes +0x34.. and scales +0x58.., the floats as raw words (the viewer with --dial-log); under
+# --frames they are compared frame by frame (compare_x).
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/dialcmp.py LEVEL [GAME_DIR] [--seconds N] [--out DIR] [--exe PATH] [--view-only]
   LEVEL: Garden, Level_02, Level_03, Level_06, ... N: seconds of level time (default 20).
@@ -18,7 +22,10 @@ Lines (time in 1/100 s of VM time):
   DOUTRO t owner card / DEND t owner card     clip 1023 starts / the card is detached
   DBLEND t inst dur               0x442390: a 0.3 s blend asked for on inst's pose
   DCAM t fov px py pz c00 .. c22  the camera 0x45c920 read (once a second)
-  DCARD t card px py pz r00 .. r22 sx sy sz   the matrix it wrote (once a second)"""
+  DCARD t card px py pz r00 .. r22 sx sy sz   the matrix it wrote (once a second)
+  DX t holder card state intro hold dt fov eye c0 c1 c2 pos ax0 ax1 ax2 sc   each placement, raw words
+  --frames: the viewer runs the original's frames (a fresh run's trace_dial_LEVEL.txt has them) and the DX lines are
+  paired frame by frame."""
 import argparse
 import os
 import struct
@@ -38,6 +45,10 @@ BP_END = 0x45c604      # 0x45c5c0 after the detach 0x413b10; esi = holder
 BP_BLEND = 0x442390    # ecx = the blender (its +0 the instance), [esp+4] = the time
 BP_CAM = 0x45ca54      # 0x45c920 after the re-cell: [esp+8] fov, [esp+0x10] position, [esp+0x1c] 3x3; esi = holder
 BP_CARD = 0x45cb6d     # 0x45c920 after the pose (slot 3); esi = holder
+VAR_GDT = 0x55a110     # the game's dt
+DX = ['state', 'intro', 'hold', 'dt', 'fov'] + ['eye%d' % k for k in range(3)] + ['c%d%d' % (k // 3, k % 3)
+                                                                             for k in range(9)] + \
+    ['pos%d' % k for k in range(3)] + ['ax%d%d' % (k // 3, k % 3) for k in range(9)] + ['sc%d' % k for k in range(3)]
 
 
 def f32(dbg, a):
@@ -50,7 +61,7 @@ def fl(dbg, a, n):
 
 
 def run_original(a, path):
-    st = {'lvl': False, 'done': False, 'cam': -1000, 'card': -1000}
+    st = {'lvl': False, 'done': False, 'cam': -1000, 'card': -1000, 'camw': None}
     out = open(path, 'w')
 
     def setup(dbg, args):
@@ -106,6 +117,7 @@ def run_original(a, path):
 
         def on_cam(ctx):
             if live():
+                st['camw'] = struct.unpack('<13I', dbg.read(ctx.Esp + 8, 4) + dbg.read(ctx.Esp + 0x10, 48))
                 t = now()
                 if t - st['cam'] >= 100:
                     st['cam'] = t
@@ -115,6 +127,12 @@ def run_original(a, path):
         def on_card(ctx):
             if live():
                 t = now()
+                h, c = ctx.Esi, dbg.u32(ctx.Esi + 0x288)
+                hw = struct.unpack('<3I', dbg.read(h + 0x28c, 12))
+                cw = struct.unpack('<3I', dbg.read(c + 0xc, 12)) + struct.unpack('<12I', dbg.read(c + 0x34, 48))
+                if st['camw'] is not None:
+                    out.write('DX %d %d %d %d %s\n' % (t, slot(h), slot(c), hw[0], ' '.join(
+                        '%08x' % u for u in hw[1:] + (dbg.u32(VAR_GDT),) + st['camw'] + cw)))
                 if t - st['card'] >= 100:
                     st['card'] = t
                     c = dbg.u32(ctx.Esi + 0x288)
@@ -174,6 +192,53 @@ def check_cards(oall, vall):
             print('%s: %d card matrices against their camera, largest difference %.4f' % (name, n, worst))
 
 
+def load_x(path):
+    """the DX lines: {(card, VM time, nth placement at that time): [state, then the raw words]}"""
+    rows, nth = {}, {}
+    for line in open(path):
+        if not line.startswith('DX '):
+            continue
+        w = line.split()
+        if len(w) != 4 + len(DX):
+            continue
+        t, c = int(w[1]), int(w[3])
+        n = nth[(c, t)] = nth.get((c, t), -1) + 1
+        rows[(c, t, n)] = [int(w[4])] + [int(x, 16) for x in w[5:]]
+    return rows
+
+
+def compare_x(level, orig, view, show=5):
+    """under --frames the viewer runs the original's frames: each placement's DX line against the original's, from
+    the first after the VM's time 10, every field exact"""
+    def txt(i, u):
+        return '%d' % u if i == 0 else '%.9g' % struct.unpack('<f', struct.pack('<I', u))[0]
+    o, v = load_x(orig), load_x(view)
+    if not o:
+        print('%s: no DX lines in the original\'s log (a run from before 2026-12-17)' % level)
+        return
+    ks = [k for k in sorted(o, key=lambda k: (k[1], k[0], k[2])) if k[1] > 10 and k in v]
+    exact, count, first = 0, {}, {}
+    for k in ks:
+        bad = [i for i in range(len(DX)) if o[k][i] != v[k][i]]
+        if not bad:
+            exact += 1
+            continue
+        for i in bad:
+            count[i] = count.get(i, 0) + 1
+            first.setdefault(i, k[1])
+        if show > 0:
+            show -= 1
+            print('  card %d at %d.%d: %s' % (k[0], k[1], k[2], ' '.join(
+                '%s %s/%s' % (DX[i], txt(i, o[k][i]), txt(i, v[k][i])) for i in bad)))
+    print('  DX: %d placements of the original after 10, %d of the viewer, %d paired' % (
+        sum(1 for k in o if k[1] > 10), sum(1 for k in v if k[1] > 10), len(ks)))
+    for k in sorted(set(o) ^ set(v), key=lambda k: (k[1], k[0], k[2]))[:show]:
+        if k[1] > 10:
+            print('  only in the %s: card %d at %d.%d' % ('original' if k in o else 'viewer', k[0], k[1], k[2]))
+    print('%s: the DX lines equal in %d of %d placements%s' % (level, exact, len(ks), ''.join(
+        '; %s in %d (from %d)' % (DX[i], count[i], first[i]) for i in sorted(count))))
+
+
 def main():
     root = os.path.dirname(here)
     ap = argparse.ArgumentParser()
@@ -195,7 +260,8 @@ def main():
     if not exe:
         sys.exit('no StrawberryRE.exe: build.bat dev')
     rc = subprocess.call([exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
-                          '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view],
+                          '--dir', a.gamedir, '--time', str(a.seconds), '--anim-log', view] +
+                         (['--dial-log'] if a.frames else []),
                          stdout=subprocess.DEVNULL)
     if rc:
         sys.exit('%s exited with %d' % (exe, rc))
@@ -227,6 +293,8 @@ def main():
         for tv in ts:
             print('  %-7s %-24s orig -         view %6.2f s' % (k[0], ' '.join(k[1]), tv / 100))
     print('%d of %d the same' % (same, len(o)))
+    if a.frames:
+        compare_x(a.level, orig, view)
 
 
 if __name__ == '__main__':

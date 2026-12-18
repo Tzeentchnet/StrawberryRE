@@ -19,6 +19,9 @@ typedef struct {
     float c[3][3];           /* +0x0c */
 } DialogCam;
 
+struct Dialog;
+struct DialogPlace;
+
 /* What a card is to the holder: its clock, model and face (type 200's +0x16c, NULL = none) */
 typedef struct {
     InsAnimState *st;
@@ -35,9 +38,20 @@ typedef struct {
      * its blender's slots */
     void (*place)(void *user, int32_t slot, const float rows[3][4], const float cell[3], float now);
     void (*log)(void *user, const char *tag, int32_t card, int32_t a, float f);   /* tools/dialcmp.py; may be NULL */
+    /* each placement once the card is posed (0x45cb6d): the camera it read, the card's +0xc, axes and scales, the
+     * holder's dt (tools/dialcmp.py --frames); may be NULL */
+    void (*trace)(void *user, const struct Dialog *d, const DialogCam *cam, const struct DialogPlace *pl, float dt);
 } DialogHost;
 
-typedef struct {
+/* 0x45c920's writes to the card: +0xc the position, +0x34 / +0x40 / +0x4c the axes -c0, c2, c1, +0x58.. the scales
+ * (s, 1, s); the world matrix is each axis times its scale */
+typedef struct DialogPlace {
+    float pos[3];
+    float ax[3][3];
+    float sc[3];
+} DialogPlace;
+
+typedef struct Dialog {
     int32_t card[DIALOG_CARDS];  /* +0x16c: object slots, -1 = none (the original's 0) */
     struct {
         int32_t anim;            /* +0x184 + 8k */
@@ -69,6 +83,8 @@ void dialog_face(const Dialog *d, const DialogHost *h, int talk, const char *tag
 /* 0x45c920's matrix: the card 540 in front of the eye, 100 s to the side and 190 s down, its axes (-c0, c2, c1) scaled
  * (s, 1, s), s = tan(fov / 2) / tan(17.5 degrees) */
 void dialog_place(const DialogCam *cam, float rows[3][4]);
+/* the same as the card's fields (the axes unscaled), in 0x45c920's order of operations */
+void dialog_place_parts(const DialogCam *cam, DialogPlace *pl);
 /* s = tan(fov / 2) / tan(17.5 degrees) as 0x45c920 and 0x45bea0 compute it in the x87 at 24 bits */
 float dialog_scale(float fov);
 
