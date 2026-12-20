@@ -66,6 +66,7 @@ BP_SENDNOW = 0x4036f0      # Game::OnSendNow(record*), installed with VM::SetSen
 BP_TICK = 0x447880         # VM::Tick
 BP_TICKEND = 0x402608      # Game::VMFrame 0x402600, right after its call to VM::Tick
 BP_RANDOM = 0x4493b4       # VM::Op_RANDOM 0x449390, at its call to the CRT rand() 0x49ec88
+BP_PANEL = 0x44ed8e        # the panel 0x44eba0, at its one rand() (0x41ffd0(-300, -5): a sparkle's new counter)
 VAR_HOLDRAND = 0x4d2470    # the CRT rand() seed; the engine draws from it too (0x41ffb0..0x420011)
 BP_LOAD = 0x447b20         # VM::LoadCode(const char *path)
 BP_INIT = 0x447e60         # VM::InitPass1
@@ -231,7 +232,11 @@ def add_stalls_arg(ap):
 def level_frames(trace, level):
     """[(time, dt, clock)]: LEVEL's frames in its run's vmtrace log ('# F' lines after the level's last LOAD), from the
     one before the first at 10 (the frame that closes page 0x20, or the load's) on; [] for a trace from before them
-    (2026-12-11). The clock is [0x50d174]+0x20 in that frame (its start + its dt), what the animations' clock reads"""
+    (2026-12-11). The clock is [0x50d174]+0x20 in that frame (its start + its dt), what the animations' clock reads;
+    since 2026-12-19 a fourth field is the CRT's holdrand [0x4d2470] as the frame's tick starts (VM::Tick 0x447880),
+    which the viewer's --vm-frames sets at its tick at 0 and checks at the later ones (VFSEED / VFRAND lines), and a
+    fifth the panel's rand() draws since the tick before (0x44eba0: page 0x20's sparkles, which the viewer draws in
+    their place, before the NPCs' first step)"""
     want = ('\\%s\\code' % level).lower()
     on, fr = False, []
     with open(trace, encoding='utf-8', errors='replace') as f:
@@ -242,8 +247,11 @@ def level_frames(trace, level):
                     fr = []
             elif on and ln.startswith('# F '):
                 p = ln.split()
-                fr.append((int(p[2]), float(p[3])) + ((float(p[4]),) if len(p) > 4 else ()))
-    return fr[max(0, next((k for k, q in enumerate(fr) if q[0] >= 10), len(fr)) - 1):]
+                fr.append((int(p[2]), float(p[3])) + ((float(p[4]),) if len(p) > 4 else ()) + tuple(int(x) for x in p[5:7]))
+    k = max(0, next((k for k, q in enumerate(fr) if q[0] >= 10), len(fr)) - 1)
+    if fr and len(fr[k]) > 4:   # the panel's draws of all the page's frames, in the one that closes it
+        fr[k] = fr[k][:4] + (sum(q[4] for q in fr[:k + 1] if len(q) > 4),)
+    return fr[k:]
 
 
 def log_frames(log):
@@ -281,7 +289,7 @@ def frame_args(a, orig):
         return []
     path = os.path.join(d, 'frames_%s_%s.txt' % (x, tag))
     with open(path, 'w') as f:
-        f.writelines(' '.join(['%d' % q[0]] + ['%.9g' % x for x in q[1:]]) + '\n' for q in fr)
+        f.writelines(' '.join(['%d' % q[0]] + ['%.9g' % x for x in q[1:3]] + ['%d' % x for x in q[3:]]) + '\n' for q in fr)
     print("--frames: %d frames of the original (%s), %d VM times" % (len(fr), src, len(set(q[0] for q in fr))))
     return ['--vm-frames', path] + (['--vm-frames-label'] if getattr(a, 'frames_label', False) else [])
 
@@ -337,7 +345,8 @@ def main(argv=None, setup=None):
     gamedir = os.path.abspath(a.gamedir)
     exe = os.path.join(gamedir, 'Strawberry.exe')
     dbg = Debugger(exe, gamedir, out)
-    st = {'tick': None, 'init': None, 'held': (), 'goto': bool(a.goto), 'mark': 0, 'arrived': None, 'prev': None}
+    st = {'tick': None, 'init': None, 'held': (), 'goto': bool(a.goto), 'mark': 0, 'arrived': None, 'prev': None,
+          'panel': 0}
 
     def flush_tick():
         # with --quiet-ticks the TICK line is written only once the tick sends something
@@ -368,7 +377,11 @@ def main(argv=None, setup=None):
         st['prev'] = t
         clk = dbg.u32(CLOCK)   # the frame's dt and clock (App::UpdateTime 0x402470), whatever --quiet-ticks
         if clk:
-            dbg.log('# F %d %.9g %.9g' % ((t,) + struct.unpack('<2f', dbg.read(clk + 0x28, 4) + dbg.read(clk + 0x20, 4))))
+            # the CRT's seed as the tick starts, and the panel's draws since the last tick (a menu page's sparkles: page
+            # 0x20's frames, which the viewer does not draw, draw a machine-timed count)
+            dbg.log('# F %d %.9g %.9g %d %d' % ((t,) + struct.unpack('<2f', dbg.read(clk + 0x28, 4) + dbg.read(clk + 0x20, 4))
+                                                + (dbg.u32(VAR_HOLDRAND), st['panel'])))
+        st['panel'] = 0
         if a.quiet_ticks:
             st['tick'] = line
         else:
@@ -384,6 +397,9 @@ def main(argv=None, setup=None):
         if st['tick'] is None:
             dbg.log('TICKEND')
 
+    def on_panel(ctx):
+        st['panel'] += 1
+
     def on_random(ctx):
         flush_tick()
         dbg.log('RAND %d' % dbg.u32(VAR_HOLDRAND))
@@ -392,6 +408,7 @@ def main(argv=None, setup=None):
         path = dbg.cstr(dbg.u32(ctx.Esp + 4))
         dbg.log('LOAD %s' % path)
         st['prev'] = None
+        st['panel'] = 0
         if a.goto and st['arrived'] is None and ('\\%s\\' % a.goto).lower() in path.lower():
             st['arrived'] = dbg.ntick
             dbg.log('# --goto: %s loaded' % a.goto)
@@ -520,7 +537,7 @@ def main(argv=None, setup=None):
         dbg.pre_bps[BP_ACTION] = on_action
     dbg.pre_bps[BP_REQLEVEL] = on_reqlevel
     dbg.pre_bps.update({BP_DRAIN: on_drain, BP_SENDNOW: on_sendnow, BP_TICK: on_tick, BP_TICKEND: on_tickend, BP_RANDOM: on_random,
-                        BP_LOAD: on_load,
+                        BP_LOAD: on_load, BP_PANEL: on_panel,
                         BP_INIT: on_init, BP_LOGGER: on_logger})
     names = {'CreateFileA': on_createfile, 'MessageBoxA': on_msgbox, 'LoadLibraryA': on_loadlib,
              'CreateProcessA': on_createproc, 'ExitProcess': on_exit}

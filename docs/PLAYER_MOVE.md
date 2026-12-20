@@ -261,8 +261,10 @@ marker's direction, second point minus first, flattened and normalized, is the d
 - `+0xc54` = 1, `+0xc48` = 0, `+0xc4c` = the length, `+0xc3c` = the direction;
 - turns her to the target, flat and normalized when longer than 0, in 0.2 s (`0x47ba50`, §7.3);
 - `+0x29c` = 0: no Way while she flies;
-- also: the camera (`0x40bfe0`, `0x40eb10`, `+0xc50`), a blend time of 0.3 (`0x442390`), a sound (`0x456200`, 0x48 +
-  `rand() % 6` when `[0x5349b4]+0x10`, else 8). Not ported.
+- also: the camera (`0x40bfe0`, `0x40eb10`, `+0xc50`), a blend time of 0.3 (`0x442390`, ported), and last a sound
+  (`0x47da7d`: `0x456200(id, 0)`, 2D) with id = 0x48 + `rand() % 6` while the VM's `+0x10` is set (message 1150, the
+  intro: HUD.md §1), else 8. The sound and its `rand()` are ported since step 187 (Level_02's bumper at 1.47 s draws
+  it in the intro); the camera's part is not.
 
 Neither the start nor the landing (§7.2) writes her ground flag `+0x26c`: only the ground test does (`0x4795a2`,
 `0x4795b2`), and `0x451472` and `0x479953`. So in the flight's first frame the flag is still the walk's, and the

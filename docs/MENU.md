@@ -377,7 +377,9 @@ The page itself changes when the action is read, so the flash shows on the page 
    points of the tables x `0x4cb9a0`, y `0x4cb9f0`. Each frame a counter goes up by one; past 40 it gets
    `0x41ffd0(−300, −5)` = −300 + rand() % 295 (the CRT stream, crtrand.h). At 1..40 a `0x421a20` quad of common
    image 102 (`+0x7c50`) at (x − 30, y − 30), 60 × 60, texels (0, 0) + (64, 64), flag `0x207`, grey
-   v = 8n (n < 20) or 8 (40 − n), colour `0xfe000000 | v · 0x10101`.
+   v = 8n (n < 20) or 8 (40 − n), colour `0xfe000000 | v · 0x10101`. Page 0x20's frames before a level are
+   machine-timed, so these draws are too (23 to 31 on Level_02 and Level_07 runs): `tools/vmtrace.py` counts them in
+   its `# F` lines and the viewer's `--vm-frames` makes as many (VM.md §5, step 187).
 2. With **panel**: the panel (`0x422330`, common image 117, colour `0xaa808080`, flag `0x107`) with corners
    (640 + 329 k', 301.9), (212.3 + 427.7 k', 301.9), (212.3 + 427.7 k', 480), (640 + 329 k', 480) and texels (375, 184),
    (375, 511), (511, 511), (511, 184) (drawn unless state 2 without **keep**); a `0x421a20` quad at

@@ -123,7 +123,8 @@ int npc_step(Npc *n, float dt, NpcFloor floor, NpcCarry carry, void *user);
 /* The end of the step 0x462470, for an NPC not in the butterfly mode (+0x2fa) whose class word +0x164
  * is not sub-kind 0x80 (types 100 and 101 keep the 0 of the characters' ctor 0x44a4f0). Returns 1 when the loop
  * (event 0x34, 3D at the NPC) starts: once, unless it flies at height 0. Then the chatter 0x4630b0 (+0x34c), dt the
- * frame's [0x55a110]: the event it queues (3D at the NPC), or -1 */
+ * game's [0x55a110] (the frame before's: the walk runs before 0x487a70 stores it): the event it queues (3D at the
+ * NPC), or -1 */
 int npc_loop_start(Npc *n);
 int32_t npc_chatter(Npc *n, float dt);
 /* 0x463b80: the matrix's axes (+0x34, +0x40, +0x4c) from the heading: (sin b, 0, -cos b), (-cos b, 0, -sin b), up */

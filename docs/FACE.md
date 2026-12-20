@@ -154,7 +154,10 @@ events (clip 14: the eyes shut for 0.4 s and mouth frames), `Mocapint` 38 and `M
 Differences:
 
 - The viewer has no game camera. It ticks and runs the event window for every attached object, where the original
-  does it for the frame's listed (`0x402990`) and posed (`+0x64`) ones.
+  does it for the frame's listed (`0x402990`) and posed (`+0x64`) ones. Type 200's tick (its face) runs for the
+  listed ones only since step 187 (its lists are the original's since steps 171..174): Level_02's 1166 takes its
+  first face step at 3.12 s, when it comes into the list, and Level_08's 1114..1922 none in 20 s, as the original's;
+  before, every attached one stepped once in the frame after the tick at 0, a blink ahead.
 - Frames the original would read past a material's end (mode 5 at the loop's start, a too large mode-7 frame) are
   clamped; a face whose model lacks a tag writes to entries 0..2 as the original does, and to nothing past the list.
 - The type-310 locks are taken as inactive.

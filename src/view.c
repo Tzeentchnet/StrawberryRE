@@ -26,12 +26,14 @@
  * at 10 (vm_frame_x_dt).
  * --vm-frames FILE runs the frames of a run of the original instead of one 0.01 s frame per VM time (its "T dt" lines,
  * tools/vmtrace.py frame_args): each frame with its own dt after a tick at the frame before's label (vm_frames_load,
- * docs/VM.md §5).
+ * docs/VM.md §5). Where its lines carry the original's rand() seed at each tick, the tick at 0 takes it and the later
+ * ones check it (vf_seed: VFSEED and VFRAND lines); --vm-frames-reseed, a test, takes it at every tick.
  * The characters are drawn as the original draws them (FORMAT_VSH.md §4.4): objects whose +0x128 has 0x20 go through
  * SkinnedCartoon and the toon ramp, lit by the key light that follows the camera when they ask for lights (0x41).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -624,13 +626,18 @@ typedef struct {
     int twice10;         /* --vm-gaps' "10 10": the original's run ticked twice at 10, so its frame between
                           * the ticks at 0 and 10 was the machine's and the next one carries the jump from 10 */
     int32_t nskip;       /* the VM times the gaps skipped so far: t - nskip counts the frames (obj_events) */
-    struct { int32_t t, tick; float dt, clock; } *vf;   /* --vm-frames: the original's frames from the second on
-                          * (vm_frames_load): each runs under its label t after a tick at tick (the frame before's
-                          * label), with the dt dt and the clock [0x50d174]+0x20 (-1 when the file has none) */
+    struct { int32_t t, tick; float dt, clock; long long seed; } *vf;   /* --vm-frames: the original's frames from
+                          * the second on (vm_frames_load): each runs under its label t after a tick at tick (the frame
+                          * before's label), with the dt dt and the clock [0x50d174]+0x20 (-1 when the file has none);
+                          * seed the CRT's holdrand as its own tick at t starts (VM::Tick 0x447880; -1 = none) */
     int nvf, vfi;        /* their count, the next to run */
     int vf_cur;          /* the one whose tick ran last (vm_next_tick) */
     float vf_x;          /* the second frame's dt (the frame between the ticks at 0 and 10) */
     float vf_x_clock;    /* and its clock */
+    long long vf_x_seed; /* and the CRT's holdrand at the tick at 0 that ends it, or the load's frame (-1 = none) */
+    int vf_x_panel;      /* and the rand() draws of page 0x20's panel 0x44eba0 in the original's page frames (0 = none) */
+    int vf_reseed;       /* --vm-frames-reseed, a test: every tick takes the original's seed (vf_seed) */
+    int vf_nrand;        /* the ticks whose seed differed from the original's (VFRAND) */
     float clock;         /* --vm-frames with clocks: the original's clock in the frame that runs or ran last (the
                           * animations' now: frame_now, vm_now); < 0 = none, the VM's time stands in for it */
     float vf_off;        /* a later frame after a tick at the same time: the dt of the ones before it (frame_now) */
@@ -707,6 +714,7 @@ static void world_free(RhiDevice *dev, World *w)
     memset(&w->q2d, 0, sizeof w->q2d);
     if (w->have_text) text_bank_free(&w->bank);
     w->have_text = 0;
+    if (w->animlog && w->nvf && w->vf_x_seed >= 0) fprintf(w->animlog, "VFRANDS %d\n", w->vf_nrand);
     if (w->animlog) fclose(w->animlog), w->animlog = NULL;
     g_facelog = NULL;
     if (w->batch)
@@ -3969,9 +3977,11 @@ static void npc_tick(World *w, Obj *o, float now, int32_t t)
         return;
     }
     /* 0x4625fb, after the hide too: the loop and the chatter. Only a listed NPC steps (class_tick), and slot 18
-     * (npc_unlisted) stops the loop of one that leaves the list */
+     * (npc_unlisted) stops the loop of one that leaves the list. The chatter's timer drops by the game's dt
+     * [0x55a110] (0x4630b6), which the walk reads before 0x487a70 stores it: the frame before's, as the swarm's and
+     * the bird's calls (Level_07's bursts at the original's frames under --vm-frames) */
     if (npc_loop_start(n)) snd_event(0x34, o, n->pos);
-    int32_t ev = npc_chatter(n, w->fdt);
+    int32_t ev = npc_chatter(n, w->vip_dt);
     if (ev >= 0) snd_event(ev, o, n->pos);
 }
 
@@ -7960,13 +7970,12 @@ static void class_tick(World *w, float now, int mode)
             continue;
         }
         if (!o->ctl) {   /* type 200's tick (slot 6, 0x462080): the base's 0x456920, then its face 0x47bf60; the
-                          * original ticks the frame's listed objects (0x402990), the viewer every attached one (its
-                          * lists lack the friends in the dialogs) but in the first frame, whose list (the "confirm"
-                          * screen's last) is the original's: Level_02's 1166 is attached until the tick at 0 and out
-                          * of view, and its first blink is at 3.12 s. So in the frame between the ticks at 0 and 10
-                          * (frame_x), whose list is its own */
-            if (o->type == 200 && o->face && o->sector >= 0 &&
-                (!(w->first_frame || w->frame_x) || !w->stamp || o->stamp == w->stamp)) {
+                          * original ticks the frame's listed objects (0x402990), and so does the viewer since its
+                          * lists are the original's (steps 171..174): Level_02's 1166 is out of view until 3.12 s,
+                          * where its face takes its first step (facecmp --frames on a fresh run: every step equal),
+                          * and Level_08's 1114..1922 are never listed in the first 20 s (the port stepped each once,
+                          * in the frame after the tick at 0, until step 187) */
+            if (o->type == 200 && o->face && o->sector >= 0 && (!w->stamp || o->stamp == w->stamp)) {
                 int a;
                 float f;
                 face_tick(o->face, w->vip_dt, w->fdt, st->slot[0]);   /* 0x47bf60: the game's dt, the frame
@@ -10341,6 +10350,10 @@ static void script_drain(World *w, Script *sc)
                     if (go && w->animlog && w->clock >= 0)
                         fprintf(w->animlog, "PBLEND %d 0 %.4f %d %d own\n", w->drain_t, bl->dur, bl->last, st->slot[0]);
                 }
+                /* 0x47da7d, its last step: the sound 0x456200(id, 0), 2D. While the VM's +0x10 is set (message 1150,
+                 * the intro: hud.vm10) id = 0x48 + rand() % 6 (0x41ffc0), else 8 (Level_02's bumper at 1.47 s draws
+                 * it, which the port's stream missed until 2026-12-19) */
+                snd_event(w->hud.vm10 ? 0x48 + (int32_t)(crt_rand() % 6u) : 8, NULL, NULL);
             }
             break;
         case 315:   /* [way, prio], WAY_2D's handler 0x46f000 */
@@ -11055,14 +11068,20 @@ static int vm_frames_load(World *w, const wchar_t *path, int by_label)
     int cap = 0, n = 0;
     int32_t *t = NULL;
     float *d = NULL, *c = NULL;
+    long long *sd = NULL;
     w->vf_x = -1.0f;
     w->vf_x_clock = -1.0f;
+    w->vf_x_seed = -1;
     while (fgets(ln, sizeof ln, f)) {
         int32_t a;
         float b, k = -1.0f;
-        if (sscanf(ln, "%d %f %f", &a, &b, &k) < 2 || !(b >= 0.0f)) continue;
+        unsigned u = 0;
+        int pn = 0;
+        int m = sscanf(ln, "%d %f %f %u %d", &a, &b, &k, &u, &pn);
+        if (m < 2 || !(b >= 0.0f)) continue;
         if (a < VM_FIRST_JUMP) {   /* the frame that closes the page, or the load's */
-            if (!n) w->vf_x = b, w->vf_x_clock = k;
+            if (!n)
+                w->vf_x = b, w->vf_x_clock = k, w->vf_x_seed = m >= 4 ? (long long)u : -1, w->vf_x_panel = m == 5 ? pn : 0;
             continue;
         }
         if (n == cap) {
@@ -11073,21 +11092,59 @@ static int vm_frames_load(World *w, const wchar_t *path, int by_label)
             if (d2) d = d2;
             float *c2 = realloc(c, (size_t)cap * sizeof *c);
             if (c2) c = c2;
-            if (!t2 || !d2 || !c2) break;
+            long long *s2 = realloc(sd, (size_t)cap * sizeof *sd);
+            if (s2) sd = s2;
+            if (!t2 || !d2 || !c2 || !s2) break;
         }
-        t[n] = a, d[n] = b, c[n] = k, n++;
+        t[n] = a, d[n] = b, c[n] = k, sd[n] = m >= 4 ? (long long)u : -1, n++;
     }
     fclose(f);
     if (n > 0 && (w->vf = malloc((size_t)n * sizeof *w->vf)) != NULL) {
         for (int j = 0; j < n; j++)
             w->vf[j].t = t[j], w->vf[j].tick = by_label ? t[j] : j ? t[j - 1] : -1, w->vf[j].dt = d[j],
-            w->vf[j].clock = c[j];
+            w->vf[j].clock = c[j], w->vf[j].seed = sd[j];
         w->nvf = n, w->vfi = 0, w->vf_cur = -1;
     }
     free(t);
     free(d);
     free(c);
+    free(sd);
     return 0;
+}
+
+/* the draws of the CRT's LCG (crt_rand) from seed a to seed b: > 0 when b is that many draws after a, < 0 before it,
+ * 0 equal; LONG_MIN past 100,000 either way */
+static long vf_draws(uint32_t a, uint32_t b)
+{
+    uint32_t x = a, y = b;
+    for (long k = 0; k <= 100000; k++) {
+        if (x == b) return k;
+        if (y == a) return -k;
+        x = x * 214013u + 2531011u, y = y * 214013u + 2531011u;
+    }
+    return LONG_MIN;
+}
+
+/* --vm-frames with seeds, as the VM's tick at t starts: the original's holdrand at its own tick at t (orig; -1 = none).
+ * The tick at 0 (first) takes it: page 0x20's frames draw a machine-timed count of rand() (its panel), and the load's
+ * frame what the original's load drew, so from there the two streams start equal (VFSEED: the port's seed, the
+ * original's, the draws between). Later ticks only check it (VFRAND at each tick whose seed differs: the draws the
+ * port made more, + , or fewer, -), as a run that parts shows where; --vm-frames-reseed (a test) takes it at every
+ * tick, so each VFRAND line is a frame of its own that draws another count */
+static void vf_seed(World *w, int32_t t, long long orig, int first)
+{
+    if (orig < 0) return;
+    uint32_t port = crt_rand_seed();
+    long dn = vf_draws((uint32_t)orig, port);
+    if (first) {
+        if (w->animlog) fprintf(w->animlog, "VFSEED %d %u %u %ld\n", t, port, (uint32_t)orig, dn);
+        crt_srand((uint32_t)orig);
+        return;
+    }
+    if (port == (uint32_t)orig) return;
+    if (w->animlog && (w->vf_reseed || !w->vf_nrand)) fprintf(w->animlog, "VFRAND %d %u %u %ld\n", t, port, (uint32_t)orig, dn);
+    w->vf_nrand++;
+    if (w->vf_reseed) crt_srand((uint32_t)orig);
 }
 
 /* --vm-frames: the time t (after the tick at 10) has no frame of the original's after it, so no tick */
@@ -11706,8 +11763,12 @@ static void game_frame(World *w, Script *sc)
                                                                   * after this frame's VM tick: at the next
                                                                   * game_frame's start */
     /* 0x402d10 runs after this frame's VM tick: at the next game_frame's start (hud_due). Without page 0x20 the
-     * load's frame runs it once, after its VM tick at 0: script_run, with its 0.1 s */
-    if (!(w->first_frame && !w->page20)) w->hud_due = 1, w->hud_dt = w->fdt;
+     * load's frame runs it once, after its VM tick at 0: script_run, with its 0.1 s. Under page 0x20 with --vm-frames
+     * tick 9 is one more of the page's frames, whose own dt is 0 (the clock's +0x28 under the page: the original's
+     * "# F 0 0" lines), so the HUD's clocks do not move in it: the gauge's fill and its sparkle clock [0x5451ac]
+     * start with the frame that closes the page (Level_07's sparkles 0x490ce0 at the original's frames) */
+    if (!(w->first_frame && !w->page20))
+        w->hud_due = 1, w->hud_dt = w->nvf && w->page20 && w->vf_x >= 0 && w->first_frame ? 0.0f : w->fdt;
     /* under page 0x20 with --vm-frames the presses' first tick is in the frame that closes the page (frame_p), with
      * its dt (movecmp's acc: B+0x24 is that frame's 0.0070425 s at Level_03's next frame), not in tick 9's 0.01 s
      * (SOFT_PRESS.md §4) */
@@ -11752,6 +11813,13 @@ static void script_run(World *w, Script *sc, int32_t t)
          * not ported (her first frames, PLAYER_MOVE.md) */
         w->pose_gen++;   /* App::UpdateTime: the first frame, ticks 1..9 included */
         if (w->preroll) tick_list(w);   /* the "confirm" screen's last list (docs/NPC.md §6.1, step 4) */
+        /* --vm-frames: page 0x20's panel 0x44eba0 drew its sparkles' rand() (0x44ed8e) in the original's page frames,
+         * a machine-timed count (Level_07: 27 and 23 in two runs), after type 111's 0x48b130 and the pickups' orbits
+         * 0x495270 and before the NPCs' first step in the frame that closes the page (their chatter 0x4630b0). The
+         * viewer, which draws no page here, draws as many, so its seed at the tick at 0 is the original's (VFSEED);
+         * its orbits come after this step (tick 1's list), so the NPCs' first bursts still take other draws */
+        for (int k = 0; w->nvf && k < w->vf_x_panel; k++) crt_rand();
+        if (w->animlog && w->nvf && w->vf_x_panel) fprintf(w->animlog, "VFPANEL %d\n", w->vf_x_panel);
         class_tick(w, 0.0f, CT_NPC);
         sc->tick0_due = w->first_frame = 1;   /* the VM's tick at 0 comes after that frame's walk: below, at 10 */
         /* --vm-frames with clocks: the load's frame (or under page 0x20 the page's frames and the one that closes it)
@@ -11824,6 +11892,7 @@ static void script_run(World *w, Script *sc, int32_t t)
                 sc->tick0_due = w->first_frame = 0;
                 int32_t now = sc->vm->time;
                 sc->vm->time = 0;
+                if (w->nvf) vf_seed(w, 0, w->vf_x_seed, 1);   /* the original's seed at its tick at 0 */
                 eko_tick(sc->vm);
                 sc->vm->time = now;   /* Game::VMFrame sets the next tick's time before it drains (0x402600) */
                 script_drain(w, sc);
@@ -11880,6 +11949,8 @@ static void script_run(World *w, Script *sc, int32_t t)
                     sc->vm->time = w->vf[w->vfi].tick;   /* the frame before's label (-1: the second frame's,
                                                           * the tick at 0 above) */
                     if (sc->vm->time != now_t) next_t = now_t;
+                    /* that tick ends the frame before, whose line has the original's seed as it starts */
+                    if (w->vfi > 0 && sc->vm->time >= 0) vf_seed(w, sc->vm->time, w->vf[w->vfi - 1].seed, 0);
                 }
                 if (k) w->nskip--;   /* a second frame at this time: obj_events count it */
                 if (sc->vm->time >= 0) eko_tick(sc->vm);
@@ -13560,6 +13631,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     const wchar_t *vmgaps = NULL;    /* --vm-gaps */
     const wchar_t *vmframes = NULL;  /* --vm-frames */
     int vmframes_label = 0;          /* --vm-frames-label */
+    int vmframes_reseed = 0;         /* --vm-frames-reseed */
     float setpos[3] = { 0, 0, 0 };
     double setpos_more_t[3];
     float setpos_more[3][3];
@@ -13661,6 +13733,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--vm-gaps") && i + 1 < argc) vmgaps = argv[++i];   /* the original's skipped ticks */
         else if (!wcscmp(a, L"--vm-frames") && i + 1 < argc) vmframes = argv[++i];   /* the original's frames */
         else if (!wcscmp(a, L"--vm-frames-label")) vmframes_label = 1;   /* a test: the tick before at the frame's own */
+        else if (!wcscmp(a, L"--vm-frames-reseed")) vmframes_reseed = 1;   /* a test: the original's seed at every tick */
         else if (!wcscmp(a, L"--give-seeds") && i + 1 < argc) give_n = _wtoi(argv[++i]);   /* a test, with --set-pos */
         else if (!wcscmp(a, L"--seeds") && i + 1 < argc) seeds_n = _wtoi(argv[++i]);   /* a test: the progress's seeds */
         else if (!wcscmp(a, L"--character") && i + 1 < argc) {   /* a test: 0 her own, 1..5 the friends' (0x44fc30) */
@@ -13756,7 +13829,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--menu-page N] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
                 L"                [--menu-raw ORIG.raw] [--press S:KEY[:D][,S:KEY[:D]..]] [--press-vm]\n"
                 L"                [--shot-at S] [--save GAME.SAV]\n"
-                L"                [--slot 0..3] [--vm-gaps FILE] [--vm-frames FILE]\n"
+                L"                [--slot 0..3] [--vm-gaps FILE] [--vm-frames FILE [--vm-frames-reseed]]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
                 L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key).\n"
                 L"On the other levels P pauses (page 0x1a; --menu-page 0x1a, 0x1d or 0x1e starts paused there).\n"
@@ -14041,6 +14114,7 @@ next_level:
         say_err(L"%ls: cannot read\n", vmframes);
         return 1;
     }
+    w.vf_reseed = vmframes_reseed;
     vmgaps = vmframes = NULL;   /* the command line's level only: the next level's VM starts over */
     if (whrep && wand_hud_replay_load(&w, whrep) < 0) {
         say_err(L"%ls: cannot read\n", whrep);

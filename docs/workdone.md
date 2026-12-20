@@ -4304,3 +4304,37 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       shots at 4.6 and 5.2 s equal to the previous exe's pixel for pixel; the Garden's and Level_03's cards drawn
       while their dialogue runs (6.5 s shot equal). 60 s logs: all 15 levels byte-equal (the change draws only). The
       previous exe is out/b186/prev.exe.
+187. ~~The rand() stream under `--vm-frames`: the original's seed in the frame lines, and what it found (ROADMAP §7
+    items 3 and 4: on the page levels the streams parted at the page, so no rand() user could be paired).~~
+    Done 2026-12-19 ([docs/VM.md](VM.md) §5, [MENU.md](MENU.md) §6, [NPC.md](NPC.md) §5.1, [FACE.md](FACE.md) §4,
+    [PLAYER_MOVE.md](PLAYER_MOVE.md) §7.1; src/view.c, src/npc.h, tools/vmtrace.py).
+    - **The tool.** vmtrace's `# F` lines carry the CRT's holdrand `[0x4d2470]` as the tick starts and the menu
+      panel's draws since the tick before (a breakpoint at its one `rand()`, `0x44ed8e`); `level_frames` sums the
+      panel's over the page into the first line and `frame_args` writes both as columns 4 and 5. The viewer under
+      `--vm-frames` makes the panel's draws before the NPCs' first step (`VFPANEL`), takes the original's seed at its
+      tick at 0 (`VFSEED`: the port's own was already equal on fresh Level_02 and 07 runs, Level_08's 10 and 100 draws
+      short), and logs the first tick whose seed differs (`VFRAND`, `VFRANDS` at the end); `--vm-frames-reseed` (a
+      test) takes it at every tick.
+      out/b187/py/rtr.py traces the original's rand() callers in one run with its frames, and pair.py pairs them per
+      tick with a port run that logs its own callers (a temporary hook in `crt_rand`, removed).
+    - **What it found.** (1) Under page 0x20 with `--vm-frames` the HUD's `0x402d10` stepped by tick 9's 0.01 where
+      that page frame's own dt is 0: the gauge's fill and sparkle clock `[0x5451ac]` ran 0.01 s ahead and its
+      sparkles `0x490ce0` (one `rand()` each) came 1 to 5 ticks early on Level_07; now 0. (2) The NPCs' chatter
+      `0x4630b0` steps by `[0x55a110]` (`0x4630b6`), the frame before's dt in the walk, where the port gave it the
+      frame's own (the swarm's and the bird's took `vip_dt` already). (3) The bumper's start `0x47d8e0` ends with a
+      2D sound, `0x48 + rand() % 6` while the VM's `+0x10` is set (the intro, message 1150), else 8 (`0x47da7d`): not
+      ported, so Level_02's bumper at 1.47 s left the port a draw behind. (4) Type 200's tick (its face) ran for every
+      attached object after the first frame, where the original runs it for the listed ones: Level_02's 1166 blinked
+      from 0.10 s instead of 3.12 s, Level_08's 1114..1922 each stepped once. The lists are the original's since
+      steps 171..174, so it now runs for the listed ones only.
+    - **Checked.** Fresh runs under `--frames`: facecmp Level_02 2,103 of 2,103 FT steps and 21 of 21 blink draws
+      equal (231 of 2,423 on step 184's seedless run; that run now 271), Level_08 her face and 1919's only, as the
+      original's; with `--vm-frames-reseed` Level_02's 20 s differ in one tick (a blink a frame early at 3.30 s);
+      soundcmp Level_07 158 of 195 lines (139 of 177 before). dialcmp on step 185's seven runs: every placement and
+      event unchanged; the `--frames` suite (cam, npc, move, mg), toolcmp's four reference runs and step 184's face
+      runs unchanged or better. 60 s logs: Garden, Level_01, 05, 06, MG_01, 03, 04, 06 byte-equal; the chatter's
+      sounds a tick off on Level_07, 08, MG_02, MG_05, the faces and the rand() users after them on Level_02, 03, 04,
+      08, the bumper's sound on Level_02. Left: the pickups' orbits `0x495270` come before the NPCs' first step in the
+      original and after it in the port, so Level_07's NPCs take each other's first bursts; Level_08's gas jets tick
+      in the original's page frames (their first puffs before the tick at 0), the port's not. The previous exe is
+      out/b187/prev.exe.

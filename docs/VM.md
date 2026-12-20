@@ -398,6 +398,32 @@ the first at 10 on):
 Without `--vm-frames`, the logs are byte-equal to before. The compare tools take `--frames` (`vmtrace.frame_args`):
 the run's `# F` lines, else the POS or MG dts of the tool's own log (`log_frames`).
 
+**The rand() stream under `--vm-frames`** (2026-12-19, step 187). Since step 187 the `# F` lines carry two more
+fields, `# F T dt C S P`: S is the CRT's holdrand `[0x4d2470]` as the tick starts (VM::Tick `0x447880`), P the draws
+of the menu panel's sparkles (`0x44eba0`, its one `rand()` at `0x44ed8e`, MENU.md §6) since the tick before.
+`level_frames` sums P over the page's ticks into the first line, and `frame_args` writes both as two more columns.
+Page 0x20's panel draws a machine-timed count (27 and 23 on two Level_07 runs), which the viewer never draws, so the
+streams parted there. Now:
+- In `script_run`'s first frame, before the NPCs' first step (their chatter, NPC.md §5.1), the viewer makes the P draws
+  (`VFPANEL`). In the original they come after type 111's butterflies (`0x48b130`) and the pickups' orbits
+  (`0x495270`) and before the NPCs' chatter in the frame that closes the page.
+- At its tick at 0 it compares its seed with the original's S and then takes S (`VFSEED t port orig draws`): on fresh
+  runs of Level_02 and Level_07 the port's own seed equals S with the panel's draws (31 and 27 short without them);
+  on Level_08 it is 10 and 100 draws short on two runs (the gas jets' puffs in the page's frames, below).
+- At each later tick it compares (the first `VFRAND t port orig draws` line; `VFRANDS n` counts them at the end).
+  `--vm-frames-reseed` (a test) takes S at every tick and logs each tick that differs, so each line is a frame that
+  draws another count: out/b187/py/pair.py pairs such a run's draws with a trace of the original's callers (rtr.py).
+What it found: the HUD's 0x402d10 stepped by tick 9's 0.01 under the page with `--vm-frames` where that page frame's
+own dt is 0 (the gauge's fill and its sparkle clock `[0x5451ac]` 0.01 s ahead: the sparkles `0x490ce0` 1 to 5 ticks
+early on Level_07); the NPCs' chatter took the frame's own dt where `0x4630b6` reads `[0x55a110]` (NPC.md §5.1); the
+bumper's start (message 410) drew its sound's `rand()`, which the port lacked (PLAYER_MOVE.md §7.1); type 200's faces
+stepped while not listed (FACE.md §4). On a fresh Level_02 run the two streams then stay equal for all 20 s but
+one blink a frame early, and facecmp's FT lines equal in all 2,103 steps (231 of 2,423 on step 184's run without
+seeds). Left: the original's pickups' orbits come before the NPCs' first step, the port's after it (`script_run`
+steps them before its tick 1, whose list throws the orbits), so on Level_07 the NPCs' first bursts take each other's
+draws (first parting at 2.24 s); Level_08's gas jets tick in the page's frames in the original (their first puffs
+before the tick at 0), which the port skips under the page.
+
 Results with `--frames`, against the saved originals:
 
 | Check | Before (no flag / `--stalls`) | With `--frames` |

@@ -168,6 +168,8 @@ pass.
   between bursts. The first burst draws three `rand()`s and each sound after it draws one.
 - The init's second `rand()`, `+0x364` (`0x462340`), is never read.
 
+The chatter's timer drops by `[0x55a110]` (`0x4630b6`), which the walk reads before `0x487a70` stores it: the frame
+before's dt (`vip_dt`), as the swarm's and the splat bird's calls; the port gave it the frame's own until step 187.
 In the port, `npc_loop_start` and `npc_chatter` (src/npc.c) run at the end of `npc_tick` (src/view.c), and
 `npc_unlisted` plays the part of slot 18 after each `obj_list`. The viewer steps only the NPCs of its last list, as
 the original does, so only those make sounds. `--time`'s ticks build a list each from the game camera (`tick_list`),
