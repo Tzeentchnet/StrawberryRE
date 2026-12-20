@@ -27,7 +27,8 @@
  * --vm-frames FILE runs the frames of a run of the original instead of one 0.01 s frame per VM time (its "T dt" lines,
  * tools/vmtrace.py frame_args): each frame with its own dt after a tick at the frame before's label (vm_frames_load,
  * docs/VM.md §5). Where its lines carry the original's rand() seed at each tick, the tick at 0 takes it and the later
- * ones check it (vf_seed: VFSEED and VFRAND lines); --vm-frames-reseed, a test, takes it at every tick.
+ * ones check it (vf_seed: VFSEED and VFRAND lines); --vm-frames-reseed, a test, takes it at every tick. Its "P"
+ * lines are the frames before the tick at 0 (the load's, page 0x20's, the closing one: page_frames).
  * The characters are drawn as the original draws them (FORMAT_VSH.md §4.4): objects whose +0x128 has 0x20 go through
  * SkinnedCartoon and the toon ramp, lit by the key light that follows the camera when they ask for lights (0x41).
  * SPDX-License-Identifier: GPL-3.0-or-later */
@@ -637,6 +638,14 @@ typedef struct {
     long long vf_x_seed; /* and the CRT's holdrand at the tick at 0 that ends it, or the load's frame (-1 = none) */
     int vf_x_panel;      /* and the rand() draws of page 0x20's panel 0x44eba0 in the original's page frames (0 = none) */
     int vf_reseed;       /* --vm-frames-reseed, a test: every tick takes the original's seed (vf_seed) */
+    struct { float dt; int panel; } *vp;   /* --vm-frames: the original's frames before its tick at 0 (the file's P
+                          * lines: the clock's dt, the panel's draws in it): the load's, under page 0x20 the page's and
+                          * the one that closes it; none in a file from before step 188 */
+    int nvp;
+    float page_jet_dt;   /* tick 9's frame under page 0x20 with P lines: the last page frame's dt, its jets' (< 0: none,
+                          * the original's page closed in the frame after the load's) */
+    int page_panel;      /* and its panel's draws, after that frame */
+    int pool_nojet;      /* game_frame's pool step leaves the jets' puffs (vm_frame_x) */
     int vf_nrand;        /* the ticks whose seed differed from the original's (VFRAND) */
     float clock;         /* --vm-frames with clocks: the original's clock in the frame that runs or ran last (the
                           * animations' now: frame_now, vm_now); < 0 = none, the VM's time stands in for it */
@@ -7902,11 +7911,16 @@ static void class_tick(World *w, float now, int mode)
             else seed_mg_tick(w, o, now, w->vip_dt);
         }
         if (o->type == 325 && o->sector >= 0 && o->stamp == w->stamp) wade_tick(w, o, w->fdt);
-        /* the gas jets: the frame's listed ones. Not before the port's first list (stamp 0), and not in the first
-         * frame under page 0x20, whose list is the "confirm" screen's last (type 200 below): Level_04's jets throw
-         * no puff in the original's first 10 s (tools/randcount.py), where the port would tick them all there */
-        if (o->type == 280 && o->sector >= 0 && w->stamp && o->stamp == w->stamp && !(w->first_frame && w->page20))
+        /* the gas jets: the frame's listed ones, not before the port's first list (stamp 0). Under page 0x20 they
+         * tick in the page's frames too, with the clock's dt (page_frames): tick 9 is the frame that closes the
+         * page, or with --vm-frames the last page frame (its P line's dt; none in a file without P lines) */
+        if (o->type == 280 && o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
+            (!(w->first_frame && w->page20) || !(w->nvf && w->vf_x >= 0) || w->page_jet_dt >= 0)) {
+            const float fdt = w->fdt;
+            if (w->first_frame && w->page20 && w->nvf && w->vf_x >= 0) w->fdt = w->page_jet_dt;
             jet_tick(w, o, now);
+            w->fdt = fdt;
+        }
         /* the blowers tick as the jets, the frame's listed ones. Their slot 6 0x46a280 first writes +0xc4 = -1
          * (0x46a28f): the original's walk runs it in the frames under page 0x20 too (+0xc4 = -1 in the second frame
          * at time 0, out/b174/py/ctr.py), so the cull poses them from then on (obj_cull, 0x4665d3) */
@@ -7966,7 +7980,9 @@ static void class_tick(World *w, float now, int mode)
                                                         * Not before the port's first list: the original's Level_05
                                                         * steps none of its NPCs then, and 794 (shown at home) not
                                                         * in 12 s, where its first step would start its FX */
-            if (o->sector >= 0 && w->stamp && o->stamp == w->stamp) npc_tick(w, o, now, t);
+            if (o->sector >= 0 && w->stamp && o->stamp == w->stamp &&
+                !(w->first_frame && w->page20 && w->nvf && w->vf_x >= 0))   /* a page frame, as the NPCs' */
+                npc_tick(w, o, now, t);
             continue;
         }
         if (!o->ctl) {   /* type 200's tick (slot 6, 0x462080): the base's 0x456920, then its face 0x47bf60; the
@@ -8296,6 +8312,8 @@ static void class_tick(World *w, float now, int mode)
             /* slot 6 (0x463a90) from 0x402990, which walks the frame's list only (gel+0x44): an NPC off it stands
              * still. Before the first list (stamp 0: live runs before their first drawn frame) every attached one;
              * --time's ticks list from (0, 0, 0) until the game camera has a motion (tick_list) */
+            if (o->npc && w->first_frame && w->page20 && w->nvf && w->vf_x >= 0)
+                continue;   /* --vm-frames: tick 9 is a page frame ([0x545160]): the first step is frame_x's */
             if (o->npc && o->sector >= 0 && (!w->stamp || o->stamp == w->stamp)) npc_tick(w, o, now, t);
             else if (o->npc)   /* nor its controller (the step's), its clock (slot 3, 0x4438a0) or their events: back
                                 * on the list, its first clock carries the time since the last one on by one pass (the
@@ -11055,11 +11073,12 @@ static int vm_gaps_load(World *w, const wchar_t *path)
  * jumps, PLAYER_MOVE.md §8). The viewer runs them in the original's order: frame k under its label T(k), after the
  * tick that ended frame k - 1, at T(k - 1), so a time with two frames ticks twice and a time with none is not ticked
  * (as a --vm-gaps gap). Under page 0x20 the frame that closes the page is the viewer's frame_x, with that frame's dt
- * and her moves off (the page's bit at its UpdateTime), and the second frame comes after it with no tick (the tick at
- * 0 was before frame_x); on the Garden, MG_01 and MG_06 the viewer's ticks 1..9 are the load's frame and frame_x is
- * the second. Past the last frame the viewer's own 0.01 s frames go on. by_label (--vm-frames-label, a test) ticks
- * before each frame at its own label, as the viewer's own frame T follows its tick at T. Returns -1 when the file
- * cannot be read */
+ * and her moves off (the page's bit at its UpdateTime), run before the tick at 0 that ends it, and the second frame
+ * comes after that tick with no tick of its own; on the Garden, MG_01 and MG_06 the viewer's ticks 1..9 are the load's
+ * frame and frame_x is the second. Lines "P dt n" (since step 188) are the frames before the tick at 0: the load's,
+ * page 0x20's and the one that closes it, with the clock's dt and the panel's draws in each (page_frames). Past the
+ * last frame the viewer's own 0.01 s frames go on. by_label (--vm-frames-label, a test) ticks before each frame at
+ * its own label, as the viewer's own frame T follows its tick at T. Returns -1 when the file cannot be read */
 static int vm_frames_load(World *w, const wchar_t *path, int by_label)
 {
     FILE *f = _wfopen(path, L"r");
@@ -11077,6 +11096,11 @@ static int vm_frames_load(World *w, const wchar_t *path, int by_label)
         float b, k = -1.0f;
         unsigned u = 0;
         int pn = 0;
+        if (ln[0] == 'P' && sscanf(ln + 1, "%f %d", &b, &pn) >= 1 && b >= 0.0f) {   /* a page frame (vp) */
+            void *v2 = realloc(w->vp, (size_t)(w->nvp + 1) * sizeof *w->vp);
+            if (v2) w->vp = v2, w->vp[w->nvp].dt = b, w->vp[w->nvp].panel = pn, w->nvp++;
+            continue;
+        }
         int m = sscanf(ln, "%d %f %f %u %d", &a, &b, &k, &u, &pn);
         if (m < 2 || !(b >= 0.0f)) continue;
         if (a < VM_FIRST_JUMP) {   /* the frame that closes the page, or the load's */
@@ -11659,6 +11683,61 @@ static void frame_hud(World *w, Script *sc, float dt)
     w->sb_prompt = w->sbird.slot >= 0 && sbird_prompt(&w->sbird, dt);
 }
 
+/* 0x487a70 (Game::Frame 0x4032ef): the gas jets' batches 0x461740, the pool's walk 0x48d700 with the game's dt, the
+ * sprite module's clock 0x492130; game_frame runs it at its start for the frame before, page_frames for the page's */
+static void pool_frame(World *w, Script *sc, float gdt)
+{
+    jets_batch(w);
+    g_nareaq = 0;              /* the butterfly areas' wings, made again by the walk */
+    g_nhive = 0;               /* the hives' bees too */
+    g_spr.nq = g_spr.nm = 0;   /* the sprite module's quads are made again: by the pool's timers (type 130's landing
+                                * flashes), then by the walk */
+    GasJet *(*jf)(void *, int32_t) = NULL;
+    if (w->pool_nojet && w->part) jf = w->part->host.jet, w->part->host.jet = NULL;
+    part_frame(w->part, gdt);
+    if (jf) w->part->host.jet = jf;
+    for (int i = 0; w->part && i < w->part->nxq && g_nhive < HIVEQ_MAX; i++) g_hiveq[g_nhive++] = w->part->xq[i];
+    spr_clock(gdt);   /* 0x492130, the end of 0x487a70: the sprite module's clock */
+    if (w->animlog) part_log(w, sc->vm->time);
+}
+
+/* Under page 0x20 the original's page frames (App::StateMachine's Game::Frame with App+0x190 bit 8) walk the frame's
+ * list: [0x545160] stops the NPCs' step, the fades and type 60, but the gas jets' tick 0x460b10 steps by the clock's
+ * own dt (+0x28, the machine's: the load's 0.1, then 0.006 to 0.06 s), so they puff through the page (Level_08's two
+ * jets at 0.2 s: 2 puffs in the load's frame, 20 over a long page). Then 0x487a70(1) sets the game's dt to 0 and the
+ * pool's walk moves each puff by its jet's +0x1d4, the tick's dt (GASJET.md §5), and the panel 0x44eba0 draws its
+ * sparkles (MENU.md §6). Tick 1 runs the load's frame's walk (its jets after the pickups' orbits), and with P lines
+ * (--vm-frames) the page's later frames but the last, which is tick 9's (page_jet_dt); each frame's pool step comes
+ * at the next one's start, as game_frame's. Without P lines the panel's draws all come here, after the orbits as
+ * the original's (VFPANEL). --anim-log: VFPANEL n, VFPAGE n (the page frames) */
+static void page_jets(World *w, float now)
+{
+    for (uint32_t k = 0; w->stamp && k < w->nlisted; k++) {   /* the walk's, in the list's order */
+        Obj *o = &w->obj[w->listed[k]];
+        if (o->type == 280 && o->sector >= 0 && o->stamp == w->stamp) jet_tick(w, o, now);
+    }
+}
+
+static void page_frames(World *w, Script *sc)
+{
+    const float fdt = w->fdt;
+    const float now = frame_now(w, sc);
+    const int npage = w->nvp >= 2 ? w->nvp - 2 : 0;   /* P lines: the load's, the page's, the closing one */
+    int npanel = 0;
+    for (int f = 0; f < (npage ? npage : 1); f++) {   /* the load's frame (f 0), the page's but the last */
+        if (f) pool_frame(w, sc, 0.0f);   /* the frame before's 0x487a70(1) */
+        w->fdt = f ? w->vp[f].dt : 0.1f;   /* [0x4bb240] */
+        page_jets(w, now);
+        for (int k = 0; f < w->nvp && k < w->vp[f].panel; k++, npanel++) crt_rand();   /* 0x44ed8e */
+    }
+    w->fdt = fdt;
+    w->page_jet_dt = npage ? w->vp[npage].dt : -1.0f;
+    w->page_panel = npage ? w->vp[npage].panel : 0;
+    /* a file without P lines: the panel's draws all here, after the load's frame */
+    for (int k = npanel; !w->nvp && w->nvf && k < w->vf_x_panel; k++) crt_rand();
+    if (w->animlog && w->nvf && (w->vf_x_panel || npage)) fprintf(w->animlog, "VFPANEL %d\nVFPAGE %d\n", w->vf_x_panel, npage);
+}
+
 static void game_frame(World *w, Script *sc)
 {
     char_tick(w);   /* 0x403228 of the frame before, after its tick: before the interpolators' step 0x4032c6 */
@@ -11684,15 +11763,7 @@ static void game_frame(World *w, Script *sc)
      * pool with that frame's dt. So what the tick's messages put in the pool is stepped once before the next
      * frame's cameras: the shake's timer (0x4895d0) gives the scripts' holder its step, and the next frame's camera
      * swings (MG_05's shake of 3.65 s: its clock is the dt of the frame that sent it at the next camera; camcmp) */
-    jets_batch(w);
-    g_nareaq = 0;              /* the butterfly areas' wings, made again by the walk */
-    g_nhive = 0;               /* the hives' bees too */
-    g_spr.nq = g_spr.nm = 0;   /* the sprite module's quads are made again: by the pool's timers (type 130's landing
-                                * flashes), then by the walk */
-    part_frame(w->part, w->vip_dt);
-    for (int i = 0; w->part && i < w->part->nxq && g_nhive < HIVEQ_MAX; i++) g_hiveq[g_nhive++] = w->part->xq[i];
-    spr_clock(w->vip_dt);   /* 0x492130, the end of 0x487a70: the sprite module's clock */
-    if (w->animlog) part_log(w, sc->vm->time);
+    pool_frame(w, sc, w->vip_dt);
     /* Game::Frame 0x4032f6 of the frame before, after its VM tick and 0x487a70: 0x402d10 with that frame's dt. So a
      * voice line the tick's drain starts (message 1061) counts that frame's dt in its box's rise, as the original's
      * 0x4718b0 does (the Garden's first line: shown at 1.14 s, not a frame later; its FACE lines before the
@@ -11777,9 +11848,10 @@ static void game_frame(World *w, Script *sc)
      * frame runs with the window's (below), or here without one. The first frame's runs after its VM's tick at 0
      * (script_run, at 10). The ambience (Game::Frame 0x40318b, before 0x487a70 sets the game's dt) reads the
      * last frame's: under page 0x20 the first frame's 0.1 s is the page's, with the game's dt 0 */
-    if (!w->first_frame) {   /* the original runs it after its VMFrame set the next tick's time (0x4032fd after
-         * 0x403223; frametrace: TICK 57, then DIR vm=58), so what it plays carries the next tick's: the frame
-         * between the ticks at 0 and 10 the 10 it set again (twice10, the untraced machine's), or its jump */
+    if (!w->first_frame && !w->frame_p) {   /* the original runs it after its VMFrame set the next tick's time
+         * (0x4032fd after 0x403223; frametrace: TICK 57, then DIR vm=58), so what it plays carries the next tick's:
+         * the frame between the ticks at 0 and 10 the 10 it set again (twice10, the untraced machine's), or its
+         * jump. The frame that closes page 0x20 (frame_p) runs it in script_run, after its tick at 0 */
         snd_set_time(w->frame_x ? (w->twice10 || !w->ngap ? VM_FIRST_JUMP : vm_next_tick(w, VM_FIRST_JUMP))
                                 : vm_next_tick(w, sc->vm->time));
         snd_director_tick(w->fdt, snd_level(w));
@@ -11793,6 +11865,51 @@ static void game_frame(World *w, Script *sc)
         if (w->in_game) menu_fades_advance(&w->menu, w->fdt);
         w->nscreen = 0;
     }
+}
+
+/* frame_x, the frame between the ticks at 0 and 10 (script_run): the second frame, or with --vm-frames under page
+ * 0x20 the one that closes the page (frame_p), before the tick at 0 */
+static void vm_frame_x(World *w, Script *sc)
+{
+    /* the second frame, between the ticks at 0 and 10 (Game::Frame, then its VMFrame ticks at 10): its
+     * walk, her update and her volume query, which the tick at 10 reads (Level_02's 331 from a volume
+     * test at 10, which ran a tick late without it). Its dt: vm_frame_x_dt. Its animation events count
+     * it as a frame of its own (nskip) */
+    w->fdt = vm_frame_x_dt(w);
+    float walk_speed = w->player.speed;
+    int walk = w->player.walk, still = 0;
+    if (w->nvf && w->page20 && w->vf_x >= 0) {
+        /* --vm-frames under page 0x20: the frame that closes the page, whose UpdateTime still has the
+         * page's bit, so her update does not move her (every page level's original logs her at her start
+         * until the frame after it, movecmp); her walk of the tick at 0 (331), after it, is the next frame's */
+        w->fdt = w->vf_x, still = w->frame_p = 1;
+        w->clock = w->vf_x_clock;
+        w->player.speed = 0, w->player.walk = 0;
+    } else if (w->nvf) {   /* the Garden, MG_01, MG_06: the load's frame is ticks 1..9 here, this the second */
+        w->vf_cur = 0;
+        w->clock = w->vf[w->vfi].clock;
+        w->fdt = w->vf[w->vfi++].dt;
+    }
+    /* what reads the frame before's game dt in it ([0x55a110]: the walk's classes, the particles, the
+     * fades) reads the page's, 0 (0x487a70 under App+0x190 bit 8): Level_08's type 303 ticks there with
+     * dt 0 in the original, where the page's skipped frames left the port's 0.01. Without the page it
+     * is the load's frame's 0.1 s, whole: the readers before the store stepped by 0 in ticks 1..9, as
+     * they do in the original's one load frame (the Garden's face tick 0x47bf8b and her update alike) */
+    w->vip_dt = w->page20 ? 0.0f : 0.1f;   /* [0x4bb240]; not 10 x 0.01f, 0x3dcccccc */
+    w->frame_x = 1;
+    /* P lines with no page frame between the load's and the closing one: tick 9 had no frame in the original, so its
+     * pool step (at this frame's start) does not move the jets' puffs by their step (Level_08's 0.1 s twice) */
+    w->pool_nojet = w->frame_p && w->nvp == 2;
+    /* the closing frame's walk runs at VM time 0 (what it queues: the NPCs' first sounds at 0.00 s); its 0x402b50
+     * after its VMFrame (script_run, after the tick at 0) */
+    if (w->frame_p) snd_set_time(0);
+    game_frame(w, sc);
+    if (w->frame_p) snd_set_time(sc->vm->time);
+    w->pool_nojet = 0;
+    w->frame_x = w->frame_p = 0;
+    if (w->page20) w->char_wait = 5;   /* the page's confirm in the frame that closes it (0x40818d) */
+    if (still) w->player.speed = walk_speed, w->player.walk = walk;
+    w->nskip--;
 }
 
 static void script_run(World *w, Script *sc, int32_t t)
@@ -11813,14 +11930,10 @@ static void script_run(World *w, Script *sc, int32_t t)
          * not ported (her first frames, PLAYER_MOVE.md) */
         w->pose_gen++;   /* App::UpdateTime: the first frame, ticks 1..9 included */
         if (w->preroll) tick_list(w);   /* the "confirm" screen's last list (docs/NPC.md §6.1, step 4) */
-        /* --vm-frames: page 0x20's panel 0x44eba0 drew its sparkles' rand() (0x44ed8e) in the original's page frames,
-         * a machine-timed count (Level_07: 27 and 23 in two runs), after type 111's 0x48b130 and the pickups' orbits
-         * 0x495270 and before the NPCs' first step in the frame that closes the page (their chatter 0x4630b0). The
-         * viewer, which draws no page here, draws as many, so its seed at the tick at 0 is the original's (VFSEED);
-         * its orbits come after this step (tick 1's list), so the NPCs' first bursts still take other draws */
-        for (int k = 0; w->nvf && k < w->vf_x_panel; k++) crt_rand();
-        if (w->animlog && w->nvf && w->vf_x_panel) fprintf(w->animlog, "VFPANEL %d\n", w->vf_x_panel);
-        class_tick(w, 0.0f, CT_NPC);
+        /* under page 0x20 the load's frame is the page's first, whose walk steps no NPC ([0x545160]), and their
+         * first step is the frame that closes the page's (tick 9, or frame_x with --vm-frames): Level_04's 358, 364
+         * and 366 and Level_07's six step twice before the tick at 10, not three times (out/b188/py/ftr.py) */
+        if (!w->page20) class_tick(w, 0.0f, CT_NPC);
         sc->tick0_due = w->first_frame = 1;   /* the VM's tick at 0 comes after that frame's walk: below, at 10 */
         /* --vm-frames with clocks: the load's frame (or under page 0x20 the page's frames and the one that closes it)
          * reads the clock of the file's first frame, 0.1 (the load's), which the page's frames do not advance */
@@ -11877,6 +11990,7 @@ static void script_run(World *w, Script *sc, int32_t t)
                     voice_tick(&w->voice, &vh, 0.0f);
                     if (w->have_text) textbox_tick(&w->box, &w->font, 0.0f, voice_get_var, w);
                 }
+                page_frames(w, sc);
                 if (w->preroll) w->nscreen = 0;
             }
             continue;
@@ -11891,6 +12005,12 @@ static void script_run(World *w, Script *sc, int32_t t)
             if (sc->tick0_due) {
                 sc->tick0_due = w->first_frame = 0;
                 int32_t now = sc->vm->time;
+                /* --vm-frames under page 0x20: frame_x is the frame that closes the page, whose walk (the NPCs' first
+                 * step, the jets) runs before its VMFrame ticks at 0 (out/b188/py/ftr8.py: UPDT, WALK, NSTEP .., VMT
+                 * 0): so before the tick here, and the file's first line is the second frame (between the ticks at
+                 * 0 and 10). Otherwise frame_x is that second frame, after the tick at 0 */
+                const int closing = w->nvf && w->page20 && w->vf_x >= 0;
+                if (closing) vm_frame_x(w, sc);
                 sc->vm->time = 0;
                 if (w->nvf) vf_seed(w, 0, w->vf_x_seed, 1);   /* the original's seed at its tick at 0 */
                 eko_tick(sc->vm);
@@ -11904,43 +12024,15 @@ static void script_run(World *w, Script *sc, int32_t t)
                      * NPCs' loops at 0.10 s, which the threads at 10 stop) and the director counts its dt: the load's
                      * 0.1 s, or under page 0x20 the machine's (0.007 s under the debugger; a tick here), as page
                      * 0x20's frames have none. Level_01's and Level_07's music at 0.59 / 0.60 s, MG_01's at 0.50, in
-                     * the frame that ends at that time (game_frame's sound step logs its next tick's) */
-                    float fdt = w->page20 ? 0.01f : 0.1f;   /* [0x4bb240] */
+                     * the frame that ends at that time (game_frame's sound step logs its next tick's). With
+                     * --vm-frames under the page that frame is frame_x, run above: its own dt */
+                    float fdt = closing ? w->vf_x : w->page20 ? 0.01f : 0.1f;   /* [0x4bb240] */
                     snd_director_tick(fdt, snd_level(w));
                     snd_events_tick(fdt);
                 }
-                /* the second frame, between the ticks at 0 and 10 (Game::Frame, then its VMFrame ticks at 10): its
-                 * walk, her update and her volume query, which the tick at 10 reads (Level_02's 331 from a volume
-                 * test at 10, which ran a tick late without it). Its dt: vm_frame_x_dt. Its animation events count
-                 * it as a frame of its own (nskip) */
-                w->fdt = vm_frame_x_dt(w);
-                float walk_speed = w->player.speed;
-                int walk = w->player.walk, still = 0;
-                if (w->nvf && w->page20 && w->vf_x >= 0) {
-                    /* --vm-frames under page 0x20: the frame that closes the page, whose UpdateTime still has the
-                     * page's bit, so her update does not move her (every page level's original logs her at her start
-                     * until the frame after it, movecmp); her walk of the tick at 0 (331), which comes after its
-                     * update in the original, is the next frame's */
-                    w->fdt = w->vf_x, still = w->frame_p = 1;
-                    w->clock = w->vf_x_clock;
-                    w->player.speed = 0, w->player.walk = 0;
-                } else if (w->nvf) {   /* the Garden, MG_01, MG_06: the load's frame is ticks 1..9 here, this the second */
-                    w->vf_cur = 0;
-                    w->clock = w->vf[w->vfi].clock;
-                    w->fdt = w->vf[w->vfi++].dt;
-                }
-                /* what reads the frame before's game dt in it ([0x55a110]: the walk's classes, the particles, the
-                 * fades) reads the page's, 0 (0x487a70 under App+0x190 bit 8): Level_08's type 303 ticks there with
-                 * dt 0 in the original, where the page's skipped frames left the port's 0.01. Without the page it
-                 * is the load's frame's 0.1 s, whole: the readers before the store stepped by 0 in ticks 1..9, as
-                 * they do in the original's one load frame (the Garden's face tick 0x47bf8b and her update alike) */
-                w->vip_dt = w->page20 ? 0.0f : 0.1f;   /* [0x4bb240]; not 10 x 0.01f, 0x3dcccccc */
-                w->frame_x = 1;
-                game_frame(w, sc);
-                w->frame_x = w->frame_p = 0;
-                if (w->page20) w->char_wait = 5;   /* the page's confirm in the frame that closes it (0x40818d) */
-                if (still) w->player.speed = walk_speed, w->player.walk = walk;
-                w->nskip--;
+                if (!closing) vm_frame_x(w, sc);
+                else   /* the closing frame's panel draws after its VMFrame (the next # F line's count) */
+                    for (int k = 0; w->nvp >= 2 && k < w->vp[w->nvp - 1].panel; k++) crt_rand();   /* 0x44ed8e */
             }
             for (int k = 0;; k++) {   /* --vm-frames: each of the original's frames after a tick of its own */
                 int32_t now_t = sc->vm->time, next_t = -1;
@@ -11985,6 +12077,9 @@ static void script_run(World *w, Script *sc, int32_t t)
         if (w->first_frame && !w->page20) w->fdt = sc->vm->time == VM_FIRST_JUMP - 1 ? 0.1f : 0.0f;
         w->clock = -1.0f;   /* the viewer's own frames */
         game_frame(w, sc);
+        /* --vm-frames under page 0x20: tick 9 is the page's last frame, whose panel draws after its walk */
+        if (w->first_frame && w->page20 && w->nvf)
+            for (int k = 0; k < w->page_panel; k++) crt_rand();   /* 0x44ed8e */
         continue;
     ticked:
         w->vf_off = 0.0f;

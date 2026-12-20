@@ -389,6 +389,13 @@ ends the butterfly mode (§5.5).
    `DELAY 1`. On Level_01 those threads give 1937, 1949 and 1958 their paths and then detach them (1180 [obj, 30],
    the difficulty's mask), and hide 1822, 1824 and 1827 (30 [obj, 0]).
 
+Under page 0x20 (every story level and MG_02..MG_05) the "confirm" screen's frames are the page's, and step 5 is the
+frame that closes it: the load's frame and the page's frames call the NPCs' slot 6 but step none (`[0x545160]`), the
+closing frame's walk steps them first (their chatter, §5.1), then its VMFrame ticks at 0 (out/b188/py/ftr.py:
+Level_04's 358, 364, 366 and Level_07's six step twice before the tick at 10). Since step 188 the viewer's walk at
+time 0 before its first tick is for the levels without the page; under it the first step is tick 9's, the closing
+frame (with `--vm-frames` `frame_x`'s, VM.md §5).
+
 The viewer does the same: `npc_reset_all` (src/view.c) after `player_begin`, and an NPC walk at time 0 before its
 first tick (`script_run`, `class_tick(w, 0, 1)`). Each later viewer tick runs the VM at t, then the walk at t, which
 pairs them as the original's frames do (the walk, then the tick that sets the time to the next value). The viewer has

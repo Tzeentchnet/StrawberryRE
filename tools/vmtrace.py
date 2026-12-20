@@ -67,6 +67,7 @@ BP_TICK = 0x447880         # VM::Tick
 BP_TICKEND = 0x402608      # Game::VMFrame 0x402600, right after its call to VM::Tick
 BP_RANDOM = 0x4493b4       # VM::Op_RANDOM 0x449390, at its call to the CRT rand() 0x49ec88
 BP_PANEL = 0x44ed8e        # the panel 0x44eba0, at its one rand() (0x41ffd0(-300, -5): a sparkle's new counter)
+BP_UTDT = 0x402521         # App::UpdateTime 0x402470 right after it stored the frame's dt (+0x28, 0x40251e)
 VAR_HOLDRAND = 0x4d2470    # the CRT rand() seed; the engine draws from it too (0x41ffb0..0x420011)
 BP_LOAD = 0x447b20         # VM::LoadCode(const char *path)
 BP_INIT = 0x447e60         # VM::InitPass1
@@ -237,21 +238,33 @@ def level_frames(trace, level):
     which the viewer's --vm-frames sets at its tick at 0 and checks at the later ones (VFSEED / VFRAND lines), and a
     fifth the panel's rand() draws since the tick before (0x44eba0: page 0x20's sparkles, which the viewer draws in
     their place, before the NPCs' first step)"""
+    return level_frames_page(trace, level)[0]
+
+
+def level_frames_page(trace, level):
+    """level_frames' frames, and the frames before the tick at 0 [(dt, panel)]: the '# U' lines (since 2026-12-19,
+    step 188) before the closing frame's tick at 0, the load's frame (0.1 s), page 0x20's frames and the one that closes
+    it (or the load's alone without the page); panel the panel's draws in that frame (the next line's count)"""
     want = ('\\%s\\code' % level).lower()
-    on, fr = False, []
+    on, fr, us = False, [], []
     with open(trace, encoding='utf-8', errors='replace') as f:
         for ln in f:
             if ln.startswith('LOAD '):
                 on = ln.rstrip().lower().endswith(want)
                 if on:
-                    fr = []
+                    fr, us = [], []
             elif on and ln.startswith('# F '):
                 p = ln.split()
                 fr.append((int(p[2]), float(p[3])) + ((float(p[4]),) if len(p) > 4 else ()) + tuple(int(x) for x in p[5:7]))
+            elif on and ln.startswith('# U '):
+                p = ln.split()
+                us.append((len(fr), float(p[2]), int(p[3])))
     k = max(0, next((k for k, q in enumerate(fr) if q[0] >= 10), len(fr)) - 1)
     if fr and len(fr[k]) > 4:   # the panel's draws of all the page's frames, in the one that closes it
         fr[k] = fr[k][:4] + (sum(q[4] for q in fr[:k + 1] if len(q) > 4),)
-    return fr[k:]
+    pre = [u for u in us if u[0] <= k]   # the frames before the closing frame's tick at 0 (fr[k])
+    page = [(pre[j][1], us[j + 1][2] if j + 1 < len(us) else 0) for j in range(len(pre))]
+    return fr[k:], page
 
 
 def log_frames(log):
@@ -281,7 +294,7 @@ def frame_args(a, orig):
     x, tag = base[:-4].split('_orig_', 1)
     trace = next((p for p in (os.path.join(d, 'trace_%s_%s.txt' % (x, tag)), os.path.join(d, 'trace_%s_%s.txt' % (x, a.level)))
                   if os.path.exists(p)), None)
-    fr, src = (level_frames(trace, a.level), 'its # F lines') if trace else ([], '-')
+    (fr, page), src = (level_frames_page(trace, a.level), 'its # F lines') if trace else (([], []), '-')
     if not fr and os.path.exists(orig):
         fr, src = log_frames(orig), 'the dt of %s' % base
     if not fr:
@@ -289,6 +302,7 @@ def frame_args(a, orig):
         return []
     path = os.path.join(d, 'frames_%s_%s.txt' % (x, tag))
     with open(path, 'w') as f:
+        f.writelines('P %.9g %d\n' % q for q in page)   # the frames before the tick at 0 (the viewer's page_frames)
         f.writelines(' '.join(['%d' % q[0]] + ['%.9g' % x for x in q[1:3]] + ['%d' % x for x in q[3:]]) + '\n' for q in fr)
     print("--frames: %d frames of the original (%s), %d VM times" % (len(fr), src, len(set(q[0] for q in fr))))
     return ['--vm-frames', path] + (['--vm-frames-label'] if getattr(a, 'frames_label', False) else [])
@@ -346,7 +360,7 @@ def main(argv=None, setup=None):
     exe = os.path.join(gamedir, 'Strawberry.exe')
     dbg = Debugger(exe, gamedir, out)
     st = {'tick': None, 'init': None, 'held': (), 'goto': bool(a.goto), 'mark': 0, 'arrived': None, 'prev': None,
-          'panel': 0}
+          'panel': 0, 'upanel': 0, 'page': False, 'seen0': False}
 
     def flush_tick():
         # with --quiet-ticks the TICK line is written only once the tick sends something
@@ -382,6 +396,10 @@ def main(argv=None, setup=None):
             dbg.log('# F %d %.9g %.9g %d %d' % ((t,) + struct.unpack('<2f', dbg.read(clk + 0x28, 4) + dbg.read(clk + 0x20, 4))
                                                 + (dbg.u32(VAR_HOLDRAND), st['panel'])))
         st['panel'] = 0
+        if t == 0:
+            st['seen0'] = True
+        elif st['seen0'] and 10 <= t < 1000000:   # the level's first frames are over (the page's, the closing one,
+            st['page'] = False                    # the second; a level's first tick may see the last one's time)
         if a.quiet_ticks:
             st['tick'] = line
         else:
@@ -399,6 +417,14 @@ def main(argv=None, setup=None):
 
     def on_panel(ctx):
         st['panel'] += 1
+        st['upanel'] += 1
+
+    def on_utdt(ctx):
+        # from a level's load to its tick at 10, each frame's dt as App::UpdateTime stores it and the panel's draws
+        # since the last of these lines (the frame before's): page 0x20's frames, whose clock dt the gas jets read
+        if st['page']:
+            dbg.log('# U %.9g %d' % (struct.unpack('<f', dbg.read(dbg.u32(CLOCK) + 0x28, 4))[0], st['upanel']))
+        st['upanel'] = 0
 
     def on_random(ctx):
         flush_tick()
@@ -409,6 +435,7 @@ def main(argv=None, setup=None):
         dbg.log('LOAD %s' % path)
         st['prev'] = None
         st['panel'] = 0
+        st['upanel'], st['page'], st['seen0'] = 0, True, False
         if a.goto and st['arrived'] is None and ('\\%s\\' % a.goto).lower() in path.lower():
             st['arrived'] = dbg.ntick
             dbg.log('# --goto: %s loaded' % a.goto)
@@ -537,7 +564,7 @@ def main(argv=None, setup=None):
         dbg.pre_bps[BP_ACTION] = on_action
     dbg.pre_bps[BP_REQLEVEL] = on_reqlevel
     dbg.pre_bps.update({BP_DRAIN: on_drain, BP_SENDNOW: on_sendnow, BP_TICK: on_tick, BP_TICKEND: on_tickend, BP_RANDOM: on_random,
-                        BP_LOAD: on_load, BP_PANEL: on_panel,
+                        BP_LOAD: on_load, BP_PANEL: on_panel, BP_UTDT: on_utdt,
                         BP_INIT: on_init, BP_LOGGER: on_logger})
     names = {'CreateFileA': on_createfile, 'MessageBoxA': on_msgbox, 'LoadLibraryA': on_loadlib,
              'CreateProcessA': on_createproc, 'ExitProcess': on_exit}

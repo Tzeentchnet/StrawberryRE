@@ -368,7 +368,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–187 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–188 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -432,7 +432,12 @@ they are placed (`+0x78` = 10 after the placer's own draw, which the render loop
 put the original's rand() seed and the page panel's draws in vmtrace's `# F` lines: under `--vm-frames` the viewer
 makes the panel's machine-timed draws, takes the seed at its tick at 0 and reports where the streams part (`VFRAND`).
 It found the HUD's step under the page's last frame, the NPCs' chatter on the frame's own dt, the bumper's sound and
-type 200's faces stepped while unlisted: a fresh Level_02 run's faces now equal the original's in every step. Next:
+type 200's faces stepped while unlisted: a fresh Level_02 run's faces now equal the original's in every step. Step
+188 put the level's first frames in the original's order: under the page the NPCs' first step is the closing frame's
+(they stepped three times before the tick at 10, not twice), that frame runs before the tick at 0 under
+`--vm-frames`, and the gas jets tick in the load's frame and, from vmtrace's new `# U` lines (the files' P lines), in
+each of the page's machine-timed frames: Level_07's and Level_08's streams stay the original's (every puff of a
+Level_08 run equal), soundcmp Level_07 189 of 195. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
@@ -463,9 +468,9 @@ type 200's faces stepped while unlisted: a fresh Level_02 run's faces now equal 
    lines). Since step 184 facecmp `--frames` pairs the faces frame by frame, and since step 185 dialcmp `--frames`
    the dialogue cards (every placement equal on seven levels). Since step 187 a fresh run's `# F` lines carry the
    original's rand() seed, so the page levels' streams start equal (Level_02's faces and blinks equal in every
-   step). Left: the order of the first frame on Level_07 (the pickups' orbits `0x495270` before the NPCs' first step
-   in the original, after it in the port), Level_08's gas jets in the page's frames (the original ticks them there,
-   the port not), MG_01's blinks from 6.88 s, and a blink a frame early at Level_02's 3.30 s.
+   step), and since step 188 the frames before the tick at 0 run in the original's order (the NPCs' first step in the
+   closing frame, the jets through the page from the P lines). Left: MG_01's blinks from 6.88 s, a blink a frame
+   early at Level_02's 3.30 s, and Level_08's fireflies a frame off on a run with long frames.
 4. Fresh runs of the original with the `# F` lines for the tools that log per tick, not per frame (camcmp, animcmp,
    npccmp, soundcmp, voicecmp, wakecmp), then the whole compare suite with `--frames`. None of the saved traces in
    `out/shots` has them; only blendcmp Level_03's and camcmp MG_05's fresh runs do. Runs from step 187 on also carry

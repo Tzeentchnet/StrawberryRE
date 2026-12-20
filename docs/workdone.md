@@ -4338,3 +4338,39 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       original and after it in the port, so Level_07's NPCs take each other's first bursts; Level_08's gas jets tick
       in the original's page frames (their first puffs before the tick at 0), the port's not. The previous exe is
       out/b187/prev.exe.
+188. ~~The level's first frames in the original's order: the NPCs' first step in the frame that closes page 0x20, the
+    gas jets in the load's and the page's frames (ROADMAP §7 item 3's leftovers from step 187).~~
+    Done 2026-12-19 ([docs/VM.md](VM.md) §5, [NPC.md](NPC.md) §6.1, [GASJET.md](GASJET.md) §4, [MENU.md](MENU.md) §6;
+    src/view.c, tools/vmtrace.py).
+    - **The original.** out/b188/py/ftr.py and ftr8.py log UpdateTime, the walk, the NPC steps (`0x462470`), their
+      chatter, the orbits, the jets' tick (with the clock's and the game's dt), the panel's draws and VM::Tick in the
+      first frames. Under page 0x20: the load's frame (type 111's butterflies, then the walk: the orbits, the jets
+      with dt 0.1; the NPCs' slot 6 steps none), the page's frames (machine-timed: none on most rtr.py and toolcmp
+      runs, 72 under facecmp on Level_08; the jets on the clock's own dt, the pool with the game's dt 0 but each puff
+      by its jet's step, the panel's draws), then the closing frame: its walk steps the NPCs first (chatter) and
+      ticks the jets, then its VMFrame ticks at 0. So Level_04's 358, 364, 366 and Level_07's six step twice before
+      the tick at 10; the port stepped them three times (`script_run`'s first walk, tick 9, `frame_x`) and drew the
+      panel's and the chatter's rand() before tick 1's orbits.
+    - **The port.** Under the page `script_run`'s first walk steps no NPC (their first step is tick 9's, the closing
+      frame). `page_frames` (tick 1) ticks the listed jets with the load's 0.1 after the orbits and makes the panel's
+      draws after them. With `--vm-frames`: `frame_x`, the closing frame, runs before the tick at 0 (`vm_frame_x`;
+      its walk under sound time 0, its sound step after the tick with its own dt), tick 9 is a page frame and steps
+      no NPC. vmtrace logs `# U dt n` lines (UpdateTime `0x402521`: the frame's dt, the panel's draws since the line
+      before) from a level's load to its tick at 10, and `frame_args` writes the ones before the closing frame's tick
+      at 0 as `P dt n` lines (`level_frames_page`): `page_frames` runs the page's frames from them (jets, the pool
+      with dt 0, the panel), tick 9 is the last (`page_jet_dt`), and with no page frame tick 9's pool step leaves
+      the puffs alone (`pool_nojet`). `pool_frame` is game_frame's pool step, shared.
+    - **Checked.** Level_07 (step 187's out/b187/r7): the first interval draws in the original's order (50
+      butterflies, 9 orbits, 27 panel, 18 chatter), the seed equal for 20 s (parted at 2.31 s). Level_08: a fresh run
+      (out/b188/r8) equal for 12 s, step 187's r8 now equal (10 draws short before), facecmp's run with 72 page frames
+      (out/b188/fc8) equal for 8 s with and without `--vm-frames-reseed` (100 short before), facecmp's FT lines on it
+      all 516 steps; a jet trace (out/b123/jttr.py into out/b188/j8, `python out/b188/py/jpair.py ORIG PORT` with a
+      temporary SB_JETLOG in src/gasjet.c): all 42 new puffs and 3,850 puff updates of 4 s equal (the life field
+      aside: the hook is after the end's store). soundcmp `--frames` on step 187's seeded Level_07 run (out/b187/s7c,
+      31 s): 189 of 195 lines the same, within -0.33..+0.01 s (160, -19.36..+15.24 s before). The `--frames` suite
+      (cam, npc, move, mg), toolcmp's four reference runs, dialcmp's seven runs and facecmp/voicecmp on the Garden
+      and Level_02: summaries equal to step 187's. 60 s logs: 9 levels byte-equal; Level_01, 04, MG_05 the NPCs'
+      first step (and their sounds) at tick 9 instead of 0; MG_02 one step fewer, a chatter burst a tick later and
+      the rand() users after it; Level_07, 08 the draws in the new order (and Level_08's jets from tick 1). Left: on
+      a run with long frames (out/b188/j8f) Level_08's fireflies retarget a frame off (step 187's exe too). The
+      previous exe is out/b188/prev.exe.

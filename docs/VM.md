@@ -390,7 +390,12 @@ the first at 10 on):
 - Under page 0x20, the first line's frame is the one that closes the page. Its UpdateTime still has the page's bit, so
   her update does not move her (every page level's original logs her at her start until the frame after it). The
   soft presses take their first tick in it, with its dt (`frame_p`; B`+0x24` on Level_03, [SOFT_PRESS.md](SOFT_PRESS.md)
-  §4), and not in the viewer's tick 9. The tick at 0's walk (331) moves her from the next frame on.
+  §4), and not in the viewer's tick 9. The tick at 0's walk (331) moves her from the next frame on. Since step 188 the
+  viewer runs it before the tick at 0, as the original's Game::Frame does (its walk, then VMFrame ticks at 0), with
+  the sound time 0 for its walk (the NPCs' first sounds at 0.00 s) and its sound step (`0x402b50`) after the tick,
+  with its own dt. The file's next line is then the second frame, after the tick at 0 with no tick of its own.
+- `P dt n` lines (since step 188, `frame_args` from the run's `# U` lines) are the frames before the tick at 0: the
+  load's, page 0x20's and the one that closes it, with the clock's dt and the panel's draws in each (below).
 - On the Garden, MG_01 and MG_06, the viewer's ticks 1..9 are the load's frame, and the first line's frame is the
   second frame.
 - Past the last line, the viewer's own 0.01 s frames go on.
@@ -406,7 +411,8 @@ Page 0x20's panel draws a machine-timed count (27 and 23 on two Level_07 runs), 
 streams parted there. Now:
 - In `script_run`'s first frame, before the NPCs' first step (their chatter, NPC.md §5.1), the viewer makes the P draws
   (`VFPANEL`). In the original they come after type 111's butterflies (`0x48b130`) and the pickups' orbits
-  (`0x495270`) and before the NPCs' chatter in the frame that closes the page.
+  (`0x495270`) and before the NPCs' chatter in the frame that closes the page; since step 188 the viewer's do too
+  (after tick 1's orbits, or frame by frame from the P lines, below).
 - At its tick at 0 it compares its seed with the original's S and then takes S (`VFSEED t port orig draws`): on fresh
   runs of Level_02 and Level_07 the port's own seed equals S with the panel's draws (31 and 27 short without them);
   on Level_08 it is 10 and 100 draws short on two runs (the gas jets' puffs in the page's frames, below).
@@ -419,10 +425,44 @@ early on Level_07); the NPCs' chatter took the frame's own dt where `0x4630b6` r
 bumper's start (message 410) drew its sound's `rand()`, which the port lacked (PLAYER_MOVE.md §7.1); type 200's faces
 stepped while not listed (FACE.md §4). On a fresh Level_02 run the two streams then stay equal for all 20 s but
 one blink a frame early, and facecmp's FT lines equal in all 2,103 steps (231 of 2,423 on step 184's run without
-seeds). Left: the original's pickups' orbits come before the NPCs' first step, the port's after it (`script_run`
-steps them before its tick 1, whose list throws the orbits), so on Level_07 the NPCs' first bursts take each other's
-draws (first parting at 2.24 s); Level_08's gas jets tick in the page's frames in the original (their first puffs
-before the tick at 0), which the port skips under the page.
+seeds). Left after step 187: the original's pickups' orbits come before the NPCs' first step, the port's after it,
+so on Level_07 the NPCs' first bursts took each other's draws (first parting at 2.31 s); Level_08's gas jets tick in
+the page's frames in the original, which the port skipped (below).
+
+**The frames before the tick at 0** (2026-12-19, step 188). out/b188/py/ftr.py and ftr8.py log the original's
+UpdateTime, walk, NPC steps, gas jet ticks, orbits, panel draws and VM ticks in a level's first frames. Under page
+0x20 the order is:
+1. The load's frame (dt 0.1): type 111's butterflies (`0x48b130`), then the walk: the NPCs' slot 6 runs but does not
+   step them (`[0x545160]`), the pickups' orbits (`0x495270`), the gas jets' tick `0x460b10` with the clock's dt.
+2. The page's frames, a machine-timed count (none on most runs under rtr.py or toolcmp; 72 frames, 1.69 s, under
+   facecmp on Level_08): each walks the list again (the jets on the clock's own dt, the machine's), `0x487a70(1)`
+   steps the pool with the game's dt 0 (a puff still moves by its jet's `+0x1d4`, GASJET.md §5), and the panel
+   draws its sparkles.
+3. The frame that closes the page: its walk steps the NPCs for the first time (their chatter `0x4630b0`) and ticks
+   the jets with its dt, then its VMFrame ticks at 0 (`# F 0 dt`), then its `0x487a70(0)` stores its dt as the game's.
+4. The second frame: the NPCs' second step, then the tick at 10.
+
+So the original steps Level_04's 358, 364 and 366 and Level_07's six NPCs twice before the tick at 10, where the port
+stepped them three times: in `script_run`'s first walk at 0 (meant for the levels without the page, whose load frame
+it is), in tick 9 and in `frame_x`. Since step 188:
+- Under the page, `script_run`'s first walk steps no NPC: their first step is tick 9's (the closing frame), or with
+  `--vm-frames` `frame_x`'s, which now runs before the tick at 0; tick 9 is then a page frame and steps none.
+- vmtrace logs a `# U dt n` line at each UpdateTime (`0x402521`, after it stored `+0x28`) from a level's load to its
+  tick at 10, n the panel's draws since the line before. `level_frames_page` keeps those before the closing frame's
+  tick at 0, and `frame_args` writes them as `P dt n` lines.
+- The viewer's tick 1 (the load's frame) ticks the listed jets with 0.1 after the orbits (`page_frames`), then with
+  P lines the page's frames but the last (the pool's step with dt 0 at each one's start, the panel's draws after
+  each), and tick 9 is the last page frame (its jets with its P dt, `page_jet_dt`). Without the flag, tick 9 is the
+  closing frame and ticks the jets with its 0.01. With P lines and no page frame, tick 9's pool step at `frame_x`'s
+  start leaves the puffs alone (`pool_nojet`: the original has no frame there). Without P lines (older traces) the
+  panel's draws all come after the load's frame (`VFPANEL`).
+Checked: a fresh Level_08 run (out/b188/r8) keeps the original's seed at every tick for 12 s (step 187's runs: 10
+draws short at the tick at 0); facecmp's run with 72 page frames (out/b188/fc8) for 8 s, also with
+`--vm-frames-reseed` (100 draws short before); a jet trace (out/b123/jttr.py on out/b188/j8, out/b188/py/jpair.py):
+all 42 new puffs and all 3,850 puff updates of 4 s equal the original's, values included. Level_07's first interval
+draws in the original's order (50 butterflies, 9 orbits, 27 panel, 18 chatter) and its seed stays equal for 20 s
+(parted at 2.31 s). Left: on a run with long frames (out/b188/j8f, jttr under facecmp) Level_08's fireflies (type 303)
+retarget a frame off, alternately early and late (the step 187 exe too).
 
 Results with `--frames`, against the saved originals:
 

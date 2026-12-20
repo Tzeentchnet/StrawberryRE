@@ -379,7 +379,8 @@ The page itself changes when the action is read, so the flash shows on the page 
    image 102 (`+0x7c50`) at (x − 30, y − 30), 60 × 60, texels (0, 0) + (64, 64), flag `0x207`, grey
    v = 8n (n < 20) or 8 (40 − n), colour `0xfe000000 | v · 0x10101`. Page 0x20's frames before a level are
    machine-timed, so these draws are too (23 to 31 on Level_02 and Level_07 runs): `tools/vmtrace.py` counts them in
-   its `# F` lines and the viewer's `--vm-frames` makes as many (VM.md §5, step 187).
+   its `# F` lines and the viewer's `--vm-frames` makes as many (VM.md §5, step 187); since step 188 its `# U` lines
+   count them frame by frame, and the viewer makes each frame's after that frame's gas jets.
 2. With **panel**: the panel (`0x422330`, common image 117, colour `0xaa808080`, flag `0x107`) with corners
    (640 + 329 k', 301.9), (212.3 + 427.7 k', 301.9), (212.3 + 427.7 k', 480), (640 + 329 k', 480) and texels (375, 184),
    (375, 511), (511, 511), (511, 184) (drawn unless state 2 without **keep**); a `0x421a20` quad at

@@ -66,8 +66,8 @@ marker the init logs "pas de vecteur dans la source du Jet de gaz".
 
 ## 4. The tick `0x460b10`
 
-The tick is slot 6, so it runs for the objects of the frame's list (`0x402990`). With dt the game's
-(`[0x50d174]+0x28`):
+The tick is slot 6, so it runs for the objects of the frame's list (`0x402990`). With dt the clock's own
+(`[0x50d174]+0x28`, not the game's `[0x55a110]`):
 
 1. `+0x1b4` is never set, so `+0x1a5` = 1. `+0x1d8` = 0.
 2. clock −= dt. While clock ≤ 0:
@@ -85,6 +85,12 @@ The tick is slot 6, so it runs for the objects of the frame's list (`0x402990`).
    - clock = period + clock.
 3. The cone's test `0x461450` (§7).
 4. `+0x1d4` = dt.
+
+It does not test `[0x545160]`, so under page 0x20 the jets tick in the load's frame (dt 0.1) and in each of the
+page's frames, whose clock dt is the machine's (out/b188/py/ftr8.py on Level_08: 1914 and 1915 puff at 0, then every
+0.2 s of the page), and in the frame that closes it. The pool's walk in those frames (`0x487a70(1)`, the game's dt
+0) still moves each puff by its jet's `+0x1d4` (§5). The port runs them since step 188 (`page_frames`, VM.md §5):
+tick 1 is the load's frame, and with `--vm-frames` the file's P lines give the page's frames.
 
 ## 5. A puff's update `0x460f00`
 
