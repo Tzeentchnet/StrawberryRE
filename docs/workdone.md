@@ -4288,3 +4288,19 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       suite (cam, npc, move, mg) and toolcmp's four reference runs: summaries equal to step 184's. 60 s logs: 12
       levels byte-equal; MG_02's and MG_04's DSTART hold and MG_05's NPC point value 1000000 → 999999.938. The
       previous exe is out/b185/prev.exe.
+186. ~~The dialogue cards and the loss's cones drawn only in the frames their holder places them.~~
+    Done 2026-12-18 ([docs/FADE.md](FADE.md) §2, §4, [docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §14.1; src/view.c).
+    - **The original.** Type 110's card holder (`0x45cb5b`..`0x45cb74`) and type 210's loss fade (`0x45c394`..
+      `0x45c3b1`) set the object's `+0x78` to 0, call its slot 3 with −1 (which builds its render blocks) and then set
+      `+0x78` to 10. The base slot 3 makes blocks only while `+0x78` is not above 0.98 (`0x434c67`, `[0x4bc2e8]`; it
+      still poses the object), so the render loop's own slot 3 (4) skips them: a card or a cone shows only in the
+      frames its holder places it. Once the fade's `+0x180` runs out (or the card holder stops), they stay where they
+      were last put, undrawn.
+    - **The port.** `dial_place` (both placers) stamps `Obj.sgen` with the frame (`World.pose_gen`) and sets `clear` to
+      10; `obj_clear` reads 0 in that frame and the stored value after, and `draw_obj` returns at once above 0.98,
+      as `0x434c67` (the other classes that fade an object to 1 by script now skip it too). Before, the port drew them
+      at their last place for good: the cones could show up where the respawn left them.
+    - **Checked.** Level_03's pit test (`--set-pos 4:49,-1634,-1372`): the cones (objects 673..675) are drawn mid-fade,
+      shots at 4.6 and 5.2 s equal to the previous exe's pixel for pixel; the Garden's and Level_03's cards drawn
+      while their dialogue runs (6.5 s shot equal). 60 s logs: all 15 levels byte-equal (the change draws only). The
+      previous exe is out/b186/prev.exe.

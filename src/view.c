@@ -217,6 +217,8 @@ typedef struct {
     Face *face;              /* the face controller: the player's +0xc58, type 200's +0x16c; NULL = none */
     int placed;              /* a class wrote its matrix (type 110's card, 0x45c920; the NPCs, 0x463b80): rows replace
                               * the .ins placement */
+    uint32_t sgen;           /* the frame (World.pose_gen) a placer drew it in at +0x78 = 0 before setting +0x78 = 10
+                              * (type 110's cards 0x45c920, type 210's cones 0x45bea0: slot 3 with -1); 0 = never */
     Npc *npc;                /* types 100 and 101: their walk along an NpcPath (src/npc.c); NULL = none */
     NpcPoint *npts;          /* type 50, an NpcPath: its records per trajectory point (+0x16c, message 304) */
     TownBonus *tbonus;       /* type 70, a bonus of MG_02's game (src/town.c); NULL = none */
@@ -8821,6 +8823,10 @@ static void dial_place(void *user, int32_t slot, const float rows[3][4], const f
         float f;
         obj_pose(w, o, now, &a, &f);
     }
+    /* slot 3 with -1 made its render blocks at +0x78 = 0 (drawn in this frame only), then +0x78 = 10: the render
+     * loop's slot 3 skips it (0x434c67: above 0.98), so once no placer draws it, it is not drawn (obj_clear) */
+    o->sgen = w->pose_gen;
+    o->clear = 10.0f;
 }
 
 static void dial_log(void *user, const char *tag, int32_t card, int32_t a, float f)
@@ -8932,7 +8938,8 @@ static void lf_place(World *w, float now)
 }
 
 /* 0x45bd10 from Game::Frame 0x40317c, after the dialogue's: +0x180 -= the game's dt (the frame before's, [0x55a110]);
- * at 0 or below the fade ends (+0x17c = +0x18c = 0; its objects stay where they are), else 0x45bea0 */
+ * at 0 or below the fade ends (+0x17c = +0x18c = 0; its objects stay where they are, undrawn: +0x78 = 10 from their
+ * last placement, dial_place), else 0x45bea0 */
 static void lf_tick(World *w, float dt, float now)
 {
     if (!w->lf.on) return;
@@ -12104,13 +12111,19 @@ static int skin_pipeline(const World *w, uint32_t mi, int pass)
     }
 }
 
+/* +0x78 as the draw reads it: 0 in the frame a placer drew the object (Obj.sgen, dial_place), which then set 10 */
+static float obj_clear(const World *w, const Obj *o)
+{
+    return o->sgen && o->sgen == w->pose_gen ? 0.0f : o->clear;
+}
+
 /* The alpha of 0x442790: a = (1 - +0x78)(1 - +0x7c). At 0.99216 (253/255) and above the object is opaque (a = 1, render
  * mode 0). Below, its opaque and alpha-tested packs get render mode 1 when the distance cut fades it (+0x7c != 0),
  * else 3 (only +0x78); blended and additive packs keep their own modes (4 or 1, 5), and additive ones also get
  * c6.rgb x a (0x442e73). *fmode = 0, 1 or 3 */
-static float obj_alpha(const Obj *o, int *fmode)
+static float obj_alpha(const World *w, const Obj *o, int *fmode)
 {
-    float a = (1 - o->clear) * (1 - o->fade);
+    float a = (1 - obj_clear(w, o)) * (1 - o->fade);
     if (!(a < 0.99215686f)) {
         *fmode = 0;
         return 1;
@@ -12779,7 +12792,7 @@ static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int p
     const HsmObject *ho = &w->hsm.obj[mi];
     const InsModel *md = &w->ins.model[mi];
     int fmode, cartoon = (o->look & 0x20) != 0;
-    float alpha = obj_alpha(o, &fmode);
+    float alpha = obj_alpha(w, o, &fmode);
     if (!w->mesh[mi].ib) return 0;
     /* a cloud's slot 3 (0x487f00) passes its argument to 0x434950 less bit 4: its model's blocks (0x443320) are never
      * made, only its puffs (clouds_render) */
@@ -12789,6 +12802,9 @@ static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int p
     /* the pickups' slot 3 is the stub 0x402ff0: the render loop's call (4) makes no blocks, so their model (one for all
      * of them, a seed: Level_01's model 46, material 97) is never drawn; only their quads are (pick_fx_tick) */
     if (slot3_stub(o->type)) return 0;
+    /* the base slot 3 makes no blocks for an object faded past 0.98 (0x434c67, [0x4bc2e8]; it still poses it): the
+     * cards and the loss's cones once their placer stops (+0x78 = 10, dial_place), what scripts fade to 1 */
+    if (obj_clear(w, o) > 0.98f) return 0;
     /* a cartoon object at alpha 0 (an NPC in the butterfly mode, its fade snapped to 1: the only one) shows nothing in
      * the original (step 167's shot of Level_07 at 10.5 s), where CARTOON_A would draw it whole */
     if (cartoon && !(alpha > 0)) return 0;
@@ -13146,7 +13162,7 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
     for (uint32_t i = 0; i < ndraw && faded; i++) {
         int fmode;
         const Obj *o = &w->obj[DRAW_AT(i)];
-        if (o->drawn && o->late == (which == 3) && (obj_alpha(o, &fmode), fmode)) faded[nfaded++] = DRAW_AT(i);
+        if (o->drawn && o->late == (which == 3) && (obj_alpha(w, o, &fmode), fmode)) faded[nfaded++] = DRAW_AT(i);
     }
     if (which == 3)   /* the late list: opaque packs first, as the other objects' */
         for (uint32_t i = 0; i < ndraw; i++) {

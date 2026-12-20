@@ -368,7 +368,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–185 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–186 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -427,7 +427,8 @@ ends its frame instead of after it, and the talking mouth's timer on the game's 
 Garden run's face steps now equal the original's in all 1,293 frames, and voicecmp's events on its frames. Step 185
 gave dialcmp a frame replay (DX lines, `--dial-log`): the cards' every placement equals the original's on fresh runs
 of seven levels, and it found that the handlers' `fild` × 0.01f keeps a script's 99999999 exact where the port rounded
-it to a float first (`eko_arg_k`). Next:
+it to a float first (`eko_arg_k`). Step 186 drew the cards and the loss's cones only in the frames
+they are placed (`+0x78` = 10 after the placer's own draw, which the render loop's slot 3 skips above 0.98). Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

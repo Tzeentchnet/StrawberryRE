@@ -951,7 +951,9 @@ cover the screen and swing out again over 2 s, the respawn halfway (0.5 s in, fo
 
 **The tick** `0x45bd10`, from Game::Frame at `0x40317c` just after the dialogue's: `+0x180` −= the game's dt
 (`[0x55a110]`, the frame before's). At 0 or below `+0x17c` = `+0x18c` = 0 and the objects stay where they were last
-put. Else `0x45bea0`:
+put, but are no longer drawn: each placement draws them at `+0x78` = 0 and then sets 10, which the render loop's
+slot 3 skips (FADE.md §2, §4). Until the fix of 2026-12-18 the port drew them there for good, so they could show up
+where the respawn left them. Else `0x45bea0`:
 
 - the camera object as the dialogue reads it (DIALOG.md §2): the fov, the eye and the rows c0 (up × forward), c1
   (up), c2 (forward);

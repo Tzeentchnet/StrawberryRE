@@ -60,8 +60,11 @@ The byte `0x545160` that skips the whole tick is Game::Frame's copy of App+0x190
 the base init `0x456800`.
 
 Classes set `+0x78` on themselves or on the objects they carry: type 110's card holder (0 before it draws a card in
-front of the camera, `0x45c920`, then 10), type 310 (`0x4674a0`: 1 − its own fraction on the object of its list),
-type 60 (`0x46ca10`), types 24–26 (1 in their slot 34), the player's object `+0xc10` (`0x483180`). Not ported.
+front of the camera, `0x45c920`, then 10), type 210's loss fade (the same on its three cones, `0x45c3b1`), type 310
+(`0x4674a0`: 1 − its own fraction on the object of its list), type 60 (`0x46ca10`), types 24–26 (1 in their slot 34),
+the player's object `+0xc10` (`0x483180`). Types 110 and 210 are ported (`dial_place`, `Obj.sgen`): their slot 3
+with −1 draws the object at 0 in the frame it is placed, then 10 keeps the render loop from drawing it (§4), so a card
+or a cone shows only in the frames its holder places it. The others are not ported.
 
 ## 3. `+8` bit `0x40`: gone for the queries
 
@@ -78,8 +81,9 @@ test it: the render loop `0x402f4c` calls slot 3 with 4 for every listed object 
 
 ## 4. The draw
 
-`0x443320` (from slot 3, `0x434950`, when its argument has bit 4) builds the object's render blocks. It computes the
-alpha first:
+`0x443320` (from slot 3, `0x434950`, when its argument has bit 4) builds the object's render blocks. Slot 3 calls it
+only while `+0x78` is not above 0.98 (`0x434c67`, `[0x4bc2e8]`); past that it still poses the object but makes no
+blocks (the port: `draw_obj`). It computes the alpha first:
 
 - a ≥ 0.99216 (`0x4bc3bc`, 253/255): opaque, a = 1, render mode 0 (`0x4427a4`; the path without shaders, `0x443408`,
   does the same in 0..255 against 253).
