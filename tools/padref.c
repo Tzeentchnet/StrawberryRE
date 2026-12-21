@@ -12,6 +12,32 @@
 
 #define BASE 0x400000u
 
+#define SPAN 0x400000u   /* more than the exe's SizeOfImage */
+
+/* Windows may put a heap or a file view at 0x400000 before main runs, so the work is done in a child made suspended,
+ * with that range reserved before it starts. Returns the child's exit code, -1 when this process is the child */
+static int run_child(void)
+{
+    if (GetEnvironmentVariableA("PADREF_CHILD", NULL, 0)) return -1;
+    SetEnvironmentVariableA("PADREF_CHILD", "1");
+    STARTUPINFOA si = { .cb = sizeof si };
+    PROCESS_INFORMATION pi;
+    char self[MAX_PATH];
+    DWORD code = 2;
+    GetModuleFileNameA(NULL, self, MAX_PATH);
+    for (int i = 0;; i++) {   /* the stack and the PEB land there by chance too: another child then */
+        if (!CreateProcessA(self, GetCommandLineA(), NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &si, &pi)) return 2;
+        if (VirtualAllocEx(pi.hProcess, (void *)BASE, SPAN, MEM_RESERVE, PAGE_EXECUTE_READWRITE)) break;
+        TerminateProcess(pi.hProcess, 2);
+        CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+        if (i == 200) return fprintf(stderr, "0x400000 cannot be reserved\n"), 2;
+    }
+    ResumeThread(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &code);
+    return (int)code;
+}
+
 static int map_exe(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -22,7 +48,8 @@ static int map_exe(const char *path)
     if (n < 0x1000 || memcmp(d, "MZ", 2)) return -1;
     const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(d + ((IMAGE_DOS_HEADER *)d)->e_lfanew);
     if (nt->OptionalHeader.ImageBase != BASE) return -1;
-    if (!VirtualAlloc((void *)BASE, nt->OptionalHeader.SizeOfImage, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE))
+    if (nt->OptionalHeader.SizeOfImage > SPAN ||
+        !VirtualAlloc((void *)BASE, nt->OptionalHeader.SizeOfImage, MEM_COMMIT, PAGE_EXECUTE_READWRITE))
         return -2;
     const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
     for (int i = 0; i < nt->FileHeader.NumberOfSections; i++)
@@ -39,8 +66,10 @@ typedef void(__attribute__((thiscall)) *EndFn)(void *table);
 
 int main(int argc, char **argv)
 {
-    int r = argc > 1 ? map_exe(argv[1]) : -1;
-    if (r) return fprintf(stderr, r == -2 ? "0x400000 is taken in this process\n" : "usage: padref Strawberry.exe [FRAMES]\n"), 2;
+    int r = run_child();
+    if (r >= 0) return r;
+    r = argc > 1 ? map_exe(argv[1]) : -1;
+    if (r) return fprintf(stderr, r == -2 ? "the exe does not fit at 0x400000\n" : "usage: padref Strawberry.exe [FRAMES]\n"), 2;
     int frames = argc > 2 ? atoi(argv[2]) : 1000000;
     static uint8_t app[0x100], settings[0x200], opad[0x80];
     static InputTable ot, pt;   /* the original's 0x218 bytes, the same layout */
