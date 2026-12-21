@@ -16,6 +16,9 @@ int controls_parse(uint8_t *f, int pad, const wchar_t *arg, wchar_t *err, size_t
 #define CONTROLS_ROWS 10
 #define CONTROLS_DIRS 4
 void controls_text(const uint8_t *f, int pad, int row, wchar_t *t, int n);
+/* the row's name for the game's hints, in capitals as they have it: "" for Setup's default key (the game's own word
+ * says it) and for none */
+void controls_hint(const uint8_t *f, int pad, int row, wchar_t *t, int n);
 void controls_assign(uint8_t *f, int pad, int row, uint32_t code);
 const wchar_t *controls_refused(uint32_t code);
 /* the controls window on DIR\general.cfg (Setup's defaults when there is none), until it is closed; owner is disabled

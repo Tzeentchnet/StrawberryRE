@@ -36,4 +36,21 @@ void gametext_encode(const TextBank *b, const wchar_t *s, uint16_t *out, int cap
 /* text_string, and our strings in the bank's language (good until sixteen more are asked for) */
 const uint16_t *gametext_string(const TextBank *b, uint32_t ref);
 
+/* the voice lines' hints name four keys, as "(SPACE)", in thirteen strings of each bank: they are given the player's
+ * own (docs/TEXT.md 4.1) */
+enum { HINT_JUMP, HINT_USE, HINT_NEXT, HINT_PREV, HINT_N };
+typedef struct {
+    int n;                                /* the strings found, -1 none looked for yet */
+    struct {
+        uint32_t str;                     /* the string's index in the bank */
+        int key, at, len;                 /* HINT_*, and where its word is, without the brackets */
+        const uint16_t *was;              /* the bank's own string */
+        uint16_t text[128];
+    } h[24];
+    wchar_t name[HINT_N][24];             /* the names in use, "" the bank's word */
+} GameHints;
+void gametext_hints_init(GameHints *g);
+/* name[k] in the place of key k's word, "" the bank's own. Nothing is done when the names are those in use */
+void gametext_hints(GameHints *g, TextBank *b, const wchar_t name[HINT_N][24]);
+
 #endif

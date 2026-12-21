@@ -24,6 +24,7 @@ typedef struct {
 
 typedef struct {
     uint8_t *data;        /* the whole file */
+    size_t size;
     uint32_t nimg, nstr, nsnd;
     TextImage *img;
     TextSound *snd;       /* type 0: the sounds (0x42cf50 -> 0x42d060) */

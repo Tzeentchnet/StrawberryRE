@@ -253,6 +253,7 @@ prompt.
   one numbers its buttons otherwise (A 0, B 1, X 2, Y 3): its buttons there are not those the window names.
 - The viewer's own G and C keys give way when they are bound.
 - **In the game** (step 192) the options' Controls page edits the same tables, used at once ([MENU.md](MENU.md) §11).
+- **The hints** name the player's own keys, or the controller's buttons (step 193, [TEXT.md](TEXT.md) §4.1).
 
 **Checked.** The window driven by posted messages (a key, a held key's repeats, Alt, Tab, a refused key, Esc, a swap,
 Save); the saved file's keys through `input_bindings_cfg` and `input_keyboard`, all 256 codes: only the changed ones

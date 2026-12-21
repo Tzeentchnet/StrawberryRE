@@ -136,6 +136,22 @@ With `+0x90` set, the first line is drawn as its first letter in `+0x80` (always
 - `0x44bc40` → `0x44ca87`: a box of three strings from `0x2032e` (white, h 1, v 0) on a condition of Game::Frame. Not
   followed.
 
+### 4.1 The keys the hints name (ours)
+
+Thirteen strings of each bank, all voice lines' texts, name a key in brackets: Setup's defaults, as (SPACE), (ALT),
+(TAB) and (SHIFT) in English. The original shows those words whatever `general.cfg` says. Step 193 (`gametext_hints`)
+puts the player's own key there, or the controller's button when the last input came from the controller ("(A)").
+
+- The strings are found by their word, not by number. The word is the bank's own as long as the key is Setup's default;
+  another key has its Windows name in capitals, as the Controls page shows it ([MENU.md](MENU.md) §11).
+- The names are set before the voice lines' step and not under a box that is up, so a line keeps the names it came with.
+- `0x471fc0` stops shrinking at 18 (drawn at 17). A changed line that would pass the screen's edge goes on, down to 12.
+- The voices still say what they say.
+
+**Checked.** The seven hints in the four languages, set by `--send 3:1061,ID,ID+1,ID+2,-1` on Level_04: with the default
+keys all 28 give the previous exe's quads, byte for byte; with long names (RIGHT CTRL, PAGE DOWN, BACKSPACE, RIGHT SHIFT) every
+line is on the screen; the controller's names with `--pad-press`, and the keyboard's again after a key in the window.
+
 ## 5. The cloud box `0x49b430`
 
 The voice controller calls it every tick from state 1 on, with (190, y, 0), and draws three quads of common image 83

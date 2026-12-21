@@ -41,6 +41,7 @@ static int bank_load(const wchar_t *path, TextBank *b, char *err, size_t errlen,
         return -1;
     }
     fclose(f);
+    b->size = (size_t)n;
     const uint8_t *d = b->data;
     if (memcmp(d, "RKET", 4)) {
         snprintf(err, errlen, "not an RKET bank");
@@ -325,6 +326,8 @@ void text_font_draw(TextFont *f, TextList *l, float *x, float *y, const uint16_t
 #define BOX_SHADOW 1.8f       /* 0x4beb0c */
 #define BOX_ICON 32.0f        /* 0x4bd4fc */
 #define BOX_FADE 0.5f         /* 0x4bbd50 */
+#define BOX_OURS_RIGHT 8.0f   /* ours: a line with the player's own key stays this far from the screen's edge */
+#define BOX_OURS_SIZE 12.0f   /* and is not made smaller than this for it */
 
 void textbox_init(TextBox *t)
 {
@@ -403,6 +406,17 @@ void textbox_set(TextBox *t, TextFont *f, int h_align, int v_align, uint32_t id1
             if (t->size < BOX_MIN_SIZE) break;
         }
     t->size -= 1;   /* the font stays at the last size measured */
+    for (int i = 0; i < t->nlines; i++) {   /* a string that is not the file's (gametext_hints) can be longer */
+        const uint16_t *s = text_string(f->b, t->line[i].id);
+        const uint8_t *p = (const uint8_t *)s;
+        if (h_align != 1 || t->size > BOX_MIN_SIZE || (p >= f->b->data && p < f->b->data + f->b->size)) continue;
+        TextFont g = *f;
+        for (;; t->size -= 0.5f) {
+            text_font_size(&g, t->size);
+            if (t->px + BOX_SMALL_X + measure_marked(t, &g, s) <= f->vw - BOX_OURS_RIGHT || t->size <= BOX_OURS_SIZE)
+                break;
+        }
+    }
     float tot = 0;
     for (int i = 0; i < t->nlines; i++) tot += cell_h(f) + f->k * f->extra;   /* 0x428a50 + 0x428b30 */
     float y = 0;

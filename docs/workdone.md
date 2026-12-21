@@ -4433,3 +4433,12 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - **Checked.** The checks of MENU.md §11. 60 s logs of the 15 levels byte-equal to step 191's. Not tried: a real
       controller's button, a device without 8 samples, the exclusive full screen with the page. The Danish, Norwegian
       and French words that are ours need a native reader. The previous exe is out/b192/prev.exe.
+193. ~~The hints name the player's own keys.~~
+    Done 2026-12-21 ([docs/TEXT.md](TEXT.md) §4.1; src/gametext.c, src/gametext.h, src/controls.c, src/controls.h,
+    src/text.c, src/text.h, src/view.c).
+    - **What.** "Press the JUMP key (SPACE)" and the twelve others like it in each language name the key in
+      `general.cfg`, or the controller's button when the controller was used last. A line made too long by it is drawn
+      smaller.
+    - **Checked.** The checks of TEXT.md §4.1. 60 s logs of the 15 levels byte-equal to step 192's. Not tried: a real
+      controller, a key changed in the pause menu and the hint after it in one run. The previous exe is
+      out/b193/prev.exe.

@@ -558,6 +558,8 @@ typedef struct {
     EkoVM *vm;           /* the level's VM while it runs (the voice controller's variables) */
     int have_text;       /* the common bank loaded: the text box and its font (src/text.c) */
     TextBank bank;       /* StrawData\common.<lang>: strings, images, the font */
+    GameHints hints;     /* the bank's strings that name a key (ours: docs/TEXT.md 4.1) */
+    const uint8_t *cfg;  /* general.cfg's bytes, for the keys' names */
     TextFont font;       /* 0x30000 */
     TextBox box;         /* App+0x8c: the subtitles' text box */
     TextList q2d;        /* the 2D quads of the frame, in draw order */
@@ -3595,11 +3597,26 @@ static int pad_press_state(PadPress *q, int n, double pt, PadX *x)
     return any;
 }
 
+static int g_pad_last;   /* the player's last input came from the controller: the hints name its buttons */
+
+/* the hints' key names, before the voice lines' step sets a box's text; not under a box that is shown */
+static void hints_step(World *w)
+{
+    static const int row[HINT_N] = { GT_JUMP - GT_UP, GT_USE - GT_UP, GT_NEXT - GT_UP, GT_PREV - GT_UP };
+    wchar_t name[HINT_N][24];
+    if (!w->cfg || !w->have_text || w->box.state == 1 || w->box.state == 2) return;
+    for (int k = 0; k < HINT_N; k++) controls_hint(w->cfg, g_pad_last, row[k], name[k], 24);
+    gametext_hints(&w->hints, &w->bank, name);
+}
+
 /* 0x404b30's pads: a controller's state into table 0 */
 static void pad_input(World *w, const PadX *x)
 {
     Pad p;
     pad_from_xinput(&p, x, &w->keys);
+    int on = pad_axis(&p, 0) != 0 || pad_axis(&p, 1) != 0;
+    for (int i = 0; i < 12; i++) on |= p.button[i] != 0;
+    if (on) g_pad_last = 1;
     input_pad(&w->in, &w->keys, &p);
 }
 
@@ -11822,6 +11839,7 @@ static void frame_hud(World *w, Script *sc, float dt)
         if (hud_shown(&w->hud) && w->difficulty == 0) keyfinder_tick(w, sc->vm->time);
     }
     VoiceHost vh = voice_host(w);
+    hints_step(w);
     voice_tick(&w->voice, &vh, dt);
     if (w->have_text) textbox_tick(&w->box, &w->font, dt, voice_get_var, w);
     w->sb_prompt = w->sbird.slot >= 0 && sbird_prompt(&w->sbird, dt);
@@ -13618,6 +13636,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (wp == VK_F12) ui.shot_key = 1;
         if (wp < 256) ui.keys[wp] = 1;
         ui.dik[((lp >> 16) & 0x7f) | ((lp >> 17) & 0x80)] = 1;
+        g_pad_last = 0;
         if (msg == WM_SYSKEYDOWN && wp != VK_F4) return 0;
         break;
     case WM_KEYUP:
@@ -14536,6 +14555,8 @@ next_level:
             w.have_text = 1;
             text_font_init(&w.font, &w.bank, (float)rw, (float)rh);
             textbox_init(&w.box);
+            gametext_hints_init(&w.hints);
+            w.cfg = g_set.cfg;
             hud_init(&w.hud);
             w.hud_clock[0] = hud_clock[0], w.hud_clock[1] = hud_clock[1];
             w.voice.box = &w.box;

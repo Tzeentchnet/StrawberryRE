@@ -171,6 +171,18 @@ void controls_text(const uint8_t *f, int pad, int row, wchar_t *t, int n)
     t[n - 1] = 0;
 }
 
+void controls_hint(const uint8_t *f, int pad, int row, wchar_t *t, int n)
+{
+    uint8_t d[GENCFG_FILE_SIZE];
+    uint32_t code = get(f, pad, ROW_OF[row].slot);
+    memset(d, 0, sizeof d);
+    gencfg_default_keys(d);
+    memset(t, 0, sizeof *t * (size_t)n);
+    if (code >= NO_KEY || (!pad && code == get(d, 0, ROW_OF[row].slot))) return;
+    controls_text(f, pad, row, t, n);
+    CharUpperW(t);
+}
+
 void controls_assign(uint8_t *f, int pad, int row, uint32_t code) { assign(f, pad, ROW_OF[row].slot, code); }
 
 /* --- the window --------------------------------------------------------------------------------------------------- */
