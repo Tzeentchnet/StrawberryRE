@@ -17,7 +17,7 @@
 #include "text.h"
 #include "hud.h"
 
-#define MENU_PAGES 44
+#define MENU_PAGES 46           /* the original's 44, then ours: 0x2c the graphics, 0x2d the controls (MENU.md 11) */
 #define MENU_MAX_ITEMS 16
 
 typedef struct {
@@ -128,6 +128,22 @@ typedef struct {
     int nitem;
 } MenuPage;
 
+/* the settings pages 0x2c and 0x2d (ours): what they show, and what the player changed; the view fills it and does the
+ * work (src/view.c). changed: MENU_SET_* bits, cleared by the view */
+enum { MENU_SET_GRAPHICS = 1, MENU_SET_DEFAULTS = 2, MENU_SET_VOLUMES = 4 };
+#define MENU_SET_ROWS 10       /* src/controls.h's rows: the four directions first */
+#define MENU_SET_DIRS 4
+typedef struct {
+    struct { int w, h; } res[64];
+    int nres, cur_res;         /* the render size: cur_res of the nres it may be */
+    int full, vsync;
+    int msaa, nmsaa;           /* 1 << msaa samples; nmsaa the steps the device has */
+    int changed;
+    wchar_t cell[MENU_SET_ROWS][2][24];   /* a row's key and its button, as text */
+    int has_pad;
+    int wait, wait_row;        /* 1 a key, 2 a button is waited for, for this row; the view takes it and clears it */
+} MenuSettings;
+
 /* what App::StateMachine asks of the App after an action (0x409184) */
 enum {
     MENU_REQ_NONE,
@@ -193,6 +209,7 @@ typedef struct {
     int32_t sync_spark[20];
     Hud *hud;          /* the dashboard's particles [0x559e6c], shared with the HUD (src/hud.c): pages 0x1f, 0x21 and
                         * 0x25 clear, start and run them; the view sets it, NULL leaves them out */
+    MenuSettings *set;  /* the settings pages' (menu_settings), NULL: the original's options alone */
 } Menu;
 
 /* the input of a frame: Input::Pressed (0x484210) codes as bits: 0 left, 1 right, 2 up, 3 down, 6 confirm, 7 back */
@@ -203,6 +220,8 @@ void menu_init(Menu *m, int lang, int level);
  * the save object App+0xc4, App+0xe8, the difficulty [0x534cf0]+0x3f4 and game.sav's path */
 void menu_keep(Menu *m, const int32_t vol[2], const SaveProgress *game, const SaveFile *save, int garden_from,
                int difficulty, const wchar_t *save_path);
+/* after menu_init: page 0x1d also leads to the settings pages 0x2c and 0x2d */
+void menu_settings(Menu *m, MenuSettings *s);
 void menu_goto(Menu *m, int id);   /* 0x44dca0 Menu::GoToPage: the page's enter (vtable +0x50) */
 void menu_clear(Menu *m);          /* 0x44dc50 (LoadLevel 0x406760): no current page */
 void menu_reenter(Menu *m);        /* the current page's enter again (vtable +0x50), the page unchanged: the trailer's

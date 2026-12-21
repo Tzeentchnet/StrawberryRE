@@ -135,6 +135,9 @@ int rhi_resize(RhiDevice *dev, int window_w, int window_h);   /* the window; the
  * whether it is asked for */
 int rhi_set_fullscreen(RhiDevice *dev, int on);
 int rhi_fullscreen(const RhiDevice *dev);
+/* the render size, the samples and the vsync changed between two frames (the settings page): the main target is made
+ * again. Returns the samples it got (the most the device has, up to msaa), or -1 with the old ones back */
+int rhi_set_options(RhiDevice *dev, int w, int h, int msaa, int vsync);
 
 RhiBuffer *rhi_buffer_create(RhiDevice *dev, RhiBufferKind kind, size_t size, const void *data, int dynamic);
 void rhi_buffer_update(RhiDevice *dev, RhiBuffer *b, const void *data, size_t size);  /* dynamic: discards */

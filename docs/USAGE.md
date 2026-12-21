@@ -103,12 +103,15 @@ the installed data: the level with its scripts, the player, the NPCs, the tools,
 and subtitles, the HUD and the menus. `--view LvlMenu` starts as the game does (logo videos, language page, save slots)
 and moves between levels as the game does. It is played with the keyboard, using the original's keys
 ([INPUT.md](INPUT.md)) or your own (§5), or with an Xbox-type (XInput) controller (below). It is a developer viewer, not the finished game:
-some shadows, some particles, some objects and some camera motions are missing, and it has no settings
-page. [ROADMAP.md](../ROADMAP.md) Phase 5 lists what is left. Compare against the original before reporting a bug.
+some shadows, some particles, some objects and some camera motions are missing. [ROADMAP.md](../ROADMAP.md) Phase 5 lists what is left. Compare against the original before reporting a bug.
 
 - **Starting it.** In PowerShell a program of the current folder needs `.\` in front:
   `.\StrawberryRE.exe --view LvlMenu`. The game is looked for next to the exe, in `%LOCALAPPDATA%\StrawberryRE`, in
   `game\` next to the exe, then in the current folder and its `game\`; `--dir DIR` names another.
+- **Settings.** Options in the main menu or the pause menu has **Graphics** (resolution, full screen, vertical sync,
+  antialiasing) and **Controls** (keys and controller buttons: choose one, confirm, press the new one; Esc leaves it).
+  Changes apply at once. The graphics are kept in `graphics.ini` in the game folder, which `--size`, `--msaa` and
+  `--no-vsync` override for one run; the controls and the volumes in `general.cfg`, which the original reads too.
 - **Controller.** The first XInput controller connected, at any time: left stick or cross to walk and in the menus,
   right stick for the camera, A to jump and confirm, X to use the dream, B back, LB / RB to change dream, Start to
   pause ([INPUT.md](INPUT.md) §9). The buttons follow `general.cfg`'s joystick table. `--no-pad` ignores it.

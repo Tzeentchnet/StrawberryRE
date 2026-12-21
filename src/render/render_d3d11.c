@@ -251,6 +251,51 @@ static HRESULT make_main_target(RhiDevice *d)
     return ID3D11Device_CreateDepthStencilView(d->dev, (ID3D11Resource *)d->depth_tex, NULL, &d->dsv);
 }
 
+/* the most samples the device has, up to n */
+static int samples(RhiDevice *d, int n)
+{
+    UINT q = 0;
+    while (n > 1 && (FAILED(ID3D11Device_CheckMultisampleQualityLevels(d->dev, DXGI_FORMAT_B8G8R8A8_UNORM, (UINT)n,
+                                                                       &q)) || !q))
+        n >>= 1;
+    return n > 1 ? n : 1;
+}
+
+/* the main target at another size or with other samples, and the pipelines, whose rasterizer states know of them */
+static HRESULT remake(RhiDevice *d, int w, int h, int msaa)
+{
+    HRESULT hr;
+    int pipes = (msaa > 1) != (d->msaa > 1);
+    free_main_target(d);
+    d->w = w, d->h = h, d->msaa = msaa;
+    if (FAILED(hr = make_main_target(d)) || !pipes) return hr;
+    for (int i = 0; i < RHI_PIPE_COUNT; i++) {
+        REL(d->pipe[i].blend);
+        REL(d->pipe[i].depth);
+        REL(d->pipe[i].rast);
+        if (FAILED(hr = make_pipe(d, &rhi_pipeline_desc[i], &d->pipe[i]))) return hr;
+    }
+    return S_OK;
+}
+
+int rhi_set_options(RhiDevice *d, int w, int h, int msaa, int vsync)
+{
+    int ow = d->w, oh = d->h, om = d->msaa, rc;
+    msaa = samples(d, msaa);
+    d->vsync = vsync;
+    if (w == ow && h == oh && msaa == om) return msaa;
+    ID3D11DeviceContext_ClearState(d->ctx);   /* nothing of the old target stays bound */
+    HRESULT hr = remake(d, w, h, msaa);
+    rc = msaa;
+    if (FAILED(hr)) {
+        snprintf(err_buf, sizeof err_buf, "D3D11: no %dx%d target with %d samples (0x%08lx)", w, h, msaa,
+                 (unsigned long)hr);
+        remake(d, ow, oh, om);
+        rc = -1;
+    }
+    return rc;
+}
+
 static HRESULT make_back_rtv(RhiDevice *d)
 {
     ID3D11Texture2D *bb = NULL;
@@ -420,12 +465,7 @@ RhiDevice *rhi_create(const RhiDesc *desc)
         debug_start(d);
     if (FAILED(hr)) return fail(d, "D3D11CreateDevice (feature level 10_0 or better)", hr);
 
-    if (d->msaa > 1) {
-        UINT q = 0;
-        while (d->msaa > 1 && (FAILED(ID3D11Device_CheckMultisampleQualityLevels(d->dev, DXGI_FORMAT_B8G8R8A8_UNORM,
-                                                                                 (UINT)d->msaa, &q)) || !q))
-            d->msaa >>= 1;
-    }
+    d->msaa = samples(d, d->msaa);
     if (FAILED(hr = make_swap_chain(d, (HWND)desc->window))) return fail(d, "CreateSwapChainForHwnd", hr);
     RECT rc;
     GetClientRect((HWND)desc->window, &rc);

@@ -4420,3 +4420,16 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - **Checked.** A new file's bytes equal the previous exe's (four option sets) and tools/gencfg.py's. The checks of
       INPUT.md §10. 60 s logs of the 15 levels byte-equal to step 190's. Not tried: a real press in the controller's
       column, the original with changed keys. The previous exe is out/b191/prev.exe.
+192. ~~Graphics and controls in the game's own menus.~~
+    Done 2026-12-21 ([docs/MENU.md](MENU.md) §11; src/menu.c, src/menu.h, src/gametext.c, src/gametext.h, src/view.c,
+    src/controls.c, src/controls.h, src/render/, build.bat).
+    - **The pages.** Options, on the front end and in the pause menu, leads to Graphics (resolution, full screen, vertical
+      sync, antialiasing) and Controls (a key and a controller button for each action, Defaults), drawn with the
+      original's frame, font, colours and sounds, in its four languages. Changes apply at once.
+    - **The renderer.** `rhi_set_options` (D3D11 and Vulkan) changes the render size, the samples and the vsync of a
+      running device.
+    - **Kept** in `graphics.ini` (new) and `general.cfg`; the options' Continue now writes the volumes there, as the
+      original does.
+    - **Checked.** The checks of MENU.md §11. 60 s logs of the 15 levels byte-equal to step 191's. Not tried: a real
+      controller's button, a device without 8 samples, the exclusive full screen with the page. The Danish, Norwegian
+      and French words that are ours need a native reader. The previous exe is out/b192/prev.exe.

@@ -197,7 +197,6 @@ language page to the main menu.
   movers.
 - The device at App`+0x10` (`0x485010`, the DirectInput mouse: a position kept within 640 × 480).
 - Controllers that only speak DirectInput (§9).
-- Changing the keys from inside the game (§10 is a window of its own, read at the next start).
 - The input recorder `[App+0xb8]` and the capture mode (`0x40a0c0`).
 
 ## 9. The controllers in the port
@@ -253,6 +252,7 @@ prompt.
 - **The controller's buttons** are §9's numbers. The original reads the controller through DirectInput, where an Xbox
   one numbers its buttons otherwise (A 0, B 1, X 2, Y 3): its buttons there are not those the window names.
 - The viewer's own G and C keys give way when they are bound.
+- **In the game** (step 192) the options' Controls page edits the same tables, used at once ([MENU.md](MENU.md) §11).
 
 **Checked.** The window driven by posted messages (a key, a held key's repeats, Alt, Tab, a refused key, Esc, a swap,
 Save); the saved file's keys through `input_bindings_cfg` and `input_keyboard`, all 256 codes: only the changed ones

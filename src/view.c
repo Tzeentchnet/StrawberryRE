@@ -56,6 +56,10 @@
 #include "ekovm.h"
 #include "face.h"
 #include "png.h"
+#include "controls.h"
+#include "gametext.h"
+#include "gencfg.h"
+#include "disc/disc.h"
 #include "parallax.h"
 #include "npc.h"
 #include "tool.h"
@@ -13544,6 +13548,8 @@ typedef struct {
     int exclusive;      /* --fullscreen: F11 / Alt+Enter toggle the exclusive full screen, not the borderless window */
     int released;       /* keys let go since the last frame (the input object's +0x204, 0x484310), not Esc/F11/F12 */
     WINDOWPLACEMENT place;
+    int capture;        /* the controls page waits for a key: the next one goes to cap_code (-1 none), not to the game */
+    int cap_code, swallow;   /* swallow: 1 + the code of the key taken, until it is let go */
 } Ui;
 
 static Ui ui;
@@ -13578,8 +13584,24 @@ static void toggle_borderless(HWND h)
     ui.borderless = !ui.borderless;
 }
 
+/* a key message while the controls page waits for one, or of the key it has just taken: 1 = not the game's */
+static int capture_key(UINT msg, WPARAM wp, LPARAM lp)
+{
+    int code = (int)(((lp >> 16) & 0x7f) | ((lp >> 17) & 0x80));
+    if (msg == WM_SYSKEYDOWN && wp == VK_F4) return 0;
+    if (ui.swallow && ui.swallow == code + 1) {
+        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) ui.swallow = 0;
+        return 1;
+    }
+    if (!ui.capture || (msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN)) return 0;
+    if (!(lp & (1 << 30)) && ui.cap_code < 0) ui.cap_code = code, ui.swallow = code + 1;   /* not one held before */
+    return 1;
+}
+
 static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP) && capture_key(msg, wp, lp))
+        return 0;
     switch (msg) {
     case WM_CLOSE: ui.quit = 1; return 0;
     case WM_SIZE:
@@ -13604,7 +13626,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         ui.dik[((lp >> 16) & 0x7f) | ((lp >> 17) & 0x80)] = 0;
         if (wp != VK_ESCAPE && wp != VK_F11 && wp != VK_F12) ui.released++;
         break;
-    case WM_KILLFOCUS: memset(ui.keys, 0, sizeof ui.keys), memset(ui.dik, 0, sizeof ui.dik); ui.look = 0; ReleaseCapture(); break;
+    case WM_KILLFOCUS: memset(ui.keys, 0, sizeof ui.keys), memset(ui.dik, 0, sizeof ui.dik); ui.look = 0; ui.swallow = 0; ReleaseCapture(); break;
     case WM_RBUTTONDOWN:
         ui.look = 1;
         GetCursorPos(&ui.last);
@@ -13622,6 +13644,224 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
+}
+
+/* ---- the settings pages (src/menu.c's 0x2c and 0x2d; docs/MENU.md 11): the graphics in GAME\graphics.ini, the keys,
+ * the buttons and the volumes in GAME\general.cfg, as the original keeps them ---- */
+static struct {
+    MenuSettings s;
+    uint8_t cfg[GENCFG_FILE_SIZE];
+    const wchar_t *dir;
+    wchar_t ini[MAX_PATH * 2];
+    int keep;                  /* write the files: not for the checks (--shot, --anim-log) */
+    uint32_t pad_was;          /* the buttons down at the last look, while a button is waited for */
+    int pad_hold;              /* the controller is not the game's until its buttons are all up */
+} g_set;
+
+static void settings_cells(void)
+{
+    for (int r = 0; r < CONTROLS_ROWS; r++)
+        for (int k = 0; k < 2; k++) controls_text(g_set.cfg, k, r, g_set.s.cell[r][k], 24);
+}
+
+/* the files read; the graphics only where the command line says nothing (the pointers not NULL) */
+static void settings_load(const wchar_t *dir, int keep, int *rw, int *rh, int *msaa, int *vsync, int *full)
+{
+    _Static_assert(CONTROLS_ROWS == MENU_SET_ROWS && CONTROLS_DIRS == MENU_SET_DIRS, "the controls page's rows");
+    _Static_assert(GT_PAUSE - GT_UP + 1 == CONTROLS_ROWS, "the actions' names");
+    memset(&g_set, 0, sizeof g_set);
+    g_set.dir = dir, g_set.keep = keep;
+    if (gencfg_read(dir, g_set.cfg)) gencfg_defaults(g_set.cfg);
+    settings_cells();
+    wchar_t rel[MAX_PATH * 2];
+    _snwprintf(rel, MAX_PATH * 2 - 1, L"%ls\\graphics.ini", dir);
+    rel[MAX_PATH * 2 - 1] = 0;
+    if (!GetFullPathNameW(rel, MAX_PATH * 2, g_set.ini, NULL)) g_set.ini[0] = 0;   /* the ini calls need a full path */
+    if (!keep || !g_set.ini[0]) return;
+    int w = (int)GetPrivateProfileIntW(L"Graphics", L"Width", 0, g_set.ini);
+    int h = (int)GetPrivateProfileIntW(L"Graphics", L"Height", 0, g_set.ini);
+    int n = (int)GetPrivateProfileIntW(L"Graphics", L"Antialiasing", 1, g_set.ini);
+    if (rw && w >= 64 && h >= 64 && w <= 8192 && h <= 8192) *rw = w, *rh = h;
+    if (msaa && (n == 1 || n == 2 || n == 4 || n == 8)) *msaa = n;
+    if (vsync) *vsync = GetPrivateProfileIntW(L"Graphics", L"VSync", 1, g_set.ini) != 0;
+    if (full) *full = GetPrivateProfileIntW(L"Graphics", L"FullScreen", 0, g_set.ini) != 0;
+}
+
+static int res_place(MenuSettings *s, int w, int h)   /* the size's place in the list, by width then height */
+{
+    int i = 0, cap = (int)(sizeof s->res / sizeof s->res[0]);
+    while (i < s->nres && (s->res[i].w < w || (s->res[i].w == w && s->res[i].h < h))) i++;
+    if (i < s->nres && s->res[i].w == w && s->res[i].h == h) return i;
+    if (s->nres == cap) return -1;
+    memmove(&s->res[i + 1], &s->res[i], sizeof s->res[0] * (size_t)(s->nres - i));
+    s->res[i].w = w, s->res[i].h = h;
+    s->nres++;
+    return i;
+}
+
+/* what the pages show at the start: the render size among the display's modes */
+static void settings_start(HWND hwnd, int rw, int rh, int msaa, int vsync)
+{
+    MenuSettings *s = &g_set.s;
+    MONITORINFOEXW mi;
+    DEVMODEW dm;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    memset(&dm, 0, sizeof dm);
+    dm.dmSize = sizeof dm;
+    s->nres = 0;
+    res_place(s, rw, rh);   /* first, so that a full list has it */
+    if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&mi))
+        for (DWORD i = 0; EnumDisplaySettingsW(mi.szDevice, i, &dm); i++)
+            if (dm.dmPelsWidth >= 640 && dm.dmPelsHeight >= 480 && dm.dmPelsWidth <= 8192 && dm.dmPelsHeight <= 8192)
+                res_place(s, (int)dm.dmPelsWidth, (int)dm.dmPelsHeight);
+    s->cur_res = res_place(s, rw, rh);
+    s->vsync = vsync;
+    s->nmsaa = 4;
+    for (s->msaa = 0; 2 << s->msaa <= msaa && s->msaa < 3;) s->msaa++;
+}
+
+static int is_full(void) { return ui.exclusive ? rhi_fullscreen(ui.dev) : ui.borderless; }
+
+static void set_full(HWND h, int on)
+{
+    if (!on == !is_full()) return;
+    if (!ui.exclusive) toggle_borderless(h);
+    else if (rhi_set_fullscreen(ui.dev, on)) say_err(L"%hs\n", rhi_error());
+}
+
+/* a window (not full screen, not maximized) takes the render size, moved to stay on its screen */
+static void window_size(HWND h, int rw, int rh)
+{
+    RECT r = { 0, 0, rw, rh }, at;
+    MONITORINFO mi;
+    if (ui.exclusive && rhi_fullscreen(ui.dev)) return;
+    AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    int w = r.right - r.left, hh = r.bottom - r.top;
+    if (ui.borderless) {   /* the window it goes back to */
+        ui.place.rcNormalPosition.right = ui.place.rcNormalPosition.left + w;
+        ui.place.rcNormalPosition.bottom = ui.place.rcNormalPosition.top + hh;
+        return;
+    }
+    if (IsZoomed(h) || !GetWindowRect(h, &at)) return;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    int x = at.left, y = at.top;
+    if (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) {
+        if (x + w > mi.rcWork.right) x = mi.rcWork.right - w;
+        if (y + hh > mi.rcWork.bottom) y = mi.rcWork.bottom - hh;
+        if (x < mi.rcWork.left) x = mi.rcWork.left;
+        if (y < mi.rcWork.top) y = mi.rcWork.top;
+    }
+    SetWindowPos(h, NULL, x, y, w, hh, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static void settings_save_ini(int rw, int rh, int msaa, int vsync)
+{
+    const struct { const wchar_t *k; int v; } e[5] = { { L"Width", rw }, { L"Height", rh }, { L"FullScreen", is_full() },
+                                                       { L"VSync", vsync }, { L"Antialiasing", msaa } };
+    int ok = g_set.ini[0] != 0;
+    if (!g_set.keep) return;
+    for (int i = 0; i < 5 && ok; i++) {
+        wchar_t t[16];
+        _snwprintf(t, 15, L"%d", e[i].v);
+        t[15] = 0;
+        ok = WritePrivateProfileStringW(L"Graphics", e[i].k, t, g_set.ini) != 0;
+    }
+    if (!ok) say_err(L"%ls: cannot write the graphics settings\n", g_set.ini);
+}
+
+static void settings_save_cfg(void)
+{
+    if (g_set.keep && gencfg_save(g_set.dir, g_set.cfg)) say_err(L"%ls\n", disc_err);
+}
+
+static void settings_keys(World *w, InputBindings *keep)   /* the tables changed: shown, used and kept */
+{
+    settings_cells();
+    input_bindings_cfg(keep, g_set.cfg, 0x150);
+    w->keys = *keep;
+    settings_save_cfg();
+}
+
+/* the controls page waits for a key or a button: the key wndproc took, or a button that went down. The page and the
+ * game get nothing meanwhile, nor the controller after it until its buttons are up */
+static void settings_wait(World *w, InputBindings *keep, PadX *gp)
+{
+    MenuSettings *s = &g_set.s;
+    Pad p;
+    InputBindings k;
+    uint32_t down = 0;
+    input_bindings_default(&k);
+    pad_from_xinput(&p, gp, &k);
+    for (int i = 0; i < 12; i++)
+        if (p.button[i]) down |= 1u << i;
+    if (s->wait) {
+        if (!ui.capture) ui.capture = 1, ui.cap_code = -1, g_set.pad_was = ~0u;
+        uint32_t fresh = down & ~g_set.pad_was;
+        int code = -1, done = 0;
+        g_set.pad_was = down;
+        if (ui.cap_code >= 0) {   /* Esc leaves it as it was, and so does the other device */
+            if (ui.cap_code == 0x01 || s->wait == 2) done = 1;
+            else if (controls_refused((uint32_t)ui.cap_code)) snd_menu(0x43);
+            else code = ui.cap_code;
+            ui.cap_code = -1;
+        } else if (fresh) {
+            done = 1;
+            for (int i = 0; i < 12 && s->wait == 2 && code < 0; i++)
+                if (fresh >> i & 1) code = 0x200 + i;
+        }
+        if (code >= 0) {
+            controls_assign(g_set.cfg, s->wait == 2, s->wait_row, (uint32_t)code);
+            settings_keys(w, keep);
+            say(L"controls: row %d is now %ls\n", s->wait_row, s->cell[s->wait_row][s->wait == 2]);
+        }
+        if (code >= 0 || done) {
+            snd_menu(code >= 0 ? 0x3f : 0x40);
+            s->wait = ui.capture = 0;
+        }
+        g_set.pad_hold = 1;
+    } else if (!down)
+        g_set.pad_hold = 0;
+    if (g_set.pad_hold) memset(gp, 0, sizeof *gp);
+}
+
+/* between two frames: what the pages changed */
+static void settings_apply(World *w, HWND hwnd, InputBindings *keep, int *rw, int *rh, int *msaa, int *vsync,
+                           uint32_t **pixels)
+{
+    MenuSettings *s = &g_set.s;
+    int ch = s->changed;
+    s->changed = 0;
+    if (ch & MENU_SET_DEFAULTS) gencfg_default_keys(g_set.cfg), settings_keys(w, keep);
+    if ((ch & MENU_SET_VOLUMES) && memcmp(g_set.cfg + 0x84, w->menu.vol, 8))   /* the sound effects', the music's */
+        memcpy(g_set.cfg + 0x84, w->menu.vol, 8), settings_save_cfg();
+    if (!(ch & MENU_SET_GRAPHICS)) return;
+    int nw = s->res[s->cur_res].w, nh = s->res[s->cur_res].h, want = 1 << s->msaa;
+    int got = rhi_set_options(ui.dev, nw, nh, want, s->vsync);
+    if (got > 0 && got < want) {   /* more than the device has: round to none, and never offered again */
+        for (s->nmsaa = 1; 1 << s->nmsaa <= got;) s->nmsaa++;
+        got = rhi_set_options(ui.dev, nw, nh, 1, s->vsync);
+    }
+    if (got < 0) {
+        say_err(L"%hs\n", rhi_error());
+        nw = *rw, nh = *rh, got = *msaa;
+        s->cur_res = res_place(s, nw, nh);
+    }
+    for (s->msaa = 0; 2 << s->msaa <= got;) s->msaa++;
+    *msaa = got, *vsync = s->vsync;
+    if (nw != *rw || nh != *rh) {
+        *rw = nw, *rh = nh;
+        free(*pixels);
+        *pixels = malloc((size_t)nw * nh * 4);   /* NULL: the screenshot says so */
+        text_font_init(&w->font, &w->bank, (float)nw, (float)nh);
+        w->q2d.sw = (float)nw, w->q2d.sh = (float)nh;
+        window_size(hwnd, nw, nh);
+    }
+    set_full(hwnd, s->full);
+    settings_save_ini(*rw, *rh, *msaa, *vsync);
+    say(L"graphics: %dx%d, %d sample%ls, vsync %ls, %ls\n", *rw, *rh, *msaa, *msaa > 1 ? L"s" : L"",
+        *vsync ? L"on" : L"off", is_full() ? L"full screen" : L"a window");
 }
 
 /* --menu-sync: the shim's "menu" line (src/shim/shot.c) at the original's shot: the page's cursor, the panel's clock
@@ -13970,7 +14210,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     MenuRaw raw;
     float raw_dt = 0;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
-    int fullscreen = 0;
+    int fullscreen = 0, start_full = 0, size_set = 0, msaa_set = 0, vsync_set = 0;
     RhiBackend backend = RHI_BACKEND_AUTO;   /* --renderer */
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
@@ -13984,9 +14224,10 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 say_err(L"--size %ls: use WIDTHxHEIGHT\n", argv[i]);
                 return 1;
             }
-        } else if (!wcscmp(a, L"--msaa") && i + 1 < argc) msaa = _wtoi(argv[++i]);
+            size_set = 1;
+        } else if (!wcscmp(a, L"--msaa") && i + 1 < argc) msaa = _wtoi(argv[++i]), msaa_set = 1;
         else if (!wcscmp(a, L"--fov") && i + 1 < argc) fov = fov_free = (float)_wtof(argv[++i]);
-        else if (!wcscmp(a, L"--no-vsync")) vsync = 0;
+        else if (!wcscmp(a, L"--no-vsync")) vsync = 0, vsync_set = 1;
         else if (!wcscmp(a, L"--time") && i + 1 < argc) pre_time = (float)_wtof(argv[++i]);
         else if (!wcscmp(a, L"--skin-dump") && i + 1 < argc) skindump = argv[++i];   /* the palettes of frame 3 */
         else if (!wcscmp(a, L"--obj-dump") && i + 1 < argc) objdump = argv[++i];     /* the object list of frame 3 */
@@ -14210,6 +14451,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         if (n && n < 8) boot.skip_logos = _wtoi(env) != 0;
         if (skip_intro >= 0) boot.skip_logos = skip_intro;
     }
+    settings_load(gamedir, !shot && !animlog, size_set ? NULL : &rw, &rh, msaa_set ? NULL : &msaa,
+                  vsync_set ? NULL : &vsync, &start_full);
     /* App+0xc0 and App+0xc4: the progress and the save object outlive the level too */
     SaveProgress keep_game;
     SaveFile keep_save;
@@ -14310,9 +14553,10 @@ next_level:
         menu_init(&w.menu, lang, req_level >= 0 ? req_level : menu_page == 0x24 ? 15 : 16);
         menu_keep(&w.menu, have_vol ? keep_vol : NULL, &keep_game, &keep_save, keep_from, difficulty, save_path);
         if (have_keep_menu) menu_keep_globals(&w.menu, &keep_menu);
+        if (!menu_sync && !menu_raw) menu_settings(&w.menu, &g_set.s);   /* a comparison has the original's items */
         w.menu.hud = &w.hud;   /* the dashboard's particles, shared */
         if (menu_page < 0 || menu_page >= MENU_PAGES || !w.menu.page[menu_page].ported) {
-            say_err(L"--menu-page 0x%x: no such page (0x00..0x2b)\n", menu_page);
+            say_err(L"--menu-page 0x%x: no such page (0x00..0x2d)\n", menu_page);
             return 1;
         }
         /* LoadLevel's fade from black, frozen while a menu runs; the language page is level 15 (the boot, 0x402129),
@@ -14349,6 +14593,7 @@ next_level:
         menu_init(&w.menu, lang, w.level_index);
         menu_keep(&w.menu, have_vol ? keep_vol : NULL, &keep_game, &keep_save, keep_from, difficulty, save_path);
         if (have_keep_menu) menu_keep_globals(&w.menu, &keep_menu);
+        if (!menu_sync && !menu_raw) menu_settings(&w.menu, &g_set.s);
         w.menu.hud = &w.hud;   /* the dashboard's particles, shared */
         menu_clear(&w.menu);
         menu_level_fade(&w.menu, 0);   /* LoadLevel 0x4068fa: 0x401e20(1, black) */
@@ -14357,14 +14602,14 @@ next_level:
             /* the pause page and its pages; App::NextLevel's 0x20; the level's end's 0x21, 0x2b and the save pages;
              * App::Frame's 0x1b when the pad goes (0x4040bc: never on the PC) */
             if (menu_page != 0x1a && menu_page != 0x1b && menu_page != 0x1d && menu_page != 0x1e && menu_page != 0x20 &&
-                menu_page != 0x21 && menu_page != 0x2b && !(menu_page >= 0x06 && menu_page <= 0x0d)) {
-                say_err(L"--menu-page 0x%x: in a game only 0x06..0x0d, 0x1a, 0x1b, 0x1d, 0x1e, 0x20, 0x21 and 0x2b\n",
+                menu_page != 0x21 && !(menu_page >= 0x2b && menu_page <= 0x2d) && !(menu_page >= 0x06 && menu_page <= 0x0d)) {
+                say_err(L"--menu-page 0x%x: in a game only 0x06..0x0d, 0x1a, 0x1b, 0x1d, 0x1e, 0x20, 0x21 and 0x2b..0x2d\n",
                         menu_page);
                 return 1;
             }
             /* 0x407fa0 from App::Frame's pause key (no page before), or --menu-from's page */
             if (menu_from >= 0 && menu_from < MENU_PAGES) w.menu.cur = menu_from;
-            if (menu_page == 0x1d) w.menu.back = 0x1a;   /* App+0xe0 (0x408dc4) */
+            if (menu_page == 0x1d || menu_page >= 0x2c) w.menu.back = 0x1a;   /* App+0xe0 (0x408dc4) */
             menu_goto(&w.menu, menu_page);
             w.paused = 1;
         }
@@ -14645,7 +14890,9 @@ next_level:
         if (rhi_set_fullscreen(dev, 1)) say_err(L"%hs; staying in a window\n", rhi_error());
         else if (GetClientRect(hwnd, &fr))
             say(L"exclusive full screen, %ldx%ld\n", fr.right - fr.left, fr.bottom - fr.top);
-    }
+    } else if (start_full)
+        toggle_borderless(hwnd);   /* graphics.ini's */
+    settings_start(hwnd, rw, rh, msaa, vsync);
     pixels = malloc((size_t)rw * rh * 4);
     }
     if (world_upload(dev, &w)) {
@@ -14741,6 +14988,10 @@ next_level:
         w.frame_dt = dt;
         w.menu_keys = 0;
         w.menu.held = 0;
+        g_set.s.has_pad = pad_on;
+        g_set.s.full = is_full();
+        int waiting = g_set.s.wait;
+        if (waiting || g_set.pad_hold) settings_wait(&w, &keep_bind, &gp);
         {
             static uint8_t was[256];
             input_begin(&w.in, dt);
@@ -14760,6 +15011,7 @@ next_level:
                 if (input_active(&w.in, k)) w.menu.held |= MENU_KEY(k);
             }
         }
+        if (waiting) w.menu_keys = 0, w.menu.held = 0;
         if (w.have_menu || w.in_game) {
             if (frame == 2 && menu_synced) {   /* the original's values, with the dt of its frame */
                 w.menu.sync = 3 | (w.menu.sync_st >= 0 && w.menu.sync_page == 1 ? 4 : 0) |
@@ -14928,6 +15180,7 @@ next_level:
             if (shot) ui.quit = 1;
         }
         rhi_present(dev);
+        if (g_set.s.changed) settings_apply(&w, hwnd, &keep_bind, &rw, &rh, &msaa, &vsync, &pixels);
         /* App::Frame 0x40234d, after the present: a request whose time is up changes level */
         if (w.req.pending && w.req.t <= 0) break;
 
@@ -14966,6 +15219,7 @@ next_level:
             difficulty = w.menu.difficulty;   /* [0x534cf0]+0x3f4: a new game's 0, a loaded slot's */
             keep_menu = w.menu, have_keep_menu = 1;   /* the menu code's globals */
         }
+        g_set.s.wait = ui.capture = 0;
         snd_level_end();   /* 0x407650 */
         snd_set_banks(NULL, NULL);
         world_free(dev, &w);

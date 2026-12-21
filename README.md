@@ -81,9 +81,9 @@ whose every file is checked against known SHA-1s. Other editions (English-only, 
 
 **The new engine: an experimental preview, not a game yet.** `StrawberryRE.exe --view LvlMenu` runs the game's own
 menus, levels, scripts, player, NPCs, tools and mini-games, with sound, voices, subtitles, the HUD and the videos,
-through Direct3D 11 or Vulkan, played with the keyboard or an XInput controller. Missing: the cartoon outlines, the shadows, most particles,
-some objects and camera motions, and a settings page, and there is no checked play-through from
-start to end. Expect it to look and behave wrong in places. Bug reports are welcome; compare against the original
+through Direct3D 11 or Vulkan, played with the keyboard or an XInput controller. Its options menu also
+sets the graphics, the keys and the controller's buttons. Missing: the cartoon outlines, the shadows, most particles,
+some objects and camera motions, and there is no checked play-through from start to end. Expect it to look and behave wrong in places. Bug reports are welcome; compare against the original
 before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
 
 ### Planned

@@ -343,7 +343,10 @@ decompile → document the recipe → port → compare live with the tracer.
       controller, DirectInput-only ones, SDL with the Linux build*
 - [x] Keyboard and controller rebinding. *Done 2026-12-21, step 191 (`src/controls.c`, [docs/INPUT.md](docs/INPUT.md)
       §10): `--controls`, "Keys..." in the install window, `--config --key / --button`, on `general.cfg`'s own tables.
-      Left: from inside the game (Phase 7 item 5's options page)*
+      From inside the game: step 192*
+- [x] Settings in the game's own menus. *Done 2026-12-21, step 192 ([docs/MENU.md](docs/MENU.md) §11): Options leads to
+      Graphics (resolution, full screen, vsync, antialiasing) and Controls (keys and buttons), in the four languages.
+      Left: the game's hint texts still name the default keys*
 - [ ] Per-user saves (`%LOCALAPPDATA%`)
 - [ ] Widescreen/HUD scaling options, texture-pack mods (WoodyRE `texpack.c`)
 - [ ] CI (GitHub Actions: Windows + Linux builds, no data), tagged releases
@@ -374,7 +377,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–191 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–192 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -446,7 +449,8 @@ each of the page's machine-timed frames: Level_07's and Level_08's streams stay 
 Level_08 run equal), soundcmp Level_07 189 of 195. The report on 0.8.3 (hurt on a jump pad, the fading cut-outs'
 alpha test, the pickups' order, her standing in the air at Level_03's end) was step 189. Step 190 ported the pads
 (`0x4043a0` and the pad object `0x484a70`) and feeds them from XInput. Step 191
-added the controls window (`--controls`), which changes the keys and buttons in `general.cfg`. Next:
+added the controls window (`--controls`), which changes the keys and buttons in `general.cfg`, and
+step 192 put them and the graphics in the game's own options menu. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

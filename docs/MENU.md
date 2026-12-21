@@ -521,7 +521,7 @@ level 16 from the main menu the panel (1, 1, 1) and the base list (top 0.6, gap 
 (0, 1, 1) and the second base's list. Right and left (`0x478d20`, `0x478dc0`): the base's, then the slider's value
 becomes the volume (the music's 0 becomes 1) and the stream's volume is set. Back `0x478ca0`: action 0x1c, the
 volumes put back from `+0x30`/`+0x34`, `+0x2c` = 1. Confirm `0x478e60`: the base's; `+0x2c` = 0 for action 0x1b.
-The flags are 3.
+The flags are 3. The recomp's page has two items more (§11).
 
 ### 7.7 Pages 0x1e and 0x1a
 
@@ -973,3 +973,34 @@ So **`game.sav` is 0xd4 bytes**, the object from `+4`, in the original's working
 the same bytes (`src/save.c`), by default in `saves\game.sav` of the game folder (`--save` another), so a copy of the
 original's file works there and back. `tools/savegame.py FILE [--set I:LEVEL,SEEDS,DIFF[,MUSIC,SFX]]` prints or writes
 one.
+
+## 11. The settings pages 0x2c and 0x2d (ours)
+
+The original's options have the two volumes; its resolution and keys were Detect.exe's. Step 192 adds two pages after
+the original's 44, in the second base's look (§7.5): `menu_settings` puts **Graphics** and **Controls** before
+Continue on page 0x1d, on the front end and in the pause menu. With `--menu-sync` or `--menu-raw` (a comparison with the
+original) page 0x1d keeps its three items.
+
+- **Page 0x2c, the graphics:** the resolution, full screen, vertical sync, antialiasing (none, 2x, 4x, 8x), Continue.
+  Left, right and confirm turn a value over, and it applies at once: `rhi_set_options` makes the main target again
+  between two frames (and the pipelines when the samples change). The resolution is the render size; the sizes are
+  the display's modes from 640 x 480 up, and the one in use. A window takes the size too; full screen (the borderless
+  window F11 gives, or the exclusive one after `--fullscreen`) scales the picture. A sample count the
+  device lacks is dropped from the list. Flag 0x1000 of an item is ours: one of several values.
+- **Page 0x2d, the controls:** `src/controls.c`'s ten actions (INPUT.md §10) with their key and their controller button,
+  Defaults (both columns), Continue. Confirm on a key or a button waits for the new one ("Press a key"): Esc, or the
+  other device, leaves it as it was; a refused key plays sound 0x43. The key or button taken does nothing else until it
+  is let go. Its frame is centred at y 240, as thirteen lines need the whole height.
+- **The text** is ours in the game's font (`src/gametext.c`): each bank's font has its own letters in its own order, and
+  the language is told by the number of glyphs (fra 103, eng 94, dan 101, nor 99). Most of the action names are
+  Detect.exe's translations; the other words are ours and no native speaker has read them.
+- **What is kept:** the graphics in `graphics.ini` in the game folder (`--size`, `--msaa` and `--no-vsync` come before
+  it for a run), the keys, buttons and volumes in `general.cfg`, the volumes on the options' Continue as the original
+  does (`0x408511`). A run with `--shot` or `--anim-log` neither reads `graphics.ini` nor writes either file. Back on
+  page 0x1d still puts the volumes back after a visit to the new pages.
+
+**Checked.** Page 0x1d under `tools/menucmp.py`, 161 / 161 quads equal from the main menu and 63 / 63 in Level_02. Both
+pages in the four languages. A window driven by posted key messages on D3D11 and Vulkan with the validation layers on
+(no message): the size, full screen and back, vsync, each sample count, a key taken, refused and cancelled; the files
+written and read at the next start. A button taken in the pause menu with `--pad-press`. A new size kept through a
+level change. Not tried: a real controller's button, a device without 8 samples, the exclusive full screen.

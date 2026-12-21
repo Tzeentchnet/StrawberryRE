@@ -14,13 +14,13 @@
 
 #define NSLOT 18
 #define NO_KEY 0x400u
-#define NROW ((int)(sizeof ROW_OF / sizeof ROW_OF[0]))
+#define NROW CONTROLS_ROWS
 
 /* the slots of SETUP.md 1.1 that do something in the game (INPUT.md 4, 6) */
 static const struct {
     const wchar_t *name, *label;
     int slot;
-} ROW_OF[] = {
+} ROW_OF[NROW] = {
     {L"up", L"Up", 0},
     {L"down", L"Down", 1},
     {L"left", L"Left", 2},
@@ -49,16 +49,16 @@ static const struct {
 };
 
 /* --- the tables --------------------------------------------------------------------------------------------------- */
-static uint8_t *at(uint8_t *f, int set, int slot) { return f + 0xb0 + set * 4 * NSLOT + slot * 4; }
+static size_t at(int set, int slot) { return (size_t)(0xb0 + set * 4 * NSLOT + slot * 4); }
 
-static uint32_t get(uint8_t *f, int set, int slot)
+static uint32_t get(const uint8_t *f, int set, int slot)
 {
     uint32_t v;
-    memcpy(&v, at(f, set, slot), 4);
+    memcpy(&v, f + at(set, slot), 4);
     return v;
 }
 
-static void put(uint8_t *f, int set, int slot, uint32_t v) { memcpy(at(f, set, slot), &v, 4); }
+static void put(uint8_t *f, int set, int slot, uint32_t v) { memcpy(f + at(set, slot), &v, 4); }
 
 static int shown(int slot)
 {
@@ -83,7 +83,7 @@ static void assign(uint8_t *f, int set, int slot, uint32_t code)
 }
 
 /* why a key cannot be bound, or NULL */
-static const wchar_t *refused(uint32_t code)
+const wchar_t *controls_refused(uint32_t code)
 {
     switch (code) {
     case 0x01: return L"Esc closes the game";
@@ -135,7 +135,7 @@ int controls_parse(uint8_t *f, int pad, const wchar_t *arg, wchar_t *err, size_t
                                       L"home, end, pageup, pagedown, num0 to num9 or f1 to f10", arg);
             return -1;
         }
-        const wchar_t *no = refused(code);
+        const wchar_t *no = controls_refused(code);
         if (no) {
             _snwprintf(err, errn - 1, L"--key %ls: %ls", arg, no);
             return -1;
@@ -144,6 +144,34 @@ int controls_parse(uint8_t *f, int pad, const wchar_t *arg, wchar_t *err, size_t
     assign(f, pad, ROW_OF[row].slot, code);
     return 0;
 }
+
+static void code_text(uint32_t code, wchar_t *t, int n)
+{
+    t[0] = 0;
+    if (code < 0x100) GetKeyNameTextW((LONG)((code & 0x7f) << 16 | (code & 0x80) << 17), t, n);
+    for (size_t i = 0; i < sizeof PAD_NAME / sizeof PAD_NAME[0]; i++)
+        if (code == PAD_NAME[i].code) _snwprintf(t, (size_t)n, L"%ls", PAD_NAME[i].name);
+    if (!t[0]) _snwprintf(t, (size_t)n, code == NO_KEY ? L"(none)" : L"code 0x%x", code);
+    t[n - 1] = 0;
+}
+
+void controls_text(const uint8_t *f, int pad, int row, wchar_t *t, int n)
+{
+    uint32_t code = get(f, pad, ROW_OF[row].slot);
+    code_text(code, t, n);
+    int latin = 1;
+    for (const wchar_t *p = t; *p; p++) latin &= *p < 0x250;
+    if (latin || code > 0xff) return;
+    /* the game's font has Latin letters only: another alphabet's key by its position's name or its virtual key */
+    UINT vk = MapVirtualKeyW(code, MAPVK_VSC_TO_VK);
+    _snwprintf(t, (size_t)n, (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') ? L"%c" : L"0x%x",
+               vk >= '0' && vk <= 'Z' ? vk : code);
+    for (size_t i = 0; i < sizeof KEY_NAME / sizeof KEY_NAME[0]; i++)
+        if (code == KEY_NAME[i].code) _snwprintf(t, (size_t)n, L"%ls", KEY_NAME[i].name);
+    t[n - 1] = 0;
+}
+
+void controls_assign(uint8_t *f, int pad, int row, uint32_t code) { assign(f, pad, ROW_OF[row].slot, code); }
 
 /* --- the window --------------------------------------------------------------------------------------------------- */
 enum { ID_KEY = 100, ID_PAD = 120, ID_STATUS = 140, ID_DEFAULTS, ID_SAVE, L_ROW = 160, L_KEY = 180, L_PAD };
@@ -162,16 +190,6 @@ static struct {
 } C;
 
 static HWND item(int id) { return GetDlgItem(C.wnd, id); }
-
-static void code_text(uint32_t code, wchar_t *t, int n)
-{
-    t[0] = 0;
-    if (code < 0x100) GetKeyNameTextW((LONG)((code & 0x7f) << 16 | (code & 0x80) << 17), t, n);
-    for (size_t i = 0; i < sizeof PAD_NAME / sizeof PAD_NAME[0]; i++)
-        if (code == PAD_NAME[i].code) _snwprintf(t, (size_t)n, L"%ls", PAD_NAME[i].name);
-    if (!t[0]) _snwprintf(t, (size_t)n, code == NO_KEY ? L"(none)" : L"code 0x%x", code);
-    t[n - 1] = 0;
-}
 
 static void show(const wchar_t *status)
 {
@@ -251,7 +269,7 @@ static int waiting_key(const MSG *m)
         return 1;
     }
     if (C.wait_pad) return 1;
-    const wchar_t *no = refused(code);
+    const wchar_t *no = controls_refused(code);
     if (no) {
         wchar_t t[160];
         _snwprintf(t, 159, L"Not that one: %ls. Press another key (Esc: leave it).", no);

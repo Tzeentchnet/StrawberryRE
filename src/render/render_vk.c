@@ -1913,6 +1913,79 @@ static VkResult make_render_passes(RhiDevice *d)
     return vkCreateRenderPass(d->dev, &ri, NULL, &d->rp[PASS_TARGET]);
 }
 
+/* the most samples the device has, up to n */
+static int samples(RhiDevice *d, int n)
+{
+    VkSampleCountFlags counts = d->props.limits.framebufferColorSampleCounts &
+                                d->props.limits.framebufferDepthSampleCounts &
+                                d->props.limits.framebufferStencilSampleCounts;
+    while (n > 1 && !(counts & (VkSampleCountFlags)n)) n >>= 1;
+    return n > 1 ? n : 1;
+}
+
+static VkResult make_pipes(RhiDevice *d)
+{
+    VkResult r = VK_SUCCESS;
+    for (int i = 0; i < RHI_PIPE_COUNT; i++)
+        for (int t = 0; t < NTOPO; t++)
+            for (int k = 0; k < NPASS; k++)
+                if ((r = make_pipe(d, &rhi_pipeline_desc[i], t, k, &d->pipe[i][t][k])) != VK_SUCCESS) return r;
+    return r;
+}
+
+static void free_pipes(RhiDevice *d)
+{
+    for (int i = 0; i < RHI_PIPE_COUNT; i++)
+        for (int t = 0; t < NTOPO; t++)
+            for (int k = 0; k < NPASS; k++) {
+                if (d->pipe[i][t][k]) vkDestroyPipeline(d->dev, d->pipe[i][t][k], NULL);
+                d->pipe[i][t][k] = VK_NULL_HANDLE;
+            }
+}
+
+/* the main target at another size or with other samples; the render passes and the pipelines know the samples */
+static VkResult remake(RhiDevice *d, int w, int h, int msaa)
+{
+    VkResult r;
+    int passes = msaa != d->msaa;
+    free_main_target(d);
+    if (d->rb) vkDestroyBuffer(d->dev, d->rb, NULL);   /* rhi_read_pixels' has the old size */
+    d->rb = VK_NULL_HANDLE;
+    mem_free(d, &d->rb_mem);
+    d->w = w, d->h = h, d->msaa = msaa;
+    if (passes) {
+        free_pipes(d);
+        for (int i = 0; i < NPASS; i++) {
+            if (d->rp[i]) vkDestroyRenderPass(d->dev, d->rp[i], NULL);
+            d->rp[i] = VK_NULL_HANDLE;
+        }
+        if ((r = make_render_passes(d)) != VK_SUCCESS || (r = make_pipes(d)) != VK_SUCCESS) return r;
+    }
+    if ((r = make_main_target(d)) != VK_SUCCESS) return r;
+    return upload_flush(d);
+}
+
+int rhi_set_options(RhiDevice *d, int w, int h, int msaa, int vsync)
+{
+    int ow = d->w, oh = d->h, om = d->msaa;
+    msaa = samples(d, msaa);
+    if (!vsync != !d->vsync) d->swap_dirty = 1;   /* the present mode, at the next present */
+    d->vsync = vsync;
+    if (w == ow && h == oh && msaa == om) return msaa;
+    d->target = NULL;
+    VkResult r = flush_wait(d);
+    vkDeviceWaitIdle(d->dev);
+    if (r == VK_SUCCESS) r = remake(d, w, h, msaa);
+    int rc = msaa;
+    if (r != VK_SUCCESS) {
+        set_err("the new render target", r);
+        remake(d, ow, oh, om);
+        rc = -1;
+    }
+    rhi_set_viewport(d, 0, 0, d->w, d->h, 0, 1);
+    return rc;
+}
+
 /* ---- the pipeline cache on disk ---- */
 #ifdef _WIN32
 static void cache_path(wchar_t *out, size_t n)
@@ -2225,10 +2298,7 @@ RhiDevice *rhi_create(const RhiDesc *desc)
     vkGetPhysicalDeviceFormatProperties(d->gpu, VK_FORMAT_D24_UNORM_S8_UINT, &fp);
     d->depth_fmt = fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
                  ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
-    VkSampleCountFlags counts = d->props.limits.framebufferColorSampleCounts &
-                                d->props.limits.framebufferDepthSampleCounts &
-                                d->props.limits.framebufferStencilSampleCounts;
-    while (d->msaa > 1 && !(counts & (VkSampleCountFlags)d->msaa)) d->msaa >>= 1;
+    d->msaa = samples(d, d->msaa);
 
     /* command pools, fences, semaphores */
     VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL,
@@ -2364,11 +2434,7 @@ RhiDevice *rhi_create(const RhiDesc *desc)
     smc.pCode = spv_ps_blit;
     if ((r = vkCreateShaderModule(d->dev, &smc, NULL, &d->ps_blit)) != VK_SUCCESS) return fail(d, "shader module", r);
     if ((r = make_cache(d)) != VK_SUCCESS) return fail(d, "vkCreatePipelineCache", r);
-    for (int i = 0; i < RHI_PIPE_COUNT; i++)
-        for (int t = 0; t < NTOPO; t++)
-            for (int k = 0; k < NPASS; k++)
-                if ((r = make_pipe(d, &rhi_pipeline_desc[i], t, k, &d->pipe[i][t][k])) != VK_SUCCESS)
-                    return fail(d, "vkCreateGraphicsPipelines", r);
+    if ((r = make_pipes(d)) != VK_SUCCESS) return fail(d, "vkCreateGraphicsPipelines", r);
     if ((r = make_swap_chain(d)) != VK_SUCCESS) return fail(d, "swap chain", r);
 
     {   /* stage 0 with no texture reads white, as D3D9 does (RENDER_STATES.md §4.2) */
@@ -2418,10 +2484,7 @@ void rhi_destroy(RhiDevice *d)
         free_swap_images(d);
         if (d->swap) vkDestroySwapchainKHR(d->dev, d->swap, NULL);
         if (d->blit_pipe) vkDestroyPipeline(d->dev, d->blit_pipe, NULL);
-        for (int i = 0; i < RHI_PIPE_COUNT; i++)
-            for (int t = 0; t < NTOPO; t++)
-                for (int k = 0; k < NPASS; k++)
-                    if (d->pipe[i][t][k]) vkDestroyPipeline(d->dev, d->pipe[i][t][k], NULL);
+        free_pipes(d);
         if (d->cache) vkDestroyPipelineCache(d->dev, d->cache, NULL);
         for (int i = 0; i < RHI_VS_COUNT; i++)
             if (d->vs[i]) vkDestroyShaderModule(d->dev, d->vs[i], NULL);

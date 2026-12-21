@@ -4,6 +4,7 @@
 #include "sound.h"
 #include "crtrand.h"
 #include "hud.h"
+#include "gametext.h"
 #include <math.h>
 #include <string.h>
 
@@ -65,7 +66,7 @@ static void page_items_at(MenuPage *p, int i, const MenuItem *it)
 
 int menu_ported(int id)
 {
-    return id >= 0x00 && id < MENU_PAGES;   /* all 44; 0x1b, 0x1c, 0x22, 0x23 and 0x27 are never opened on the PC */
+    return id >= 0x00 && id < MENU_PAGES;   /* all; 0x1b, 0x1c, 0x22, 0x23 and 0x27 are never opened on the PC */
 }
 
 /* pages 6 .. 0x19: the save and load messages (vtables 0x4bce5c .. 0x4bc8c8, update 0x472f50, draw 0x473050) */
@@ -213,6 +214,26 @@ void menu_init(Menu *m, int lang, int level)
     F->y = F->ty = 300;
 }
 
+/* ours: the options lead to the graphics and the controls, in the options' own look. Flag 0x1000: one of a few
+ * values, turned over by left and right as a toggle's two are */
+void menu_settings(Menu *m, MenuSettings *s)
+{
+    static const MenuItem p1d[] = { { 0x2002f, 0x10, 0, 0 }, { 0x20030, 0x10, 0, 0 }, { GT_GRAPHICS, 1, 0x40, 0 },
+                                    { GT_CONTROLS, 1, 0x41, 0 }, { 0x2001c, 1, 3, 0 } };
+    static const MenuItem p2c[] = { { GT_RESOLUTION, 0x1001, 0, 0 }, { GT_FULLSCREEN, 0x101, 0, 0 },
+                                    { GT_VSYNC, 0x101, 0, 0 }, { GT_MSAA, 0x1001, 0, 0 }, { 0x2001c, 1, 3, 0 } };
+    MenuPage *p = &m->page[0x2d];
+    m->set = s;
+    page_items(&m->page[0x1d], p1d, 5);
+    options_values(m);
+    page_items(&m->page[0x2c], p2c, 5);
+    p->item[0] = (MenuItem){ 0x20001, 2, 0, 0 };   /* the columns' heads */
+    for (int i = 0; i < MENU_SET_ROWS; i++) p->item[1 + i] = (MenuItem){ GT_UP + (uint32_t)i, 1, 0, 0 };
+    p->item[MENU_SET_ROWS + 1] = (MenuItem){ GT_DEFAULTS, 1, 0, 0 };
+    p->item[MENU_SET_ROWS + 2] = (MenuItem){ 0x2001c, 1, 3, 0 };
+    p->nitem = MENU_SET_ROWS + 3;
+}
+
 void menu_keep(Menu *m, const int32_t vol[2], const SaveProgress *game, const SaveFile *save, int garden_from,
                int difficulty, const wchar_t *save_path)
 {
@@ -225,7 +246,7 @@ void menu_keep(Menu *m, const int32_t vol[2], const SaveProgress *game, const Sa
 }
 
 /* vtable +0x00: the items' font size */
-static float page_size(int id) { return id == 0x01 ? 40.0f : id == 0x26 ? 22.0f : k_size; }   /* 0x44f7d0, 0x44fb40 */
+static float page_size(int id) { return id == 0x01 ? 40.0f : id == 0x26 ? 22.0f : id == 0x2d ? 20.0f : k_size; }   /* 0x44f7d0, 0x44fb40 */
 /* vtable +0x30: the list's top, times the font's height */
 static float page_top(int id)
 {
@@ -252,6 +273,7 @@ static uint32_t page_flags(const Menu *m, int id)
 {
     switch (id) {
     case 0x03: case 0x04: case 0x05: case 0x18: case 0x22: case 0x25: case 0x26: case 0x28: case 0x2a:
+    case 0x2c: case 0x2d:
     case 0x1d: return 3;                               /* 0x478ef0 */
     case 0x1e: return m->prev != -1 ? ~0u : 0;         /* 0x44f710 */
     case 0x06: case 0x07: case 0x08: case 0x09: case 0x0a: case 0x0b: case 0x10: case 0x11: case 0x12: case 0x13:
@@ -472,6 +494,13 @@ static void base_side(Menu *m, MenuPage *p, int right)   /* 0x44e8f0 right, 0x44
         m->pulse = k_half;
         p->arrow_t = 0, p->arrow_dir = (uint8_t)!right;
     }
+    if ((it->flags & 0x1000) && m->set) {   /* ours (menu_settings) */
+        int n = p->cursor == 0 ? m->set->nres : m->set->nmsaa;
+        if (n > 0) it->value = (it->value + (right ? 1 : n - 1)) % n;
+        snd_menu(0x42);
+        m->pulse = k_half;
+        p->arrow_t = 0, p->arrow_dir = (uint8_t)!right;
+    }
 }
 
 static int32_t base_confirm(MenuPage *p)   /* 0x44eab0: sound 0x3f, or 0x43 for a locked 0x400 item */
@@ -666,14 +695,27 @@ static int item_value(Ctx *c, const MenuItem *it, const uint16_t *str, uint16_t 
         text_font_measure(f, buf, w3, h);
         n = wcat(buf, n, num, cap);
         n = wcat(buf, n, text_string(c->cb, 0x2000f), cap);
-    } else if (fl & 0x300) {   /* strings 0x1d/0x1e or 0x32/0x33 */
+    } else if (fl & 0x1300) {   /* strings 0x1d/0x1e or 0x32/0x33 */
         n = wcat(buf, 0, str, cap);
         n = wcat1(buf, n, sp1, cap);
         if (s12 && s12[0]) n = wcat1(buf, n, s12[0], cap);
         for (int r = 0; r < 3; r++) n = wcat1(buf, n, sp1, cap);
         text_font_measure(f, buf, w3, h);
         uint32_t ref = fl & 0x100 ? (it->value == 0 ? 0x2001e : 0x2001d) : (it->value == 0 ? 0x20033 : 0x20032);
-        wcat(buf, n, text_string(c->cb, ref), cap);
+        const MenuSettings *set = c->m->set;
+        if ((fl & 0x1000) && set) {   /* ours: a size, or the samples ("No" for one) */
+            wchar_t t[32];
+            uint16_t e[32];
+            ref = 0x2001e;
+            if (it->str == GT_RESOLUTION) {
+                int i = it->value >= 0 && it->value < set->nres ? it->value : 0;
+                swprintf(t, 32, L"%dx%d", set->res[i].w, set->res[i].h);
+            } else
+                swprintf(t, 32, L"%dx", 1 << it->value);
+            gametext_encode(c->cb, t, e, 32);
+            wcat(buf, n, it->str == GT_RESOLUTION || it->value ? e : text_string(c->cb, ref), cap);
+        } else
+            wcat(buf, n, text_string(c->cb, ref), cap);
     } else
         return 0;
     text_font_measure(f, buf, w, h);
@@ -720,7 +762,7 @@ static void list_draw(Ctx *c, MenuPage *p)   /* 0x44df50 */
     int n = page_count(m, p);
     float S0 = page_size(p->id), S = S0;
     for (int i = 0; i < n; i++) {
-        float s = fit(f, text_string(c->cb, p->item[i].str), f->vw - 16, S0, 15);
+        float s = fit(f, gametext_string(c->cb, p->item[i].str), f->vw - 16, S0, 15);
         if (s < S) S = s;
     }
     float y = page_top(p->id) * f->vh;
@@ -730,7 +772,7 @@ static void list_draw(Ctx *c, MenuPage *p)   /* 0x44df50 */
         int sel = p->cursor == i;
         text_font_size(f, fl & 0x20 ? S * 0.8f : S);
         float si = f->size, w0, h0, w, h;
-        const uint16_t *str = text_string(c->cb, it->str);
+        const uint16_t *str = gametext_string(c->cb, it->str);
         if (!str) str = (const uint16_t *)L"";
         text_font_measure(f, str, &w0, &h0);
         if (!(fl & 0x800) && sel) {   /* the selected item: 3 more, or 3 cos(4 pi pulse) more */
@@ -774,7 +816,7 @@ static void list2_draw(Ctx *c, MenuPage *p)
         int sel = p->cursor == i;
         text_font_size(f, fl & 0x20 ? S * 0.8f : S);
         float si = f->size, w0, h0, w, h;
-        const uint16_t *str = text_string(c->cb, it->str);
+        const uint16_t *str = gametext_string(c->cb, it->str);
         if (!str) str = (const uint16_t *)L"";
         text_font_measure(f, str, &w0, &h0);
         if (sel) {
@@ -817,6 +859,111 @@ static void list2_draw(Ctx *c, MenuPage *p)
 
 /* ---- the pages' own functions ---- */
 
+static void text_at(Ctx *c, float x, float y, const uint16_t *s)   /* 0x446bb0 with its own x, y */
+{
+    text_font_draw(c->f, c->l, &x, &y, s);
+}
+
+/* page 0x2d, ours: the action names, the keys and the controller's buttons in three columns inside the second base's
+ * frame, with its clocks and colours. The column is +0x18 (i18); the directions have a key only (the stick or the cross
+ * always moves her) */
+#define CTL_NAME_X 112.0f
+#define CTL_CELL_W 124.0f
+#define CTL_Y 240              /* the frame's middle there: thirteen lines need the whole screen (300 elsewhere) */
+static float ctl_x(int col) { return col ? 476.0f : 340.0f; }
+static int ctl_row(const MenuPage *p) { return p->cursor >= 1 && p->cursor <= MENU_SET_ROWS ? p->cursor - 1 : -1; }
+static int ctl_col(const MenuPage *p) { return ctl_row(p) >= MENU_SET_DIRS && p->i18; }
+
+/* a text centred at x (or from x when left), made smaller to fit in max_w, lit when chosen */
+static void ctl_text(Ctx *c, const uint16_t *s, float x, float y, float size, float max_w, int left, uint32_t colour)
+{
+    TextFont *f = c->f;
+    float w, h, full = cell(f);
+    if (!s) return;
+    text_font_size(f, size);
+    text_font_measure(f, s, &w, &h);
+    if (w > max_w) {
+        text_font_size(f, size * max_w / w);
+        text_font_measure(f, s, &w, &h);
+    }
+    y += (full - cell(f)) * 0.5f;
+    if (!left) x -= w * 0.5f;
+    f->colour = k_shadow;
+    text_at(c, x + 1, y + 1, s);
+    f->colour = colour;
+    text_at(c, x, y, s);
+}
+
+static void controls_draw(Ctx *c, MenuPage *p)
+{
+    Menu *m = c->m;
+    TextFont *f = c->f;
+    const MenuSettings *set = m->set;
+    frame_draw(c, &m->frame);
+    if (p->st < 3 || p->st > 5 || !f || !set) return;
+    float S = page_size(p->id), y = (float)frame_top(&m->frame);
+    float lit = S + (float)(cos((double)m->pulse * (double)12.566371f) * 1.5);
+    for (int i = 0; i < p->nitem; i++, y += p->lh) {
+        int sel = p->cursor == i, row = i - 1;
+        text_font_size(f, S);
+        if (i == 0) {   /* the heads, or what is waited for: string 0x22 "Press a key" */
+            if (set->wait) {
+                ctl_text(c, gametext_string(c->cb, set->wait == 1 ? 0x20022 : GT_BUTTON), 320, y, S, 320, 0, k_sel);
+            } else {
+                ctl_text(c, gametext_string(c->cb, GT_KEYBOARD), ctl_x(0), y, S, CTL_CELL_W, 0, 0xfe808080u);
+                ctl_text(c, gametext_string(c->cb, GT_PAD), ctl_x(1), y, S, CTL_CELL_W, 0, 0xfe808080u);
+            }
+            continue;
+        }
+        const uint16_t *s = gametext_string(c->cb, p->item[i].str);
+        if (row >= MENU_SET_ROWS) {   /* Defaults, Continue */
+            ctl_text(c, s, 320, y, sel ? lit : S, 300, 0, sel ? k_sel : k_text);
+            continue;
+        }
+        ctl_text(c, s, CTL_NAME_X, y, S, ctl_x(0) - CTL_CELL_W * 0.5f - CTL_NAME_X, 1, sel ? k_sel : k_text);
+        for (int k = 0; k < (row < MENU_SET_DIRS ? 1 : 2); k++) {
+            int on = sel && ctl_col(p) == k;
+            uint16_t e[24];
+            gametext_encode(c->cb, on && set->wait ? L"..." : set->cell[row][k], e, 24);
+            ctl_text(c, e, ctl_x(k), y, on && !set->wait ? lit : S, CTL_CELL_W, 0, on ? k_sel : k_text);
+        }
+    }
+}
+
+static void controls_side(Menu *m, MenuPage *p, int right)
+{
+    if (ctl_row(p) < MENU_SET_DIRS || p->i18 == right) return;
+    p->i18 = right;
+    m->pulse = 0;
+    snd_menu(0x42);
+}
+
+static int32_t controls_confirm(Menu *m, MenuPage *p)
+{
+    int row = ctl_row(p), col = ctl_col(p);
+    if (row < 0) {
+        if (p->item[p->cursor].str == GT_DEFAULTS) m->set->changed |= MENU_SET_DEFAULTS;
+        return base_confirm(p);
+    }
+    if (col && !m->set->has_pad) {   /* no controller to press a button of */
+        snd_menu(0x43);
+        return 0;
+    }
+    snd_menu(0x3f);
+    m->set->wait = 1 + col, m->set->wait_row = row;
+    return 0;
+}
+
+/* page 0x2c, ours: its items are the view's settings, which may change under it (F11) */
+static void graphics_values(MenuPage *p, MenuSettings *s, int store)
+{
+    int *v[4] = { &s->cur_res, &s->full, &s->vsync, &s->msaa };
+    for (int i = 0; i < 4; i++) {
+        if (!store) p->item[i].value = *v[i];
+        else if (p->item[i].value != *v[i]) *v[i] = p->item[i].value, s->changed |= MENU_SET_GRAPHICS;
+    }
+}
+
 /* 0x4288f0: a number in string 0x20000's digits (below 0 as 0) */
 static void num_str(Ctx *c, int32_t v, uint16_t *num, int cap)
 {
@@ -832,11 +979,6 @@ static void num_str(Ctx *c, int32_t v, uint16_t *num, int cap)
 
 /* the slot grid's vtable +0x54: page 3 shows the slots that hold a game (0x4789c0), page 4 all four (0x478a70) */
 static int slot_shown(const MenuPage *p, int i) { return p->id == 0x04 || !p->slot_free[i]; }
-
-static void text_at(Ctx *c, float x, float y, const uint16_t *s)   /* 0x446bb0 with its own x, y */
-{
-    text_font_draw(c->f, c->l, &x, &y, s);
-}
 
 /* 0x482620: each slot shown, in its frame, from state 2 (fading in over 0.25 s) to 4 (out); before and after, nothing
  * and the font's colour 0. A free slot says "Free"; else the level's name (strings 0x2f2..0x2ff by its index),
@@ -1610,6 +1752,14 @@ static void page_draw(Ctx *c, MenuPage *p)   /* vtable +0x0c */
         list2_draw(c, p);
         break;
     case 0x1a: pause_draw(c, p); break;
+    case 0x2c:
+        panel(c, 0, 0, 1);
+        list2_draw(c, p);
+        break;
+    case 0x2d:
+        panel(c, 0, 0, 1);
+        controls_draw(c, p);
+        break;
     case 0x20: chr_draw(c, p); break;
     case 0x26: select_draw(c, p); break;
     case 0x29: recipe_draw(c, p); break;
@@ -1700,6 +1850,7 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
     page_draw(c, p);
     if (!p->input) return p->action;
     int id = p->id, lang = id == 0x24;
+    if ((id == 0x2c || id == 0x2d) && (!m->set || m->set->wait)) return p->action;
     if (page_slots(id)) {   /* the slot grid's vtable: confirm 0x482d80 answers 0x10 + the slot (sound 0x3f) */
         for (int k = 0; k < 4; k++)   /* +0x40, +0x3c, then right and left: sound 0x41 whether it moved or not */
             if (keys & MENU_KEY(k == 0 ? 2 : k == 1 ? 3 : k == 2 ? 1 : 0)) {
@@ -1785,11 +1936,13 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
     if (keys & MENU_KEY(1)) {   /* +0x44; page 0x24's is its +0x3c (0x482ee0) */
         if (lang) { if (!p->b1c && ++p->i18 >= 4) p->i18 = 0; if (!p->b1c) m->pulse = 0; }
         else if (id == 0x1d) options_side(m, p, 1);
+        else if (id == 0x2d) controls_side(m, p, 1);
         else base_side(m, p, 1);
     }
     if (keys & MENU_KEY(0)) {   /* +0x48; page 0x24's is its +0x40 (0x476d70) */
         if (lang) { if (!p->b1c && --p->i18 < 0) p->i18 = 3; if (!p->b1c) m->pulse = 0; }
         else if (id == 0x1d) options_side(m, p, 0);
+        else if (id == 0x2d) controls_side(m, p, 0);
         else base_side(m, p, 0);
     }
     /* confirm: 6; page 1 also 0xb (and any key on a pad) */
@@ -1801,7 +1954,11 @@ static int32_t base_update(Ctx *c, MenuPage *p, float dt)
             p->action = p->b1c ? 0 : (p->b1c = 1, base_confirm(p));
         } else if (id == 0x1d) {   /* 0x478e60 */
             p->action = base_confirm(p);
-            p->keep = p->action != 0x1b;
+            p->keep = p->action != 0x1b && p->action != 0x40 && p->action != 0x41;   /* back undoes them after too */
+        } else if (id == 0x2c && (p->item[p->cursor].flags & 0x1100)) {
+            base_side(m, p, 1);
+        } else if (id == 0x2d) {
+            p->action = controls_confirm(m, p);
         } else if (id == 0x2a || id == 0x28) {   /* 0x4782e0 (Music, Play a level) / 0x476ef0 (a recipe): the panel's
                                                    * flash, state 1 from B = 0 */
             p->action = base_confirm(p);
@@ -1877,6 +2034,7 @@ static int32_t base2_update(Ctx *c, MenuPage *p, float dt)
         int go = 1;
         if (act == 1 || act == 2) p->fadeout = 1;
         else if (act == 3) { if (p->id == 0x1a) p->fadeout = 1; }
+        else if (act == 0x41) p->fadeout = 1;   /* page 0x2d's frame is elsewhere */
         else if (act == 0x1c) go = (page_flags(m, p->id) & 2) != 0;
         if (go) p->st = 5, p->t = 0, p->act2 = act;
     }
@@ -1975,6 +2133,15 @@ static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
         clocks(m);
         return act;
     case 0x1e: return base2_update(c, p, dt);
+    case 0x2c:   /* ours */
+        clocks(m);
+        if (m->set) graphics_values(p, m->set, 0);
+        act = base2_update(c, p, dt);
+        if (m->set) graphics_values(p, m->set, 1);
+        return act;
+    case 0x2d:
+        clocks(m);
+        return base2_update(c, p, dt);
     case 0x1f: return end_update(c, p, dt);
     case 0x03: case 0x04: return slots_update(c, p, dt);   /* 0x478990 */
     case 0x05: case 0x28: case 0x2a:   /* 0x476dd0 */
@@ -2108,6 +2275,7 @@ void menu_goto(Menu *m, int id)
     if (id < 0 || id >= MENU_PAGES) return;
     m->prev = m->cur;
     m->cur = id;
+    if (m->prev == 0x2d) frame_place(&m->frame, 320, 300);
     page_enter(m, id);
 }
 
@@ -2145,6 +2313,13 @@ static void page_enter(Menu *m, int id)
             p->vol_in[0] = m->vol[0], p->vol_in[1] = m->vol[1];
             options_values(m);
         }
+        if (m->set && (m->prev == 0x2c || m->prev == 0x2d)) p->cursor = m->prev - 0x2c + 2;
+        break;
+    case 0x2c: case 0x2d:   /* ours; the frame goes as well when the options are the first base's */
+        base2_enter(&c, p);
+        p->i18 = 0;
+        p->fadeout = id == 0x2d || m->page[0x1d].from == 2;
+        if (id == 0x2d) frame_place(&m->frame, 320, CTL_Y);
         break;
     case 0x1e: {   /* 0x4730e0: after a page "Are you sure?", Yes, No; first "Quit", a blank, Yes, No */
         MenuItem t;
@@ -2279,7 +2454,7 @@ static void page_enter(Menu *m, int id)
 static void enter_font(Ctx *c, MenuPage *p)
 {
     if (p->lh == 0 && c->f && (p->id == 0x05 || p->id == 0x1a || p->id == 0x1e || p->id == 0x28 || p->id == 0x2a ||
-                               (p->id == 0x1d && p->from != 2))) {
+                               p->id == 0x2c || p->id == 0x2d || (p->id == 0x1d && p->from != 2))) {
         text_font_size(c->f, page_size(p->id));
         p->lh = cell(c->f) + gap(c->f);
     }
@@ -2395,7 +2570,7 @@ int menu_backdrop(const Menu *m)
 {
     /* the byte table 0x409158 / 0x40913c: pages 1..0x2b take it but for 0x00, 0x1a, 0x1f, 0x23 and 0x24 */
     int id = m->cur;
-    return id > 0 && id <= 0x2b && id != 0x1a && id != 0x1f && id != 0x23 && id != 0x24;
+    return id > 0 && id < MENU_PAGES && id != 0x1a && id != 0x1f && id != 0x23 && id != 0x24;
 }
 
 void menu_draw_backdrop(TextList *l, const TextBank *b)   /* 0x4080d8 */
@@ -2500,7 +2675,7 @@ int menu_stops_world(const Menu *m)
     switch (m->cur) {
     case 0x00: case 0x01: case 0x02: case 0x05: case 0x1f: case 0x21: case 0x23: case 0x25: case 0x26: case 0x27:
         return 0;
-    default: return m->cur >= 0 && m->cur <= 0x2b;
+    default: return m->cur >= 0 && m->cur < MENU_PAGES;   /* 0x2c and 0x2d are ours */
     }
 }
 
@@ -2646,8 +2821,14 @@ MenuReq menu_action(Menu *m, int32_t act)
         else if (act == 5) menu_goto(m, 0x1e);
         break;
     case 0x1d:   /* 0x408c9a */
+        if (act == 3 && m->set) m->set->changed |= MENU_SET_VOLUMES;   /* into general.cfg, as 0x408511 */
         if (act == 3 || act == 0x1c) menu_goto(m, m->back);
+        else if (act == 0x40) menu_goto(m, 0x2c);
+        else if (act == 0x41) menu_goto(m, 0x2d);
         else if (act == 0x1b) menu_goto(m, 0x22);   /* no item of the options gives it on the PC */
+        break;
+    case 0x2c: case 0x2d:
+        if (act == 3 || act == 0x1c) menu_goto(m, 0x1d);
         break;
     case 0x22:   /* 0x408cd5 */
         if (act == 3 || act == 0x1c) menu_goto(m, 0x1d);
