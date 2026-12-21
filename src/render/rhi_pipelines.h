@@ -45,6 +45,11 @@
     X(SKIN_BLEND_ZWRITE_2S_A, SKIN2,  STAGE0,    SKIN,    ALPHA, WRITE, OFF,         NONE, RGBA) \
     X(SKIN_BLEND_ALPHAONLY,  SKIN2,   STAGE0,    SKIN,    ALPHA, WRITE, OFF,         CW,   A) \
     X(SKIN_BLEND_ALPHAONLY_2S, SKIN2, STAGE0,    SKIN,    ALPHA, WRITE, OFF,         NONE, A) \
+    /* the same on a cut-out material: the bind 0x423780 (0x4268cd) turns the alpha test on by the material's mode, \
+     * whatever the blend; no fading cut-out was in the logged scenes */ \
+    X(SKIN_BLEND_ZWRITE_AT,  SKIN2,   STAGE0_AT, SKIN,    ALPHA, WRITE, OFF,         CW,   RGB) \
+    X(SKIN_BLEND_ZWRITE_A_AT, SKIN2,  STAGE0_AT, SKIN,    ALPHA, WRITE, OFF,         CW,   RGBA) \
+    X(SKIN_BLEND_ALPHAONLY_AT, SKIN2, STAGE0_AT, SKIN,    ALPHA, WRITE, OFF,         CW,   A) \
     X(SKIN_ADD,              SKIN2,   STAGE0,    SKIN,    ADD,   TEST,  OFF,         NONE, RGB) \
     X(SKIN_ADD_A,            SKIN2,   STAGE0,    SKIN,    ADD,   TEST,  OFF,         NONE, RGBA) \
     X(SKIN_ADD_ALPHAONLY,    SKIN2,   STAGE0,    SKIN,    ADD,   WRITE, OFF,         CW,   A) \

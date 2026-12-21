@@ -352,7 +352,8 @@ renders the export from the original's camera. On Garden it lays over the screen
    targets ping-pong.
 4. Which materials or instance flags give the skinned `*_A` / `*_ALPHAONLY` / `*_2S` variants. *Partly answered
    (2026-12-05, [FADE.md](FADE.md) §4):* an object with an alpha below 253/255 (`+0x78`, the scripts' message 320) is
-   drawn by `0x425c00` twice, `SKIN_BLEND_ALPHAONLY` then `SKIN_BLEND_ZWRITE_A` (Level_03's stars). The `*_2S`,
+   drawn by `0x425c00` twice, `SKIN_BLEND_ALPHAONLY` then `SKIN_BLEND_ZWRITE_A` (Level_03's stars). The three `*_AT`
+   entries of the fade (step 189) come from the code (`0x423780`), not the log: no fading cut-out was in a scene logged. The `*_2S`,
    `SKIN_BLEND_A` and `SKIN_ADD_*` variants are still open.
 5. ~~A screenshot of the original from the shim.~~ Done 2026-12-03 (§7).
 

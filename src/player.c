@@ -326,7 +326,8 @@ static void jump_start(Player *p, int32_t set, float dt)
 
 int player_jump_msg(Player *p, AnimCtl *c, uint32_t kind, float dt)
 {
-    c->nreq = 0, c->hold = 0, c->cur = -1;   /* slot 6, 0x4359d0; +0x2fc = 0 */
+    p->fall_hurt = 0;   /* 0x4542c6: a long fall that ends on a jump pad does not hurt her */
+    c->nreq = 0, c->hold = 0, c->cur = -1;   /* slot 6, 0x4359d0 */
     if (kind > 1) return 0;
     if (kind == 0) p->land = 0;   /* 0x4541d0(0, forced) */
     p->jump.fall = 0, p->jump.long_fall = 0;   /* 0x44d150 */

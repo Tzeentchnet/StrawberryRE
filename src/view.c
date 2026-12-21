@@ -985,9 +985,40 @@ static int g_nareaq;
 static Particle g_hiveq[HIVEQ_MAX];
 static int g_nhive;
 
-/* the pool's lists B and M (src/particle.c) and the glows as the instance pass draws its lists (0x425bd0 -> 0x425c00,
- * after the models): kind 4 blended (EFFECT_BLEND, 0x425f81) then kind 5 added (EFFECT_ADD, ONE / ONE, 0x426178),
- * each farthest first. The quads face this frame's camera (0x486c40 with 0x55a0dc), list M's turn with their own
+/* ---- the models: .hsm meshes at the .ins instances, the skinned path of 0x426650 (FORMAT_VSH.md §4) ---- */
+typedef struct {            /* c0..c64, register by register (game.hlsl, cbuffer Skin) */
+    float vp[4][4];         /* c0..c3: view x projection rows */
+    float cam[4];           /* c4 */
+    float ambient[4];       /* c5: 0.5 in every scene probed */
+    float modulate[4];      /* c6: per instance colour, .w = alpha */
+    float add[4];           /* c7 */
+    float light_pos[4][4];  /* c8..c11: 1e10 = no light */
+    float inv_radius[4];    /* c12 */
+    float light_color[4][4];/* c13..c16 */
+    float bone[48][4];      /* c17..c64: 16 bones x 3 rows */
+} SkinBlock;
+
+/* The objects' blocks of the renderer's lists 3 (faded), 4 (blended) and 5 (added), and of list 1, queued by
+ * draw_models(2) in the order the objects are drawn; draw_lists draws lists 3..5 with the frame's quads */
+typedef struct { int32_t slot; int list; } ObjBlock;
+static struct {
+    ObjBlock *q;
+    uint32_t n, cap;
+    SkinBlock cb;
+    double t;
+    float now;
+    FILE *dump;
+} g_blocks;
+static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int pass, int32_t *bound, double t,
+                    float now, FILE *dump);
+
+/* The instance pass on the renderer's lists 3..6 (0x425bd0 -> 0x425c00), the objects' blocks and the frame's quads
+ * together. 0x4261b0 puts the four lists into the same 256 buckets by view depth (at least 1, times 254 / (the
+ * farthest + 1), rounded); the pass walks them from the farthest, and in each draws list 3 (alpha only, then blended),
+ * list 4 blended (EFFECT_BLEND, 0x425f81) and list 5 added (EFFECT_ADD, ONE / ONE, 0x426178), each in the order the
+ * entries were made (both the list and the bucket link at the head). So a pickup's glow, sorted 200 behind it, is
+ * drawn before its picture; with all of list 4 before all of list 5 the glow washed the picture out.
+ * The quads: the pool's lists B and M (src/particle.c), the glows, and the rest below. The quads face this frame's camera (0x486c40 with 0x55a0dc), list M's turn with their own
  * matrix (0x485d50); a star's streak faces its eye (0x487330). The pool's quads are not drawn in tool 3's sequence
  * (0x486600 and 0x4862f0 test App+0x190 bit 0x40) */
 static GasJet *ph_jet(void *c, int32_t slot);
@@ -1007,10 +1038,11 @@ static RhiTexture *cloud_texture(RhiDevice *dev, World *w, const Cloud *c)
     return text_texture(dev, w, TEXT_TEX_WHITE);
 }
 
-static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float yaw, float pitch)
+static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, float pitch)
 {
-    const ParticlePool *pp = w->part;
-    if (!pp || !w->have_text || w->paused) return;
+    static ParticlePool none;   /* empty; not const, so its 1 MB of zeros is not in the exe */
+    const int quads = w->part && w->have_text && !w->paused;   /* else the objects alone */
+    const ParticlePool *pp = quads ? w->part : &none;
     /* the gas jets' batches (0x461740, filled by their puffs' update 0x460f00 through 0x4875e0, which does not test
      * tool 3's sequence): one entry of the jet's list (4 or 5) a jet, sorted by its source +0x184, its quads in the
      * walk's order */
@@ -1033,8 +1065,9 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
         q->mask = -1;
         jetsort[nj++] = j->src;
     }
-    int pool = !w->wand_hide;
-    int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, ng = nb + nm + g_nglow, np = ng + g_npick, nk = np + g_nhive,
+    int pool = quads && !w->wand_hide;
+    int nb = pool ? pp->nb : 0, nm = pool ? pp->nm : 0, ng = nb + nm + (quads ? g_nglow : 0),
+        np = ng + (quads ? g_npick : 0), nk = np + (quads ? g_nhive : 0),
         nt = nk + nj;
     /* the sprite module's quads (src/sprite.c, MG_02's bonuses): its billboards (0x486d90), then its flat quads
      * (0x485880 -> 0x4862f0) */
@@ -1043,16 +1076,16 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
      * pool's, so drawn in tool 3's sequence too */
     static int cl[256];
     int nc = 0;
-    for (int k = 0; k < w->ncloud && nc < 256; k++)
+    for (int k = 0; quads && k < w->ncloud && nc < 256; k++)
         if (w->cloud[k].built) cl[nc++] = k;
     /* type 220's batches (0x488e80, list 4, but on the Garden): one entry an object, sorted by its +0xc */
     static int swq[SWAYQ_MAX];
     int nw = 0;
-    for (int k = 0; k < w->nsway && nw < SWAYQ_MAX; k++)
+    for (int k = 0; quads && k < w->nsway && nw < SWAYQ_MAX; k++)
         if (w->sway[k].drawn) swq[nw++] = k;
     int nq = nc + nw;
-    int nf0 = w->paused ? 0 : w->nflutq;   /* tool 4's butterflies (0x48ad70, list 4): after the clouds */
-    int nf = nf0 + (w->paused ? 0 : g_nareaq);   /* then type 302's (0x496250, list 4) */
+    int nf0 = quads ? w->nflutq : 0;   /* tool 4's butterflies (0x48ad70, list 4): after the clouds */
+    int nf = nf0 + (quads ? g_nareaq : 0);   /* then type 302's (0x496250, list 4) */
     /* type 25's FX (0x49aa50): one entry of list 5 a timer, its two quads, sorted at her middle; made straight into
      * the renderer's list (R+0x450), so drawn in tool 3's sequence too */
     static int shq[PART_T_MAX];
@@ -1074,20 +1107,30 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
     for (int i = 0; i < pp->nt; i++)
         if (pp->tl[i].fn == PART_T_WADE && pp->tl[i].wd_on) wdq[nwd++] = 2 * i, wdq[nwd++] = 2 * i + 1;
     int nx = ns + nq + nf + nh;
-    int total = nx + nwd;
-    if (!total) return;
+    int total = nx + nwd, all = total + (int)g_blocks.n;
+    if (!all) return;
     PartAxes cam;
     camera_axes(yaw, pitch, cam.r, cam.u, cam.f);
     for (int k = 0; k < 3; k++) cam.r[k] = -cam.r[k];   /* 0x55a0dc: the unmirrored right */
-    static int order[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + HIVEQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 +
-                     SWAYQ_MAX + FLUTTER_N + AREAQ_MAX + 3 * PART_T_MAX];
-    static float depth[PART_MAX + PART_M_MAX + GLOW_MAX + PICKQ_MAX + HIVEQ_MAX + PART_T_MAX + 2 * SPR_MAX + 256 +
-                       SWAYQ_MAX + FLUTTER_N + AREAQ_MAX + 3 * PART_T_MAX];
-    int n = 0;
-    for (int i = 0; i < total; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets', the
-                                         * sprite module's, the clouds' */
+    static float *depth;
+    static int *next, cap;   /* the next entry of the bucket, -1 at its end */
+    if (all > cap) {
+        float *d = realloc(depth, (size_t)all * 2 * sizeof *d);
+        if (d) depth = d;
+        int *q = realloc(next, (size_t)all * 2 * sizeof *q);
+        if (q) next = q;
+        if (!d || !q) return;
+        cap = all * 2;
+    }
+    float farthest = 1;
+    for (int i = 0; i < all; i++) {   /* 0..nb-1 list B, then list M, the glows, the pickups' quads, the jets', the
+                                       * sprite module's, the clouds' .., from total on the objects' blocks */
         const float *pos;
-        if (i >= nx)
+        depth[i] = -1;   /* not drawn */
+        if (i >= total) {
+            if (g_blocks.q[i - total].list == 1) continue;
+            pos = w->obj[g_blocks.q[i - total].slot].center;
+        } else if (i >= nx)
             pos = pp->tl[wdq[i - nx] >> 1].wd_q[wdq[i - nx] & 1];
         else if (i >= ns + nq + nf)
             pos = pp->tl[shq[i - ns - nq - nf]].fn == PART_T_TWSTRIP ? pp->tl[shq[i - ns - nq - nf]].tw_sort
@@ -1121,14 +1164,47 @@ static void draw_particles(RhiDevice *dev, World *w, const float eye[3], float y
         else
             pos = g_picksort[i - ng];
         depth[i] = (pos[0] - eye[0]) * cam.f[0] + (pos[1] - eye[1]) * cam.f[1] + (pos[2] - eye[2]) * cam.f[2];
-        int j = n++;
-        while (j > 0 && depth[order[j - 1]] < depth[i]) order[j] = order[j - 1], j--;
-        order[j] = i;
+        if (!(depth[i] > 1)) depth[i] = 1;
+        if (depth[i] > farthest) farthest = depth[i];
     }
-    for (int pass = 0; pass < 2; pass++) {
-        rhi_set_pipeline(dev, pass ? RHI_PIPE_EFFECT_ADD : RHI_PIPE_EFFECT_BLEND);
-        for (int k = 0; k < n; k++) {
-            int i = order[k];
+    /* the frame makes the walk's quads first (slot 6), then the objects' blocks, the clouds and type 220's (the render
+     * loop 0x402df0), then the pool's (0x4032ef): its jets, lists B and M, and its timers' strips */
+    const int part[8][2] = { { nb + nm, nk }, { nt, ns }, { ns + nq, ns + nq + nf }, { total, all }, { ns, ns + nq },
+                             { nk, nt }, { 0, nb + nm }, { ns + nq + nf, total } };
+    int head[256], tail[256];
+    for (int k = 0; k < 256; k++) head[k] = tail[k] = -1;
+    const float scale = 254.0f / (farthest + 1.0f);   /* 0x4bbfd8 */
+    for (int q = 0; q < 8; q++)
+        for (int i = part[q][0]; i < part[q][1]; i++) {
+            if (depth[i] < 0) continue;
+            int k = (int)lrintf(scale * depth[i]);
+            next[i] = -1;
+            if (tail[k] < 0) head[k] = i;
+            else next[tail[k]] = i;
+            tail[k] = i;
+        }
+    int32_t bound = -1;
+    for (int bk = 255; bk >= 0; bk--) {
+        if (head[bk] < 0) continue;
+        for (int half = 2; half < 4; half++)   /* list 3: all of the bucket's depth first */
+            for (int i = head[bk]; i >= 0; i = next[i])
+                if (i >= total && g_blocks.q[i - total].list == 3)
+                    draw_obj(dev, w, &w->obj[g_blocks.q[i - total].slot], &g_blocks.cb, half, &bound, g_blocks.t,
+                             g_blocks.now, g_blocks.dump);
+        for (int pass = 0, piped = 0; pass < 2; pass++, piped = 0)
+        for (int i = head[bk]; i >= 0; i = next[i]) {
+            if (i >= total) {
+                if (g_blocks.q[i - total].list == 4 + pass)
+                    draw_obj(dev, w, &w->obj[g_blocks.q[i - total].slot], &g_blocks.cb, 5 + pass, &bound, g_blocks.t,
+                             g_blocks.now, g_blocks.dump), piped = 0;
+                continue;
+            }
+            if (!piped) {
+                rhi_set_pipeline(dev, pass ? RHI_PIPE_EFFECT_ADD : RHI_PIPE_EFFECT_BLEND);
+                rhi_set_texture(dev, 1, NULL);
+                piped = 1;
+            }
+            bound = -1;   /* the quads bind their own vertices */
             PartVert pv[6];
             StsVertex v[6];
             RhiTexture *t;
@@ -2710,6 +2786,7 @@ static void player_sweep(World *w, float now, const float start[3], const float 
         if (mode == 0) mode = 1;
     }
     for (int k = 0; k < count; k++) {
+        const float S0[3] = { S[0], S[1], S[2] };   /* 0x4b7660 */
         for (int i = 0; i < 3; i++) S[i] = D[i] + S[i];
         float band = (S[1] - hh) + stepup, head = (S[1] - hh) + 2 * hh;
         for (int pass = 1;; pass++) {   /* 0x4b76bc */
@@ -2738,6 +2815,26 @@ static void player_sweep(World *w, float now, const float start[3], const float 
             if (feet < fy) S[1] = fy + hh;
         } else if (mode == 1) {
             if (feet - fy < SWEEP_SNAP && feet > fy) S[1] = fy + hh;
+        }
+        /* 0x4b7adf, the head check, upright only: the ray from the substep's start to 11 above her head. A hit past its
+         * start puts her head 11 below it; one at the start (S inside an object: a collision box about a whole place, as
+         * Level_03's 1454 about the last butterfly) is cast again from 0.1 above the floor, her head at that hit. Never
+         * below the floor */
+        if (F[4] > 0.99f && hh + D[1] > 0) {
+            const float k11 = hh + 11.0f;   /* 0x4bf0b0 */
+            float B[3] = { S[0], k11 + S[1], S[2] };
+            GelRay ray;
+            ray_test(w, S0, B, now, &ray);
+            int hit = ray.type == 2 || ray.type == 3;
+            if (hit && ray.frac > 0.001f)   /* 0x4bbe94 */
+                S[1] = ((B[1] - S0[1]) * ray.frac + S0[1]) - k11;
+            else if (hit) {
+                const float A[3] = { B[0], fy + 0.1f, B[2] };   /* 0x4bb240 */
+                ray_test(w, A, B, now, &ray);
+                hit = ray.type == 2 || ray.type == 3;
+                if (hit) S[1] = ((B[1] - A[1]) * ray.frac + A[1]) - hh;
+            }
+            if (hit && S[1] - hh < fy) S[1] = fy + hh;   /* 0x4b7c43 */
         }
         out[0] = S[0], out[1] = S[1] - hh, out[2] = S[2];
     }
@@ -3513,9 +3610,19 @@ static void wade_take(World *w, uint32_t slot)
 
 /* +0x174 of the sphere tick 0x466390: the camera [0x4efea8] (its eye +0x38) within sqrt(+0x16c) of the object, 5000
  * (25000 on the levels of index 1, 5, 10, 12: MG_01, 03, 05, 06, 0x466330), and its sphere of radius +0x170 in the
- * view (0x423610 -> 0x4234e0, in_frustum's test). The port asks camera 0's holder, its axes and its fov across at 4:3;
- * no live camera: not in view */
+ * view (0x423610 -> 0x4234e0, in_frustum's test). The port asks camera 0's holder, its axes and its fov across at 4:3,
+ * widened to the window's (view_aspect); no live camera: not in view */
 static int cam_sees(const World *w, const float c[3], float radius);
+
+/* width / height of the picture for the tests of what the camera sees: the window's, which shows more at the sides than
+ * the original's 4:3 (the height's angle is kept), never less than 4:3; 4:3 before the first frame. With a fixed 4:3 the
+ * pickups' quads, which are made only while the camera sees them, were missing at the sides of a wide window */
+static float view_aspect(const World *w)
+{
+    float a = w->aspect_hw > 0 ? 1 / w->aspect_hw : 0;
+    return a > 4.0f / 3.0f ? a : 4.0f / 3.0f;
+}
+
 static int sphere_seen(const World *w, const float c[3], float radius)
 {
     if (!cam_live(&w->camera)) return 0;
@@ -3538,6 +3645,7 @@ static int cam_sees(const World *w, const float c[3], float radius)
     float z = d[0] * ch->f[0] + d[1] * ch->f[1] + d[2] * ch->f[2];
     float tx = tanf(ch->fov * 3.14159265f / 360), ty = tx * 0.75f, r2 = radius * 1.4142f;
     if (!(tx > 0)) return 0;
+    if (view_aspect(w) > 4.0f / 3.0f) tx = ty * view_aspect(w);
     float xs = 1 / tx, ys = 1 / ty;   /* in_frustum's: out when |x xs| > z + r2 xs, or |y ys| > z + r2 ys */
     return !(fabsf(x) * xs > z + r2 * xs || fabsf(y) * ys > z + r2 * ys);
 }
@@ -12161,19 +12269,6 @@ static void draw_world(RhiDevice *dev, World *w, double t, int blended)
         }
 }
 
-/* ---- the models: .hsm meshes at the .ins instances, the skinned path of 0x426650 (FORMAT_VSH.md §4) ---- */
-typedef struct {            /* c0..c64, register by register (game.hlsl, cbuffer Skin) */
-    float vp[4][4];         /* c0..c3: view x projection rows */
-    float cam[4];           /* c4 */
-    float ambient[4];       /* c5: 0.5 in every scene probed */
-    float modulate[4];      /* c6: per instance colour, .w = alpha */
-    float add[4];           /* c7 */
-    float light_pos[4][4];  /* c8..c11: 1e10 = no light */
-    float inv_radius[4];    /* c12 */
-    float light_color[4][4];/* c13..c16 */
-    float bone[48][4];      /* c17..c64: 16 bones x 3 rows */
-} SkinBlock;
-
 /* The instance's world matrix as the three rows the shader dots (pos, 1) with: R(quat) * scale + position. The
  * engine negates the file quaternion's x, y, z and builds a row-vector matrix (FORMAT_INS.md §3), which is this
  * column-vector rotation; the Blender export places the models the same way and lays over the original's picture.
@@ -12275,6 +12370,15 @@ static int skin_pipeline(const World *w, uint32_t mi, int pass)
     case MAT_MODE_ADD: return pass == 1 ? RHI_PIPE_SKIN_ADD : -1;
     default: return pass == 0 ? RHI_PIPE_SKIN : -1;
     }
+}
+
+/* skin_pipeline for draw_obj's pass: 1 every blended pack, 4, 5 and 6 those of render mode 1, 4 and 5 */
+static int pack_pipeline(const World *w, uint32_t mi, int pass)
+{
+    int pipe = skin_pipeline(w, mi, pass == 1 || pass >= 4);
+    if (pass >= 4 && pipe != (pass == 4 ? RHI_PIPE_SKIN_BLEND_ZWRITE : pass == 5 ? RHI_PIPE_SKIN_BLEND
+                                                                                 : RHI_PIPE_SKIN_ADD)) return -1;
+    return pipe;
 }
 
 /* +0x78 as the draw reads it: 0 in the frame a placer drew the object (Obj.sgen, dial_place), which then set 10 */
@@ -12396,13 +12500,13 @@ static void tick_list(World *w)
     int32_t sect = -1, floor = -1;
     const VisEntry *e = cull_world(w, at, &sect, &floor);
     /* the list's cull with camera 0's view (its holder, as the window draws it) at the original's 640 x 480 (the
-     * shots' frustum (P00, P11) = (1.428, 1.904)); only the free eye's point without it */
+     * shots' frustum (P00, P11) = (1.428, 1.904)) or the window's wider picture; only the free eye's point without it */
     CullView cv = { .now = w->vm ? vm_now(w, w->vm->time) : 0, .eye = at };
     if (live) {
         const CamHolder *ch = cam_cur(&w->camera);
         float yaw = atan2f(ch->f[0], ch->f[2]), pitch = asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]);
         float fov = 2 * atanf(tanf(ch->fov * 3.14159265f / 360) * 0.75f);
-        Mat4 v = view_matrix(ch->eye, yaw, pitch), p = proj_matrix(fov, 4.0f / 3.0f, 6, 70000);
+        Mat4 v = view_matrix(ch->eye, yaw, pitch), p = proj_matrix(fov, view_aspect(w), 6, 70000);
         cv.vp = mul(&v, &p);
         cv.xs = p.m[0][0], cv.ys = p.m[1][1];
         cv.frustum = 1;
@@ -12942,7 +13046,8 @@ static uint32_t obj_frame(const World *w, const Obj *o, uint32_t mi, double t, f
 }
 
 /* The packs of one object for one pass: 0 = opaque (pass 0 of skin_pipeline), 1 = blended, 2 and 3 = the two halves
- * of the fade pass (the opaque and alpha-tested packs of an object with an alpha below 1).
+ * of the fade pass (the opaque and alpha-tested packs of an object with an alpha below 1), 4, 5 and 6 = the blended
+ * packs of render mode 1, 4 and 5 alone (the renderer's lists).
  * Fade pass, as the original drew Level_03's stars (alpha 0.5, render mode 3: each one twice, the shot's skinned
  * draws, and the pipelines of the instance pass 0x425c00 that only these give, RENDER_STATES.md §4): for mode 3 first
  * the depth and alpha only (SKIN_BLEND_ALPHAONLY), then the colour blended with depth write (SKIN_BLEND_ZWRITE_A), so
@@ -12974,10 +13079,11 @@ static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int p
     /* a cartoon object at alpha 0 (an NPC in the butterfly mode, its fade snapped to 1: the only one) shows nothing in
      * the original (step 167's shot of Level_07 at 10.5 s), where CARTOON_A would draw it whole */
     if (cartoon && !(alpha > 0)) return 0;
-    if ((pass >= 2) != (fmode != 0) && pass != 1) return 0;   /* opaque packs: pass 0, or 2 and 3 when faded */
+    const int blend = pass == 1 || pass >= 4;
+    if ((pass >= 2) != (fmode != 0) && !blend) return 0;   /* opaque packs: pass 0, or 2 and 3 when faded */
     if (pass == 2 && (fmode == 1 || cartoon)) return 0;      /* one draw: the second half only */
     int any = 0;
-    for (uint32_t k = 0; k < ho->npack && !any; k++) any = skin_pipeline(w, ho->pack[k].material, pass == 1) >= 0;
+    for (uint32_t k = 0; k < ho->npack && !any; k++) any = pack_pipeline(w, ho->pack[k].material, pass) >= 0;
     if (!any) return 0;
     if (*bound != (int32_t)mi) {
         rhi_set_vertex_buffers(dev, HSM_NSTREAM, w->mesh[mi].vb, hsm_stride, offs);
@@ -12988,7 +13094,7 @@ static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int p
     float f;
     obj_pose(w, o, now, &a, &f);   /* same now: the clock gives the same anim and frame */
     int mode = obj_look(w, o, cb, alpha);
-    if (dump && pass != 1 && pass != 2) {   /* c5, c6, c8, c12, c13 as uploaded, for tools/skincmp.py --view */
+    if (dump && !blend && pass != 2) {   /* c5, c6, c8, c12, c13 as uploaded, for tools/skincmp.py --view */
         fprintf(dump, "look %u %u %d %x", mi, ii, mode, o->look);
         const float *r[5] = { cb->ambient, cb->modulate, cb->light_pos[0], cb->inv_radius, cb->light_color[0] };
         for (int q = 0; q < 5; q++) fprintf(dump, " %.7g %.7g %.7g %.7g", r[q][0], r[q][1], r[q][2], r[q][3]);
@@ -12997,11 +13103,17 @@ static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int p
     float rgb[3] = { cb->modulate[0], cb->modulate[1], cb->modulate[2] };
     for (uint32_t k = 0; k < ho->npack; k++) {
         const HsmPack *p = &ho->pack[k];
-        int pipe = skin_pipeline(w, p->material, pass == 1);
+        int pipe = pack_pipeline(w, p->material, pass);
         if (pipe < 0 || !p->ntri || !(p->field4 & o->mask)) continue;   /* 0x44283f: +0x150 against the pack's field4 */
-        if (pass >= 2)
-            pipe = cartoon ? RHI_PIPE_CARTOON_A : fmode == 1 ? RHI_PIPE_SKIN_BLEND_ZWRITE
-                 : pass == 2 ? RHI_PIPE_SKIN_BLEND_ALPHAONLY : RHI_PIPE_SKIN_BLEND_ZWRITE_A;
+        if (pass == 2 || pass == 3) {
+            /* a cut-out keeps its alpha test while it fades: 0x423780 sets it by the bound material's mode alone, so
+             * its clear texels write no depth, and below an alpha of 0x80 none of it is drawn */
+            int at = pipe == RHI_PIPE_SKIN_AT;
+            pipe = cartoon ? RHI_PIPE_CARTOON_A
+                 : fmode == 1 ? (at ? RHI_PIPE_SKIN_BLEND_ZWRITE_AT : RHI_PIPE_SKIN_BLEND_ZWRITE)
+                 : pass == 2 ? (at ? RHI_PIPE_SKIN_BLEND_ALPHAONLY_AT : RHI_PIPE_SKIN_BLEND_ALPHAONLY)
+                             : (at ? RHI_PIPE_SKIN_BLEND_ZWRITE_A_AT : RHI_PIPE_SKIN_BLEND_ZWRITE_A);
+        }
         /* mode 5 keeps the material's states and changes the program and stage 1: no blended or
          * alpha-tested SkinnedCartoon draw was ever logged (RENDER_STATES.md §4) */
         else if (mode == 5 && (pipe == RHI_PIPE_SKIN || pipe == RHI_PIPE_SKIN_AT)) pipe = RHI_PIPE_CARTOON;
@@ -13263,9 +13375,10 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
  *      0x80000000), called by 0x40adf0's first pass right after the sky, before the world. So the world hides them by
  *      its depth, the shadows fall on them, and the blended world, drawn twice, goes over them (MG_02's far house)
  *   1: those of the objects with bit 1: slot 3 (0x424230, key 0x40000000), after the shadows
- *   2: the faded objects far to near (list 3; the instance pass 0x425c00 sorts its lists by the depth of each object's
- *      sphere into 256 bins and draws the farthest first), then the blended and additive packs (lists 4 and 5): all
- *      drawn by 0x425bd0 (lists 3..6) after the second blended world
+ *   2: queued only, for draw_lists: the faded objects (list 3), the blended and the additive packs (lists 4 and 5),
+ *      drawn by 0x425bd0 (lists 3..6) with the particles after the second blended world
+ *   4: list 1, after those (slot 7 0x423960 at 0x40b50d): the objects of the distance cut and the blended packs that
+ *      write depth, unsorted, the last made first
  *   3: the objects whose listener +0x9c is the list 0x4d62ec (the dialogue cards of 372, the fade's objects of 455,
  *      type 321's of 426): 0x443014 links all their blocks there, not into the renderer's lists, and 0x40adf0 draws
  *      that list at its end through slot 1, after clearing the depth (0x40b53f): over the whole 3D, before the 2D
@@ -13323,18 +13436,52 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
         }
         return;
     }
+    if (which == 2) {
+        if (g_blocks.cap < 4 * ndraw) {
+            ObjBlock *q = realloc(g_blocks.q, 4 * ndraw * sizeof *q);
+            if (!q) return;
+            g_blocks.q = q, g_blocks.cap = 4 * ndraw;
+        }
+        g_blocks.cb = cb, g_blocks.t = t, g_blocks.now = now, g_blocks.dump = dump;
+        for (uint32_t i = 0; i < ndraw; i++) {
+            const int32_t s = DRAW_AT(i);
+            const Obj *o = &w->obj[s];
+            if (!o->drawn || o->late) continue;
+            int fmode, has[7] = { 0 };
+            obj_alpha(w, o, &fmode);
+            const HsmObject *ho = &w->hsm.obj[o->model];
+            for (uint32_t k = 0; k < ho->npack; k++)
+                for (int ps = 4; ps < 7; ps++) has[ps] |= pack_pipeline(w, ho->pack[k].material, ps) >= 0;
+            if (fmode == 3) g_blocks.q[g_blocks.n++] = (ObjBlock){ s, 3 };
+            if (fmode == 1 || has[4]) g_blocks.q[g_blocks.n++] = (ObjBlock){ s, 1 };
+            if (has[5]) g_blocks.q[g_blocks.n++] = (ObjBlock){ s, 4 };
+            if (has[6]) g_blocks.q[g_blocks.n++] = (ObjBlock){ s, 5 };
+        }
+        return;
+    }
+    if (which == 4) {
+        for (uint32_t i = g_blocks.n; i-- > 0;) {
+            if (g_blocks.q[i].list != 1) continue;
+            const Obj *o = &w->obj[g_blocks.q[i].slot];
+            int fmode;
+            obj_alpha(w, o, &fmode);
+            if (fmode == 1) draw_obj(dev, w, o, &cb, 3, &bound, t, now, dump);
+            draw_obj(dev, w, o, &cb, 4, &bound, t, now, dump);
+        }
+        return;
+    }
+    /* which == 3 */
     int32_t *faded = malloc((ndraw ? ndraw : 1) * sizeof *faded);
     uint32_t nfaded = 0;
     for (uint32_t i = 0; i < ndraw && faded; i++) {
         int fmode;
         const Obj *o = &w->obj[DRAW_AT(i)];
-        if (o->drawn && o->late == (which == 3) && (obj_alpha(w, o, &fmode), fmode)) faded[nfaded++] = DRAW_AT(i);
+        if (o->drawn && o->late && (obj_alpha(w, o, &fmode), fmode)) faded[nfaded++] = DRAW_AT(i);
     }
-    if (which == 3)   /* the late list: opaque packs first, as the other objects' */
-        for (uint32_t i = 0; i < ndraw; i++) {
-            const Obj *o = &w->obj[DRAW_AT(i)];
-            if (o->drawn && o->late) draw_obj(dev, w, o, &cb, 0, &bound, t, now, dump);
-        }
+    for (uint32_t i = 0; i < ndraw; i++) {   /* the late list: opaque packs first, as the other objects' */
+        const Obj *o = &w->obj[DRAW_AT(i)];
+        if (o->drawn && o->late) draw_obj(dev, w, o, &cb, 0, &bound, t, now, dump);
+    }
     if (nfaded) {
         g_sort_world = w, g_sort_eye = eye;
         qsort(faded, nfaded, sizeof *faded, by_depth);
@@ -13344,7 +13491,7 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
     free(faded);
     for (uint32_t i = 0; i < ndraw; i++) {
         const Obj *o = &w->obj[DRAW_AT(i)];
-        if (o->drawn && o->late == (which == 3)) draw_obj(dev, w, o, &cb, 1, &bound, t, now, dump);
+        if (o->drawn && o->late) draw_obj(dev, w, o, &cb, 1, &bound, t, now, dump);
     }
 #undef DRAW_AT
 }
@@ -14643,8 +14790,10 @@ next_level:
         }
         if (show_world) draw_world(dev, &w, gt, 1);
         draw_wand_hud(dev, &w, eye, yaw, pitch);
+        g_blocks.n = 0;
         if (show_models) draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd, 2);
-        draw_particles(dev, &w, eye, yaw, pitch);
+        draw_lists(dev, &w, eye, yaw, pitch);
+        if (show_models) draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd, 4);
         if (show_models) {   /* 0x40b53f: the depth cleared to 1, then the list 0x4d62ec (slot 1 at 0x40b65e) */
             rhi_clear(dev, RHI_CLEAR_DEPTH, 0, 1, 0);
             draw_models(dev, &w, &vp, p.m[0][0], p.m[1][1], eye, gt, sc.vm ? sc.vm->time * 0.01f : 0, sd, 3);

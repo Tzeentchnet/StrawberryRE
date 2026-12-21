@@ -4374,3 +4374,25 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       the rand() users after it; Level_07, 08 the draws in the new order (and Level_08's jets from tick 1). Left: on
       a run with long frames (out/b188/j8f) Level_08's fireflies retarget a frame off (step 187's exe too). The
       previous exe is out/b188/prev.exe.
+189. ~~A player's four reports on 0.8.3: hurt when a jump from high up ends on a jump pad, alpha test faults, pickups
+    drawn wrong, Strawberry standing in the air at the end of Level_03.~~
+    Done 2026-12-21 ([docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §8, [FADE.md](FADE.md) §4, [PARTICLE.md](PARTICLE.md) §3,
+    §13; src/player.c, src/view.c, src/render/rhi_pipelines.h).
+    - **The jump pads.** Message 338 clears her pending fall hurt (`0x4542c6`, +0x2fc); the port did not. Dropped
+      from 1500 above four pads (Level_07's 12 and 16, Level_08's 252 and 383): hurt 4 of 4 before, 0 now; the
+      original on pad 12: pending, cleared, no hurt.
+    - **Standing in the air.** At Level_03's butterfly she stands in a collision box whose ground ray lifts her 43 a
+      frame. The original's head check (`0x4b7adf`..`0x4b7c43`, two rays) puts her back; now ported. She ends at y
+      1240.790 as in the original (2172 before).
+    - **The alpha test.** `0x423780` sets it by the material's mode whatever the blend; the port's fading cut-outs had
+      none and wrote depth through their clear texels. Three `*_AT` pipelines. Checked with the same fade forced on
+      the Garden's trees in both (out/b189/py/fade.py).
+    - **The pickups.** The instance pass `0x425c00` walks one set of 256 depth buckets for its lists 3, 4, 6 and 5;
+      the port drew the faded objects, the blended packs, the added ones, then the blended quads and the added quads,
+      each apart, so a pickup's glow covered its picture. `draw_lists` merges them, and list 1 comes after. And the
+      test of what the camera sees (`cam_sees`, `tick_list`) was at 4:3 whatever the window: the pickups at the sides
+      of a wide one were missing (`view_aspect`; unchanged at 4:3).
+    - **Checked.** 30 s logs of the 15 levels byte-equal to 0.8.3's; Vulkan and D3D11 give the same picture on 6 of
+      the 8 levels compared, the other two (Level_03, Level_08) an animation tick apart, as before the change;
+      shots next to pickups on Level_01, 02, 04, 07, 08 beside the original's. The backdrop's vertical cut where its
+      u passes below 0 is the original's own (its packets have it). The previous exe is out/b189/prev.exe.

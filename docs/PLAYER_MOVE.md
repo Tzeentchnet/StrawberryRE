@@ -417,7 +417,8 @@ height (85) above her feet.
 2. **The substeps.** S goes to the target in ⌊len / 20⌋ + 1 equal steps. After each, the walls (`0x414e10`, §9),
    then the floor under S (`0x4169e0`; type 1, no floor, counts as S's own height): falling, her feet are not
    let below it; level, she follows it down when it is less than 32 below her feet. Then the head check (two rays
-   `0x416410` up to 11 above her head when the frame's `+0x10` > 0.99; not ported).
+   `0x416410` up to 11 above her head when the frame's `+0x10` > 0.99; ported in step 189): inside a collision box the
+   ground ray lifts her every frame, and this check puts her back under what is over her head.
 3. Her feet = S − 85.
 
 The ground test `0x4b7210`(−1, feet + 43 n, 43, her object, n) follows, n being her contact's normal (`0x4b6d40`): the
@@ -481,7 +482,7 @@ Since step 105 all 832 frames of that run are equal, every logged field. It took
 off in 33 frames of the bumper's flight), the ground flag left alone by the bumper (§7.1: the slope `+0x740` in the
 flight's first frame), and the viewer's log taking the contact point `+0x32c` on the world's floor too.
 
-The walls (§9) are in float and in her frame since step 114; the head check is not ported.
+The walls (§9) are in float and in her frame since step 114, the head check since step 189.
 
 ## 9. The walls (`0x414e10`)
 
@@ -705,7 +706,7 @@ The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, M
 
 ## 11. Not ported
 
-- The sweep's head check (two rays `0x416410` up to 11 above her head); in her physics, `+0x50` < 0.9 after the ground
+- In her physics, `+0x50` < 0.9 after the ground
   test (`0x4794e2`), which takes her off the ground;
   the walls' dynamic list but for the dream plant (§9). Two places where the walls differ
   showed up with her input (§12.6): an object's walls (Level_07's instance 12) at the foot of a fall, and her landing

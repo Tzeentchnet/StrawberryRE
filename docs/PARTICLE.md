@@ -94,7 +94,11 @@ The renderer `[0x4efea8]` keeps 32 lists of 64-byte entries at R`+0x464` + 4 k. 
 
 The instance pass draws lists 3..6. The frame calls `0x425bd0` at `0x40b4dd`, which calls `0x425c00` on R`+0x470`,
 with COLOROP 5 (MODULATE). The sort `0x4261b0` puts each list into 256 depth buckets (the entry's `+0x18` against the
-camera, `0x426630`; list 3 kept in runs of the same `+8`). Then four blocks draw them:
+camera, `0x426630`; list 3 kept in runs of the same `+8`): the same 256 for the four lists, bucket = round(depth × 254
+/ (the farthest + 1)), the depth at least 1. The pass walks the buckets from the farthest and in each draws the four
+blocks in the order below, so an added quad farther away is under a blended one nearer: a pickup's glow, sorted 200
+behind it (§13.2), is under its picture. Until step 189 the port drew all of list 4 and then all of list 5, and the
+glow washed the pictures out. `draw_lists` (`src/view.c`) now merges the objects' blocks and the quads:
 
 | List | Block | States | The port's pipeline |
 |---|---|---|---|
@@ -543,7 +547,10 @@ Each line is checked against its update's closed form. Results, 2026-12-09:
 - The viewer's logs (60 s) were byte-equal to the last build's on Level_01–08, MG_01–06 and Garden, apart from the
   new `seed=` of the PORB and PBURST lines. With the lists in `--time` (step 90) MG_03 throws 148 times in 60 s
   (174 before) and MG_05 208 (369): a pickup that leaves the list keeps `+0x174`.
-- The glow quads (§13.2) are not checked against the original.
+- The glow quads (§13.2): since step 189 the same picture over the same glow in shots of both next to seeds, energy
+  pickups, a power-up and a key (Level_02, 04, 07).
+- `+0x174` is the camera's view at 4:3 in the original. In a wider window the port widens the test with the picture
+  (`view_aspect`, step 189); before, the pickups at the sides of a wide window were not drawn.
 
 ## 14. The loss's fade (list T)
 

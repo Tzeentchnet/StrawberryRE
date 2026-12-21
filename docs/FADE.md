@@ -106,9 +106,12 @@ by the renderer's slots 1 and 3, before the world or after the shadows by the ob
 
 What the port does (`draw_obj`):
 
-- **Render mode 3** (`+0x78` only): after the opaque objects, the faded objects far to near; each one's opaque and
+- **Render mode 3** (`+0x78` only): in the instance pass's depth buckets, with the particles (PARTICLE.md §3); each one's opaque and
   alpha-tested packs first with `SKIN_BLEND_ALPHAONLY`, then with `SKIN_BLEND_ZWRITE_A`.
-- **Render mode 1** (the distance cut): the same place, one draw with `SKIN_BLEND_ZWRITE`. That pipeline was logged on
+- **A cut-out keeps its alpha test** (the `*_AT` pipelines, step 189): the bind `0x423780` sets `ALPHATESTENABLE` from
+  the material's mode alone, whatever the blend. So its clear texels write no depth, and below an alpha of 0x80 none
+  of it is drawn. Checked with +0x78 = 0.3 forced on the Garden's trees in both; before, they had holes.
+- **Render mode 1** (the distance cut): list 1, after lists 3..6 (`0x40b50d`), unsorted, the last made first; one draw with `SKIN_BLEND_ZWRITE`. That pipeline was logged on
   MG_05 and MG_06 only (RENDER_STATES.md §4), where the distance cut is used; not compared draw by draw.
 - **SkinnedCartoon objects** keep the blend off (`CARTOON_A`): no blended cartoon draw was ever logged. Only their
   destination alpha fades. At alpha 0 the port draws none of their packs: the only such object, an NPC in the butterfly
