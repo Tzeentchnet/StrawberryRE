@@ -76,7 +76,7 @@ whose every file is checked against known SHA-1s. Other editions (English-only, 
 - Installs from a disc, a disc image or a folder copy, reading the image directly (no mounting, no temporary copies),
   and checks every file against its SHA-1s; `--verify` re-checks an install later.
 - Installs the text of all four languages and the voices of the one you pick (or all of them).
-- Writes the game's settings, and `--config` changes them later.
+- Writes the game's settings, and `--config` changes them later; `--controls` changes the keys and the controller's buttons.
 - Runs the original in a window on Windows 11, with the logo videos skippable.
 
 **The new engine: an experimental preview, not a game yet.** `StrawberryRE.exe --view LvlMenu` runs the game's own
@@ -90,7 +90,7 @@ before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
 
 - **The renderer finished:** the cartoon outlines, shadows and particles, and a Direct3D 9 fallback for old GPUs.
 - **The whole game in the new engine:** every level and mini-game from start to end, saves and progression, an options
-  page, key rebinding.
+  page.
 - **Platforms and quality of life:** DirectInput-only controllers, widescreen and HUD scaling, per-user saves,
   texture-pack mods, a Linux / Steam Deck build on Vulkan.
 - **Installer:** `.nrg` images, an optional Start-menu shortcut, game controllers in the original.

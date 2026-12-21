@@ -4409,3 +4409,14 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       every field of the action table equal bit for bit. 60 s logs of the 15 levels byte-equal to step 189's. Level_01
       with the stick or the cross all the way gives the arrow key's log; the logos, menus and pause work from the pad.
       Not tried with a real controller. The previous exe is out/b190/prev.exe.
+191. ~~Keyboard and controller rebinding (Phase 8).~~
+    Done 2026-12-21 ([docs/INPUT.md](INPUT.md) §10; src/controls.c, src/controls.h, src/gencfg.c, src/main.c,
+    src/setupui.c, src/view.c, build.bat).
+    - **The window.** `--controls` and the install window's "Keys...": Detect.exe's Controls page on `general.cfg`'s two
+      key tables, which the original and `--view` both read. A key taken from an action is swapped with the old one.
+    - **`--config`** rebuilt the file from Setup's defaults, so a new resolution reset the volumes (and would have reset
+      the keys). It now changes only what is given; `--defaults` resets the rest. `--key` and `--button` are new.
+    - **The viewer's G and C** no longer act when they are bound.
+    - **Checked.** A new file's bytes equal the previous exe's (four option sets) and tools/gencfg.py's. The checks of
+      INPUT.md §10. 60 s logs of the 15 levels byte-equal to step 190's. Not tried: a real press in the controller's
+      column, the original with changed keys. The previous exe is out/b191/prev.exe.

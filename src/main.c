@@ -14,8 +14,9 @@
  *                                                 install from a disc image, drive or folder (Phase 1)
  *                                                 [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]
  *                                                 [--skip-intro]
- *   StrawberryRE.exe --config [DIR] [same cfg options]
- *                                                 (re)write general.cfg for the original game
+ *   StrawberryRE.exe --config [DIR] [same cfg options] [--key ACTION=KEY] [--button ACTION=BUTTON] [--defaults]
+ *                                                 change general.cfg (made when there is none)
+ *   StrawberryRE.exe --controls [DIR]             the controls window: the keys and the controller's buttons
  *   StrawberryRE.exe --verify [DIR]               check an install against its install.json (default: this exe's folder)
  *   StrawberryRE.exe --list <src>                 list the disc and the Setup.exe payload with SHA-1s
  *   StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png]
@@ -27,6 +28,7 @@
  * Paths are wide everywhere (the install may sit under a user name the ANSI code page cannot spell). The GUI build
  * attaches to the console it was started from, so the command-line modes print there too. */
 #include "avi.h"
+#include "controls.h"
 #include "install.h"
 #include "setupui.h"
 #include "disc/disc.h"
@@ -91,6 +93,8 @@ static void usage(void)
             L"       StrawberryRE.exe --setup\n"
             L"       StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]\n"
             L"       StrawberryRE.exe --config [DIR] [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]\n"
+            L"                [--key ACTION=KEY] [--button ACTION=BUTTON] [--defaults]\n"
+            L"       StrawberryRE.exe --controls [DIR]\n"
             L"       StrawberryRE.exe --verify [DIR]\n"
             L"       StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
             L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]\n"
@@ -109,9 +113,12 @@ static void usage(void)
             L"install), --borderless and --scale N set\n"
             L"the window in a new StrawberryRE.ini. Strawberry.exe itself is never changed.\n"
             L"It also writes general.cfg (the original's settings, so Detect.exe never has to run) unless DIR\n"
-            L"already has one; --config rewrites it. --mode is the game's resolution (default 1024x768 if the\n"
+            L"already has one; --config changes the settings it is given (--defaults: and resets the others). --mode is the game's resolution (default 1024x768 if the\n"
             L"display lists it), --quality the graphic quality (default 1), --pad the controller (default\n"
             L"keyboard, as the original setup).\n"
+            L"--controls opens a window to change the keys and the controller's buttons; --config --key jump=c or\n"
+            L"--button jump=B does the same. ACTION: up, down, left, right (keys only), jump, use, next, prev,\n"
+            L"back, pause. The action that had the key takes the old one. For the new engine and the original.\n"
             L"--skip-intro writes SkipIntro=1 in a new StrawberryRE.ini: the shim then skips the logo videos.\n"
             L"--play starts the original Strawberry.exe in DIR (default: this exe's folder if it holds one, else\n"
             L"%%LOCALAPPDATA%%\\StrawberryRE) with DIR as its working directory, which it needs: it finds its files\n"
@@ -156,6 +163,21 @@ static int find_install(wchar_t *dir, DWORD n)
         wcscat(dir, L"\\StrawberryRE");
         if (has_file(dir, L"Strawberry.exe")) return 0;
     }
+    return -1;
+}
+
+/* the game folder for --view and --controls: where --play looks, else the developer layout's game\ next to this exe, the
+ * current folder, and game\ in it. 0 = found, else it says so */
+static int find_game(wchar_t dir[MAX_PATH])
+{
+    if (!find_install(dir, MAX_PATH)) return 0;
+    exe_dir(dir, MAX_PATH - 8);
+    wcscat(dir, L"\\game");
+    if (!has_file(dir, L"Strawberry.exe")) GetFullPathNameW(L".", MAX_PATH, dir, NULL);
+    if (!has_file(dir, L"Strawberry.exe")) GetFullPathNameW(L"game", MAX_PATH, dir, NULL);
+    if (has_file(dir, L"Strawberry.exe")) return 0;
+    say_err(L"No installed game found next to StrawberryRE.exe, in %%LOCALAPPDATA%%\\StrawberryRE or in this "
+            L"folder.\nGive its folder with --dir, or install it first with --install or --setup.\n");
     return -1;
 }
 
@@ -384,12 +406,17 @@ int main(void)
         else exe_dir(dir, MAX_PATH);
         rc = install_verify(dir);
     } else if (mode && !wcscmp(mode, L"--config")) {
-        gencfg_opts c = {0, 0, 1, GENCFG_PAD_KEYBOARD};
-        wchar_t dir[MAX_PATH] = L"";
+        /* over the file that is there, so that the volumes and the keys stay; --defaults starts from Setup's */
+        gencfg_opts c = {0, 0, -1, -1};
+        wchar_t dir[MAX_PATH] = L"", err[512];
+        int fresh = 0;
+        uint8_t f[GENCFG_FILE_SIZE];
         for (int i = 2; i < argc && rc == 0; i++) {
             int k = cfg_arg(&c, argc, argv, &i);
             if (k < 0) rc = 1;
             else if (k) continue;
+            else if (!wcscmp(argv[i], L"--defaults")) fresh = 1;
+            else if ((!wcscmp(argv[i], L"--key") || !wcscmp(argv[i], L"--button")) && i + 1 < argc) i++; /* below */
             else if (argv[i][0] != L'-' && !dir[0]) wcsncpy(dir, argv[i], MAX_PATH - 1), dir[MAX_PATH - 1] = 0;
             else {
                 say_err(L"--config: unexpected argument %ls\n", argv[i]);
@@ -398,15 +425,38 @@ int main(void)
         }
         if (!rc) {
             if (!dir[0]) exe_dir(dir, MAX_PATH);
-            if (gencfg_write(dir, &c, 1)) {
+            int had = fresh ? 1 : gencfg_read(dir, f);
+            if (had < 0) {
                 say_err(L"%ls\n", disc_err);
                 rc = 1;
-            } else
+            } else if (had) gencfg_defaults(f);
+            if (!rc) gencfg_apply(f, &c);
+            for (int i = 2; i + 1 < argc && !rc; i++) {
+                int pad = !wcscmp(argv[i], L"--button");
+                if (!pad && wcscmp(argv[i], L"--key")) continue;
+                if (controls_parse(f, pad, argv[++i], err, sizeof err / sizeof err[0])) {
+                    say_err(L"%ls\n", err);
+                    rc = 1;
+                }
+            }
+            if (!rc && gencfg_save(dir, f)) {
+                say_err(L"%ls\n", disc_err);
+                rc = 1;
+            } else if (!rc)
                 say(L"%ls\\general.cfg written\n", dir);
         }
+    } else if (mode && !wcscmp(mode, L"--controls")) {
+        wchar_t dir[MAX_PATH] = L"";
+        if (argc >= 3) wcsncpy(dir, argv[2], MAX_PATH - 1), dir[MAX_PATH - 1] = 0;
+        if (argc > 3) usage(), rc = 1;
+        else if (!dir[0] ? find_game(dir) != 0 : !has_file(dir, L"Strawberry.exe")) {
+            if (argc >= 3) say_err(L"%ls has no Strawberry.exe\n", dir);
+            rc = 1;
+        } else if (controls_run(NULL, dir)) {
+            say_err(L"%ls\n", disc_err);
+            rc = 1;
+        }
     } else if (mode && !wcscmp(mode, L"--view")) {
-        /* the game folder: --dir, else where --play looks, else the developer layout's game\ next to this exe, the
-         * current folder, and game\ in it */
         wchar_t dir[MAX_PATH] = L"";
         wchar_t **rest = malloc(sizeof *rest * (size_t)argc);
         int n = 0;
@@ -415,17 +465,7 @@ int main(void)
             else rest[n++] = argv[i];
         }
         dir[MAX_PATH - 1] = 0;
-        if (!dir[0] && find_install(dir, MAX_PATH)) {
-            exe_dir(dir, MAX_PATH - 8);
-            wcscat(dir, L"\\game");
-            if (!has_file(dir, L"Strawberry.exe")) GetFullPathNameW(L".", MAX_PATH, dir, NULL);
-            if (!has_file(dir, L"Strawberry.exe")) GetFullPathNameW(L"game", MAX_PATH, dir, NULL);
-            if (!has_file(dir, L"Strawberry.exe")) {
-                say_err(L"No installed game found next to StrawberryRE.exe, in %%LOCALAPPDATA%%\\StrawberryRE or in this "
-                        L"folder.\nGive its folder with --dir, or install it first with --install or --setup.\n");
-                dir[0] = 0;
-            }
-        }
+        if (!dir[0] && find_game(dir)) dir[0] = 0;
         rc = rest && dir[0] ? view_run(dir, n, rest) : 1;
         free(rest);
     } else if (mode && !wcscmp(mode, L"--avi-dump") && argc >= 4) {

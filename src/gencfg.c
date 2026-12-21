@@ -17,7 +17,6 @@
 #include <string.h>
 
 #define CFG_MAGIC 0x20092004u
-#define CFG_SIZE 0x150
 
 /* Configuration 1 (keyboard, DIK scan codes) and Configuration 2 (joystick: arrows = the stick, 0x200 + n = button n);
  * 0x400 = no key. Setup.dll 0x1000f040 / 0x1000f088. Slots: Up, Down, Left, Right, Use dream, -, Jump, -, -, Next dream,
@@ -59,23 +58,25 @@ int gencfg_parse_pad(const wchar_t *s)
     return -1;
 }
 
-int gencfg_write(const wchar_t *dir, const gencfg_opts *o, int overwrite)
+void gencfg_default_keys(uint8_t *f)
 {
-    wchar_t path[MAX_PATH], partial[MAX_PATH + 8];
-    _snwprintf(path, MAX_PATH - 1, L"%ls\\general.cfg", dir);
-    path[MAX_PATH - 1] = 0;
-    if (!overwrite && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return 1;
+    for (int i = 0; i < 18; i++) {
+        put(f + 4, 0xac + 4 * i, KEYS1[i]);
+        put(f + 4, 0xf4 + 4 * i, KEYS2[i]);
+    }
+}
 
-    int w = o->width, h = o->height;
-    if (w <= 0 || h <= 0) gencfg_default_mode(&w, &h);
-    uint8_t f[4 + CFG_SIZE];
-    memset(f, 0, sizeof f);
+void gencfg_defaults(uint8_t *f)
+{
+    int w, h;
+    gencfg_default_mode(&w, &h);
+    memset(f, 0, GENCFG_FILE_SIZE);
     put(f, 0, (int32_t)CFG_MAGIC);
     uint8_t *b = f + 4;
     put(b, 0x00, 1); /* set at the end of Detect (0x10002532/0x10002538) */
     put(b, 0x04, 1);
     put(b, 0x2c, 1);              /* SaveConfig 0x10002774 */
-    put(b, 0x3c, o->quality);     /* "Graphic quality" Low/Medium/High; Setup default 1 */
+    put(b, 0x3c, 1);              /* "Graphic quality" Low/Medium/High; Setup default 1 */
     put(b, 0x40, w);              /* display mode, read at 0x403a39..0x403a47 */
     put(b, 0x44, h);
     put(b, 0x48, 32);             /* Setup lists X8R8G8B8 modes only */
@@ -85,21 +86,71 @@ int gencfg_write(const wchar_t *dir, const gencfg_opts *o, int overwrite)
     put(b, 0x80, 30);             /* the two volume sliders and the third volume, Setup's defaults */
     put(b, 0x84, 80);
     put(b, 0x88, 100);
-    for (int i = 0; i < 18; i++) {
-        put(b, 0xac + 4 * i, KEYS1[i]);
-        put(b, 0xf4 + 4 * i, KEYS2[i]);
-    }
-    put(b, 0x140, o->pad == GENCFG_PAD_DIGITAL);  /* 1 digital, 0 analog (0x44fe4a) */
-    put(b, 0x144, o->pad == GENCFG_PAD_KEYBOARD); /* 1 = keyboard only (0x44fe2f) */
+    gencfg_default_keys(f);
+    put(b, 0x144, 1);             /* 1 = keyboard only (0x44fe2f) */
+}
 
+void gencfg_apply(uint8_t *f, const gencfg_opts *o)
+{
+    uint8_t *b = f + 4;
+    if (o->quality >= 0) put(b, 0x3c, o->quality);
+    if (o->width > 0 && o->height > 0) {
+        put(b, 0x40, o->width);
+        put(b, 0x44, o->height);
+    }
+    if (o->pad >= 0) {
+        put(b, 0x140, o->pad == GENCFG_PAD_DIGITAL);  /* 1 digital, 0 analog (0x44fe4a) */
+        put(b, 0x144, o->pad == GENCFG_PAD_KEYBOARD);
+    }
+}
+
+static void cfg_path(const wchar_t *dir, wchar_t path[MAX_PATH])
+{
+    _snwprintf(path, MAX_PATH - 1, L"%ls\\general.cfg", dir);
+    path[MAX_PATH - 1] = 0;
+}
+
+int gencfg_read(const wchar_t *dir, uint8_t *f)
+{
+    wchar_t path[MAX_PATH];
+    cfg_path(dir, path);
+    HANDLE fh = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (fh == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND) return 1;
+        return disc_fail(L"%ls: cannot read (error %lu)", path, e);
+    }
+    DWORD n = 0;
+    uint32_t magic = 0;
+    BOOL ok = ReadFile(fh, f, GENCFG_FILE_SIZE, &n, NULL) && n == GENCFG_FILE_SIZE;
+    CloseHandle(fh);
+    if (ok) memcpy(&magic, f, 4);
+    return magic == CFG_MAGIC ? 0 : 1; /* the game takes such a file for a missing one: "Obsolete" */
+}
+
+int gencfg_save(const wchar_t *dir, const uint8_t *f)
+{
+    wchar_t path[MAX_PATH], partial[MAX_PATH + 8];
+    cfg_path(dir, path);
     _snwprintf(partial, MAX_PATH + 7, L"%ls.partial", path);
     HANDLE fh = CreateFileW(partial, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (fh == INVALID_HANDLE_VALUE) return disc_fail(L"%ls: cannot write (error %lu)", partial, GetLastError());
     DWORD put_n = 0;
-    BOOL ok = WriteFile(fh, f, sizeof f, &put_n, NULL) && put_n == sizeof f;
+    BOOL ok = WriteFile(fh, f, GENCFG_FILE_SIZE, &put_n, NULL) && put_n == GENCFG_FILE_SIZE;
     CloseHandle(fh);
     if (!ok) return disc_fail(L"%ls: write error", partial);
     if (!MoveFileExW(partial, path, MOVEFILE_REPLACE_EXISTING))
         return disc_fail(L"%ls: cannot rename (error %lu)", path, GetLastError());
     return 0;
+}
+
+int gencfg_write(const wchar_t *dir, const gencfg_opts *o, int overwrite)
+{
+    wchar_t path[MAX_PATH];
+    cfg_path(dir, path);
+    if (!overwrite && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return 1;
+    uint8_t f[GENCFG_FILE_SIZE];
+    gencfg_defaults(f);
+    gencfg_apply(f, o);
+    return gencfg_save(dir, f);
 }

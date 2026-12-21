@@ -21,6 +21,8 @@ StrawberryRE.exe --install <Shortcake.mds | image.iso | image.cue | E: | folder>
 StrawberryRE.exe --setup
 StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]
 StrawberryRE.exe --config [DIR] [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]
+                 [--key ACTION=KEY] [--button ACTION=BUTTON] [--defaults]
+StrawberryRE.exe --controls [DIR]
 StrawberryRE.exe --verify [DIR]
 StrawberryRE.exe --list <image | drive | folder>
 StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync] [--fullscreen]
@@ -64,9 +66,18 @@ later in the game still play. This needs the windowed-mode shim.
 
 The original pauses while its window is not in the foreground.
 
-## 5. `--config` and `--list`
+## 5. `--controls`, `--config` and `--list`
 
-`--config` rewrites `general.cfg` (the original's settings: display mode, quality, the pad mode). `--list` prints every
+`--controls` opens a window with the keys and the controller's buttons: click one, press the new key or button, then
+**Save**. The install window's **Keys...** button opens it too. An action that loses its key takes the old key of the one
+that got it. The new engine and the original read the same file (`general.cfg`) when they start, but the original numbers
+an Xbox controller's buttons differently ([INPUT.md](INPUT.md) §10). Close the game first: the original writes the file
+back.
+
+`--config` changes `general.cfg` (the original's settings: display mode, quality, the pad mode, the keys). Only what is
+given changes; `--defaults` resets the rest, volumes and keys included. `--key jump=c` and `--button jump=B` change the
+controls: the actions are `up`, `down`, `left`, `right` (keys only), `jump`, `use`, `next`, `prev`, `back` and `pause`.
+`--list` prints every
 file of a disc or image with its size and SHA-1, marked against the known disc.
 
 ## 6. What has been tested
@@ -91,7 +102,7 @@ file of a disc or image with its size and SHA-1, marked against the known disc.
 the installed data: the level with its scripts, the player, the NPCs, the tools, the mini-games, the sound, the voices
 and subtitles, the HUD and the menus. `--view LvlMenu` starts as the game does (logo videos, language page, save slots)
 and moves between levels as the game does. It is played with the keyboard, using the original's keys
-([INPUT.md](INPUT.md)), or with an Xbox-type (XInput) controller (below). It is a developer viewer, not the finished game:
+([INPUT.md](INPUT.md)) or your own (§5), or with an Xbox-type (XInput) controller (below). It is a developer viewer, not the finished game:
 some shadows, some particles, some objects and some camera motions are missing, and it has no settings
 page. [ROADMAP.md](../ROADMAP.md) Phase 5 lists what is left. Compare against the original before reporting a bug.
 

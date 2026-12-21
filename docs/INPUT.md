@@ -197,6 +197,7 @@ language page to the main menu.
   movers.
 - The device at App`+0x10` (`0x485010`, the DirectInput mouse: a position kept within 640 × 480).
 - Controllers that only speak DirectInput (§9).
+- Changing the keys from inside the game (§10 is a window of its own, read at the next start).
 - The input recorder `[App+0xb8]` and the capture mode (`0x40a0c0`).
 
 ## 9. The controllers in the port
@@ -230,3 +231,31 @@ entries differ in 100,000 frames with one wrong angle put in the port's hat). `-
 gives a controller's state to `--view`, in `--time` runs too: on Level_01 the stick or the cross all the way gives the
 arrow key's log byte for byte, a stick at −0.6 a slower walk, at −0.29 nothing; the logos, the language page, the menus and the
 pause answer to it in the window. **Not tried with a real controller** (none on the test machine).
+
+## 10. Changing the keys and buttons
+
+`src/controls.c` (step 191) does what Detect.exe's Controls page did: it edits `general.cfg`'s two key tables (§4), which
+the original's Settings::Load and `--view` both read. `--controls [DIR]` opens its window (also "Keys..." in the install
+window, once the folder has an install); `--config --key ACTION=KEY` and `--button ACTION=BUTTON` do the same from a
+prompt.
+
+- **The actions** shown are those that do something in the game: the four directions (keys only: the stick always
+  moves her, §3.2), jump, use, next, previous, back, pause. The other slots stay as they are.
+- **A key has one action.** The action that had the key takes the old key of the one that gets it, so none is left
+  without; a slot that does nothing loses it.
+- **The arrows.** Configuration 2 has the arrows as its directions, and the keyboard is read through both tables (§3.1).
+  So with Up on W the up arrow still walks, until it is given to another action: its code then leaves Configuration 2
+  (0x400).
+- **Refused**: Esc, F11, F12 (the viewer's), Enter (always the menus' confirm, §3 step 6), the Windows keys, and Num
+  Lock and Pause, whose codes the window's messages and DirectInput give differently.
+- **Keys are positions** (scan codes). The window shows the layout's names; `--key` looks a single character up in the
+  current layout.
+- **The controller's buttons** are §9's numbers. The original reads the controller through DirectInput, where an Xbox
+  one numbers its buttons otherwise (A 0, B 1, X 2, Y 3): its buttons there are not those the window names.
+- The viewer's own G and C keys give way when they are bound.
+
+**Checked.** The window driven by posted messages (a key, a held key's repeats, Alt, Tab, a refused key, Esc, a swap,
+Save); the saved file's keys through `input_bindings_cfg` and `input_keyboard`, all 256 codes: only the changed ones
+differ. In a `--view` window C, bound to the jump, moves a dialogue on and no longer prints the camera. With jump on RT,
+`--pad-press` rt gives A's log byte for byte, and A does nothing. Not tried: a real press in the controller's column
+(a controller was found, nothing was pressed), and the original with changed keys.

@@ -13548,6 +13548,15 @@ typedef struct {
 
 static Ui ui;
 
+/* a key the player gave to an action (docs/INPUT.md 10) is no longer the viewer's own */
+static int vk_bound(const InputBindings *b, UINT vk)
+{
+    uint32_t c = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+    for (int a = 0; a < 18; a++)
+        if (c && (b->key[a][0] == c || b->key[a][1] == c)) return 1;
+    return 0;
+}
+
 static void toggle_borderless(HWND h)
 {
     DWORD st = (DWORD)GetWindowLongW(h, GWL_STYLE);
@@ -14802,12 +14811,12 @@ next_level:
         eye[0] += sp * (fw * cosf(pitch) * sinf(yaw) - st * cosf(yaw));   /* right = (-cos yaw, 0, sin yaw) */
         eye[1] += sp * (fw * sinf(pitch) + up);
         eye[2] += sp * (fw * cosf(pitch) * cosf(yaw) + st * sinf(yaw));
-        if (ui.keys['C']) {
+        if (ui.keys['C'] && !vk_bound(&w.keys, 'C')) {
             say(L"--cam %.0f,%.0f,%.0f,%.1f,%.1f\n", eye[0], eye[1], eye[2], yaw * 180 / 3.14159265f,
                 pitch * 180 / 3.14159265f);
             ui.keys['C'] = 0;
         }
-        if (ui.keys['G']) {   /* the game camera on or off; off, the free camera starts where it was */
+        if (ui.keys['G'] && !vk_bound(&w.keys, 'G')) {   /* the game camera on or off; off, the free camera starts where it was */
             w.game_cam = !w.game_cam;
             ui.keys['G'] = 0;
             say(L"game camera %ls\n", w.game_cam ? L"on" : L"off");

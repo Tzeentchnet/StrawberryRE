@@ -70,8 +70,8 @@ copy-back in `SaveConfig` `0x100026a0`). "Detect" = the value `Detect_ENG.exe` w
 | 0x90, 0x94 | DSCAPS of that device (`0x10029234`, `0x10029284`) | 0, 1 | 0, 0 | not read |
 | **0x98** | `[0x10027e28]`, default 0 | 0 | 0 | `[0x4cb01c]`: speaker configuration (Detect strings 0x477..0x47f: 0 system default … 8 surround) |
 | 0x9c..0xa8 | joystick instance GUID (`0x10012838`, from `InputDetect`) | a DirectInput GUID | 0 | not read |
-| **0xac..0xf0** | key table "Configuration 1" (keyboard, DIK codes), `0x100292d4`; default `0x1000f040` | default | default | `0x44fe84..0x450131` through `0x450190` |
-| **0xf4..0x138** | key table "Configuration 2" (joystick), `0x1002931c`; default `0x1000f088` | default | default | same |
+| **0xac..0xf0** | key table "Configuration 1" (keyboard, DIK codes), `0x100292d4`; default `0x1000f040` | default | default, `--key` ([INPUT.md](INPUT.md) §10) | `0x44fe84..0x450131` through `0x450190` |
+| **0xf4..0x138** | key table "Configuration 2" (joystick), `0x1002931c`; default `0x1000f088` | default | default, `--button` | same |
 | 0x13c | joystick found `[0x10029364]` | 1 | 0 | not read |
 | **0x140** | `[0x10029370]`, default 0: Detect radio "Digital" = 1 / "Analog" = 0 | 0 | 1 for `--pad digital` | `0x44fe4a`: 0 → mode 2 (analog), else mode 1 (digital) |
 | **0x144** | `[0x10029374]`, default **1**: "Keyboard" = 1 / "Joystick" = 0 | 1 | 1, 0 for `--pad analog/digital` | `0x44fe2f`: 1 → mode 0 (keyboard only) |

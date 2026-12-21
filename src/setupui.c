@@ -10,6 +10,8 @@
 #define _WIN32_WINNT 0x0A00
 #define COBJMACROS
 #include "setupui.h"
+#include "controls.h"
+#include "disc/disc.h"
 #include "install.h"
 #include "version.h"
 #include <windows.h>
@@ -22,7 +24,7 @@
 enum {
     ID_SRC = 100, ID_SRC_IMAGE, ID_SRC_FOLDER, ID_DEST, ID_DEST_BROWSE, ID_LANG, ID_QUALITY, ID_MODE, ID_PAD,
     ID_WINDOWED, ID_BORDERLESS, ID_SKIP, ID_VOICES, ID_PRINT, ID_PROGRESS, ID_STATUS, ID_LOG, ID_INSTALL, ID_PLAY,
-    ID_CLOSE,
+    ID_CLOSE, ID_KEYS,
     L_SRC = 200, L_DEST, L_LANG, L_QUALITY, L_MODE, L_PAD
 };
 #define WM_APP_LOG (WM_APP + 1)      /* wParam: is_err, lParam: malloc'd text */
@@ -187,6 +189,7 @@ static void update_status(void)
     line[511] = 0;
     SetWindowTextW(item(ID_STATUS), line);
     if (!U.installed) EnableWindow(item(ID_PLAY), have);
+    EnableWindow(item(ID_KEYS), have);
     EnableWindow(item(ID_BORDERLESS), checked(ID_WINDOWED));
 }
 
@@ -260,7 +263,8 @@ static void set_busy(int busy)
 {
     U.busy = busy;
     static const int ids[] = {ID_SRC, ID_SRC_IMAGE, ID_SRC_FOLDER, ID_DEST, ID_DEST_BROWSE, ID_LANG, ID_QUALITY,
-                              ID_MODE, ID_PAD, ID_WINDOWED, ID_BORDERLESS, ID_SKIP, ID_VOICES, ID_PRINT, ID_PLAY};
+                              ID_MODE, ID_PAD, ID_WINDOWED, ID_BORDERLESS, ID_SKIP, ID_VOICES, ID_PRINT, ID_PLAY,
+                              ID_KEYS};
     for (size_t i = 0; i < sizeof ids / sizeof ids[0]; i++) EnableWindow(item(ids[i]), !busy);
     SetWindowTextW(item(ID_INSTALL), busy ? L"Cancel" : L"Install");
     if (!busy) update_status();
@@ -375,6 +379,7 @@ static void layout(void)
     y += 24;
     int by = H - MARGIN - CTL_H + 2;
     place(ID_LOG, x0, y, xe - x0, by - 8 - y);
+    place(ID_KEYS, x0, by, BTN_W, CTL_H + 2);
     place(ID_CLOSE, xe - BTN_W, by, BTN_W, CTL_H + 2);
     place(ID_PLAY, xe - 2 * BTN_W - 6, by, BTN_W, CTL_H + 2);
     place(ID_INSTALL, xe - 3 * BTN_W - 12, by, BTN_W, CTL_H + 2);
@@ -458,6 +463,7 @@ static void create_controls(void)
     c = ctl(PROGRESS_CLASSW, L"", 0, 0, ID_PROGRESS);
     SendMessageW(c, PBM_SETRANGE32, 0, 1000);
     ctl(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, WS_EX_CLIENTEDGE, ID_LOG);
+    ctl(L"BUTTON", L"Keys...", btn, 0, ID_KEYS);
     ctl(L"BUTTON", L"Install", btn | BS_DEFPUSHBUTTON, 0, ID_INSTALL);
     ctl(L"BUTTON", L"Play", btn, 0, ID_PLAY);
     ctl(L"BUTTON", L"Close", btn, 0, ID_CLOSE);
@@ -580,6 +586,10 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
             get_text(ID_DEST, U.dest, MAX_PATH);
             U.play = 1;
             DestroyWindow(w);
+            return 0;
+        case ID_KEYS:
+            get_text(ID_DEST, U.dest, MAX_PATH);
+            if (controls_run(w, U.dest)) MessageBoxW(w, disc_err, L"StrawberryRE", MB_OK | MB_ICONERROR);
             return 0;
         case ID_CLOSE:
         case IDCANCEL:
