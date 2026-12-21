@@ -405,7 +405,8 @@ int main(void)
                 say(L"%ls\\general.cfg written\n", dir);
         }
     } else if (mode && !wcscmp(mode, L"--view")) {
-        /* the game folder: --dir, else where --play looks, else .\game (the developer layout) */
+        /* the game folder: --dir, else where --play looks, else the developer layout's game\ next to this exe, the
+         * current folder, and game\ in it */
         wchar_t dir[MAX_PATH] = L"";
         wchar_t **rest = malloc(sizeof *rest * (size_t)argc);
         int n = 0;
@@ -415,9 +416,13 @@ int main(void)
         }
         dir[MAX_PATH - 1] = 0;
         if (!dir[0] && find_install(dir, MAX_PATH)) {
-            GetFullPathNameW(L"game", MAX_PATH, dir, NULL);
+            exe_dir(dir, MAX_PATH - 8);
+            wcscat(dir, L"\\game");
+            if (!has_file(dir, L"Strawberry.exe")) GetFullPathNameW(L".", MAX_PATH, dir, NULL);
+            if (!has_file(dir, L"Strawberry.exe")) GetFullPathNameW(L"game", MAX_PATH, dir, NULL);
             if (!has_file(dir, L"Strawberry.exe")) {
-                say_err(L"No install found: give the game folder with --dir\n");
+                say_err(L"No installed game found next to StrawberryRE.exe, in %%LOCALAPPDATA%%\\StrawberryRE or in this "
+                        L"folder.\nGive its folder with --dir, or install it first with --install or --setup.\n");
                 dir[0] = 0;
             }
         }

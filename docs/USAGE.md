@@ -95,6 +95,9 @@ and moves between levels as the game does. It is played with the keyboard, using
 some shadows, some particles, some objects and some camera motions are missing, and it has no settings
 page. [ROADMAP.md](../ROADMAP.md) Phase 5 lists what is left. Compare against the original before reporting a bug.
 
+- **Starting it.** In PowerShell a program of the current folder needs `.\` in front:
+  `.\StrawberryRE.exe --view LvlMenu`. The game is looked for next to the exe, in `%LOCALAPPDATA%\StrawberryRE`, in
+  `game\` next to the exe, then in the current folder and its `game\`; `--dir DIR` names another.
 - **Controller.** The first XInput controller connected, at any time: left stick or cross to walk and in the menus,
   right stick for the camera, A to jump and confirm, X to use the dream, B back, LB / RB to change dream, Start to
   pause ([INPUT.md](INPUT.md) §9). The buttons follow `general.cfg`'s joystick table. `--no-pad` ignores it.
