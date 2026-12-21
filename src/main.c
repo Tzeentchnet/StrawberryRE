@@ -95,6 +95,7 @@ static void usage(void)
             L"       StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
             L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]\n"
             L"                [--debug] [--renderer d3d11|vulkan] [--fullscreen] [--skip-intro | --intro]\n"
+            L"                [--no-pad]\n"
             L"       StrawberryRE.exe --avi-dump FILE.avi OUT\n"
             L"       StrawberryRE.exe --list <image|drive|folder>\n"
             L"       StrawberryRE.exe --version\n"

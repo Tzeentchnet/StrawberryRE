@@ -11,6 +11,7 @@ Windows 10/11, nothing to install first:
 build.bat          StrawberryRE.exe
 build.bat dev      out\strawberryre.exe (console build)
 build.bat ekorun   out\ekorun.exe (test harness of the script VM, docs/VM.md)
+build.bat padref   build\padref.exe (the original's pad code next to src\pad.c, docs/INPUT.md §9)
 build.bat shim     build\original\d3d9.dll only (the windowed-mode shim for the original exe)
 build.bat shaders  build\shaders\shaders_dxbc.h and shaders_spirv.h only (src\shaders\*.hlsl through tools\hlslc.c:
                    Windows' d3dcompiler_47.dll for D3D11/D3D9, DXC for Vulkan's SPIR-V)

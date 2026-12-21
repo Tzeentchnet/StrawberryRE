@@ -4396,3 +4396,16 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       the 8 levels compared, the other two (Level_03, Level_08) an animation tick apart, as before the change;
       shots next to pickups on Level_01, 02, 04, 07, 08 beside the original's. The backdrop's vertical cut where its
       u passes below 0 is the original's own (its packets have it). The previous exe is out/b189/prev.exe.
+190. ~~Game controllers (Phase 8's first item).~~
+    Done 2026-12-21 ([docs/INPUT.md](INPUT.md) §3.2, §9; src/pad.c, src/pad.h, src/view.c, tools/padref.c, build.bat).
+    - **The original.** The pad object `0x484a70` read whole: axes in ±4096 with a dead zone of 0.3, the hat, axis
+      halves as buttons, the second stick the device's third and fourth axes, the vibration empty. The controller mode
+      of general.cfg only matters in the capture mode: the pads are read in every frame whatever it says. Action 12
+      (centre the camera) and the pan keys only reach camera kind 9, which nothing sets.
+    - **The port.** `pad_axis`, `pad_button`, `input_pad` (`0x4043a0`), filled from the first XInput controller, with
+      the buttons numbered for general.cfg's Configuration 2; the cross as the first stick; a button let go skips a
+      video. `--no-pad`; `--pad-press` for tests.
+    - **Checked.** `build\padref.exe` runs the original's own functions next to the port's: 1,000,000 random frames,
+      every field of the action table equal bit for bit. 60 s logs of the 15 levels byte-equal to step 189's. Level_01
+      with the stick or the cross all the way gives the arrow key's log; the logos, menus and pause work from the pad.
+      Not tried with a real controller. The previous exe is out/b190/prev.exe.

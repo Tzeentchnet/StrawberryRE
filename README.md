@@ -38,7 +38,7 @@ No game data is in this repository or its releases.
 | In a window, the mouse is dead and the cursor hidden | the shim frees the mouse and keeps the cursor visible |
 | Started from any other folder, it quits without a word | the launcher always starts it in its own folder |
 | The logo videos play at every start | can be skipped (the story videos still play) |
-| Only Direct3D 9, 32-bit, Windows | the new engine: Direct3D 11 or Vulkan now; other platforms, game controllers and widescreen planned |
+| Only Direct3D 9, 32-bit, Windows | the new engine: Direct3D 11 or Vulkan and XInput controllers now; other platforms and widescreen planned |
 
 ## Installation
 
@@ -81,8 +81,8 @@ whose every file is checked against known SHA-1s. Other editions (English-only, 
 
 **The new engine: an experimental preview, not a game yet.** `StrawberryRE.exe --view LvlMenu` runs the game's own
 menus, levels, scripts, player, NPCs, tools and mini-games, with sound, voices, subtitles, the HUD and the videos,
-through Direct3D 11 or Vulkan, played with the keyboard. Missing: the cartoon outlines, the shadows, most particles,
-some objects and camera motions, a settings page and game controllers, and there is no checked play-through from
+through Direct3D 11 or Vulkan, played with the keyboard or an XInput controller. Missing: the cartoon outlines, the shadows, most particles,
+some objects and camera motions, and a settings page, and there is no checked play-through from
 start to end. Expect it to look and behave wrong in places. Bug reports are welcome; compare against the original
 before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
 
@@ -91,7 +91,7 @@ before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
 - **The renderer finished:** the cartoon outlines, shadows and particles, and a Direct3D 9 fallback for old GPUs.
 - **The whole game in the new engine:** every level and mini-game from start to end, saves and progression, an options
   page, key rebinding.
-- **Platforms and quality of life:** game controllers (XInput/SDL), widescreen and HUD scaling, per-user saves,
+- **Platforms and quality of life:** DirectInput-only controllers, widescreen and HUD scaling, per-user saves,
   texture-pack mods, a Linux / Steam Deck build on Vulkan.
 - **Installer:** `.nrg` images, an optional Start-menu shortcut, game controllers in the original.
 - **Releases:** continuous builds and tagged downloads.

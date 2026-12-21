@@ -25,7 +25,7 @@ StrawberryRE.exe --verify [DIR]
 StrawberryRE.exe --list <image | drive | folder>
 StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync] [--fullscreen]
                  [--renderer d3d11|vulkan] [--debug] [--skip-intro | --intro]
-                 [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]
+                 [--no-pad] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]
 ```
 
 `StrawberryRE.exe --help` lists them all.
@@ -91,10 +91,15 @@ file of a disc or image with its size and SHA-1, marked against the known disc.
 the installed data: the level with its scripts, the player, the NPCs, the tools, the mini-games, the sound, the voices
 and subtitles, the HUD and the menus. `--view LvlMenu` starts as the game does (logo videos, language page, save slots)
 and moves between levels as the game does. It is played with the keyboard, using the original's keys
-([INPUT.md](INPUT.md)); game controllers are not supported yet. It is a developer viewer, not the finished game: the
+([INPUT.md](INPUT.md)), or with an Xbox-type (XInput) controller (below). It is a developer viewer, not the finished game:
 some shadows, some particles, some objects and some camera motions are missing, and it has no settings
 page. [ROADMAP.md](../ROADMAP.md) Phase 5 lists what is left. Compare against the original before reporting a bug.
 
+- **Controller.** The first XInput controller connected, at any time: left stick or cross to walk and in the menus,
+  right stick for the camera, A to jump and confirm, X to use the dream, B back, LB / RB to change dream, Start to
+  pause ([INPUT.md](INPUT.md) §9). The buttons follow `general.cfg`'s joystick table. `--no-pad` ignores it.
+  Controllers that only speak DirectInput are not read. It has not been tried with a real controller yet: reports are
+  welcome.
 - **Renderer.** It draws through Direct3D 11, or Vulkan when D3D11 cannot start (`--renderer d3d11|vulkan` picks one,
   `--debug` turns on the API's validation). `--only sky|world|models` draws one part; `--no-models` leaves the models
   out.

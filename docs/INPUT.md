@@ -85,7 +85,25 @@ that is k − 1 (0x90 for k = 0), and the settings' keys pass through the same t
 For pad p into table i, set s: axis x (vtable `+0xc`) > 0 → action 1 with x, < 0 → action 0 with x; y (`+0x10`) > 0 →
 3, < 0 → 2; the second pair (`+0x14`) → 0x17 / 0x16, (`+0x18`) → 0x19 / 0x18. Then for the actions 0, 1, 3, 2, 4 ..
 16, when the button of (action, s) (`0x4501e0`, the code less 0x200) reads non-zero (vtable `+0x1c`), the action with
-−1 for 0 and 2, else 1. The pads are not ported (Phase 8 maps XInput onto the same actions).
+−1 for 0 and 2, else 1. Ported in `src/pad.c` (§9).
+
+**The pad object** (`0x484a70`, vtable `0x4bee94`, 0x80 bytes) is a DirectInput game controller (`EnumDevices` of class
+4, format `0x4bfc2c` = DIJOYSTATE2, cooperative level 9: exclusive, background):
+
+- P`+0xc` is the frame's DIJOYSTATE2 (`0x484c70`: Poll, then GetDeviceState). P`+0x60` holds eight axis slots, filled
+  (`0x4848c0`) with the axes the device has, in the order X, Y, Z, Rx, Ry, Rz, two sliders, each set to the range
+  ±4096 (`[0x4d2168]`). P`+0x5c` is 1 when slots 2 and 3 are filled.
+- **An axis** (`0x484d00`, `0x484cb0`): d = (int)(4096 × 0.3) = 1228 comes off either side and the rest is divided by
+  4096 − d, so −1..1 past a dead zone of 0.3. Vtable `+0xc` / `+0x10` read slots 0 / 1, `+0x14` / `+0x18` slots 2 / 3
+  (0 without P`+0x5c`). The second stick is thus the device's *third and fourth* axes: an Xbox controller under
+  DirectInput has its triggers there, not its right stick.
+- **A button** (`0x484e40`, the code less 0x200): 0..0x1f a button; 0x80..0x83 the hat's left, right, up, down
+  (`0x484ed0`, each held on its two diagonals too); 0x100..0x107 an axis's positive half and 0x108..0x10f its negative
+  half (`0x484fd0`); anything else 0.
+- The vibration (vtable `+8`, called from `0x454b80`) is an empty function on the PC.
+- **The controller mode does not switch the pads off.** Settings `+0x104` is only read in the capture mode
+  (`0x403f15`); step 3's `0x404b30` reads every pad found in every frame. (Read in the code; not tried with a
+  controller on the original.)
 
 ## 4. The keys (Settings::Load `0x44fdf0`)
 
@@ -174,7 +192,41 @@ language page to the main menu.
   [PLAYER_MOVE.md](PLAYER_MOVE.md) §12) and the tool switch 9 / 10 and tool 1's use 4 (ported 2026-12-06,
   [TOOLS.md](TOOLS.md) §7; `--press` takes `use`, `next` and `prev`) and the second stick's y on the follow camera
   (ported 2026-12-08, [CAMERA.md](CAMERA.md) §2; `--press` takes `camup` and `camdown`): tools 2..4 in use, the
-  camera's centre key and its pan keys (the feed reads 0xf and 0x10 for kind 9's camera only), the mini-games'
+  camera's centre key and its pan keys (the feed reads 0xc, 0xf and 0x10 for kind 9's camera only, which nothing sets,
+  so they do nothing in this game), the mini-games'
   movers.
-- The pads (§3.2) and the device at App`+0x10`.
+- The device at App`+0x10` (`0x485010`, the DirectInput mouse: a position kept within 640 × 480).
+- Controllers that only speak DirectInput (§9).
 - The input recorder `[App+0xb8]` and the capture mode (`0x40a0c0`).
+
+## 9. The controllers in the port
+
+`src/pad.c` (step 190). `pad_axis`, `pad_button` and `input_pad` are §3.2's code; what fills the pad is ours: the
+first connected **XInput** controller (`xinput1_4.dll`, loaded at run time; a new one is looked for every 2 s). It is
+read in every frame while the window has the focus, before the keyboard, into table 0. `--no-pad` leaves it out.
+
+| Controller | The pad's | With general.cfg's default Configuration 2 |
+|---|---|---|
+| left stick, or the cross all the way | axes 0, 1 | walk; the menus' cursor |
+| right stick | axes 2, 3 | the camera (0x16..0x19: the follow camera's height, MG_02's circle) |
+| A | button 2 | jump; confirm |
+| X | button 0 | use the dream |
+| B | button 3 | the menus' back |
+| Y | button 1 | (none) |
+| LB, RB | buttons 4, 5 | previous / next dream |
+| LT, RT | buttons 6, 7 | (none) |
+| Back | button 8 | action 8 |
+| Start | button 9 | pause |
+| the sticks pressed | buttons 10, 11 | (none); centre the camera, which does nothing (§8) |
+
+The numbers are those of the common DirectInput pads of the time, so general.cfg's Configuration 2 (Detect.exe's)
+applies to them. Not the original's: the right stick is always the second stick, the cross moves the first stick
+(unless a binding uses the hat, 0x280..0x283), and a button let go skips a video, as a key does.
+
+**Checked.** `build.bat padref`, then `build\padref.exe game\Strawberry.exe`: the original's sections are mapped at
+their address in a 32-bit process, and its `0x484090`, `0x4043a0` and `0x4840c0` run next to the port's on random pads,
+bindings and frame times: 1,000,000 frames, 7,225,511 actions down or let go, every field equal bit for bit (24,574
+entries differ in 100,000 frames with one wrong angle put in the port's hat). `--pad-press S:CONTROL[=V][:D][,..]`
+gives a controller's state to `--view`, in `--time` runs too: on Level_01 the stick or the cross all the way gives the
+arrow key's log byte for byte, a stick at −0.6 a slower walk, at −0.29 nothing; the logos, the language page, the menus and the
+pause answer to it in the window. **Not tried with a real controller** (none on the test machine).

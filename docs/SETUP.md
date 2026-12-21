@@ -35,7 +35,8 @@ Addresses `0x10xxxxxx` are in Setup.dll and `0x4xxxxx` are in Strawberry.exe.
   format from the bpp (32 or 16). Pick a mode the display has. The windowed shim presumably does not care, but that is
   not checked yet.
 - **Controller default = keyboard only** (`+0x144` = 1), even when a joystick is found. `--pad analog|digital` turns the
-  joystick on.
+  joystick on in Detect.exe's terms; the game itself reads every pad it finds whatever this says
+  ([INPUT.md](INPUT.md) §3.2).
 - Same `CoInitialize` trap as Woody: Setup's sound enumeration (`0x10001cb0`) gives up if COM is already initialised.
 
 ## 1. general.cfg field by field

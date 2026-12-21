@@ -8,7 +8,7 @@ files go into this repository or its releases.
 *Working name: StrawberryRE. Status (2026-12-09): Phases 0, 2, 3 and 4 done; Phase 1 done apart from the small
 items below; Phase 5 in progress (`StrawberryRE.exe --view LEVEL` draws the levels with their scripts running, through
 D3D11 or Vulkan);
-Phase 6 done apart from the sounds of classes not ported yet (the sound and the videos play); Phases 7–8 not started. Everything finished, with its findings and the step-by-step log, is in
+Phase 6 done apart from the sounds of classes not ported yet (the sound and the videos play); Phase 7 not started; Phase 8 begun (controllers). Everything finished, with its findings and the step-by-step log, is in
 [docs/workdone.md](docs/workdone.md). Assessment date: 2026-12-02.*
 
 ---
@@ -338,7 +338,10 @@ decompile → document the recipe → port → compare live with the tracer.
 
 ### Phase 8: Platform, quality of life, releases
 
-- [ ] XInput/SDL game controllers, keyboard rebinding, per-user saves (`%LOCALAPPDATA%`)
+- [x] XInput game controllers. *Done 2026-12-21, step 190 (`src/pad.c`, [docs/INPUT.md](docs/INPUT.md) §9): the
+      original's own pad code, equal bit for bit (`tools/padref.c`), fed from XInput. Left: a try with a real
+      controller, DirectInput-only ones, SDL with the Linux build*
+- [ ] Keyboard and controller rebinding, per-user saves (`%LOCALAPPDATA%`)
 - [ ] Widescreen/HUD scaling options, texture-pack mods (WoodyRE `texpack.c`)
 - [ ] CI (GitHub Actions: Windows + Linux builds, no data), tagged releases
 - [ ] Linux/Steam Deck build (`build.sh`, SDL2 window/input + the Vulkan backend), with the disc reader working on image
@@ -368,7 +371,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–188 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–190 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -437,7 +440,9 @@ type 200's faces stepped while unlisted: a fresh Level_02 run's faces now equal 
 (they stepped three times before the tick at 10, not twice), that frame runs before the tick at 0 under
 `--vm-frames`, and the gas jets tick in the load's frame and, from vmtrace's new `# U` lines (the files' P lines), in
 each of the page's machine-timed frames: Level_07's and Level_08's streams stay the original's (every puff of a
-Level_08 run equal), soundcmp Level_07 189 of 195. Next:
+Level_08 run equal), soundcmp Level_07 189 of 195. The report on 0.8.3 (hurt on a jump pad, the fading cut-outs'
+alpha test, the pickups' order, her standing in the air at Level_03's end) was step 189. Step 190 ported the pads
+(`0x4043a0` and the pad object `0x484a70`) and feeds them from XInput. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

@@ -66,6 +66,7 @@
 #include "splatbird.h"
 #include "dreamtank.h"
 #include "input.h"
+#include "pad.h"
 #include "text.h"
 #include "hud.h"
 #include "menu.h"
@@ -339,6 +340,8 @@ typedef struct Boot {
 
 /* a key of --press: action code from at seconds, one frame or hold seconds (src/view.c's parse_press) */
 typedef struct { double at; int code; double hold; int fired; } Press;
+/* a control of --pad-press: a button's XINPUT_GAMEPAD bit, or an axis or trigger k (0..5: lx, ly, rx, ry, lt, rt) at v */
+typedef struct PadPress { double at, hold; uint16_t bit; int k; float v; int fired; } PadPress;
 /* the value a key gives its action: -1 for left and up, as the keyboard's 0x404850 does; and for the second stick's
  * 0x16 and 0x18, which a pad's axis sets with its negative value (0x4043a0) */
 static float press_value(int code)
@@ -621,6 +624,8 @@ typedef struct {
     InputBindings keys;  /* Settings+0x104, +0x108 (Settings::Load 0x44fdf0) */
     Press *press;        /* --press, which the preroll (--time) runs tick by tick on the VM's time */
     int npress;
+    struct PadPress *pad_press;   /* --pad-press, in --time's ticks too */
+    int npad_press;
     int32_t (*gap)[2];   /* --vm-gaps: the original's run ticked its VM at gap[k][0], then next at gap[k][1] (its
                           * long frames: the music's start, the tracer); the times between run nothing (vm_gap) */
     int ngap;
@@ -3565,6 +3570,33 @@ static void press_set(World *w, int code)
         return;
     }
     input_set(&w->in, code, press_value(code));
+}
+
+/* --pad-press: the controls down at pt added to the controller's state x; 1 when one is */
+static int pad_press_state(PadPress *q, int n, double pt, PadX *x)
+{
+    int any = 0;
+    for (int i = 0; i < n; i++, q++) {
+        if (q->at > pt + 1e-9 || (q->hold > 0 ? pt >= q->at + q->hold - 1e-9 : q->fired)) continue;
+        q->fired = any = 1;
+        int16_t v = (int16_t)(q->v * 32767.0f);
+        if (q->k < 0) x->buttons |= q->bit;
+        else if (q->k == 0) x->lx = v;
+        else if (q->k == 1) x->ly = v;
+        else if (q->k == 2) x->rx = v;
+        else if (q->k == 3) x->ry = v;
+        else if (q->k == 4) x->lt = (uint8_t)(q->v * 255.0f);
+        else x->rt = (uint8_t)(q->v * 255.0f);
+    }
+    return any;
+}
+
+/* 0x404b30's pads: a controller's state into table 0 */
+static void pad_input(World *w, const PadX *x)
+{
+    Pad p;
+    pad_from_xinput(&p, x, &w->keys);
+    input_pad(&w->in, &w->keys, &p);
 }
 
 /* Type 325 (0x466a60, docs/TOOLS.md §6.4): its reset, slot 2 0x466ae0: the base reset 0x456840 (the fade and +8 bit
@@ -12059,10 +12091,13 @@ static void script_run(World *w, Script *sc, int32_t t)
             snd_set_time(sc->vm->time);
             continue;
         }
-        if (w->preroll && w->npress) {   /* --press in --time's ticks: an input frame (0x403e90) before each tick */
+        if (w->preroll && (w->npress || w->npad_press)) {   /* --press in --time's ticks: an input frame (0x403e90) before each tick */
             double pt = (sc->vm->time + 1) * 0.01;   /* the tick about to run: the original's update at VM time
                                                       * t sees the keys vmtrace.py --keys-vm holds from t */
             input_begin(&w->in, 0.01f);
+            PadX px;
+            memset(&px, 0, sizeof px);
+            if (pad_press_state(w->pad_press, w->npad_press, pt, &px)) pad_input(w, &px);
             for (int k = 0; k < w->npress; k++) {
                 Press *q = &w->press[k];
                 if (q->at <= pt + 1e-9 && (q->hold > 0 ? pt < q->at + q->hold - 1e-9 : !q->fired))
@@ -13712,6 +13747,45 @@ static int parse_press(const wchar_t *s, Press *out, int *n)
     return 0;
 }
 
+/* --pad-press S:CONTROL[=V][:D][,..]: a game controller's controls from S seconds (as --press counts them) for D
+ * seconds, else one frame, for tests without a controller. CONTROL: a, b, x, y, lb, rb, back, start, ls, rs, dup,
+ * ddown, dleft, dright; lx, ly, rx, ry (V -1..1, y up) and lt, rt (V 0..1), all the way without V */
+static int parse_pad_press(const wchar_t *s, PadPress *out, int *n)
+{
+    static const struct { const wchar_t *name; uint16_t bit; int k; } c[] = {
+        { L"a", 0x1000, -1 }, { L"b", 0x2000, -1 }, { L"x", 0x4000, -1 }, { L"y", 0x8000, -1 }, { L"lb", 0x100, -1 },
+        { L"rb", 0x200, -1 }, { L"back", 0x20, -1 }, { L"start", 0x10, -1 }, { L"ls", 0x40, -1 }, { L"rs", 0x80, -1 },
+        { L"dup", 1, -1 }, { L"ddown", 2, -1 }, { L"dleft", 4, -1 }, { L"dright", 8, -1 }, { L"lx", 0, 0 },
+        { L"ly", 0, 1 }, { L"rx", 0, 2 }, { L"ry", 0, 3 }, { L"lt", 0, 4 }, { L"rt", 0, 5 } };
+    while (*s) {
+        wchar_t *e;
+        PadPress q;
+        memset(&q, 0, sizeof q);
+        q.at = wcstod(s, &e), q.v = 1;
+        if (e == s || *e != L':' || *n >= MAX_PRESS) return -1;
+        s = e + 1;
+        size_t len = wcscspn(s, L",:="), i = 0;
+        while (i < sizeof c / sizeof c[0] && (wcslen(c[i].name) != len || _wcsnicmp(s, c[i].name, len))) i++;
+        if (i == sizeof c / sizeof c[0]) return -1;
+        q.bit = c[i].bit, q.k = c[i].k;
+        s += len;
+        if (*s == L'=') {
+            q.v = (float)wcstod(s + 1, &e);
+            if (e == s + 1 || q.k < 0 || !(q.v >= (q.k < 4 ? -1.0f : 0.0f) && q.v <= 1.0f)) return -1;
+            s = e;
+        }
+        if (*s == L':') {
+            q.hold = wcstod(s + 1, &e);
+            if (e == s + 1 || !(q.hold > 0)) return -1;
+            s = e;
+        }
+        if (*s == L',') s++;
+        else if (*s) return -1;
+        out[(*n)++] = q;
+    }
+    return 0;
+}
+
 /* 0x404120, App::Frame's key sequences (the table 0x4c57a0: a position, eight codes, a flag): the next code let go
  * (0x484260) moves a sequence on; else any other of the 26 codes let go or down (0x4841d0) puts it back to the start.
  * The first, left left up up right right down down, ends the level (0x4079f0(0.5)) unless App+0xe4 is 15 or 16
@@ -13879,6 +13953,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     float setpos_more[3][3];
     int nsetpos_more = 0;
     Press press[MAX_PRESS];
+    PadPress pad_press[MAX_PRESS];
+    int npad_press = 0, use_pad = 1, had_pad = 0, pad_was = 0;
     double run_t = 0;   /* seconds of the run, over every level: --press's clock */
     double shot_at = 0;  /* --shot-at: --shot and --q2d-dump at the first frame from these seconds of the run, not frame 2 */
     const wchar_t *menu_sync = NULL, *menu_raw = NULL;
@@ -13920,6 +13996,14 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             if (parse_press(argv[++i], press, &npress)) {
                 say_err(L"--press %ls: use S:KEY[:D][,S:KEY[:D]..], KEY left, right, up, down, enter, back, p, "
                         L"hold, use, next, prev or seq\n", argv[i]);
+                return 1;
+            }
+        }
+        else if (!wcscmp(a, L"--no-pad")) use_pad = 0;
+        else if (!wcscmp(a, L"--pad-press") && i + 1 < argc) {   /* a test: a controller's state */
+            if (parse_pad_press(argv[++i], pad_press, &npad_press)) {
+                say_err(L"--pad-press %ls: use S:CONTROL[=V][:D][,..], CONTROL a, b, x, y, lb, rb, back, start, ls, rs, "
+                        L"dup, ddown, dleft, dright, lx, ly, rx, ry (-1..1), lt or rt (0..1)\n", argv[i]);
                 return 1;
             }
         }
@@ -14486,6 +14570,7 @@ next_level:
         else {
             w.preroll = 1;
             w.press = press, w.npress = npress;   /* --press in the ticks of --time */
+            w.pad_press = pad_press, w.npad_press = npad_press;
             script_run(&w, &sc, VM_FIRST_JUMP + 1);   /* the first ticks (0, 10, 11) open the visibility pairs */
             if (w.have_vis)
                 say(L"%ls: %u .gel groups, %u sectors; the level's code opens %d group pairs\n", level, w.gel.ngroup,
@@ -14612,6 +14697,16 @@ next_level:
         run_t += dt;
         int released = ui.released;
         ui.released = 0;
+        /* the game controller, read only while the window has the focus (the original's pads are read in every frame
+         * too, whatever general.cfg's controller mode: 0x404b30) */
+        PadX gp;
+        memset(&gp, 0, sizeof gp);
+        int pad_on = use_pad && GetForegroundWindow() == hwnd && pad_poll(&gp, run_t);
+        if (pad_on && !had_pad) say(L"game controller found\n"), had_pad = 1;
+        pad_on |= pad_press_state(pad_press, npad_press,
+                                  !press_vm ? run_t : w.in_game && sc.vm && !boot.on ? sc.vm->time * 0.01 : -1, &gp);
+        if (pad_was & ~gp.buttons) released++;   /* a video is skipped by a button let go, as by a key */
+        pad_was = gp.buttons;
         if (boot.on) {   /* App+0 = 2: App::Frame 0x402224 runs App::BootStep alone; the level's clock stands */
             for (; next_press < npress && press[next_press].at <= run_t; next_press++) {   /* --press: a key let go */
                 released++;
@@ -14640,6 +14735,7 @@ next_level:
         {
             static uint8_t was[256];
             input_begin(&w.in, dt);
+            if (pad_on) pad_input(&w, &gp);   /* 0x404b30: the pads, then the keyboard */
             input_keyboard(&w.in, &w.keys, ui.dik);
             if (!(w.in_game && !w.paused) && was[0x1c] && !ui.dik[0x1c]) input_set(&w.in, ACT_JUMP, 1.0f);
             memcpy(was, ui.dik, sizeof was);
