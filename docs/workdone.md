@@ -455,7 +455,7 @@ from the original's frame lines under `--vm-frames` (step 187).
 ### Phase 6: Audio and video
 
 Moved here from the ROADMAP on 2026-12-21. The "sounds of the classes not ported yet" came with those classes: every caller of
-the sound event queue `0x456200` has its counterpart in `src/`, but her idle voice (`0x47d13d`, sound 0x6f: in the ROADMAP).
+the sound event queue `0x456200` has its counterpart in `src/`, the last one, her idle voice, since step 200.
 
 - [x] WAV music/voices (mmio-style chunk reader), `.rck` sound effects, 3D/stereo parameters as in DSound. *Done
       2026-12-06 ([docs/SOUND.md](SOUND.md), `src/sound.c`): the manager's voices, the events, the play helpers,
@@ -4667,3 +4667,11 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
       kept from starting. 60 s logs of the 15 levels byte-equal to step 198's. Level_01 without vsync: 3,576 frames a second,
       3,856 on D3D11. Not tried: an AMD or Intel GPU, an old machine, a VM, a remote session, the new CI step. The
       previous exe is out/b199/prev.exe.
+200. ~~Her voice while she stands idle (sound 0x6f; found by the audit of 2026-12-21).~~
+    Done 2026-12-21 ([docs/SOUND.md](SOUND.md) §3; src/player.c, src/player.h, src/view.c).
+    - **What.** The frame that takes her past 3 s of standing draws `rand() % 3`, and 0 queues event 0x6f, 2D (`0x47d13d`). The port
+      made the draw and dropped the sound. It is queued with her jumps' voices now, in the same frame.
+    - **Checked.** Level_07 against the original's recording: event 0x6f and its sample 0x75 at 4.50 s, the original's at 4.51.
+      60 s logs of the 15 levels: a voice at each fidget whose draw is 0 (ten on six levels) and at no other, a mixer
+      channel after it on Level_06, nothing else; the nine levels without one byte-equal to step 198's. Not checked by ear.
+      The previous exe is out/b200/prev.exe.

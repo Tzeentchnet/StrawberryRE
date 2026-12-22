@@ -5,7 +5,7 @@ Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, 
 [jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
 files go into this repository or its releases.
 
-*Working name: StrawberryRE. Status (2026-12-21, version 0.10.0, step 199): Phases 0 and 2 to 4 done, Phases 1, 5 and 6 done
+*Working name: StrawberryRE. Status (2026-12-21, version 0.10.0, step 200): Phases 0 and 2 to 4 done, Phases 1, 5 and 6 done
 apart from the small items below, Phase 7 (the whole game, checked from start to end) in progress, Phase 8 in progress
 (Linux is the big item left). Everything finished, with its findings and the step-by-step log, is in
 [docs/workdone.md](docs/workdone.md). Assessment date: 2026-12-02.*
@@ -232,10 +232,8 @@ menus. The original never draws its cartoon outlines and no script uses camera k
 ### Phase 6: Audio and video
 
 Done: the sounds, the music, the voices and the videos ([docs/SOUND.md](docs/SOUND.md), [docs/VIDEO.md](docs/VIDEO.md)).
-The port plays every sound event that the original's classes send, but one (found by the audit of 2026-12-21). Left:
+The port plays every sound event that the original's classes send. Left:
 
-- [ ] Her voice while she stands idle: the port draws the original's `rand() % 3` for it but does not play sound 0x6f
-      (`0x47d13d`; `player_idle` in `src/player.c`)
 - [ ] The DirectSound 3D pan is approximated, without doppler and cones ([docs/SOUND.md](docs/SOUND.md) §10, §11)
 
 ### Phase 7: Game logic (the long one)
@@ -292,7 +290,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–199 are done; their log is in [docs/workdone.md](docs/workdone.md) §7.
+Steps 1–200 are done; their log is in [docs/workdone.md](docs/workdone.md) §7.
 
 ### 7.1 To be tried
 

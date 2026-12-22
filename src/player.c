@@ -1055,7 +1055,7 @@ static void player_idle(Player *p, AnimCtl *c, const InsAnimState *s, const InsM
     if (first) {
         p->pick_seed = crt_rand_seed();
         p->picked = t;
-        crt_rand();   /* 0x41ffc0(3): 0 = the voice */
+        if (crt_rand() % 3 == 0) her_sound(p, 0x6f);   /* 0x47d13d: her voice, 2D */
         switch (p->tool) {
         case 1: p->fidget = crt_rand() % 2 ? 2 : 1; break;
         case 2: { uint32_t r = crt_rand() % 4; p->fidget = r == 1 ? 1 : r == 2 ? 2 : 3; break; }

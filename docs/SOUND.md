@@ -201,9 +201,10 @@ Who queues what (77 calls; those the port makes):
 | page 0x21's tally `0x477e07` | event 0x20 + its step's sample, played as a menu sound (§6) |
 | an NPC's step `0x462470` ([NPC.md](NPC.md) §5.1) | 0x34, the loop, once; stopped (`0x456240`) by its slot 18 `0x4626b0` when it leaves the frame's list |
 | its chatter `0x4630b0` | 53..56 (birds) or 57..59 (bats), 3D at the NPC, in bursts |
+| her idle clips `0x47d13d` ([FORMAT_ANI.md](FORMAT_ANI.md) §9) | 0x6f, 2D, when a fidget's `rand() % 3` is 0 (step 200) |
 
-The others (the player's moves, the tools, the mini-games, type 320's use of `0x4630b0`) wait on their
-classes (§11); type 321's (its bird's calls, 0x34 and 0xa, and its blots' 0x61..0x63) is ported since step 157
+The others (the player's moves, the tools, the mini-games, type 320's use of `0x4630b0`) are ported with their classes, all of
+them since step 200 (checked against the disassembly 2026-12-21); type 321's (its bird's calls, 0x34 and 0xa, and its blots' 0x61..0x63) is ported since step 157
 ([SPLATBIRD.md](SPLATBIRD.md)).
 
 ## 4. The play helpers and the animation events
@@ -474,8 +475,6 @@ slots compared; NPC.md §7):
 
 ## 11. Not ported
 
-- Her voice while she stands idle (`0x47d13d`: sound 0x6f when `rand() % 3` is 0). The port makes the draw, not the sound. All
-  the other callers of `0x456200` are ported with their classes (checked against the disassembly 2026-12-21).
 - The player's type-310 lock on footsteps (always off here).
 - The director's other modes: the player's 1 / 2, `0x4646e1`, `0x464aab`.
 - The stream's thread, the device lost, the DirectSound 3D doppler and cones.

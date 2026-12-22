@@ -8498,7 +8498,7 @@ static void town_game_tick_obj(World *w, Obj *o)
                 (uint32_t)(o - w->obj), g->state, g->n, g->done, g->bad, g->fade);
 }
 
-/* the sound events her jumps queued (Player.snd: 0x456200(id, 0), 2D) */
+/* the sound events her jumps and her idle clips queued (Player.snd: 0x456200(id, 0), 2D) */
 static void her_sounds(Player *p)
 {
     for (int i = 0; i < p->nsnd; i++) snd_event(p->snd[i], NULL, NULL);
@@ -8926,6 +8926,7 @@ static void class_tick(World *w, float now, int mode)
                 w->player.speed = 0;
                 w->player.walk = w->player.hurry = w->player.f29d = 0;
             } else player_update(&w->player, o->ctl, st, md, w->fdt, t, now);
+            her_sounds(&w->player);   /* her voice as she fidgets (0x47d13d) */
             player_smooth(w, now);   /* 0x4524db */
             if (w->animlog && w->tool_logx) {   /* SMX t ax[9] frame[9] dt: her axes and frame at 0x452ded */
                 fprintf(w->animlog, "SMX %d", t);
