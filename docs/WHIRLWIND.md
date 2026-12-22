@@ -113,7 +113,6 @@ middle. The loss's fade then respawns her as for the other kinds.
 ## 7. Not ported
 
 - The emitter's pause test (`[0x55a11c]`).
-- The hurt's conversion by the wand's table while `+0xd2c` runs (TOOLS.md §6.2), as for the other kinds.
 - Level_05's whirlwind 240 (flying, shown by volumes 87 and 88) and Level_06's and Level_08's were not traced; they
   run the same code with the scripts' settings.
 

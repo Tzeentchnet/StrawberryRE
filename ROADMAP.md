@@ -5,10 +5,9 @@ Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, 
 [jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
 files go into this repository or its releases.
 
-*Working name: StrawberryRE. Status (2026-12-09): Phases 0, 2, 3 and 4 done; Phase 1 done apart from the small
-items below; Phase 5 in progress (`StrawberryRE.exe --view LEVEL` draws the levels with their scripts running, through
-D3D11, Vulkan or D3D9);
-Phase 6 done apart from the sounds of classes not ported yet (the sound and the videos play); Phase 7 not started; Phase 8 begun (controllers). Everything finished, with its findings and the step-by-step log, is in
+*Working name: StrawberryRE. Status (2026-12-21, version 0.10.0, step 199): Phases 0 and 2 to 4 done, Phases 1, 5 and 6 done
+apart from the small items below, Phase 7 (the whole game, checked from start to end) in progress, Phase 8 in progress
+(Linux is the big item left). Everything finished, with its findings and the step-by-step log, is in
 [docs/workdone.md](docs/workdone.md). Assessment date: 2026-12-02.*
 
 ---
@@ -22,8 +21,8 @@ Phase 6 done apart from the sounds of classes not ported yet (the sound and the 
    no HKLM registry, no NSIS uninstaller, no admin rights.
 3. **Side-by-side install**: the original `Strawberry.exe` is installed (unmodified) in the same folder as the recomp, so
    it can still be run and used as the reference for traces and comparisons.
-4. **Modern renderer**: the recomp draws through **Direct3D 11** (primary on Windows), with **Vulkan** as a goal for
-   Windows and every other platform. **Direct3D 9 is a fallback only**, for machines without a D3D11 feature level 10_0
+4. **Modern renderer**: the recomp draws through **Direct3D 11** (primary on Windows), with **Vulkan** on
+   Windows as the second choice and for every other platform. **Direct3D 9 is a fallback only**, for machines without a D3D11 feature level 10_0
    GPU. The recomp never depends on D3DX or any DirectX redistributable (only on the `d3d11.dll`/`d3d9.dll`/`vulkan-1.dll`
    that come with Windows or the GPU driver).
 
@@ -90,7 +89,7 @@ The exe also references `TITLEGER.WAV` / `TITLESPA.WAV`, so German and Spanish e
 | Imports | `d3d9`, **`d3dx9_29.dll`** (`D3DXAssembleShader`, `D3DXAssembleShaderFromFileA`, `D3DXCreateFontA`), `DINPUT8`, `DSOUND` (ordinal 11 = `DirectSoundCreate8`), `WINMM` (mmio for WAV), `ole32` (COM, most likely DirectShow for the AVIs), `comdlg32` (developer level picker), `ADVAPI32` (registry read) |
 | Source paths in strings | `C:\EkoProject\CactusProject\CactusMessageHub\...`, `C:\EkoProject\StrawberryCode\Main\MainInit.cpp`, `MainLoad.cpp` |
 | Engine class names | `CCactusPCShaders`, `CCactusCameraMotionManager`, `CCactusInterpolator`, `CCCactusCameraMotion_Cinematic`, … |
-| VM | Same "EKO" script VM family as Woody (`Conflit: La version du compilateur est %d…`). The version number still needs checking |
+| VM | Same "EKO" script VM family as Woody (`Conflit: La version du compilateur est %d…`). *Checked (Phase 3): compiler version 6, as Woody's* |
 | Config | `general.cfg`; if it is missing, the game **runs `Detect.exe`** (`0x4018e3`, spawn) |
 | Saves | `game.sav`; `SavePos.bin` is a debug-only file (same as in Woody) |
 | Registry | Reads `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\`**`Garfield Saving Arlene`** (`0x409744`), a key copy-pasted from another game. `Setup.dll` reads `HKCU/HKLM\Software\Eko Software\The Gift`. Both show code shared across Eko titles |
@@ -159,6 +158,8 @@ siblings.
   StrawData\...                     files from DATA1.CAB: everything except other languages' Voices\<Lang>\ (Q7)
   install.json                      what was installed: source disc, language, voices, file SHA-1s
   saves\                            recomp saves (game.sav compatible format)
+  graphics.ini                      the recomp's graphics settings, written by its options menu
+  mods\textures\                    texture packs, if the player adds any (docs/TEXTURES.md)
 ```
 
 The installer never writes the registry, and the original does not need it: the key it reads (`0x409744`) only names its
@@ -205,7 +206,7 @@ Done ([docs/VM.md](docs/VM.md)), apart from:
 
 Done: every format reads byte-exact on all 16 levels. Left open:
 
-- [ ] `Mocap*.ani`: what the `CSTM` event types do
+- [ ] `Mocap*.ani`: what `CSTM` event type 6 does (0, 1 and 7 are answered: [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md) §7)
 - [ ] Blender export: the `.ins` inline animations and the animated materials
 
 ### Phase 5: Renderer
@@ -213,157 +214,59 @@ Done: every format reads byte-exact on all 16 levels. Left open:
 Backend priority: **D3D11 first**, then **Vulkan**, with **D3D9 only as a fallback**. The game code never calls a
 graphics API directly.
 
-- [x] **Render interface** (`src/render/rhi.h`, 32 pipelines; [docs/RENDER_STATES.md](docs/RENDER_STATES.md))
-- [x] **D3D11 backend** (`render_d3d11.c`, the default on Windows): feature level 11_0, with 10_0 as the lowest it
-      accepts. *Done 2026-12-06: all of `rhi.h`, flip-model swap chain, vsync/tearing, MSAA, borderless and exclusive
-      full screen (`--fullscreen`: the desktop's mode, taken again after Alt-Tab), and `--debug` prints the debug
-      layer's warnings and errors and a live-object report at exit: 0 on Level_01, 07 (MSAA 4), Garden, MG_03, the
-      menus and in exclusive full screen*
-- [x] **Shaders in HLSL, one source for every backend** (DXBC, SPIR-V, SM 2.0/3.0). *DXBC and SM 2.0 done
-      2026-12-06: all six programs the exe uses (`2bones_skin`, `SkinnedCartoon`, `straight`, `lightsource`, the inline
-      toon and outline) and the fixed-function paths in `src/shaders/game.hlsl`; `tools/shadercmp.py` runs each against
-      the original's vs.1.1 assembly, within 1.2 float32 ulps ([docs/FORMAT_VSH.md](docs/FORMAT_VSH.md) §10). SPIR-V
-      done 2026-12-07: the same file through DXC (`hlslc --spirv`), Vulkan sets and bindings under `__spirv__` only
-      (step 69).* The node programs on screen wait for a level that shows a type-4/5 node
-- [ ] **The game drawn in `--view`** (static world, visibility, models, animation, the player, NPCs, faces, dialogue,
-      fades, tools, voice timing, subtitles, HUD, the pickups, the menus' front end, the pause in a game and the
-      level requests with App::Frame's level change, Continue and the save pages, the end of a level, the end of the
-      game, the bonus area, all 44 menu pages, the game camera, the level's first frame and the input's action
-      tables with the keyboard ([docs/INPUT.md](docs/INPUT.md)), the four tools in use (tool 4, the butterfly
-      ride: [docs/TOOLS.md](docs/TOOLS.md) §10), type 320's swarm with her catch mode and the hurt (§6), tool 3's HUD (§9.4), the seeds
-      she drops and their flight ([docs/COLLECT.md](docs/COLLECT.md) §3.1, the mini-games' §3.2), the contacts' hurt (§6.2) and the NPCs'
-      ([docs/NPC.md](docs/NPC.md) §5.2), her
-      press-collision events and the ray ([docs/RAY.md](docs/RAY.md)), the mini-games' ride, forks and HUD
-      ([docs/MINIGAME.md](docs/MINIGAME.md)), the camera's shake and the second stick's part in the follow camera
-      ([docs/CAMERA.md](docs/CAMERA.md) §4.4, §2), her camera vector's place in the frame (§2, §8), the pickups' sparkles and the take's burst
-      ([docs/PARTICLE.md](docs/PARTICLE.md) §13), the frame's object list in `--time` runs and its order
-      ([docs/FORMAT_INS.md](docs/FORMAT_INS.md), List), the order within a sector (the clock's relink, §9), the
-      first frame under page 0x20 ([docs/VM.md](docs/VM.md) §5), the stencil shadow volumes (`0x429b90`,
-      [docs/RENDER_STATES.md](docs/RENDER_STATES.md) §4.1), the KeyFinder and the locks' lists and placements
-      ([docs/HUD.md](docs/HUD.md) §7), the dashboard's particles (§8), the subtitles' button icons and the cloud box's
-      portrait ([docs/TEXT.md](docs/TEXT.md) §3, §5), the dialogue cards' camera object (camera 0's holder,
-      [docs/DIALOG.md](docs/DIALOG.md) §2, §4), her loss, SaveAuto and her start again with the reset
-      list ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md) §14), the fade of her loss (type 210, §14.1, and its particles,
-      [docs/PARTICLE.md](docs/PARTICLE.md) §14), the gas jets (type 280: their puffs and the hurt of their cone,
-      [docs/GASJET.md](docs/GASJET.md)), the bonus collectors and their lock's sequence (type 22,
-      [docs/COLLECT.md](docs/COLLECT.md) §6), MG_02's game (types 70 and 71 and the sprite module,
-      [docs/TOWN.md](docs/TOWN.md)), the clouds (types 230–232: their puffs and the no-collide list,
-      [docs/CLOUD.md](docs/CLOUD.md)), the blowers (type 170: the wind that pushes her and its leaves,
-      [docs/WIND.md](docs/WIND.md)), the pinwheels (type 240 and their glitter, [docs/PINWHEEL.md](docs/PINWHEEL.md)), tool 4's
-      butterflies (its controller `+0xc78` and their sparkles, [docs/TOOLS.md](docs/TOOLS.md) §10.6), the
-      lightning marks and bags of icons (types 360 and 130, [docs/TOWN.md](docs/TOWN.md) §4.4), the butterfly areas
-      (type 302, [docs/TOOLS.md](docs/TOOLS.md) §10.7), the beehives (type 301 and their buzz, §10.8), the exploding
-      boxes (type 11, §10.9), the sound emitters (type 370, [docs/SOUND.md](docs/SOUND.md) §12), the instances' paths
-      (messages 10–12 and 17, [docs/FORMAT_INS.md](docs/FORMAT_INS.md) §4.1), the pickups' models left undrawn
-      ([docs/COLLECT.md](docs/COLLECT.md) §1), the swaying quads (type 220 away from the Garden,
-      [docs/SWAY.md](docs/SWAY.md)), her body drawn outside the list
-      ([docs/FORMAT_INS.md](docs/FORMAT_INS.md) §9), the objects the queries skip (message 115,
-      [docs/FADE.md](docs/FADE.md) §3), the fireflies (type 303, [docs/TOOLS.md](docs/TOOLS.md) §10.10), a long fall's hurt
-      ([docs/TOOLS.md](docs/TOOLS.md) §6.2), the platforms' motion along their paths and the soft presses with a path
-      ([docs/FORMAT_INS.md](docs/FORMAT_INS.md) §4.1), messages 1510..1512's FX ([docs/PARTICLE.md](docs/PARTICLE.md)
-      §22..24), the gift boxes and their butterfly (types 27 and 111, [docs/COLLECT.md](docs/COLLECT.md) §7), the power-ups (types
-      24..26: the shoe's speed, the bounce, the shield; [docs/COLLECT.md](docs/COLLECT.md) §8) and their FX
-      ([docs/PARTICLE.md](docs/PARTICLE.md) §26), the FX of the bonus collectors' locks (`0x494770`, §27), the StrawberryBox locks' glow (type 150's `+0x16c`, §5), the drops of tool 1 and the trail of tool 3 in her hand (her
-      controllers' particles, §28; [docs/TOOLS.md](docs/TOOLS.md) §2.1), tool 2's seeds between the box and her bag
-      (kind 2's throw and its particles, §29; [docs/TOOLS.md](docs/TOOLS.md) §2.2), tool 4's take-off's and landing's
-      spirals and sparkles (`0x49ba20`, §30), the wade's splash and the screen's splashes (`0x490350`, `0x495cf0`, §31), her
-      wade's steps (her animation event 6: its splash and ribbons, `0x48c180`, §32), what the NPCs carry and drop (type
-      270, the list of 302 sub-id 50 and the path's kinds 7 and 8, with the NPCs' clocks only while listed;
-      [docs/NPC.md](docs/NPC.md) §5.4), the splat bird and its blots on the screen (type 321,
-      [docs/SPLATBIRD.md](docs/SPLATBIRD.md), [docs/PARTICLE.md](docs/PARTICLE.md) §33), MG_04's dream tank (type 120,
-      [docs/DREAMTANK.md](docs/DREAMTANK.md), [docs/PARTICLE.md](docs/PARTICLE.md) §34), the whirlwind (type 102, her
-      hurt and loss of kind 4 and its spin; [docs/WHIRLWIND.md](docs/WHIRLWIND.md), [docs/PARTICLE.md](docs/PARTICLE.md)
-      §35), the NPCs' butterfly mode (what the wand makes of an NPC, [docs/NPC.md](docs/NPC.md) §5.5), the frame's two
-      passes and where the objects go in them (before the world, after the shadows, after the second blended world,
-      after the depth clear: [docs/RENDER_STATES.md](docs/RENDER_STATES.md) §2.1), the lists before the camera's first
-      motion (from (0, 0, 0), [docs/NPC.md](docs/NPC.md) §5.2) are done; see
-      workdone.md Phase 5 and steps 23–57, 60, 62–67, 70–95, 115, 116–159, 165, 167, 168, 170). Left:
-      - the other objects the classes move themselves; Level_04's object 896, in the original's list at time 0 and
-        not in the port's ([docs/NPC.md](docs/NPC.md) §8)
-      - the rand() draws that keep a stream off the original's: the census of step 129 (`tools/randcount.py`, 30 s
-        of each level) has none left unported since step 158; the confirm page's panel sparkles (`0x44eba0`) draw a
-        machine-timed number, so MG_04's dreams differ from a free run of the original (docs/DREAMTANK.md §8)
-- [x] Any resolution/aspect, uncapped frame rate with fixed game logic. *Done 2026-12-21: any window size and shape since
-      steps 192 and 194 ([docs/HUD.md](docs/HUD.md) §11); since step 198 the game steps every 0.01 s the same way at any
-      frame rate, and the draw goes between the last two steps ([docs/FRAME_RATE.md](docs/FRAME_RATE.md)).*
-- [x] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1, `vulkan-1.dll` loaded at run time (no SDK needed to
-      build or run). Pipelines built ahead of time from the closed list above, with a pipeline cache on disk. This is
-      the main path for Linux/Steam Deck and other platforms. *Done 2026-12-07 on Windows (step 69): all of `rhi.h`,
-      `--view --renderer vulkan`; plain render passes rather than dynamic rendering (one path for every 1.1 driver; a
-      pass that loads and stores can be split anywhere, which is all this renderer needs). `tools/backendcmp.py`:
-      Level_01, Level_07, Garden, MG_03 and the menus within 1/255 of D3D11 but for 0–3 pixels (MSAA 4: 0.01 %, edge
-      samples); the validation layer: 0 messages there and through full screen, resize, minimize and close.* Left:
-      a window surface other than Win32 (with the Linux build below), a check on an AMD/Intel GPU (the D32S8 path),
-      `VK_EXT_full_screen_exclusive` if a borderless window turns out not to be enough
-- [x] **D3D9 fallback** (`render_d3d9.c`): only used when neither D3D11 nor Vulkan starts (very old GPUs/drivers, some
-      VMs/remote sessions). Plain `d3d9.dll` with shaders compiled ahead of time, **no D3DX**. It isn't required for
-      feature parity, and new effects may be D3D11/Vulkan-only. *Done 2026-12-21, step 199
-      ([docs/RENDER_STATES.md](docs/RENDER_STATES.md) §11): all of `rhi.h` on Direct3D 9Ex; the 15 levels and the menu equal
-      D3D11's but for a few edge pixels. Left: a try on an old machine, a VM or a remote session*
-- [x] Backend choice: automatic (D3D11 → Vulkan → D3D9), `--renderer d3d11|vulkan|d3d9` for a run, `Renderer=` in
-      `graphics.ini` for good. *Done 2026-12-07 and, with D3D9, step 199. The backends are compared with the game
-      (`tools/backendcmp.py`) and without its data (`tools/rhitest.c`, also in the CI: not run there yet)*
+Done: the render interface, the three backends (D3D11, Vulkan, D3D9) and the choice between them, the shaders, any
+window size and frame rate, and the game drawn in `--view` with its scripts, characters, particles, shadows, HUD and
+menus. The original never draws its cartoon outlines and no script uses camera kinds 1, 4, 7, 8 and 9 (steps 161 and
+163), so there is nothing to port there. Left:
+
+- [ ] The small paths under "Not ported" in the system notes (`docs/*.md`): mostly code that no script of the 16 levels
+      reaches. The ones that can show: the soft presses' world collision and bounce sounds
+      ([docs/SOFT_PRESS.md](docs/SOFT_PRESS.md) §7), the dynamic floor list but for the dream plant, her idle count after
+      a bumper ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md) §11)
 - [ ] With antialiasing, the 2D's first row and column are half covered: a slightly brighter line at the top and left of the
       menus, on every backend ([docs/RENDER_STATES.md](docs/RENDER_STATES.md) §12)
+- [ ] Vulkan: a window surface other than Win32 (with Phase 8's Linux build); `VK_EXT_full_screen_exclusive` if a
+      borderless window turns out not to be enough
+- [ ] Tries on other hardware: §7.1
 
 ### Phase 6: Audio and video
 
-- [x] WAV music/voices (mmio-style chunk reader), `.rck` sound effects, 3D/stereo parameters as in DSound. *Done
-      2026-12-06 ([docs/SOUND.md](docs/SOUND.md), `src/sound.c`): the manager's voices, the events, the play helpers,
-      the scripts' 1120..1122 and 1701..1756, the music director, both streams with their ramps, the menus', the
-      animation events', the pickups' and the voice lines' sounds, the pause, the NPCs' loop and chatter. Left: the
-      sounds of the classes not ported yet (the player's moves, the tools), the DirectSound 3D pan
-      (approximated)*
-- [x] Cinepak + MS-ADPCM AVI player (`Videos\%d.avi`), skippable. Same sequence as the original (`0x401f20`, Phase 1
-      item 4): logos 0–3 until one is missing, then the story videos 10 and 20 later on, with an option to skip the logos.
-      *Done 2026-12-06 ([docs/VIDEO.md](docs/VIDEO.md)): `src/avi.c` decodes all six files exactly as Windows' own
-      codecs do (`tools/videocmp.py`: every pixel and sample), `src/video.c` is the player object, `--view` runs App's
-      state 2 (the logos before the language page, the bonus area's trailer, a key to skip after 60 frames,
-      `--skip-intro` / `--intro` and the shim's `SkipIntro`)*
-- [x] Audio backend: WASAPI/XAudio2 (or SDL2 audio on other platforms). *Done 2026-12-06: `src/audio.c`, WASAPI shared
-      mode (float stereo 48 kHz, event-driven, its own thread) and a 40-channel mixer; `--mute`, `--sound-wav`*
+Done: the sounds, the music, the voices and the videos ([docs/SOUND.md](docs/SOUND.md), [docs/VIDEO.md](docs/VIDEO.md)).
+The port plays every sound event that the original's classes send, but one (found by the audit of 2026-12-21). Left:
+
+- [ ] Her voice while she stands idle: the port draws the original's `rand() % 3` for it but does not play sound 0x6f
+      (`0x47d13d`; `player_idle` in `src/player.c`)
+- [ ] The DirectSound 3D pan is approximated, without doppler and cones ([docs/SOUND.md](docs/SOUND.md) §10, §11)
 
 ### Phase 7: Game logic (the long one)
 
-Much of it was ported under Phase 5's `--view` item; [docs/workdone.md](docs/workdone.md) Phase 7 lists, item by
-item, what that covers. Order chosen so that each step is playable:
+In progress. Nearly all of it was ported under Phase 5, since the picture cannot be checked without the logic that moves it:
+`--view LvlMenu` plays from the logos to the end of the game. [docs/workdone.md](docs/workdone.md) Phase 7 lists what
+each item covers. Nobody has yet played it from start to end and checked it. Left:
 
-1. [ ] Boot flow: logos/videos → `LvlMenu` (menus, language, difficulty 1–5, save slots `game.sav`)
-2. [ ] `Garden` (hub) + player controller, follow camera, collision (press nodes only, never hulls, animated root for
-       distances: all from WoodyRE's notes)
-3. [ ] `Level_01`…`Level_08` (Strawberry Land, Dream Land, Dream Factory): NPCs + NPC paths, camera motions
-       (`CCactusCameraMotion*`), cinematics, collectibles, voices
-4. [ ] Mini-games `MG_01`…`MG_06`: Dreamboat ×2, Town (finding code), Butterfly, Dream building, Car Race
-       (`SET_CAMERA_MOTION_RACE`)
-5. [ ] Results/save/progression; `general.cfg` options page; controls rebinding
+1. [ ] Boot flow: the game as its own start (a double-click still starts the original; the new engine is `--view LvlMenu`)
+2. [ ] `Garden`, the player, camera and collision: the last frames that drift on fresh runs (§7.2 items 1 and 2)
+3. [ ] `Level_01`…`Level_08`: a checked play-through of each
+4. [ ] Mini-games `MG_01`…`MG_06`: a checked play-through of each; whether the game runs the machine's real frames, on which
+       MG_05's stop depends (§7.2 item 5)
+5. [ ] Results, saves and progression checked over a whole game. *The options, graphics and controls pages are done (steps 191
+       to 194)*
 
-Each feature gets a doc (`docs/<SYSTEM>.md`) and a `docs/TODO.md` row with its status, using the WoodyRE method:
-decompile → document the recipe → port → compare live with the tracer.
+Each feature gets a doc (`docs/<SYSTEM>.md`), using the WoodyRE method: decompile → document the recipe → port → compare
+live with the tracer.
 
 ### Phase 8: Platform, quality of life, releases
 
-- [x] XInput game controllers. *Done 2026-12-21, step 190 (`src/pad.c`, [docs/INPUT.md](docs/INPUT.md) §9): the
-      original's own pad code, equal bit for bit (`tools/padref.c`), fed from XInput. Left: a try with a real
-      controller, DirectInput-only ones, SDL with the Linux build*
-- [x] Keyboard and controller rebinding. *Done 2026-12-21, step 191 (`src/controls.c`, [docs/INPUT.md](docs/INPUT.md)
-      §10): `--controls`, "Keys..." in the install window, `--config --key / --button`, on `general.cfg`'s own tables.
-      From inside the game: step 192*
-- [x] Settings in the game's own menus. *Done 2026-12-21, step 192 ([docs/MENU.md](docs/MENU.md) §11): Options leads to
-      Graphics (resolution, full screen, vsync, antialiasing) and Controls (keys and buttons), in the four languages.
-      The game's hint texts name the player's keys, or the controller's buttons: step 193
-      ([docs/TEXT.md](docs/TEXT.md) §4.1)*
+Done: XInput controllers, rebinding, settings in the game's menus, wide screens and the HUD's size, texture packs, the
+frame rate, CI. Left:
+
+- [ ] Controllers that only speak DirectInput; SDL with the Linux build
 - [ ] Per-user saves (`%LOCALAPPDATA%`): put off for now (decided 2026-12-21)
-- [x] Widescreen/HUD scaling options. *Done 2026-12-21, step 194 ([docs/HUD.md](docs/HUD.md) §11): the HUD and the menus
-      keep their shape on any screen; the HUD's layout (wide, 4:3, stretched) and size (75 to 150 %) in the game's Graphics
-      page*
-- [x] Texture-pack mods. *Done 2026-12-21, step 195 (`src/texpack.c`, [docs/TEXTURES.md](docs/TEXTURES.md)): PNGs of any
-      size in `mods\textures`, `--dump-textures` to start from, `--no-mods`*
-- [x] CI (GitHub Actions: Windows + Linux builds, no data), tagged releases. *Done 2026-12-21, step 197
-      (`.github/workflows/build.yml`, [docs/BUILDING.md](docs/BUILDING.md) §1.1): the exe on Windows, the portable parts on
-      Linux, `tools/disctest.py` on both. Started by hand only. Left: the first release made from a tag*
-- [ ] Linux/Steam Deck build (`build.sh`, SDL2 window/input + the Vulkan backend), with the disc reader working on image
-      files. *The disc reader builds for Linux since step 196 (`build.sh`, `src/disc/osfile.c`). Left: the installer around
-      it, the window, the input and the sound; put off while there is only a Windows machine to try them on*
+- [ ] CI: the first run with `rhitest` (step 199), and the release job. Runs are started by hand only; the releases so far were
+      built and published from the development machine ([docs/BUILDING.md](docs/BUILDING.md) §1.1)
+- [ ] Linux/Steam Deck build (`build.sh`, SDL2 window/input + the Vulkan backend). *The disc reader builds for Linux since step
+      196. Left: the installer around it, the window, the input and the sound; put off while there is only a Windows machine
+      to try them on*
 - [ ] Later / optional: other targets (the issue #6 reporter is working on a Vita port; coordinate rather than duplicate)
 
 ---
@@ -375,7 +278,7 @@ decompile → document the recipe → port → compare live with the tracer.
 | The 2007 engine diverges more from Woody than the strings suggest (C++ class hierarchy, new message ids) | Less reuse, slower Phases 3–7 | Diff early (Phase 3), trust the tracer over the docs |
 | D3D9 shader-path details (vertex declarations, texture stage states) | Visual mismatches | Log the D3D9 calls of the original with the tracer or an API proxy `d3d9.dll` in the local folder |
 | Only one disc revision available (FR/Nordic) | Manifest covers one release | "Unverified" install mode; ask the community for the EN/DE/ES discs and Garfield/The Gift binaries |
-| Three render backends triple the renderer work | Slower Phase 5 | D3D11 first and complete; Vulkan only after the game is playable on D3D11; D3D9 kept minimal; a shared render interface with a closed pipeline list |
+| Three render backends triple the renderer work | Slower Phase 5 | A shared render interface with a closed pipeline list. *All three done (step 199); `tools/rhitest.c` and `tools/backendcmp.py` keep them equal* |
 | Matching D3D9-era look (fixed-function stages, alpha test, fog, gamma) on D3D11/Vulkan | Visual differences | Log the original's render states; screenshot comparisons against the original exe running in the same folder |
 | Original exe needs registry/admin for something not found yet | Side-by-side goal weakened | Per-user shim or launcher; never touch HKLM |
 | Licensing of reused code | — | GPL-3.0-or-later, provenance headers, never commit game data |
@@ -389,83 +292,21 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–199 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
-2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
-(the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
-before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
-from her start) step 138, that she kept her seeds after a long fall step 141, that the leaf platforms still did
-not move step 142, that collecting gift boxes did nothing step 145, and that her movement jittered and the speed-up
-shoe did nothing step 146; the power-ups' FX followed in step 147, the locks' sequence's FX in step 148. The report
-of 2026-12-14 (silent jump pads, no balance on narrow ground, a skipped cutscene's dialogue going on, Level_01's loud
-water) was step 149; the StrawberryBox locks' glow followed in step 150, tools 1 and 3's particles in step 151, tool 2's seeds in step
-152, tool 4's take-off and landing in step 153, the wade's splashes in step 154, her wade's steps in step 155, what
-the NPCs carry and drop in step 156, the splat bird (type 321) and its blots in step 157, MG_04's dream tank (type
-120) in step 158, the whirlwind (type 102) in step 159; step 160 found that the NPCs' `0x463ef0` is not a caller
-of her hurt, step 161 that the original never draws its cartoon outline, step 162 that no shadow comes
-through a parent or her second body, step 163 that the camera kinds 1, 4, 7, 8 and 9 never show.
-Step 164 found type 11's bit 0x800 unread and its messages 342..344 and 346 unsent; step 165 ported the menus'
-particles (the music page's notes, the tally's seed burst) and found list V and 1512's list-B mode unused; step 166 found that the objects "made at run time" are the
-`.ins` cameras, which the loader attaches and which do nothing. Step 167 ported the NPCs' butterfly mode (the wand's
-conversion of an NPC). Step 168 found that MG_02's "fog" is the frame's order: plain objects are drawn before the
-world and the blended world twice, the casters after the shadows and the dialogue cards after a depth clear. The
-report on 0.6.0 was step 169: the clipped portraits were step 168's; the unlocked characters (`0x451ba0`'s swap
-and her box's look), the opening's missing characters (message 1190), her moving while a gate opened (the VM's hold
-skips her update) and the dropped seeds' sparkles (slot 33's `+0x174`) were ported; the held item did not
-reproduce. Step 170 took her shadow away during the VM's hold and built the lists before the camera's first motion
-from (0, 0, 0), as the original: Level_04 steps 3 of its 31 NPCs there, Level_05 none. Step 171 ported the pose
-cache and the kept sphere (a still object is posed and relinked once, not every frame), her re-cell once a frame and
-her tools' tick before the list: Level_04's lists hold the original's objects at every walk (896 is a camera).
-Step 172 ported the camera feed's ray (`0x44c9bf`) and the hold it puts on the scenery in the way (slot 31
-`0x4568f0`, message 1201's flag 4: the mini-games' and Level_06's objects fade to a quarter between the camera and
-her); with it Level_04's lists equal the original's, order included, from 0.10 s. Step 173 found that the soft
-presses' order flips with every frame, so in the original it follows the machine-timed count of page 0x20's frames,
-and counted the port's tick 9 under the page as a frame. Step 174 ported the sphere cull's last pose and the blowers'
-speed (type 170 is posed and relinked while in view) and read the original's list at its walk, not after its VMFrame
-(one frame later): a fresh Level_03 run's lists equal the original's, order included, and the others differ only in
-the parity of the groups posed every frame, which is the machine's. Step 175 sorted the 98 readers of the game's dt
-`[0x55a110]` by where they run: what runs before Game::Frame stores it (her face, the wand list, tool 3's HUD, the
-walk's box, respawn clocks, seeds and motes, the swarm, the dialogue, the ambience) now steps by the frame before's,
-and her update by the load's 0.1 s in the frame after it: her face's dt and blink timer equal the original's in every
-frame of a fresh Garden run. Step 176 ported type 326, the wand's planters that come back (slot 6 `0x4606b0`, one of
-those readers): out with their FX and sound the first frame they are listed, shut and back again after the wand's
-conversion, which can then take them again. Step 177 ported type 300, the dandelions (`0x4979c0` and its seeds'
-`0x497760`): the Garden's three by volume 72 and Level_01's twelve blow their seeds and stay bald, as the
-original's. Step 178 ported type 160, the spray of rings that message 420 starts (`0x499860` and its update
-`0x4999a0`): Level_07's three at the end of the level and MG_05's two by volume 572, with its sound while in view;
-`--send T:ID,ARG,..` queues a script message for tests. Step 179 ported type 340, the Garden's twelve gift stands
-(`0x4643b0`, the last reader of the game's dt not ported): the seeds buy the friends, the video, the recipes and the
-songs there, with the friend's card and lines, the price at the top right, the seeds' flights and the sparkle
-`0x493ce0` (which tool 2's planting throws too). The report of 2026-12-16 (the rides never failed when their time ran out) was
-step 180: the scripts' poll of the time, message 348, had been dropped. Step 181 gave the load's frame on the
-Garden, MG_01 and MG_06 the original's game dt: 0 for the walk's readers in it, and its 0.1 s once for the pool,
-the interpolators and her loss clock after the tick at 0. The report of 2026-12-16 (she stayed in the fall after
-jumping up onto a moving cloud, even off it) was step 182: a ray that starts inside an object's press node leaves the
-plane global `0x4ec1e0` as it was, which the port had zeroed. Step 183 gave that load frame's readers of its own dt
-its 0.1 s once (the walk's in tick 9, the HUD's clocks and the voice lines after the tick at 0): the rides' HUD
-clock equals the original's in every frame. Step 184 gave facecmp a frame replay (FT lines, `--face-log`): it found
-the load frame's 0.1 s one ulp short (`10 × 0.01f`), `0x402d10` (the HUD, the voice lines) run before the tick that
-ends its frame instead of after it, and the talking mouth's timer on the game's dt instead of the frame's own: a fresh
-Garden run's face steps now equal the original's in all 1,293 frames, and voicecmp's events on its frames. Step 185
-gave dialcmp a frame replay (DX lines, `--dial-log`): the cards' every placement equals the original's on fresh runs
-of seven levels, and it found that the handlers' `fild` × 0.01f keeps a script's 99999999 exact where the port rounded
-it to a float first (`eko_arg_k`). Step 186 drew the cards and the loss's cones only in the frames
-they are placed (`+0x78` = 10 after the placer's own draw, which the render loop's slot 3 skips above 0.98). Step 187
-put the original's rand() seed and the page panel's draws in vmtrace's `# F` lines: under `--vm-frames` the viewer
-makes the panel's machine-timed draws, takes the seed at its tick at 0 and reports where the streams part (`VFRAND`).
-It found the HUD's step under the page's last frame, the NPCs' chatter on the frame's own dt, the bumper's sound and
-type 200's faces stepped while unlisted: a fresh Level_02 run's faces now equal the original's in every step. Step
-188 put the level's first frames in the original's order: under the page the NPCs' first step is the closing frame's
-(they stepped three times before the tick at 10, not twice), that frame runs before the tick at 0 under
-`--vm-frames`, and the gas jets tick in the load's frame and, from vmtrace's new `# U` lines (the files' P lines), in
-each of the page's machine-timed frames: Level_07's and Level_08's streams stay the original's (every puff of a
-Level_08 run equal), soundcmp Level_07 189 of 195. The report on 0.8.3 (hurt on a jump pad, the fading cut-outs'
-alpha test, the pickups' order, her standing in the air at Level_03's end) was step 189. Step 190 ported the pads
-(`0x4043a0` and the pad object `0x484a70`) and feeds them from XInput. Step 191
-added the controls window (`--controls`), which changes the keys and buttons in `general.cfg`, and
-step 192 put them and the graphics in the game's own options menu. Step 193 made the game's hints name the player's
-own keys, or the controller's buttons, step 194 kept the 2D's shape on wide screens, and step 195 added texture packs. Step 196
-made the disc reader portable, with its own LZX decoder in place of `cabinet.dll`, and `.nrg` images; step 197 added the CI;
-step 198 freed the frame rate, step 199 added the Direct3D 9 fallback. Next:
+Steps 1–199 are done; their log is in [docs/workdone.md](docs/workdone.md) §7.
+
+### 7.1 To be tried
+
+Written and checked here, but only on one Windows 11 machine with an NVIDIA GPU and simulated controller input:
+
+- [ ] a real XInput controller, also with keys and buttons changed; the original with changed keys
+- [ ] a play-through from start to end, also with a texture pack
+- [ ] an AMD or Intel GPU (Vulkan's D32S8 path; Direct3D 9)
+- [ ] Direct3D 9 on what it is for: an old machine, a virtual machine, a remote session
+- [ ] Windows 10; screens at other rates than 144 Hz, and wider than 21:9
+- [ ] another edition of the disc, and a `.nrg` image that Nero wrote
+- [ ] a native reader for the Danish, Norwegian and French words of our own menus
+
+### 7.2 Exactness against the original
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

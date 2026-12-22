@@ -84,17 +84,17 @@ menus, levels, scripts, player, NPCs, tools and mini-games, with sound, voices, 
 through Direct3D 11, Vulkan or Direct3D 9, played with the keyboard or an XInput controller. Its options menu also
 sets the graphics, the keys and the controller's buttons, it takes texture packs
 ([docs/TEXTURES.md](docs/TEXTURES.md)), and it runs smoothly at any frame rate and window shape
-([docs/FRAME_RATE.md](docs/FRAME_RATE.md)). Missing: the cartoon outlines, the shadows, most particles,
-some objects and camera motions, and there is no checked play-through from start to end. Expect it to look and behave wrong in places. Bug reports are welcome; compare against the original
-before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
+([docs/FRAME_RATE.md](docs/FRAME_RATE.md)). It goes from the logos to the end of the game, but nobody has yet
+played and checked it from start to end, so expect it to look or behave wrong in places. Bug reports are welcome; compare
+against the original before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
 
 ### Planned
 
-- **The renderer finished:** the cartoon outlines, shadows and particles, and a Direct3D 9 fallback for old GPUs.
-- **The whole game in the new engine:** every level and mini-game from start to end, saves and progression, an options
-  page.
-- **Platforms and quality of life:** DirectInput-only controllers, per-user saves,
-  a Linux / Steam Deck build on Vulkan.
+- **The whole game in the new engine:** every level and mini-game, the saves and the progression played and checked from
+  start to end, then the new engine as what a double-click starts.
+- **Platforms:** a Linux / Steam Deck build on Vulkan; controllers that only speak DirectInput.
+- **Tries on other machines:** a real controller, AMD and Intel GPUs, Windows 10, old PCs. You can help: the list is in
+  [ROADMAP.md](ROADMAP.md) §7.1.
 - **Installer:** an optional Start-menu shortcut, game controllers in the original.
 
 The plan, phase by phase, is in [ROADMAP.md](ROADMAP.md); what is done, with its findings, is in

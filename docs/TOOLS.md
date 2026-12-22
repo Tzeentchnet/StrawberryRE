@@ -260,7 +260,7 @@ rescale's threshold 2.0), the half turn 53, a scripted walk 52.
 Her slot 36 with a hit {obj, …, 1.0, kind, index}. Refused in state 2 (`+0x25c`), while a push runs (S`+0x110` =
 `+0x75c` > 0), with `[0x534cfb]` (a debug flag), while the lock `+0x2f8` runs or with tool 3's sequence on
 (`+0xcf0`); kind 4 (type 102's, [WHIRLWIND.md](WHIRLWIND.md) §4) only by state 2 and the debug flag. With an
-object in the hit and `+0xd2c` running (a clock `0x454e60` sets, from type 26's `0x46e170`; not ported) the object
+object in the hit and `+0xd2c` running (a clock `0x454e60` sets, from type 25's `0x46e170`; [COLLECT.md](COLLECT.md) §8) the object
 is converted through the wand's table (`0x4560c0`, `0x455de0`, §9) and she is not hurt. Kinds 0 (the swarm's, the NPCs' contact: [NPC.md](NPC.md) §5.2, and the gas jets' cone: [GASJET.md](GASJET.md) §7) and 2 (the contacts', below), the switch
 `0x454130`:
 
@@ -1181,9 +1181,9 @@ build drew none of them.
 ## 11. Open
 
 - The outfits (`+0xba4`) beyond the plant's mask and the wand's key set; outfit 4's ray (§7.3); tool 3's glows
-  (§9.5); tool 4's particles (§10.4). Tool 3's HUD timed by the frames' dt, as the original's (§9.6).
-- The hurt's other kinds: who sends kinds 1, 3, 4 (the slot-36 calls not ported: `0x45b2c0`, type 102's `0x463310`,
-  type 70's `0x46c210`; the NPCs' `0x463ef0` is not one, [GASJET.md](GASJET.md) §10); `+0xd2c`'s conversion (§6.2).
+  (§9.5). Tool 3's HUD timed by the frames' dt, as the original's (§9.6).
+- The hurt's kind 3: no sender found. Kind 1 is type 70's ([TOWN.md](TOWN.md) §2), kind 4 type 102's
+  ([WHIRLWIND.md](WHIRLWIND.md) §4); `0x45b2c0` never runs and the NPCs' `0x463ef0` is no sender ([GASJET.md](GASJET.md) §10).
 - Type 325's return checked against the original (§6.4).
 - The rest of the dynamic list (§7.4).
 - Where her matrix's quaternion comes from (§4), and whether a slope tilts it.

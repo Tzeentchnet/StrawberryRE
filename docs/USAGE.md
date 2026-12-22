@@ -32,7 +32,8 @@ StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--fov DEG] [-
                  [--no-pad] [--no-mods] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]
 ```
 
-`StrawberryRE.exe --help` lists them all.
+`StrawberryRE.exe --help` lists them too, and `--version` prints the version. The options that the comparison tools use
+(`--time`, `--anim-log`, …) are described with the systems they check.
 
 ## 3. `--install`
 
@@ -106,8 +107,8 @@ file of a disc or image with its size and SHA-1, marked against the known disc.
 the installed data: the level with its scripts, the player, the NPCs, the tools, the mini-games, the sound, the voices
 and subtitles, the HUD and the menus. `--view LvlMenu` starts as the game does (logo videos, language page, save slots)
 and moves between levels as the game does. It is played with the keyboard, using the original's keys
-([INPUT.md](INPUT.md)) or your own (§5), or with an Xbox-type (XInput) controller (below). It is a developer viewer, not the finished game:
-some shadows, some particles, some objects and some camera motions are missing. [ROADMAP.md](../ROADMAP.md) Phase 5 lists what is left. Compare against the original before reporting a bug.
+([INPUT.md](INPUT.md)) or your own (§5), or with an Xbox-type (XInput) controller (below). It is a preview, not the finished game:
+it goes from the logos to the end, but nobody has yet played and checked it from start to end. [ROADMAP.md](../ROADMAP.md) §4 and §7 list what is left. Compare against the original before reporting a bug.
 
 - **Starting it.** In PowerShell a program of the current folder needs `.\` in front:
   `.\StrawberryRE.exe --view LvlMenu`. The game is looked for next to the exe, in `%LOCALAPPDATA%\StrawberryRE`, in
@@ -141,6 +142,7 @@ some shadows, some particles, some objects and some camera motions are missing. 
   value.
 - **Window.** F12 saves a PNG, F11 or Alt+Enter toggles borderless full screen. `--shot FILE.png` saves one frame and
   exits (`python tools/backendcmp.py` takes the same shot through each renderer and compares them).
+- **Sound.** The volumes are in the game's options; `--mute` runs without sound ([SOUND.md](SOUND.md)).
 - **Videos.** Any key skips the logo videos (`--skip-intro`, or `SkipIntro=1` in `StrawberryRE.ini`, leaves them
   out), and the bonus area's trailer plays too: the recomp decodes the Cinepak videos itself ([VIDEO.md](VIDEO.md)).
 

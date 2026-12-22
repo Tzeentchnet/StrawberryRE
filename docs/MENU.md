@@ -199,7 +199,7 @@ world's frame `0x402fd0`. With the bit:
 
 App::StateMachine then draws the fades with dt 0 (a script's fade stands half way, as in §8's check), the backdrop for
 0x1d and 0x1e (page 0x1a draws its own, §7.7), and runs the page. `0x401d60(0)` also sets the stream `[0x50ba54]+8`
-= 1, `[0x559f98]+0x210` = 0.8 and starts `App+0x54`'s volume ramp (the sound, not ported).
+= 1, `[0x559f98]+0x210` = 0.8 and starts `App+0x54`'s volume ramp (the sound: [SOUND.md](SOUND.md) §1.2).
 
 **Back.** Continue (action 3, §1.2) calls `0x401d60(1)`: App+0 = 1, `[0x50ba54]+8` = 0, `[0x559f98]+0x210` = 0, the
 player's `+0x5f8` reset (`0x44d0c0`), the manager's current page cleared (so the next pause comes "from the game"

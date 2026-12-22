@@ -121,7 +121,7 @@ fixed star of side 160 instead.
 - **The rand() stream.** The original's `0x491060` draws 1,092 times in Level_07's first 10 s
   (`tools/randcount.py`), and the port 1,188 times (120 a second from 0.11 s). The round is the same; the count
   is not. Its clock is set back to the period, not carried over, so at the original's frames (0.035..0.07 s) a
-  round comes every second or third frame, and at the viewer's 0.01 s every 0.05 s (ROADMAP Next steps 5).
+  round comes every second or third frame, and at the viewer's 0.01 s every 0.05 s (ROADMAP §7.2 item 5).
 - **The 60 s logs** against step 127: the 13 levels without pinwheels are byte-equal. Level_03 gains its five
   init timers and SPINMSG lines; none of its pinwheels comes into the port's view in 60 s. Level_07 gains the sparks, sound
   0x1c's queue, and a moved rand() stream (the faces' blinks, her fidgets, the dashboard's sparkles). Of the

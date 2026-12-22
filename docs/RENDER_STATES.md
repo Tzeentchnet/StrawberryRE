@@ -2,7 +2,7 @@
 
 Strawberry Shortcake: The Sweet Dreams Game (Eko, 2007). This file records the D3D9 state that `Strawberry.exe` has
 set at each of its draws, measured live on every level, and how that state reduces to the **32 pipelines** (plus 5
-for paths that never drew, §4.3) of the
+for paths that never drew, §4.3, and 3 for fading cut-outs, §8 item 4) of the
 Phase 5 render interface (`src/render/rhi.h`, `src/render/rhi_pipelines.h`). It is the dynamic side of
 [ANALYSE.md](ANALYSE.md) §6.2, which lists the states the code sets with constants. The shader side is in
 [FORMAT_VSH.md](FORMAT_VSH.md). Addresses are VAs in `Strawberry.exe`. Measured 2026-12-03.

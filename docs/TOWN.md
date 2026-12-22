@@ -222,5 +222,5 @@ Three other types use the module. Types 360 and 130 are ported (step 131), type 
 
 ## 7. Not ported
 
-- Type 120 (§4.4); type 360's slot 33 `0x466410`, which no ported message calls.
+- Type 360's slot 33 `0x466410`, which no ported message calls. (Type 120: step 158, [DREAMTANK.md](DREAMTANK.md).)
 - The ripples' look: nothing in the exe draws them (§4.3).

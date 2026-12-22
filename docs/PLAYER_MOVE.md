@@ -714,7 +714,7 @@ The other levels' paths and clips are unchanged (Garden, Level_01–08, MG_03, M
 - The behaviours of message 122 other than the soft press (kinds 1 and other, [SOFT_PRESS.md](SOFT_PRESS.md) §1), and
   the soft press's world collision and sounds (§7 there).
 - The dynamic floor list, but for the dream plant (TOOLS.md §7.4).
-- The push S`+0xc0` (`0x479d10`, `0x47b350`, the timer S`+0x110`) in the steering velocity and in `0x47a260`.
+- The push S`+0xc0` in `0x47a260`. (In the steering velocity it is ported: `player_push`, `push_steer`, §13.)
 - The input's other modes (§12.5): S`+0x12d` (`0x479e40`), S`+0x12f` (`+0xd24` and `+0xbfc` = 2 are ported), S`+0x13c`, the
   states 4..6 of `0x47b460` (S`+0x12c`), S`+0x180`/S`+0x188` (`0x47acf0`'s second half), `+0x3c4` in `0x47b590` (the clip choice's
   requests of `+0xd18`, the wade `+0xd30` and the shoe `+0xd24` are ported: [TOOLS.md](TOOLS.md) §6.1, §6.4,

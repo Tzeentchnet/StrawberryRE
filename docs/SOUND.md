@@ -474,9 +474,8 @@ slots compared; NPC.md §7):
 
 ## 11. Not ported
 
-- The callers of `0x456200` in the classes not ported yet: the player's moves (`0x451e10`, `0x453890`, `0x454d40`,
-  `0x454fb0`, `0x455de0`, `0x478f50`, `0x47d080` ..), the tools, the bonuses, the chatter of type
-  320 (`0x45d610`).
+- Her voice while she stands idle (`0x47d13d`: sound 0x6f when `rand() % 3` is 0). The port makes the draw, not the sound. All
+  the other callers of `0x456200` are ported with their classes (checked against the disassembly 2026-12-21).
 - The player's type-310 lock on footsteps (always off here).
 - The director's other modes: the player's 1 / 2, `0x4646e1`, `0x464aab`.
 - The stream's thread, the device lost, the DirectSound 3D doppler and cones.

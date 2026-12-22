@@ -103,6 +103,6 @@ Results (2026-12-05, ENG, 25 s each):
 
 ## 6. Not ported
 
-- The box's portrait (`+0x28`, message 1063). The clouds and the text are drawn since 2026-12-05 (TEXT.md).
-- The other callers of the start are all ported: type 111's since step 145 ([COLLECT.md](COLLECT.md) §7), type 321's
-  since step 157 ([SPLATBIRD.md](SPLATBIRD.md)), type 340's `0x4643b0` / `0x4649e0` since step 179 (COLLECT.md §9).
+Nothing known. The box's clouds, text and portrait (`+0x28`, message 1063) are drawn by `src/text.c` ([TEXT.md](TEXT.md)
+§5). The other callers of the start are all ported: type 111's since step 145 ([COLLECT.md](COLLECT.md) §7), type 321's
+since step 157 ([SPLATBIRD.md](SPLATBIRD.md)), type 340's `0x4643b0` / `0x4649e0` since step 179 (COLLECT.md §9).

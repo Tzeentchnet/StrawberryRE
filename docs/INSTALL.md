@@ -64,7 +64,7 @@ What it **does not** do:
   `HKLM\...\Uninstall\Garfield Saving Arlene : ProgramDir` (copied from another Eko game). No Strawberry install
   ever writes that key, and the `ProgramDir` NSIS does write holds a title, not a path. **So the game cannot depend on
   that value** and must find its data some other way, most likely relative to its folder or the working directory
-  (ROADMAP Q3; to confirm in the Phase 1 test).
+  (confirmed in Phase 1: the working directory, ROADMAP Q3).
 - It does not pick the game's language for the data: all four `common.<lang>`, all four `Voices\<Lang>\` and all four
   `Music\Title<Lang>.wav` are installed. The only per-language files are `Detect.exe` and `Print.exe`, and those differ
   only in their dialog text. **The game's language is chosen in the game itself**: it starts with `common.eng` and an

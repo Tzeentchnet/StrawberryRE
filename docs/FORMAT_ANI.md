@@ -239,7 +239,7 @@ pose**, and every bind rotation is identity. At frame 0 of MocapCha clip 0 the p
 are within 1–8 cm of their `tail` values, except the arms: the bind pose is a T-pose (hands at x = ±57, z = 95) and the
 idle clip has them down. So the `.ani` rotations are model-space rotations relative to the bind pose, and the skinning
 matrix of a bone is `M_pose · translate(−tail)`, which matches the `.hsm` vertices being in bind-pose model space
-([FORMAT_HSM.md](FORMAT_HSM.md) §7.5).
+([FORMAT_HSM.md](FORMAT_HSM.md) §7, item 5).
 
 ## 5. Checks (`python tools/aniparse.py`, all 11 files)
 
@@ -277,7 +277,7 @@ sides.
    for the player, 3D at a character), type 6 is not a sound.
 2. *Answered (2026-12-04, [DIALOG.md](DIALOG.md) §3):* `inst+0x90` is the pose blender. `0x441f70` cross-fades each
    tracked node from the pose at the blend's start to the new clip's, over the time `0x442390` gives. It is ported for
-   type 110's cards; the player's blends are not.
+   type 110's cards and for the player's clip changes (DIALOG.md §3.1).
 3. *Answered (2026-12-04):* the `.hsm` palette is `M_pose · translate(−tail)`. The palettes the original uploads
    (captured by the d3d9 shim, `tools/skincmp.py`) equal it for the `.ins`-animated props ([FORMAT_INS.md](FORMAT_INS.md)
    §8). The code that fills the per-instance array `0x426650` copies from is still not traced.
