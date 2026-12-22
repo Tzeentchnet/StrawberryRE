@@ -1,11 +1,8 @@
 # Builds StrawberryRE and runs the checks that need no game data (docs/BUILDING.md 1.1).
-# A pushed tag vX.Y.Z also makes a draft release with the exe, unless that release is there already.
+# Runs only when started by hand: "gh workflow run build", or Run workflow on the Actions page. Started on a tag vX.Y.Z
+# (--ref vX.Y.Z) it also makes a draft release with the exe, unless that release is there already.
 name: build
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read

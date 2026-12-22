@@ -33,13 +33,14 @@ Windows, from Git Bash, with the Zig that `build.bat` uses: `CC="<path>/zig.exe 
 layout, stored, MSZIP and LZX cabinets, and hundreds of damaged ones, all made by the script. `--disc IMAGE` adds the
 real disc: all its cabinets against `datafiles.h` and Windows' `expand.exe`.
 
-### 1.1 Continuous builds
+### 1.1 Builds on GitHub
 
-`.github/workflows/build.yml` runs on every push to `main` and every pull request: all the Windows builds (`build.bat`,
+`.github/workflows/build.yml` runs only when started by hand (pushes, tags and pull requests start nothing):
+`gh workflow run build`, or *Run workflow* on the Actions page. It does all the Windows builds (`build.bat`,
 `dev`, `ekorun`, `disctool`) and `build.sh` on Linux, then `tools/disctest.py` on both. The exe is kept as the run's
 artifact. Nothing there uses game data, so the checks against the game stay local.
 
-A pushed tag `vX.Y.Z` that equals `src/version.h` also makes a **draft** pre-release with the exe and its SHA-256, to be
+Started on a tag (`gh workflow run build --ref vX.Y.Z`) that equals `src/version.h`, it also makes a **draft** pre-release with the exe and its SHA-256, to be
 given its notes and published by hand. A tag whose release exists already (made with `gh release create`) is left alone.
 
 ## 2. The Python tools

@@ -356,7 +356,7 @@ decompile → document the recipe → port → compare live with the tracer.
       size in `mods\textures`, `--dump-textures` to start from, `--no-mods`*
 - [x] CI (GitHub Actions: Windows + Linux builds, no data), tagged releases. *Done 2026-12-21, step 197
       (`.github/workflows/build.yml`, [docs/BUILDING.md](docs/BUILDING.md) §1.1): the exe on Windows, the portable parts on
-      Linux, `tools/disctest.py` on both. Left: the first release made from a pushed tag*
+      Linux, `tools/disctest.py` on both. Started by hand only. Left: the first release made from a tag*
 - [ ] Linux/Steam Deck build (`build.sh`, SDL2 window/input + the Vulkan backend), with the disc reader working on image
       files. *The disc reader builds for Linux since step 196 (`build.sh`, `src/disc/osfile.c`). Left: the installer around
       it, the window, the input and the sound; put off while there is only a Windows machine to try them on*

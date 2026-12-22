@@ -4483,6 +4483,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
 197. ~~Continuous builds (Phase 8).~~
     Done 2026-12-21 ([docs/BUILDING.md](BUILDING.md) §1.1; .github/workflows/build.yml).
     - **What.** GitHub Actions builds everything on Windows and the portable parts on Linux, runs `tools/disctest.py` on
-      both, keeps the exe as an artifact, and drafts a release for a pushed version tag.
+      both, keeps the exe as an artifact, and drafts a release when run on a version tag. Started by hand only since
+      the same day, to save the account's Actions minutes.
     - **Checked.** The first run: 364 checks on Windows, 356 on Linux (no `makecab.exe` there), 0 failed; the disc reader's
       first run on a Linux system. Not tried: the release job (no tag was pushed), the artifact's exe with the game.
