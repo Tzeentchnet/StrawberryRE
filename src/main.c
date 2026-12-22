@@ -102,6 +102,7 @@ static void usage(void)
             L"       StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
             L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]\n"
             L"                [--debug] [--renderer d3d11|vulkan|d3d9] [--fullscreen] [--skip-intro | --intro]\n"
+            L"                [--smooth | --no-smooth] [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150]\n"
             L"                [--no-pad] [--no-mods]\n"
             L"       StrawberryRE.exe --dump-textures [DIR]\n"
             L"       StrawberryRE.exe --avi-dump FILE.avi OUT\n"
