@@ -101,6 +101,7 @@ typedef struct {
      * +0x60 the slide (1 to the left one, 2 to the right one), +0x64 the one shown, +0x6c the slide's offset */
     struct { uint32_t str; int32_t sprite; uint8_t open; } ch[6];
     int32_t slide, chr, off;
+    float slide_left;  /* the port's: what the slide's last step lost in its rounding (docs/FRAME_RATE.md) */
     /* page 0x2b: +0x18 the answer, returned once the panel has slid out */
     int32_t ans;
     /* page 0x1f, the end of the game (enter 0x4785b0): +0x1c 1 holding a picture, 0 cross-fading to the next, +0x20
@@ -181,6 +182,7 @@ typedef struct {
     float clock_b;     /* [0x5349e0] */
     int32_t state;     /* [0x5349e4]: the panel's state; 0, as only 0x44eb20(5) runs (MENU.md §6) */
     int32_t spark[20]; /* [0x4cba40]: the panel's twenty sparkles' counters */
+    float spark_wait;  /* the port's: the time before their next step, 1/60 s apart at least (docs/FRAME_RATE.md) */
     MenuFrame frame;   /* 0x559e98 */
     MenuFade fade[4];  /* App+0x100 */
     /* the progress and the save object (save.h): App+0xc0 and App+0xc4 ([0x559e54]); game.sav's path */

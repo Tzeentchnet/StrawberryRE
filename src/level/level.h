@@ -352,6 +352,16 @@ int anim_msg(InsAnimState *s, const InsModel *m, uint32_t id, const uint32_t *ar
 void anim_clock(InsAnimState *s, const InsModel *m, float now, float dt, int *anim, float *frame);
 /* the animation and frame of the clock's last call, without running it (an object already posed in its frame) */
 void anim_held(const InsAnimState *s, const InsModel *m, int *anim, float *frame);
+/* the port's: a state (its blender with it) kept and put back, for a pose that must leave no trace: the window draws an
+ * instance as often as it draws, the game steps it once a tick (docs/FRAME_RATE.md) */
+typedef struct {
+    InsAnimState st;
+    AniBlend b;
+    float *slot;             /* the blender's two slots, one after the other */
+    uint32_t cap;
+} AnimKeep;
+int anim_keep(AnimKeep *k, const InsAnimState *s);   /* -1 out of memory: nothing kept */
+void anim_put(const AnimKeep *k, InsAnimState *s);
 /* 0x435200 (base slot 5), for an instance posed in frame (the clock's frame count +0x00): the CSTM events of the mocap
  * clip playing between the last frame's position and this one's, to fn; nothing unless it also ran in frame - 1 */
 void anim_events(InsAnimState *s, int32_t frame, AniEventFn fn, void *user);

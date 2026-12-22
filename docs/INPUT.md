@@ -204,6 +204,8 @@ language page to the main menu.
 `src/pad.c` (step 190). `pad_axis`, `pad_button` and `input_pad` are §3.2's code; what fills the pad is ours: the
 first connected **XInput** controller (`xinput1_4.dll`, loaded at run time; a new one is looked for every 2 s). It is
 read in every frame while the window has the focus, before the keyboard, into table 0. `--no-pad` leaves it out.
+Since step 198 the game reads the keyboard and the controller in each of its steps of 0.01 s, the menus in each drawn
+frame ([FRAME_RATE.md](FRAME_RATE.md) §2).
 
 | Controller | The pad's | With general.cfg's default Configuration 2 |
 |---|---|---|

@@ -13,6 +13,14 @@ static double rand01(void) { return (double)crt_rand() / 32767.0; }
 
 void part_clear(ParticlePool *pp) { pp->nt = pp->nb = pp->nm = 0; }   /* 0x48d610 */
 
+/* the port's: a number of its own for each entry taken, so that the draw between two ticks finds it again after a removal
+ * moved it (src/view.c, between_keep); 0 = none */
+static uint32_t part_id(void)
+{
+    static uint32_t n;
+    return ++n ? n : ++n;
+}
+
 /* 0x48dd80: clears +4, +0x4c, +0x50, +0x54, +0x18 */
 static PartTimer *take_t(ParticlePool *pp)
 {
@@ -20,6 +28,7 @@ static PartTimer *take_t(ParticlePool *pp)
     PartTimer *t = &pp->tl[pp->nt++];
     t->age = 0;
     t->fn = PART_T_NONE;
+    t->id = part_id();
     return t;
 }
 
@@ -38,6 +47,7 @@ static PartMat *take_m(ParticlePool *pp)
     m->age = 0;
     m->fn = PART_M_NONE;
     m->hidden = 0;
+    m->id = part_id();
     return m;
 }
 
@@ -52,6 +62,7 @@ Particle *part_take(ParticlePool *pp)
     p->hidden = 0;       /* +0x50 */
     p->mask = -1;        /* +0x54 */
     p->streak = 0;
+    p->id = part_id();
     return p;
 }
 

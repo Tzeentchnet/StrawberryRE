@@ -543,6 +543,7 @@ static void sync_clock(Menu *m)
     if (!(m->sync & 1)) return;
     m->clock_a = m->sync_a - (m->cur == 0x1d ? m->sync_dt : 0);
     for (int i = 0; i < 20; i++) m->spark[i] = m->sync_spark[i] - 1;
+    m->spark_wait = 0;
     m->sync &= ~1;
 }
 
@@ -586,8 +587,13 @@ static void panel_k(Ctx *c, int logo, int pics, int with_panel, int keep)
         break;
     }
     float kq = 1 - k;   /* k' */
+    /* a step a frame in the original, which waited for the screen; ours 60 a second at most, not to flicker at a high
+     * frame rate. A first draw always steps */
+    const int step = !(m->spark_wait > 0.001f);
+    m->spark_wait = step ? 1.0f / 60 - c->dt + (m->spark_wait < 0 ? m->spark_wait : 0) : m->spark_wait - c->dt;
+    if (m->spark_wait < -1.0f / 60) m->spark_wait = 0;
     for (int i = 0; i < 20; i++) {
-        int32_t n = ++m->spark[i];
+        int32_t n = m->spark[i] += step;
         if (n > 40) {
             m->spark[i] = -300 + (int32_t)(crt_rand() % 295u);   /* 0x41ffd0(-300, -5) */
             continue;
@@ -2224,9 +2230,13 @@ static int32_t page_update(Ctx *c, MenuPage *p, float dt)   /* vtable +0x08 */
         }
         page_draw(c, p);
         return p->action;
-    case 0x20: {   /* 0x476160: the base update (its draw, the input), then the slide at 500 a second (fistp) */
+    case 0x20: {   /* 0x476160: the base update (its draw, the input), then the slide at 500 a second (fistp; what the
+                    * rounding loses is carried on: above 1,000 frames a second each step alone is 0) */
         act = base_update(c, p, dt);
-        int32_t step = ftol(dt * 500);
+        if (!p->slide) p->slide_left = 0;
+        const float way = dt * 500 + p->slide_left;
+        int32_t step = ftol(way);
+        p->slide_left = way - (float)step;
         if (p->slide == 1) {   /* to the left one: at 100 the one before it is shown */
             p->off += step;
             if (p->off >= 100) {
@@ -2549,6 +2559,7 @@ void menu_set_raw(Menu *m, const MenuRaw *r)
     f->fstate = ri(F, 0x5c), f->farg = ri(F, 0x60), f->ft = rf(F, 0x64), f->fdur = rf(F, 0x68);
     m->pulse = r->pulse, m->clock_a = r->clock_a, m->clock_b = r->clock_b, m->state = r->state, m->dt = r->dt;
     memcpy(m->spark, r->spark, sizeof m->spark);
+    m->spark_wait = 0;
     m->vol[0] = r->vol[0], m->vol[1] = r->vol[1];
     if (p->id == 0x1d) options_values(m);   /* the sliders' values (the item table 0x4d1180) follow the volumes */
     for (int i = 0; i < 4 && r->have_fades; i++) {

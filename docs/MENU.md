@@ -680,7 +680,8 @@ open}: Strawberry (0x60, sprite 0x15, always), Lemon Meringue (0x64, 0x16, the p
 (0x65, 0x17, byte 1), Orange Blossom (0x63, 0x18, byte 4), Raspberry Torte (0x62, 0x19, byte 2), Angel Cake (0x61,
 0x1a, byte 3); `+0x60` (the slide), `+0x64` (the character), `+0x68`, `+0x6c` (the offset) = 0. Update `0x476160`: the
 base update, then step = fistp(dt × 500); slide 1: offset += step, at 100 the character goes down by one (5 after 0);
-slide 2: offset −= step, at −100 up by one (0 after 5); then offset and slide 0. Right (`0x476af0`) sets slide 2 unless
+slide 2: offset −= step, at −100 up by one (0 after 5); then offset and slide 0. (The port carries on what the
+rounding loses, [FRAME_RATE.md](FRAME_RATE.md) §4.) Right (`0x476af0`) sets slide 2 unless
 it is 1, left (`0x476b20`) slide 1 unless it is 2; confirm (`0x476b50`) returns 3 when the character shown is open, else
 sound 0x43 and 0; up and down nothing.
 

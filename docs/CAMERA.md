@@ -545,8 +545,8 @@ then draws. The ticks still read the camera object (`cam_object`) as the last fr
 logs do not change. Measured with a temporary log of her head projected each frame (Level_08, a right key held for
 16 s, about 7,000 frames a second): with the eye taken before the ticks her screen x reversed 919 times over 1,037
 ticks, with steps up to 10 px; with the eye after them, once, and at most 0.41 px. The uneven 1 and 2 ticks of a
-60 Hz frame still move the whole picture unevenly (no interpolation between ticks; ROADMAP's "uncapped frame rate
-with fixed game logic").
+60 Hz frame still moved the whole picture unevenly; since step 198 the draw goes between the last two ticks
+([FRAME_RATE.md](FRAME_RATE.md)).
 
 These comparisons are unchanged or better: soundcmp Level_01 and Level_07, npccmp Level_07, voicecmp Level_01 and
 Level_02, facecmp Level_02, movecmp Level_01. The first tick at time 0 improved some of them: blendcmp Level_02 7 of

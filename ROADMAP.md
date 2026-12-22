@@ -283,7 +283,9 @@ graphics API directly.
       - the rand() draws that keep a stream off the original's: the census of step 129 (`tools/randcount.py`, 30 s
         of each level) has none left unported since step 158; the confirm page's panel sparkles (`0x44eba0`) draw a
         machine-timed number, so MG_04's dreams differ from a free run of the original (docs/DREAMTANK.md §8)
-- [ ] Any resolution/aspect, uncapped frame rate with fixed game logic
+- [x] Any resolution/aspect, uncapped frame rate with fixed game logic. *Done 2026-12-21: any window size and shape since
+      steps 192 and 194 ([docs/HUD.md](docs/HUD.md) §11); since step 198 the game steps every 0.01 s the same way at any
+      frame rate, and the draw goes between the last two steps ([docs/FRAME_RATE.md](docs/FRAME_RATE.md)).*
 - [x] **Vulkan backend** (`render_vk.c`, a goal): Vulkan 1.1, `vulkan-1.dll` loaded at run time (no SDK needed to
       build or run). Pipelines built ahead of time from the closed list above, with a pipeline cache on disk. This is
       the main path for Linux/Steam Deck and other platforms. *Done 2026-12-07 on Windows (step 69): all of `rhi.h`,
@@ -385,7 +387,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–197 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–198 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -460,7 +462,8 @@ alpha test, the pickups' order, her standing in the air at Level_03's end) was s
 added the controls window (`--controls`), which changes the keys and buttons in `general.cfg`, and
 step 192 put them and the graphics in the game's own options menu. Step 193 made the game's hints name the player's
 own keys, or the controller's buttons, step 194 kept the 2D's shape on wide screens, and step 195 added texture packs. Step 196
-made the disc reader portable, with its own LZX decoder in place of `cabinet.dll`, and `.nrg` images; step 197 added the CI. Next:
+made the disc reader portable, with its own LZX decoder in place of `cabinet.dll`, and `.nrg` images; step 197 added the CI;
+step 198 freed the frame rate. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
@@ -499,6 +502,6 @@ made the disc reader portable, with its own LZX decoder in place of `cabinet.dll
    `out/shots` has them; only blendcmp Level_03's and camcmp MG_05's fresh runs do. Runs from step 187 on also carry
    the seeds (soundcmp Level_07: 158 of 195 lines, the rest mostly the NPCs' chatter of item 3). `--frames` also settles the old
    pairing question at a gap, since the viewer's labels are then the original's.
-5. Without the flags the viewer still runs one 0.01 s frame per VM time. Whether the game build should run the
+5. Without the flags the viewer still runs one 0.01 s frame per VM time, in its window too, at any screen rate (step 198). Whether the game build should run the
    machine's real frames (App::UpdateTime's dt, one or two a VM time) is left for Phase 7; MG_05's stop and Level_03's
    jump heights depend on it.

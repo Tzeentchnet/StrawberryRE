@@ -36,6 +36,7 @@
 #include <windows.h>
 #include <limits.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -354,6 +355,8 @@ static float press_value(int code)
     return code == ACT_LEFT || code == ACT_UP || code == ACT_RSTICK || code == ACT_RSTICK + 2 ? -1.0f : 1.0f;
 }
 
+typedef struct { int ok; float eye[3], f[3], fov; } CamAt;   /* a camera holder's place, for the draw between two ticks */
+
 typedef struct {
     Sts sts;
     Mat mat;
@@ -583,6 +586,17 @@ typedef struct {
     uint8_t vm11;        /* the VM's +0x11: message 1195 sets it (its music), 1196 and 1197 clear it (0x44aab0) */
     uint32_t screen[8];  /* the scripts' 1082 / 1085 of this frame: 0x401ee0's full-screen quads, drawn first */
     int nscreen;
+    int live;            /* the window's ticks: each makes its own list and reads its own input, as --time's do, whatever
+                          * the frame rate (docs/FRAME_RATE.md) */
+    int lists;           /* a tick has made the objects' list (tick_list): the draw takes it, and leaves no trace */
+    int hold;            /* the draw runs (draw_hold .. draw_release): the clocks, the lists and the caches stand */
+    struct DrawKeep *dkeep;   /* what the draw's cull writes in the objects, put back after it */
+    uint32_t ndkeep, capdkeep;
+    int between;         /* the draw mixes the last two ticks (--no-smooth, graphics.ini's Smooth=0 clear it) */
+    int bt_tick;         /* the tick between_keep kept, -1 = none */
+    float bt_a;          /* this draw's share of the tick after it: 1 = that tick alone */
+    CamAt bt_cam[2];     /* camera 0's holder as the last two ticks before the current one left it */
+    struct BtPose *bt_pose;   /* per object slot: its nodes at bt_tick */
     int preroll;         /* --time's ticks before the first frame: App's fades move by the ticks, nothing is drawn */
     int first_frame;     /* ticks 1..9, the level's first frame of 0.1 s, before the VM's tick at 0 (script_run) */
     int frame_x;         /* the frame between the ticks at 0 and 10 (script_run) */
@@ -628,6 +642,15 @@ typedef struct {
     int game_cam;        /* the window draws from the game camera once it has a motion (no --cam; G toggles) */
     int cheat[2];        /* the key sequences' progress (0x4c57a0) */
     InputTable in;       /* App+0x24: the first action table ([0x559f98]); the player's +0x3e4 (0x451800) */
+    InputTable uin;      /* the window's own copy of it, stepped once a drawn frame: the menus, the pause key and the key
+                          * sequences read it; the ticks step in (tick_input) */
+    uint8_t live_dik[256];    /* the keys the window's next tick sees: those down, and those that went down since the last */
+    uint8_t live_down[256];   /* those down */
+    int live_used;       /* a tick has read live_dik in this frame */
+    PadX live_pad;       /* the controller, 0 without one */
+    int live_pad_on;
+    double run_t;        /* the run's seconds, --press's clock in the window */
+    int press_vm;        /* --press-vm: the VM's instead */
     InputBindings keys;  /* Settings+0x104, +0x108 (Settings::Load 0x44fdf0) */
     Press *press;        /* --press, which the preroll (--time) runs tick by tick on the VM's time */
     int npress;
@@ -704,8 +727,10 @@ static int snd_level(const World *w)
     return w->level_index != 15 ? w->level_index : w->have_text ? w->menu.level : 16;
 }
 
+static void between_free(World *w);
 static void world_free(RhiDevice *dev, World *w)
 {
+    between_free(w);
     free(w->cloud);
     w->cloud = NULL, w->ncloud = w->ccap = 0;
     free(w->sway);
@@ -1049,8 +1074,334 @@ static RhiTexture *cloud_texture(RhiDevice *dev, World *w, const Cloud *c)
     return text_texture(dev, w, TEXT_TEX_WHITE);
 }
 
+/* ---- the draw between two ticks (docs/FRAME_RATE.md) ----
+ * The game steps every 0.01 s whatever the screen's rate; the original made one step of the machine's dt a frame. So at
+ * 60 Hz a frame holds one step or two, at 144 Hz one or none, and what moves went unevenly. The window draws the time
+ * one tick back instead: the last tick's picture and the one before it, mixed by how far the clock is into the next
+ * one. What is mixed: camera 0's place, the objects' nodes, the particles' and the other quads' corners. The rest (the
+ * 2D, the colours, the lists) is the last tick's. Nothing the ticks read is touched */
+#define BT_CUT 30.0f       /* a camera's cut: a move above 30 units and 3 times the tick before's (smooth ones reach 124 a
+                            * tick, MG_05's, and grow slowly; the scripts' cuts of 60 s of each level all pass it) */
+#define BT_TURN 0.1f       /* the same for its turn, in radians */
+#define BT_JUMP 200.0f     /* an object or a quad that moved more in a tick was put there */
+#define BT_NEAR 60.0f      /* a quad the walk makes anew is the last tick's nearest one of its picture within this */
+
+typedef struct BtPose {
+    Mat34 *m;              /* nnode + 1, as World.pose */
+    int32_t model, inst;
+    int tick;
+} BtPose;
+
+typedef struct DrawKeep {
+    int32_t slot;
+    int drawn, sph;
+    float radius, fade, center[3];
+} DrawKeep;
+
+enum { BT_GLOW, BT_PICK, BT_HIVE, BT_SPRQ, BT_SPRM, BT_AREA, BT_FLUT, BT_NKIND };
+static struct {            /* the quads of the tick kept */
+    PartTimer tl[PART_T_MAX];
+    Particle b[PART_MAX];
+    PartMat m[PART_M_MAX];
+    int nt, nb, nm;
+    int16_t at[3][4096];   /* by the id's low bits: where it was in tl, b, m */
+    Particle glow[GLOW_MAX], pick[PICKQ_MAX], hive[HIVEQ_MAX];
+    SprFrame spr;
+    FlutterQuad area[AREAQ_MAX], flut[FLUTTER_N];
+    int n[BT_NKIND];
+    int16_t from[BT_NKIND][SPR_MAX];   /* the current ones' own among them, -1 = none; found at the first draw */
+    int matched;
+    Cloud *cloud;
+    Sway *sway;
+    int ncloud, nsway, capcloud, capsway;
+} g_bt;
+
+static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame);
+
+/* the object's nodes posed at now into w->pose, its clock and its blender left as they were */
+static void pose_apart(World *w, const Obj *o, float now, int *anim, float *frame)
+{
+    static AnimKeep keep;
+    InsAnimState *st = &w->astate[o->model][o->inst];
+    const int kept = !anim_keep(&keep, st);
+    obj_pose(w, o, now, anim, frame);
+    if (kept) anim_put(&keep, st);
+}
+
+static void between_free(World *w)
+{
+    for (uint32_t i = 0; w->bt_pose && i < w->ins.nslots; i++) free(w->bt_pose[i].m);
+    free(w->bt_pose);
+    w->bt_pose = NULL;
+    free(w->dkeep);
+    w->dkeep = NULL, w->capdkeep = w->ndkeep = 0;
+}
+
+static void between_pose(World *w, int32_t slot, int tick)
+{
+    const Obj *o = &w->obj[slot];
+    if (o->model < 0 || o->sector < 0 || (uint32_t)o->model >= w->hsm.nobj) return;
+    BtPose *k = &w->bt_pose[slot];
+    if (k->tick == tick && k->m) return;
+    const size_t n = w->ins.model[o->model].nnode + 1;
+    if (!k->m || k->model != o->model) {
+        Mat34 *p = realloc(k->m, n * sizeof *p);
+        if (!p) return;
+        k->m = p;
+    }
+    int a;
+    float f;
+    pose_apart(w, o, (float)tick * 0.01f, &a, &f);
+    memcpy(k->m, w->pose, n * sizeof *k->m);
+    k->model = o->model, k->inst = o->inst, k->tick = tick;
+}
+
+/* the state after tick, before the next one runs */
+static void between_keep(World *w, int tick)
+{
+    if (!w->obj || !w->pose || !w->astate || !w->lists) return;
+    if (!w->bt_pose) {
+        if (!(w->bt_pose = calloc(w->ins.nslots ? w->ins.nslots : 1, sizeof *w->bt_pose))) return;
+        for (uint32_t i = 0; i < w->ins.nslots; i++) w->bt_pose[i].tick = -1;
+    }
+    w->bt_tick = tick;
+    for (uint32_t i = 0; i < w->nlisted; i++)
+        if (w->obj[w->listed[i]].drawn) between_pose(w, w->listed[i], tick);
+    if (w->player_slot >= 0 && (uint32_t)w->player_slot < w->ins.nslots) between_pose(w, w->player_slot, tick);
+    for (int k = 0; k < w->nalways; k++) between_pose(w, w->always[k], tick);
+
+    const ParticlePool *pp = w->part;
+    g_bt.nt = g_bt.nb = g_bt.nm = 0;
+    if (pp) {
+        g_bt.nt = pp->nt, g_bt.nb = pp->nb, g_bt.nm = pp->nm;
+        memcpy(g_bt.tl, pp->tl, (size_t)pp->nt * sizeof pp->tl[0]);
+        memcpy(g_bt.b, pp->b, (size_t)pp->nb * sizeof pp->b[0]);
+        memcpy(g_bt.m, pp->m, (size_t)pp->nm * sizeof pp->m[0]);
+        for (int i = 0; i < pp->nt; i++) g_bt.at[0][pp->tl[i].id & 4095] = (int16_t)i;
+        for (int i = 0; i < pp->nb; i++) g_bt.at[1][pp->b[i].id & 4095] = (int16_t)i;
+        for (int i = 0; i < pp->nm; i++) g_bt.at[2][pp->m[i].id & 4095] = (int16_t)i;
+    }
+    g_bt.matched = 0;
+    g_bt.n[BT_GLOW] = g_nglow, memcpy(g_bt.glow, g_glowq, (size_t)g_nglow * sizeof g_glowq[0]);
+    g_bt.n[BT_PICK] = g_npick, memcpy(g_bt.pick, g_pickq, (size_t)g_npick * sizeof g_pickq[0]);
+    g_bt.n[BT_HIVE] = g_nhive, memcpy(g_bt.hive, g_hiveq, (size_t)g_nhive * sizeof g_hiveq[0]);
+    g_bt.n[BT_SPRQ] = g_spr.nq, memcpy(g_bt.spr.q, g_spr.q, (size_t)g_spr.nq * sizeof g_spr.q[0]);
+    g_bt.n[BT_SPRM] = g_spr.nm, memcpy(g_bt.spr.m, g_spr.m, (size_t)g_spr.nm * sizeof g_spr.m[0]);
+    g_bt.n[BT_AREA] = g_nareaq, memcpy(g_bt.area, g_areaq, (size_t)g_nareaq * sizeof g_areaq[0]);
+    g_bt.n[BT_FLUT] = w->nflutq, memcpy(g_bt.flut, w->flutq, (size_t)w->nflutq * sizeof w->flutq[0]);
+    g_bt.ncloud = g_bt.nsway = 0;
+    if (w->ncloud > g_bt.capcloud) {
+        Cloud *p = realloc(g_bt.cloud, (size_t)w->ncloud * sizeof *p);
+        if (p) g_bt.cloud = p, g_bt.capcloud = w->ncloud;
+    }
+    if (w->nsway > g_bt.capsway) {
+        Sway *p = realloc(g_bt.sway, (size_t)w->nsway * sizeof *p);
+        if (p) g_bt.sway = p, g_bt.capsway = w->nsway;
+    }
+    if (w->ncloud && w->ncloud <= g_bt.capcloud)
+        memcpy(g_bt.cloud, w->cloud, (size_t)w->ncloud * sizeof *w->cloud), g_bt.ncloud = w->ncloud;
+    if (w->nsway && w->nsway <= g_bt.capsway)
+        memcpy(g_bt.sway, w->sway, (size_t)w->nsway * sizeof *w->sway), g_bt.nsway = w->nsway;
+}
+
+/* a tick of the window starts: the camera of the one before it (tick), and all of it when it is the frame's last (the draw
+ * mixes that one with the tick about to run) */
+static void between_tick(World *w, int tick, int last)
+{
+    if (!w->between) return;
+    w->bt_cam[0] = w->bt_cam[1];
+    w->bt_cam[1].ok = w->game_cam && cam_live(&w->camera);
+    if (w->bt_cam[1].ok) {
+        const CamHolder *ch = cam_cur(&w->camera);
+        memcpy(w->bt_cam[1].eye, ch->eye, sizeof ch->eye);
+        memcpy(w->bt_cam[1].f, ch->f, sizeof w->bt_cam[1].f);
+        w->bt_cam[1].fov = ch->fov;
+    }
+    if (last) between_keep(w, tick);
+}
+
+static float cam_step(const CamAt *a, const float eye[3])
+{
+    const float d[3] = { eye[0] - a->eye[0], eye[1] - a->eye[1], eye[2] - a->eye[2] };
+    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+static float cam_turn(const CamAt *a, const float f[3])
+{
+    const float c = a->f[0] * f[0] + a->f[1] * f[1] + a->f[2] * f[2];
+    return acosf(c > 1 ? 1 : c < -1 ? -1 : c);
+}
+
+/* the draw at the share a (0..1) of the tick that ran last, whose number is tick: c, camera 0's holder then, is mixed.
+ * Over a cut, and without the tick before it, the draw is that tick's alone */
+static void between_draw(World *w, int tick, float a, CamAt *c)
+{
+    w->bt_a = 1;
+    if (!w->between || !w->lists || w->bt_tick < 0 || w->bt_tick != tick - 1) return;
+    if (c->ok) {
+        const CamAt *p = &w->bt_cam[1], *q = &w->bt_cam[0];
+        if (!p->ok) return;
+        const float d0 = q->ok ? cam_step(q, p->eye) : 0, t0 = q->ok ? cam_turn(q, p->f) : 0;
+        if (cam_step(p, c->eye) > BT_CUT + 3 * d0 || cam_turn(p, c->f) > BT_TURN + 3 * t0) return;
+        float len = 0;
+        for (int k = 0; k < 3; k++) {
+            c->eye[k] = p->eye[k] + (c->eye[k] - p->eye[k]) * a;
+            c->f[k] = p->f[k] + (c->f[k] - p->f[k]) * a;
+            len += c->f[k] * c->f[k];
+        }
+        len = sqrtf(len);
+        for (int k = 0; k < 3 && len > 0; k++) c->f[k] /= len;
+        c->fov = p->fov + (c->fov - p->fov) * a;
+    }
+    w->bt_a = a;
+}
+
+/* draw_pose: the object's nodes for the draw into w->pose, between the last two ticks when it has both */
+static void draw_pose(World *w, const Obj *o, float now, int *anim, float *frame)
+{
+    if (!w->hold) {
+        obj_pose(w, o, now, anim, frame);
+        return;
+    }
+    pose_apart(w, o, now, anim, frame);
+    if (!(w->bt_a < 1) || !w->bt_pose) return;
+    const BtPose *k = &w->bt_pose[o - w->obj];
+    if (!k->m || k->tick != w->bt_tick || k->model != o->model || k->inst != o->inst) return;
+    float d2 = 0;
+    for (int r = 0; r < 3; r++) d2 += (w->pose[0].m[r][3] - k->m[0].m[r][3]) * (w->pose[0].m[r][3] - k->m[0].m[r][3]);
+    if (d2 > BT_JUMP * BT_JUMP) return;
+    const uint32_t n = w->ins.model[o->model].nnode + 1;
+    const float a = w->bt_a;
+    for (uint32_t i = 0; i < n; i++) {
+        const float (*p)[4] = k->m[i].m;
+        float (*q)[4] = w->pose[i].m;
+        int turned = 0;   /* more than 60 degrees in a tick: another clip's pose, which a mix would squash */
+        for (int c = 0; c < 3; c++) {
+            float s = 0, l = 0;
+            for (int r = 0; r < 3; r++) s += p[r][c] * q[r][c], l += q[r][c] * q[r][c];
+            turned |= s < 0.5f * l;
+        }
+        if (turned) continue;
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 4; c++) q[r][c] = p[r][c] + (q[r][c] - p[r][c]) * a;
+    }
+}
+
+/* what the draw's cull is about to write in n objects is kept; -1 = out of memory */
+static int draw_keep(World *w, uint32_t n)
+{
+    w->ndkeep = 0;
+    if (n > w->capdkeep) {
+        DrawKeep *p = realloc(w->dkeep, 2 * (size_t)n * sizeof *p);
+        if (!p) return -1;
+        w->dkeep = p, w->capdkeep = 2 * n;
+    }
+    return 0;
+}
+
+static void draw_release(World *w)
+{
+    for (uint32_t i = 0; w->hold && i < w->ndkeep; i++) {
+        const DrawKeep *k = &w->dkeep[i];
+        Obj *o = &w->obj[k->slot];
+        o->drawn = k->drawn, o->sph = k->sph, o->radius = k->radius, o->fade = k->fade;
+        memcpy(o->center, k->center, sizeof o->center);
+    }
+    w->ndkeep = 0;
+    w->hold = 0;
+}
+
+/* the walk's quads are made anew by each tick, in the order of its list, which changes: each one's own of the tick
+ * before is the nearest of the same picture */
+static void bt_match(int kind, const void *cur, int n, const void *old, size_t size, size_t pos, size_t img)
+{
+    const int m = g_bt.n[kind], scan = (long long)n * m <= 1000000;
+    for (int i = 0; i < n && i < SPR_MAX; i++) {
+        const char *c = (const char *)cur + (size_t)i * size;
+        const float *p = (const float *)(const void *)(c + pos);
+        float best = BT_NEAR * BT_NEAR;
+        int at = -1;
+        for (int j = 0; j < m; j++) {
+            const int k = j ? (j <= i ? j - 1 : j) : i;   /* its own place first */
+            if (k >= m) continue;
+            const char *o = (const char *)old + (size_t)k * size;
+            if (memcmp(c + img, o + img, sizeof(int))) {
+                if (!scan) break;
+                continue;
+            }
+            const float *q = (const float *)(const void *)(o + pos);
+            const float d = (p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) + (p[2] - q[2]) * (p[2] - q[2]);
+            if (d < best) best = d, at = k;
+            if (!scan || best < 0.01f) break;
+        }
+        g_bt.from[kind][i] = (int16_t)at;
+    }
+}
+
+static void bt_match_all(const World *w)
+{
+    if (g_bt.matched) return;
+    g_bt.matched = 1;
+#define BT_Q(k, cur, n, old, T, p) bt_match(k, cur, n, old, sizeof(T), offsetof(T, p), offsetof(T, img))
+    BT_Q(BT_GLOW, g_glowq, g_nglow, g_bt.glow, Particle, pos);
+    BT_Q(BT_PICK, g_pickq, g_npick, g_bt.pick, Particle, pos);
+    BT_Q(BT_HIVE, g_hiveq, g_nhive, g_bt.hive, Particle, pos);
+    BT_Q(BT_SPRQ, g_spr.q, g_spr.nq, g_bt.spr.q, Particle, pos);
+    BT_Q(BT_SPRM, g_spr.m, g_spr.nm, g_bt.spr.m, PartMat, pos);
+    BT_Q(BT_AREA, g_areaq, g_nareaq, g_bt.area, FlutterQuad, sort);
+    BT_Q(BT_FLUT, w->flutq, w->nflutq, g_bt.flut, FlutterQuad, sort);
+#undef BT_Q
+}
+
+static const PartTimer *bt_timer(const PartTimer *t)
+{
+    const PartTimer *o = &g_bt.tl[g_bt.at[0][t->id & 4095]];
+    return o - g_bt.tl < g_bt.nt && o->id == t->id && o->fn == t->fn ? o : NULL;
+}
+
+static const Particle *bt_particle(const Particle *p)
+{
+    const Particle *o = &g_bt.b[g_bt.at[1][p->id & 4095]];
+    return o - g_bt.b < g_bt.nb && o->id == p->id && !o->hidden ? o : NULL;
+}
+
+static const PartMat *bt_mat(const PartMat *p)
+{
+    const PartMat *o = &g_bt.m[g_bt.at[2][p->id & 4095]];
+    return o - g_bt.m < g_bt.nm && o->id == p->id && !o->hidden ? o : NULL;
+}
+
+/* n corners v (x, y, z first, stride bytes apart) moved back toward the last tick's o */
+static void bt_mix(void *v, const void *o, size_t stride, int n, float a)
+{
+    char *c = v;
+    const char *p = o;
+    for (int i = 0; i < n; i++, c += stride, p += stride) {
+        float *x = (float *)(void *)c;
+        const float *y = (const float *)(const void *)p;
+        if (!i && fabsf(x[0] - y[0]) + fabsf(x[1] - y[1]) + fabsf(x[2] - y[2]) > BT_JUMP) return;
+        for (int k = 0; k < 3; k++) x[k] = y[k] + (x[k] - y[k]) * a;
+    }
+}
+
+/* a gas jet's puff as a billboard */
+static void jet_quad(const PartTimer *t, const GasJet *j, Particle *q)
+{
+    memset(q, 0, sizeof *q);
+    memcpy(q->pos, t->pos, sizeof q->pos);
+    memcpy(q->rgba, t->jet.rgba, sizeof q->rgba);
+    q->ang = (int32_t)lrintf((float)(t->jet.spin * 81.52865600585938f));   /* 0x4bd7cc: 512 / 6.28 */
+    q->size = t->jet.size;
+    q->img = j->img;
+    q->kind = j->kind;
+    q->mask = -1;
+}
+
 static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, float pitch)
 {
+    const float bt_a = w->bt_a;
+    const int bt = w->hold && bt_a < 1;   /* between two ticks: each quad's corners are mixed with the last tick's */
+    if (bt) bt_match_all(w);
     static ParticlePool none;   /* empty; not const, so its 1 MB of zeros is not in the exe */
     const int quads = w->part && w->have_text && !w->paused;   /* else the objects alone */
     const ParticlePool *pp = quads ? w->part : &none;
@@ -1059,21 +1410,15 @@ static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, 
      * walk's order */
     static Particle jetq[PART_T_MAX];
     static const float *jetsort[PART_T_MAX];
+    static int jett[PART_T_MAX];
     int nj = 0;
     for (int i = 0; i < pp->nt; i++) {
         const PartTimer *t = &pp->tl[i];
         if (t->fn != PART_T_JET || !(t->life > 0)) continue;   /* one that ended in this walk drew alpha 0 */
         GasJet *j = ph_jet(w, t->jet_idx);
         if (!j || !j->drawn) continue;
-        Particle *q = &jetq[nj];
-        memset(q, 0, sizeof *q);
-        memcpy(q->pos, t->pos, sizeof q->pos);
-        memcpy(q->rgba, t->jet.rgba, sizeof q->rgba);
-        q->ang = (int32_t)lrintf((float)(t->jet.spin * 81.52865600585938f));   /* 0x4bd7cc: 512 / 6.28 */
-        q->size = t->jet.size;
-        q->img = j->img;
-        q->kind = j->kind;
-        q->mask = -1;
+        jet_quad(t, j, &jetq[nj]);
+        jett[nj] = i;
         jetsort[nj++] = j->src;
     }
     int pool = quads && !w->wand_hide;
@@ -1224,6 +1569,10 @@ static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, 
                 if (pass || !part_wade_quad(&pp->tl[wdq[i - nx] >> 1], wdq[i - nx] & 1, pv, &img) ||
                     !(t = text_texture(dev, w, img)))
                     continue;
+                const PartTimer *ot = bt ? bt_timer(&pp->tl[wdq[i - nx] >> 1]) : NULL;
+                PartVert ov[6];
+                int oi;
+                if (ot && ot->wd_on && part_wade_quad(ot, wdq[i - nx] & 1, ov, &oi)) bt_mix(pv, ov, sizeof pv[0], 6, bt_a);
                 for (int j = 0; j < 6; j++) {
                     v[j].x = pv[j].x, v[j].y = pv[j].y, v[j].z = pv[j].z;
                     v[j].color = pv[j].c;
@@ -1239,6 +1588,9 @@ static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, 
                 int nv;
                 if (!pass || !(t = text_texture(dev, w, 71)) || !(nv = part_helix_verts(&pp->tl[shq[i - ns - nq - nf]], hv)))
                     continue;
+                const PartTimer *ot = bt ? bt_timer(&pp->tl[shq[i - ns - nq - nf]]) : NULL;
+                PartVert ov[66];
+                if (ot && ot->hx_n >= 2 && part_helix_verts(ot, ov) == nv) bt_mix(hv, ov, sizeof hv[0], nv, bt_a);
                 for (int j = 0; j < nv; j++) {
                     sv[j].x = hv[j].x, sv[j].y = hv[j].y, sv[j].z = hv[j].z;
                     sv[j].color = hv[j].c;
@@ -1255,6 +1607,9 @@ static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, 
                 if (pass || !(t = text_texture(dev, w, 53)) ||
                     !(nv = part_twist_verts(&pp->tl[shq[i - ns - nq - nf]], eye, hv)))
                     continue;
+                const PartTimer *ot = bt ? bt_timer(&pp->tl[shq[i - ns - nq - nf]]) : NULL;
+                PartVert ov[84];
+                if (ot && ot->tw_n >= 2 && part_twist_verts(ot, eye, ov) == nv) bt_mix(hv, ov, sizeof hv[0], nv, bt_a);
                 for (int j = 0; j < nv; j++) {
                     sv[j].x = hv[j].x, sv[j].y = hv[j].y, sv[j].z = hv[j].z;
                     sv[j].color = hv[j].c;
@@ -1270,6 +1625,9 @@ static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, 
                 if (!pass || !(t = text_texture(dev, w, 110)) ||
                     !part_shield_quads(&pp->tl[shq[i - ns - nq - nf]], &cam, hv))
                     continue;
+                const PartTimer *ot = bt ? bt_timer(&pp->tl[shq[i - ns - nq - nf]]) : NULL;
+                PartVert ov[12];
+                if (ot && ot->pw_on && part_shield_quads(ot, &cam, ov)) bt_mix(hv, ov, sizeof hv[0], 12, bt_a);
                 for (int j = 0; j < 12; j++) {
                     sv[j].x = hv[j].x, sv[j].y = hv[j].y, sv[j].z = hv[j].z;
                     sv[j].color = hv[j].c;
@@ -1288,6 +1646,14 @@ static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, 
                     fv[j].color = q->v[j].c;
                     fv[j].u = q->v[j].u, fv[j].v = q->v[j].v;
                 }
+                const int ar = i >= ns + nq + nf0, k = i - ns - nq - (ar ? nf0 : 0);
+                const int of = bt ? g_bt.from[ar ? BT_AREA : BT_FLUT][k] : -1;
+                if (of >= 0) {
+                    StsVertex ov[12];
+                    const FlutterQuad *oq = ar ? &g_bt.area[of] : &g_bt.flut[of];
+                    for (int j = 0; j < 12; j++) ov[j].x = oq->v[j].x, ov[j].y = oq->v[j].y, ov[j].z = oq->v[j].z;
+                    bt_mix(fv, ov, sizeof fv[0], 12, bt_a);
+                }
                 rhi_set_texture(dev, 0, t);
                 rhi_draw_immediate(dev, RHI_TRIANGLES, fv, 12, sizeof fv[0]);
                 continue;
@@ -1303,6 +1669,12 @@ static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, 
                 if (!t) continue;
                 StsVertex sv[6];
                 sway_quad(sw, cam.r, sv);
+                Sway *os = bt && swq[i - ns - nc] < g_bt.nsway ? &g_bt.sway[swq[i - ns - nc]] : NULL;
+                if (os && os->drawn && os->slot == sw->slot) {
+                    StsVertex ov[6];
+                    sway_quad(os, cam.r, ov);
+                    bt_mix(sv, ov, sizeof sv[0], 6, bt_a);
+                }
                 rhi_set_texture(dev, 0, t);
                 rhi_draw_immediate(dev, RHI_TRIANGLES, sv, 6, sizeof sv[0]);
                 continue;
@@ -1311,7 +1683,14 @@ static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, 
                 const Cloud *c = &w->cloud[cl[i - ns]];
                 if (pass || !(t = cloud_texture(dev, w, c))) continue;
                 StsVertex cv[CLOUD_PUFFS * 6];
-                for (int j = 0; j < CLOUD_PUFFS; j++) cloud_quad(&c->p[j], c->c[j], cam.r, cam.u, &cv[j * 6]);
+                const Cloud *oc = bt && cl[i - ns] < g_bt.ncloud ? &g_bt.cloud[cl[i - ns]] : NULL;
+                for (int j = 0; j < CLOUD_PUFFS; j++) {
+                    cloud_quad(&c->p[j], c->c[j], cam.r, cam.u, &cv[j * 6]);
+                    if (!oc || !oc->built || oc->slot != c->slot) continue;
+                    StsVertex ov[6];
+                    cloud_quad(&oc->p[j], oc->c[j], cam.r, cam.u, ov);
+                    bt_mix(&cv[j * 6], ov, sizeof cv[0], 6, bt_a);
+                }
                 rhi_set_texture(dev, 0, t);
                 rhi_draw_immediate(dev, RHI_TRIANGLES, cv, CLOUD_PUFFS * 6, sizeof cv[0]);
                 continue;
@@ -1320,13 +1699,41 @@ static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, 
                 const PartMat *m = i >= nt + sq ? &g_spr.m[i - nt - sq] : &pp->m[i - nb];
                 if (m->kind != (pass ? 5 : 4) || !(t = text_texture(dev, w, m->img))) continue;
                 part_mquad(m, pv);
+                const int of = bt && i >= nt + sq ? g_bt.from[BT_SPRM][i - nt - sq] : -1;
+                const PartMat *om = !bt ? NULL : i < nt + sq ? bt_mat(m) : of >= 0 ? &g_bt.spr.m[of] : NULL;
+                if (om) {
+                    PartVert ov[6];
+                    part_mquad(om, ov);
+                    bt_mix(pv, ov, sizeof pv[0], 6, bt_a);
+                }
             } else {
                 const Particle *p = i < nb ? &pp->b[i] : i < ng ? &g_glowq[i - nb - nm] : i < np ? &g_pickq[i - ng]
                                     : i < nk ? &g_hiveq[i - np] : i < nt ? &jetq[i - nk] : &g_spr.q[i - nt];
                 if (pass == 0 ? p->kind != 4 : !(p->kind == 5 || p->streak)) continue;
                 if (!(t = text_texture(dev, w, p->img))) continue;
-                if (pass == 0 || p->kind == 5) part_quad(p, &cam, pv);
+                const int quad = pass == 0 || p->kind == 5;
+                if (quad) part_quad(p, &cam, pv);
                 else part_streak(p, eye, pv);
+                const Particle *op = NULL;
+                Particle oj;
+                if (!bt) ;
+                else if (i < nb) op = bt_particle(p);
+                else if (i >= nk && i < nt) {
+                    const PartTimer *ct = &pp->tl[jett[i - nk]], *ot = bt_timer(ct);
+                    GasJet *j = ot ? ph_jet(w, ot->jet_idx) : NULL;
+                    if (j && ot->life > 0) jet_quad(ot, j, &oj), op = &oj;
+                } else {
+                    const int kind = i < ng ? BT_GLOW : i < np ? BT_PICK : i < nk ? BT_HIVE : BT_SPRQ;
+                    const int k = i - (i < ng ? nb + nm : i < np ? ng : i < nk ? np : nt), of = g_bt.from[kind][k];
+                    if (of >= 0) op = kind == BT_GLOW ? &g_bt.glow[of] : kind == BT_PICK ? &g_bt.pick[of]
+                                    : kind == BT_HIVE ? &g_bt.hive[of] : &g_bt.spr.q[of];
+                }
+                if (op && (quad || op->streak)) {
+                    PartVert ov[6];
+                    if (quad) part_quad(op, &cam, ov);
+                    else part_streak(op, eye, ov);
+                    bt_mix(pv, ov, sizeof pv[0], 6, bt_a);
+                }
             }
             for (int j = 0; j < 6; j++) {
                 v[j].x = pv[j].x, v[j].y = pv[j].y, v[j].z = pv[j].z;
@@ -3566,16 +3973,16 @@ static int wand_shown(const World *w, int32_t slot)
 /* --press: a key down this frame. "seq" (PRESS_SEQ) is the arrow tool 3's sequence asks for next (state 5), so tests
  * can give the keys without knowing the draw (tools/wandcmp.py holds the same in the original) */
 #define PRESS_SEQ 100
-static void press_set(World *w, int code)
+static void press_set(World *w, InputTable *in, int code)
 {
     if (code == PRESS_SEQ) {
         static const int act[4] = { ACT_DOWN, ACT_RIGHT, ACT_LEFT, ACT_UP };   /* 0x455652: actions 3, 1, 0, 2 */
         const Player *p = &w->player;
-        if (p->wand_state == 5 && p->wand_n < 4) input_set(&w->in, act[p->wand_seq[p->wand_n] & 3],
+        if (p->wand_state == 5 && p->wand_n < 4) input_set(in, act[p->wand_seq[p->wand_n] & 3],
                                                              press_value(act[p->wand_seq[p->wand_n] & 3]));
         return;
     }
-    input_set(&w->in, code, press_value(code));
+    input_set(in, code, press_value(code));
 }
 
 /* --pad-press: the controls down at pt added to the controller's state x; 1 when one is */
@@ -3610,14 +4017,41 @@ static void hints_step(World *w)
 }
 
 /* 0x404b30's pads: a controller's state into table 0 */
-static void pad_input(World *w, const PadX *x)
+static void pad_input(World *w, InputTable *in, const PadX *x)
 {
     Pad p;
     pad_from_xinput(&p, x, &w->keys);
     int on = pad_axis(&p, 0) != 0 || pad_axis(&p, 1) != 0;
     for (int i = 0; i < 12; i++) on |= p.button[i] != 0;
     if (on) g_pad_last = 1;
-    input_pad(&w->in, &w->keys, &p);
+    input_pad(in, &w->keys, &p);
+}
+
+/* The input frame 0x403e90 of the tick at t: the original has one before each of its frames, so what goes down is
+ * "pressed" in one frame of the game and no more. In --time's ticks the keys of --press on the VM's clock; in the
+ * window's the keyboard and the controller too, as the window last saw them, and a key that went down and up again
+ * since the last tick is down in this one. Read once a drawn frame, a press was lost when no tick fell in that frame
+ * (above 100 frames a second) and seen twice when two did */
+static void tick_input(World *w, int32_t t)
+{
+    const double pt = w->preroll || w->press_vm ? t * 0.01 : w->run_t;   /* the original's update at VM time t sees the
+                                                                          * keys vmtrace.py --keys-vm holds from t */
+    input_begin(&w->in, 0.01f);
+    PadX px = w->live_pad;
+    int on = w->live_pad_on;
+    on |= pad_press_state(w->pad_press, w->npad_press, pt, &px);
+    if (on) pad_input(w, &w->in, &px);
+    if (w->live) {
+        input_keyboard(&w->in, &w->keys, w->live_dik);
+        memcpy(w->live_dik, w->live_down, sizeof w->live_dik);
+        w->live_used = 1;
+    }
+    for (int k = 0; k < w->npress; k++) {
+        Press *q = &w->press[k];
+        if (q->at <= pt + 1e-9 && (q->hold > 0 ? pt < q->at + q->hold - 1e-9 : !q->fired))
+            press_set(w, &w->in, q->code), q->fired = 1;
+    }
+    input_end(&w->in);
 }
 
 /* Type 325 (0x466a60, docs/TOOLS.md §6.4): its reset, slot 2 0x466ae0: the base reset 0x456840 (the fade and +8 bit
@@ -11980,7 +12414,7 @@ static void game_frame(World *w, Script *sc)
      * the controllers 0x48a2f0, 0x48aa70 and 0x489880 step by the last frame's */
     tool_tick_all(w, w->vip_dt, now);
     cam_frame(w, sc, 0);
-    if (w->preroll) tick_list(w);
+    if (w->preroll || w->live) tick_list(w);
     /* MG_02's HUD is made again by the walk */
     for (uint32_t i = 0; w->obj && i < w->ins.nslots; i++)
         if (w->obj[i].tgame) w->obj[i].tgame->hud.on = 0;
@@ -11998,6 +12432,8 @@ static void game_frame(World *w, Script *sc)
         }
     walk_pose(w, now);   /* 0x402990's second loop */
     walk_slot4(w, now);  /* and its third */
+    for (int k = 0; k < w->nalways; k++) obj_clock(w, w->always[k], now);   /* 0x459b60's slot 3 (1): message 1190's
+                                                                             * objects, whatever the list */
     plant_tick_all(w, w->fdt, now);   /* slot 6 of type 60, before the fades it ends with */
     box_tick(w, now);   /* slot 6 of type 350, her box */
     clear_tick_all(w, w->fdt);
@@ -12124,7 +12560,7 @@ static void script_run(World *w, Script *sc, int32_t t)
          * this walk they are never stepped (docs/NPC.md §6). The NPCs alone: the player's share of that frame is
          * not ported (her first frames, PLAYER_MOVE.md) */
         w->pose_gen++;   /* App::UpdateTime: the first frame, ticks 1..9 included */
-        if (w->preroll) tick_list(w);   /* the "confirm" screen's last list (docs/NPC.md §6.1, step 4) */
+        if (w->preroll || w->live) tick_list(w);   /* the "confirm" screen's last list (docs/NPC.md §6.1, step 4) */
         /* under page 0x20 the load's frame is the page's first, whose walk steps no NPC ([0x545160]), and their
          * first step is the frame that closes the page's (tick 9, or frame_x with --vm-frames): Level_04's 358, 364
          * and 366 and Level_07's six step twice before the tick at 10, not three times (out/b188/py/ftr.py) */
@@ -12146,20 +12582,9 @@ static void script_run(World *w, Script *sc, int32_t t)
             snd_set_time(sc->vm->time);
             continue;
         }
-        if (w->preroll && (w->npress || w->npad_press)) {   /* --press in --time's ticks: an input frame (0x403e90) before each tick */
-            double pt = (sc->vm->time + 1) * 0.01;   /* the tick about to run: the original's update at VM time
-                                                      * t sees the keys vmtrace.py --keys-vm holds from t */
-            input_begin(&w->in, 0.01f);
-            PadX px;
-            memset(&px, 0, sizeof px);
-            if (pad_press_state(w->pad_press, w->npad_press, pt, &px)) pad_input(w, &px);
-            for (int k = 0; k < w->npress; k++) {
-                Press *q = &w->press[k];
-                if (q->at <= pt + 1e-9 && (q->hold > 0 ? pt < q->at + q->hold - 1e-9 : !q->fired))
-                    press_set(w, q->code), q->fired = 1;
-            }
-            input_end(&w->in);
-        }
+        if (w->live) between_tick(w, sc->vm->time, sc->vm->time + 1 == t);   /* the tick before it, for the draw */
+        if (w->live || (w->preroll && (w->npress || w->npad_press))) tick_input(w, sc->vm->time + 1);
+        w->nscreen = 0;   /* the screens of the tick before (1082, 1085) */
         sc->vm->time++;
         g_facetime = sc->vm->time;
         snd_set_time(sc->vm->time);
@@ -12181,7 +12606,7 @@ static void script_run(World *w, Script *sc, int32_t t)
                  * that closes it */
                 if (w->ride.on && w->player_slot >= 0) ride_tick(w, 0, 0.0f, 0.1f);   /* [0x4bb240], not 10 x 0.01f */
                 cam_frame(w, sc, 1);
-                if (w->preroll) tick_list(w);
+                if (w->preroll || w->live) tick_list(w);
                 pick_fx_tick(w, sc->vm->time);
                 {   /* 0x402d10's 0x44cac0 under the page, with dt 0: the voice lines (VIDLE at 0.00 s) */
                     VoiceHost vh = voice_host(w);
@@ -12526,6 +12951,7 @@ typedef struct {
 } CullView;
 
 static int obj_cull(World *w, Obj *o, const Mat4 *vp, float xs, float ys, const float eye[3], float now);
+static void draw_pose(World *w, const Obj *o, float now, int *anim, float *frame);
 static float class_radius(uint32_t type);
 
 static int cull_view(World *w, Obj *o, const CullView *cv)
@@ -12602,6 +13028,7 @@ static void tick_list(World *w)
         cv.frustum = 1;
     }
     obj_list(w, e, floor, &cv);
+    w->lists = 1;
     npc_unlisted(w);
     spin_unlisted(w);
     hive_unlisted(w);
@@ -12720,7 +13147,7 @@ static void pc_keep(World *w, Obj *o);
 static int obj_clock(World *w, int32_t slot, float now)
 {
     Obj *o = &w->obj[slot];
-    if (o->model < 0 || o->sector == -1 || o->pgen == w->pose_gen || !w->pose || !w->astate) return 0;
+    if (o->model < 0 || o->sector == -1 || o->pgen == w->pose_gen || !w->pose || !w->astate || w->hold) return 0;
     if (o->type == 11) {   /* type 11's slot 3 (0x4701e0) poses without the clock */
         o->pgen = w->pose_gen;
         int a;
@@ -12932,7 +13359,7 @@ static void shadow_obj(World *w, int32_t slot, float now)
     else if (!(k > 0.005f)) return;
     int anim;
     float frame;
-    obj_pose(w, o, now, &anim, &frame);
+    draw_pose(w, o, now, &anim, &frame);
     shadow_volume(w, o, w->light, k);
 }
 
@@ -13066,8 +13493,9 @@ static int obj_cull(World *w, Obj *o, const Mat4 *vp, float xs, float ys, const 
     if (!(o->sph == 1 && st->speed == 0)) {   /* 0x4355b1: a kept sphere of a still object is not posed again */
         int a;
         float f;
-        if (is_cloud(o->type)) cloud_tap(w, (uint32_t)slot);   /* 0x4355dd: a cloud's slot 3 (1) counts */
-        if (!obj_clock(w, slot, now)) {   /* slot 3: posed already in this frame, the clock not run */
+        if (is_cloud(o->type) && !w->hold) cloud_tap(w, (uint32_t)slot);   /* 0x4355dd: a cloud's slot 3 (1) counts */
+        if (w->hold) draw_pose(w, o, now, &a, &f);
+        else if (!obj_clock(w, slot, now)) {   /* slot 3: posed already in this frame, the clock not run */
             Mat34 base;
             obj_base(w, o, &base);
             anim_held(&w->astate[o->model][o->inst], md, &a, &f);
@@ -13182,7 +13610,7 @@ static int draw_obj(RhiDevice *dev, World *w, const Obj *o, SkinBlock *cb, int p
     }
     int a;
     float f;
-    obj_pose(w, o, now, &a, &f);   /* same now: the clock gives the same anim and frame */
+    draw_pose(w, o, now, &a, &f);   /* same now: the clock gives the same anim and frame */
     int mode = obj_look(w, o, cb, alpha);
     if (dump && !blend && pass != 2) {   /* c5, c6, c8, c12, c13 as uploaded, for tools/skincmp.py --view */
         fprintf(dump, "look %u %u %d %x", mi, ii, mode, o->look);
@@ -13297,8 +13725,9 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
     float fk = fx_screen(w, &fw, &fh);
     /* 0x402d10: the HUD 0x458da0 first, then 0x44cac0; not while App+0 is 0 (a paused game); in the menus only
      * App::StateMachine's 0x458da0(.., 2), on page 0 (0x408069) */
-    for (int i = 0; i < w->nscreen; i++) menu_draw_screen(&w->q2d, w->screen[i]);   /* queued by the VM's frame */
-    w->nscreen = 0;
+    for (int i = 0; i < w->nscreen; i++) menu_draw_screen(&w->q2d, w->screen[i]);   /* queued by the VM's
+                                                                                          * last tick, which the next
+                                                                                          * one's clears */
     if (!w->paused)   /* tool 3's 2D sprites (0x457c10 from its use, in the objects' walk) */
         for (int i = 0; i < w->whud.ns; i++) {
             const WhSprite *s = &w->whud.s[i];
@@ -13313,7 +13742,6 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
     if (!w->paused && w->dtank.slot >= 0 && w->dtank.hud.on)   /* MG_04's count (0x46ba40), from the walk */
         hud_tank_draw(&w->q2d, &w->font, &w->bank, w->dtank.hud.alpha, w->dtank.hud.left, w->dtank.hud.size,
                       w->dtank.hud.col);
-    w->dtank.hud.on = 0;   /* queued by this frame's tick only */
     if (!w->paused && w->price.on)   /* a stand's price (0x459750), queued by the last walk */
         hud_price_draw(&w->q2d, &w->font, &w->bank, w->price.price, w->price.pulse);
     if (!w->paused && w->ride.on && w->ride.drawn) {   /* her frame's bar (0x47f9b0), then the forks' (0x45de60) */
@@ -13485,7 +13913,8 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
     cb.cam[0] = eye[0], cb.cam[1] = eye[1], cb.cam[2] = eye[2], cb.cam[3] = 1;
     uint32_t nm = w->ins.nmodel < w->hsm.nobj ? w->ins.nmodel : w->hsm.nobj;
     if (!w->astate || !w->pose || !w->obj) return;
-    for (uint32_t mi = 0; mi < nm && which == 0; mi++)   /* the clocks once a frame, whatever is drawn */
+    /* the clocks once a frame, whatever is drawn; not over a tick's list, whose walk ran them */
+    for (uint32_t mi = 0; mi < nm && which == 0 && !w->hold; mi++)
         for (uint32_t ii = 0; ii < w->ins.model[mi].ninst; ii++) {
             int a;
             float f;
@@ -13512,10 +13941,15 @@ static void draw_models(RhiDevice *dev, World *w, const Mat4 *vp, float xs, floa
     }
     const uint32_t ndraw = w->nlisted + nextra;
 #define DRAW_AT(i) ((i) < w->nlisted ? w->listed[i] : extra[(i) - w->nlisted])
+    if (which == 0 && w->hold && draw_keep(w, ndraw)) return;
     for (uint32_t i = 0; i < ndraw && which == 0; i++) {
         const int32_t s = DRAW_AT(i);
         Obj *o = &w->obj[s];
-        o->drawn = (uint32_t)o->model < nm && obj_cull(w, o, vp, xs, ys, eye, now);
+        if (w->hold)
+            w->dkeep[w->ndkeep++] = (DrawKeep){ s, o->drawn, o->sph, o->radius, o->fade,
+                                                { o->center[0], o->center[1], o->center[2] } };
+        /* one the walk took out of its sector after the tick's list draws nothing (slot 3, 0x434960) */
+        o->drawn = (uint32_t)o->model < nm && (!w->hold || o->sector >= 0) && obj_cull(w, o, vp, xs, ys, eye, now);
         if (s == w->player_slot && o->type == 1)   /* 0x402d90: her bodies (0x452ee0), none in MG_04's tank */
             o->drawn = (uint32_t)o->model < nm && o->sector >= 0 && dtank_free(&w->dtank);
         for (int k = 0; k < w->nalways; k++)   /* 0x459b60: whatever the cull */
@@ -13596,6 +14030,7 @@ typedef struct {
     int keys[256];
     uint8_t dik[256];   /* the same keys by DirectInput code: the scan code, | 0x80 when extended (what the
                          * keyboard device's GetDeviceState gives the original, 0x4847e0) */
+    uint8_t hit[256];   /* the keys that went down since the game's last tick */
     int look;           /* right button held */
     POINT last;
     float dyaw, dpitch;
@@ -13673,6 +14108,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (wp == VK_F12) ui.shot_key = 1;
         if (wp < 256) ui.keys[wp] = 1;
         ui.dik[((lp >> 16) & 0x7f) | ((lp >> 17) & 0x80)] = 1;
+        if (!(lp & (1 << 30))) ui.hit[((lp >> 16) & 0x7f) | ((lp >> 17) & 0x80)] = 1;   /* not a repeat */
         g_pad_last = 0;
         if (msg == WM_SYSKEYDOWN && wp != VK_F4) return 0;
         break;
@@ -13682,7 +14118,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         ui.dik[((lp >> 16) & 0x7f) | ((lp >> 17) & 0x80)] = 0;
         if (wp != VK_ESCAPE && wp != VK_F11 && wp != VK_F12) ui.released++;
         break;
-    case WM_KILLFOCUS: memset(ui.keys, 0, sizeof ui.keys), memset(ui.dik, 0, sizeof ui.dik); ui.look = 0; ui.swallow = 0; ReleaseCapture(); break;
+    case WM_KILLFOCUS: memset(ui.keys, 0, sizeof ui.keys), memset(ui.dik, 0, sizeof ui.dik), memset(ui.hit, 0, sizeof ui.hit); ui.look = 0; ui.swallow = 0; ReleaseCapture(); break;
     case WM_RBUTTONDOWN:
         ui.look = 1;
         GetCursorPos(&ui.last);
@@ -13711,6 +14147,7 @@ static struct {
     wchar_t ini[MAX_PATH * 2];
     int keep;                  /* write the files: not for the checks (--shot, --anim-log) */
     uint32_t pad_was;          /* the buttons down at the last look, while a button is waited for */
+    int smooth;                /* graphics.ini's Smooth: the draw between the ticks (docs/FRAME_RATE.md) */
     int pad_hold;              /* the controller is not the game's until its buttons are all up */
 } g_set;
 
@@ -13727,6 +14164,7 @@ static void settings_load(const wchar_t *dir, int keep, int *rw, int *rh, int *m
     _Static_assert(GT_PAUSE - GT_UP + 1 == CONTROLS_ROWS, "the actions' names");
     memset(&g_set, 0, sizeof g_set);
     g_set.dir = dir, g_set.keep = keep;
+    g_set.smooth = 1;
     if (gencfg_read(dir, g_set.cfg)) gencfg_defaults(g_set.cfg);
     settings_cells();
     wchar_t rel[MAX_PATH * 2];
@@ -13741,6 +14179,7 @@ static void settings_load(const wchar_t *dir, int keep, int *rw, int *rh, int *m
     if (msaa && (n == 1 || n == 2 || n == 4 || n == 8)) *msaa = n;
     if (vsync) *vsync = GetPrivateProfileIntW(L"Graphics", L"VSync", 1, g_set.ini) != 0;
     if (full) *full = GetPrivateProfileIntW(L"Graphics", L"FullScreen", 0, g_set.ini) != 0;
+    g_set.smooth = GetPrivateProfileIntW(L"Graphics", L"Smooth", 1, g_set.ini) != 0;
 }
 
 static int res_place(MenuSettings *s, int w, int h)   /* the size's place in the list, by width then height */
@@ -14130,14 +14569,14 @@ static int parse_pad_press(const wchar_t *s, PadPress *out, int *n)
  * The first, left left up up right right down down, ends the level (0x4079f0(0.5)) unless App+0xe4 is 15 or 16
  * (LvlMenu); the second, down down right right up up left left, on LvlMenu's (16) page 5 opens all sixteen of the
  * progress's bonus bytes at no cost (0x45eb50(i, 1), sound 0x6e) */
-static void cheats(World *w)
+static void cheats(World *w)   /* once a drawn frame: the window's table */
 {
     static const int seq[2][8] = { { 0, 0, 2, 2, 1, 1, 3, 3 }, { 3, 3, 1, 1, 2, 2, 0, 0 } };
     for (int i = 0; i < 2; i++) {
         int want = seq[i][w->cheat[i]], other = 0;
         for (int k = 0; k < INPUT_NACT; k++)
-            if (k != want) other |= input_released(&w->in, k) | input_active(&w->in, k);
-        if (!input_released(&w->in, want)) {
+            if (k != want) other |= input_released(&w->uin, k) | input_active(&w->uin, k);
+        if (!input_released(&w->uin, want)) {
             if (other) w->cheat[i] = 0;
             continue;
         }
@@ -14262,6 +14701,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int menu_page = 0x24, menu_synced = 0, menu_from = -1, slot_opt = -1;   /* the first page after the logo videos (0x402129) */
     int menu_page_set = 0, raw_page = -1, npress = 0, next_press = 0;
     int press_vm = 0;        /* --press-vm: --press counts the level's VM time */
+    int smooth = -1;         /* --smooth, --no-smooth: the draw between the ticks; else graphics.ini's, off for --shot */
+    double sim_fps = 0;      /* --frame-rate N: each frame drawn is 1/N s after the last, however long it took */
+    double live_end = 0;     /* --live S: with --anim-log the window's frames run the level to S and then quit */
     double setpos_t = -1;    /* --set-pos */
     double send_t = -1;      /* --send */
     EkoMsg send_msg = { 0 };
@@ -14345,6 +14787,10 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
         else if (!wcscmp(a, L"--slot") && i + 1 < argc) slot_opt = _wtoi(argv[++i]);   /* the progress of a slot */
         else if (!wcscmp(a, L"--shot-at") && i + 1 < argc) shot_at = _wtof(argv[++i]);   /* with --press: the run's s */
         else if (!wcscmp(a, L"--press-vm")) press_vm = 1;
+        else if (!wcscmp(a, L"--no-smooth")) smooth = 0;
+        else if (!wcscmp(a, L"--smooth")) smooth = 1;
+        else if (!wcscmp(a, L"--frame-rate") && i + 1 < argc) sim_fps = _wtof(argv[++i]);
+        else if (!wcscmp(a, L"--live") && i + 1 < argc) live_end = _wtof(argv[++i]);
         else if (!wcscmp(a, L"--press") && i + 1 < argc) {   /* a test: keys at seconds of the run */
             if (parse_press(argv[++i], press, &npress)) {
                 say_err(L"--press %ls: use S:KEY[:D][,S:KEY[:D]..], KEY left, right, up, down, enter, back, p, "
@@ -14509,7 +14955,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug] [--renderer d3d11|vulkan] [--fullscreen] [--mute] [--sound-wav FILE] [--sound-log FILE]\n"
                 L"                [--menu-page N] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
                 L"                [--menu-raw ORIG.raw] [--press S:KEY[:D][,S:KEY[:D]..]] [--press-vm]\n"
-                L"                [--shot-at S] [--save GAME.SAV]\n"
+                L"                [--shot-at S] [--save GAME.SAV] [--smooth|--no-smooth] [--frame-rate N] [--live S]\n"
                 L"                [--slot 0..3] [--vm-gaps FILE] [--vm-frames FILE [--vm-frames-reseed]]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
                 L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key).\n"
@@ -14558,6 +15004,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     }
     settings_load(gamedir, !shot && !animlog, size_set ? NULL : &rw, &rh, msaa_set ? NULL : &msaa,
                   vsync_set ? NULL : &vsync, &start_full);
+    if (smooth < 0) smooth = !shot && g_set.smooth;
     settings_hud(hud_layout, hud_size);
     texpack_open(mods && !animlog ? gamedir : NULL);
     /* App+0xc0 and App+0xc4: the progress and the save object outlive the level too */
@@ -14573,6 +15020,10 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     if (save_opt) wcsncpy(save_path, save_opt, MAX_PATH * 2 - 1);
     else _snwprintf(save_path, MAX_PATH * 2 - 1, L"%ls\\saves\\game.sav", gamedir);
     save_path[MAX_PATH * 2 - 1] = 0;
+    Press press_ui[MAX_PRESS];       /* --press and --pad-press as the window's frames take them: the menus, the pause key */
+    PadPress pad_ui[MAX_PRESS];
+    memcpy(press_ui, press, sizeof press_ui);
+    memcpy(pad_ui, pad_press, sizeof pad_ui);
     World w;
 next_level:
     memset(&w, 0, sizeof w);
@@ -14590,6 +15041,7 @@ next_level:
         if (!once) g_part.blot.snd_at = -1.0f, once = 1;   /* [0x4d231c]'s -1, kept by the process, not the level */
         g_nglow = g_npick = 0;
     }
+    w.between = smooth, w.bt_tick = -1, w.bt_a = 1;
     w.keys = keep_bind;   /* the tables are reset as the level starts (0x484060 from 0x4069f5): all 0 */
     w.cam.fov = 70;   /* until the window's camera sets it: --anim-log has none */
     w.cam.c[0][0] = w.cam.c[1][1] = w.cam.c[2][2] = 1;
@@ -14942,7 +15394,10 @@ next_level:
             w.preroll = 0;
         }
     }
-    if (w.animlog) {   /* --anim-log: the level's code and the classes only, no window */
+    for (int k = 0; k < npress; k++) press_ui[k].fired |= press[k].fired;   /* the window's own (below) */
+    for (int k = 0; k < npad_press; k++) pad_ui[k].fired |= pad_press[k].fired;
+    w.press_vm = press_vm;
+    if (w.animlog && !(live_end > 0)) {   /* --anim-log: the level's code and the classes only, no window */
         /* the rand() stream's state at the end (srand(1) at the level's load: tools/randcount.py's draws in as many
          * seconds are the LCG's steps from 1 to it) */
         fprintf(w.animlog, "RANDEND %d seed=%u\n", sc.vm ? sc.vm->time : 0, crt_rand_seed());
@@ -15038,6 +15493,7 @@ next_level:
     QueryPerformanceCounter(&t0);
     last = t0;
     int frame = 0, fps_frames = 0;
+    long long nloop = 0;   /* --frame-rate: the frames so far */
     double fps_t = 0, t_prev = 0, pause_acc = 0;   /* the wall time paused: the game clock is t - pause_acc */
     w.boot = &boot;
     /* the boot (App's ctor: App+0 = 2, App+0xf4 = 0): the logos before LvlMenu's language page, when --view starts
@@ -15058,17 +15514,24 @@ next_level:
         double t = (double)(now.QuadPart - t0.QuadPart) / freq.QuadPart;
         float dt = (float)((double)(now.QuadPart - last.QuadPart) / freq.QuadPart);
         last = now;
+        if (sim_fps > 0) t = (double)nloop++ / sim_fps, dt = (float)(1 / sim_fps);
         if (dt > 0.1f) dt = 0.1f;
         run_t += dt;
+        w.run_t = run_t;
         int released = ui.released;
         ui.released = 0;
         /* the game controller, read only while the window has the focus (the original's pads are read in every frame
          * too, whatever general.cfg's controller mode: 0x404b30) */
         PadX gp;
         memset(&gp, 0, sizeof gp);
-        int pad_on = use_pad && GetForegroundWindow() == hwnd && pad_poll(&gp, run_t);
+        if (live_end > 0) {   /* --live: --press and --pad-press alone, whoever is at the keyboard */
+            memset(ui.dik, 0, sizeof ui.dik), memset(ui.hit, 0, sizeof ui.hit), memset(ui.keys, 0, sizeof ui.keys);
+            released = 0;
+        }
+        int pad_on = use_pad && !(live_end > 0) && GetForegroundWindow() == hwnd && pad_poll(&gp, run_t);
         if (pad_on && !had_pad) say(L"game controller found\n"), had_pad = 1;
-        pad_on |= pad_press_state(pad_press, npad_press,
+        w.live_pad = gp, w.live_pad_on = pad_on;   /* the ticks add --pad-press themselves (tick_input) */
+        pad_on |= pad_press_state(pad_ui, npad_press,
                                   !press_vm ? run_t : w.in_game && sc.vm && !boot.on ? sc.vm->time * 0.01 : -1, &gp);
         if (pad_was & ~gp.buttons) released++;   /* a video is skipped by a button let go, as by a key */
         pad_was = gp.buttons;
@@ -15101,23 +15564,24 @@ next_level:
         g_set.s.full = is_full();
         int waiting = g_set.s.wait;
         if (waiting || g_set.pad_hold) settings_wait(&w, &keep_bind, &gp);
+        if (waiting || g_set.pad_hold) memset(&w.live_pad, 0, sizeof w.live_pad), w.live_pad_on = 0;
         {
             static uint8_t was[256];
-            input_begin(&w.in, dt);
-            if (pad_on) pad_input(&w, &gp);   /* 0x404b30: the pads, then the keyboard */
-            input_keyboard(&w.in, &w.keys, ui.dik);
-            if (!(w.in_game && !w.paused) && was[0x1c] && !ui.dik[0x1c]) input_set(&w.in, ACT_JUMP, 1.0f);
+            input_begin(&w.uin, dt);
+            if (pad_on) pad_input(&w, &w.uin, &gp);   /* 0x404b30: the pads, then the keyboard */
+            input_keyboard(&w.uin, &w.keys, ui.dik);
+            if (!(w.in_game && !w.paused) && was[0x1c] && !ui.dik[0x1c]) input_set(&w.uin, ACT_JUMP, 1.0f);
             memcpy(was, ui.dik, sizeof was);
             /* --press-vm: the level's VM time, as tools/vmtrace.py --keys-vm reads it (before this frame's ticks) */
             double pt = !press_vm ? run_t : w.in_game && sc.vm ? sc.vm->time * 0.01 : -1;
             for (; next_press < npress && press[next_press].at <= pt; next_press++)
                 say(L"--press: key %d at %.2f s\n", press[next_press].code, pt);
             for (int k = 0; k < next_press; k++)   /* down the frame it comes, or from S to S + D */
-                if (press[k].hold > 0 ? pt < press[k].at + press[k].hold : !press[k].fired)
-                    press_set(&w, press[k].code), press[k].fired = 1;
+                if (press[k].hold > 0 ? pt < press[k].at + press[k].hold : !press_ui[k].fired)
+                    press_set(&w, &w.uin, press[k].code), press_ui[k].fired = 1;
             for (int k = 0; k < 12; k++) {
-                if (input_pressed(&w.in, k)) w.menu_keys |= MENU_KEY(k);
-                if (input_active(&w.in, k)) w.menu.held |= MENU_KEY(k);
+                if (input_pressed(&w.uin, k)) w.menu_keys |= MENU_KEY(k);
+                if (input_active(&w.uin, k)) w.menu.held |= MENU_KEY(k);
             }
         }
         if (waiting) w.menu_keys = 0, w.menu.held = 0;
@@ -15140,9 +15604,20 @@ next_level:
             say(L"pause (page 0x1a) at %.2f s of the level's code\n", sc.vm ? sc.vm->time * 0.01f : 0);
         }
         cheats(&w);          /* 0x4040e6 */
-        input_end(&w.in);    /* 0x4040f4 */
+        input_end(&w.uin);   /* 0x4040f4 */
+        const int stands = !sc.vm || (w.paused && menu_stops_world(&w.menu));   /* no tick in this frame */
+        if (stands) {   /* the game's table follows the menus': a key held as the page closes is held in the game's */
+            w.in = w.uin;
+            memset(ui.hit, 0, sizeof ui.hit);
+            for (int k = 0; k < npress; k++) press[k].fired |= press_ui[k].fired;
+            for (int k = 0; k < npad_press; k++) pad_press[k].fired |= pad_ui[k].fired;
+        }
+        for (int k = 0; k < 256; k++) w.live_down[k] = ui.dik[k], w.live_dik[k] = ui.dik[k] | ui.hit[k];
+        w.live_used = 0;
         /* App+0x190 bit 8 while paused: the game's clock (+0x10) stands, the VM does not tick, the frame's dt is 0 */
         if (w.paused && menu_stops_world(&w.menu)) pause_acc += t - t_prev;
+        else if (t - t_prev > 0.1) pause_acc += t - t_prev - 0.1;   /* a frame steps 0.1 s at most ([0x4bb240]): after a
+                                                                      * stall the game goes on from where it stood */
         t_prev = t;
         double gt = t - pause_acc;
         {   /* the sound's frame: App+0 (0x401d60), the volumes, the listener (0x42de70) and the manager 0x42b380 */
@@ -15187,14 +15662,29 @@ next_level:
          * camera that follows her, and as 1 or 2 ticks of 0.01 s alternate at 60 Hz, she shook on screen (a
          * playtester's report, step 146). The ticks still read the camera object as the last frame left it */
         cam_object(&w.cam, eye, yaw, pitch, fov);
-        script_run(&w, &sc, tick0 + (int32_t)(gt * 100));
+        if (!w.pre_eye_fixed) memcpy(w.pre_eye, eye, sizeof w.pre_eye);   /* the ticks' lists without the game camera */
+        double ticks = gt * 100;
+        int32_t tick = tick0 + (int32_t)ticks;
+        if (live_end > 0 && tick > (int32_t)(live_end * 100 + 0.5)) tick = (int32_t)(live_end * 100 + 0.5);
+        w.live = 1;
+        script_run(&w, &sc, tick);
+        w.live = 0;
+        if (w.live_used) memset(ui.hit, 0, sizeof ui.hit);
         if (w.game_cam && cam_live(&w.camera)) {   /* camera 0's holder (src/camera.c): no roll, its fov across */
             const CamHolder *ch = cam_cur(&w.camera);
-            memcpy(eye, ch->eye, sizeof eye);
-            yaw = atan2f(ch->f[0], ch->f[2]);
-            pitch = asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]);
-            fov = 2 * atanf(tanf(ch->fov * 3.14159265f / 360) * 0.75f) * 180 / 3.14159265f;
-        } else fov = fov_free;
+            CamAt at = { .ok = 1, .fov = ch->fov };
+            memcpy(at.eye, ch->eye, sizeof at.eye);
+            memcpy(at.f, ch->f, sizeof at.f);
+            between_draw(&w, sc.vm ? sc.vm->time : -1, (float)(ticks - floor(ticks)), &at);
+            memcpy(eye, at.eye, sizeof eye);
+            yaw = atan2f(at.f[0], at.f[2]);
+            pitch = asinf(at.f[1] > 1 ? 1 : at.f[1] < -1 ? -1 : at.f[1]);
+            fov = 2 * atanf(tanf(at.fov * 3.14159265f / 360) * 0.75f) * 180 / 3.14159265f;
+        } else {
+            CamAt at = { 0 };
+            between_draw(&w, sc.vm ? sc.vm->time : -1, (float)(ticks - floor(ticks)), &at);
+            fov = fov_free;
+        }
 
         /* near 6 cm as measured; the far plane covers the whole level (the original's is about 700 m) */
         w.aspect_hw = (float)rh / (float)rw;   /* [0x4ec378]+8 / +4, read by tool 3's HUD (0x48c4a0) */
@@ -15215,14 +15705,15 @@ next_level:
             float lr[3], lu[3], lf[3];
             camera_axes(yaw, pitch, lr, lu, lf);
             snd_listener(eye, lr, lu, lf);
-            snd_frame(dt);
+            if (!w.animlog) snd_frame(dt);   /* else the ticks run it */
         }
-        {
+        if (!w.lists) {   /* no tick has made one (no level's code) */
             CullView cv = { .vp = vp, .xs = p.m[0][0], .ys = p.m[1][1], .eye = eye, .frustum = 1,
                             .now = sc.vm ? sc.vm->time * 0.01f : 0 };
             obj_list(&w, ve, vfloor, &cv);
+            npc_unlisted(&w);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
         }
-        npc_unlisted(&w);   /* after the frame's messages: 0x402640 drains them before 0x4147b0 */
+        w.hold = w.lists;   /* until draw_release: the draw leaves the ticks' state as it was */
         FILE *sd = skindump && frame == 2 ? _wfopen(skindump, L"w") : NULL;
         light_place(&w, eye, yaw, pitch);
         if (show_models) shadow_build(&w, sc.vm ? sc.vm->time * 0.01f : 0);   /* the shadows the frame's update built (0x429620) */
@@ -15266,6 +15757,7 @@ next_level:
         }
         if (sd) fclose(sd);
         if (objdump && frame == 2) dump_objs(objdump, &w, sc.vm ? sc.vm->time : 0);
+        draw_release(&w);
         if (frame == 2) {   /* the original's clocks at its shot */
             if (w.hud_clock[0] >= 0) w.hud.spin_d = w.hud_clock[0];
             if (w.hud_clock[1] >= 0) w.hud.spin2_d = w.hud_clock[1];
@@ -15289,6 +15781,11 @@ next_level:
             if (shot) ui.quit = 1;
         }
         rhi_present(dev);
+        if (live_end > 0 && sc.vm && sc.vm->time >= (int32_t)(live_end * 100 + 0.5)) {
+            if (w.animlog) fprintf(w.animlog, "RANDEND %d seed=%u\n", sc.vm->time, crt_rand_seed());
+            say(L"--live: %d frames, %.0f a second\n", frame, frame / ((double)(now.QuadPart - t0.QuadPart) / freq.QuadPart));
+            ui.quit = 1;
+        }
         if (g_set.s.changed) settings_apply(&w, hwnd, &keep_bind, &rw, &rh, &msaa, &vsync, &pixels);
         /* App::Frame 0x40234d, after the present: a request whose time is up changes level */
         if (w.req.pending && w.req.t <= 0) break;

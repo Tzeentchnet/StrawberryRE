@@ -4487,3 +4487,19 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       the same day, to save the account's Actions minutes.
     - **Checked.** The first run: 364 checks on Windows, 356 on Linux (no `makecab.exe` there), 0 failed; the disc reader's
       first run on a Linux system. Not tried: the release job (no tag was pushed), the artifact's exe with the game.
+198. ~~The frame rate: a fixed game step under any (Phase 5).~~
+    Done 2026-12-21 ([docs/FRAME_RATE.md](FRAME_RATE.md); src/view.c, src/particle.c, src/particle.h, src/level/anim.c,
+    src/level/level.h, src/menu.c, src/menu.h).
+    - **Found.** The keys were read once a drawn frame: above 100 frames a second a short press was lost when no tick fell
+      in that frame. The draw made the objects' lists and stepped their animations, so a run depended on the frame rate.
+      And one or two ticks a frame moved the picture unevenly.
+    - **Now** every tick reads its own input and makes its own list, the draw changes nothing the ticks read, and it goes
+      between the last two ticks: the camera, the objects' nodes, the particles' and the other quads. Cuts and jumps
+      stay hard. A stall steps 0.1 s at most, as in the original.
+    - **The menus.** The character page's slide stood above 1,000 frames a second and was 14 % slow at 144 (its rounding);
+      the panel's sparkles ran with the frame rate. Both fixed.
+    - **Options.** `--smooth`, `--no-smooth`, `Smooth` in `graphics.ini`; for tests `--frame-rate N` and `--live S`.
+    - **Checked.** The window's 60 s logs equal the windowless ones on the 15 levels at 30, 60 and 144 frames a second, and
+      with keys on nine levels up to 500. Windowless logs byte-equal to step 197's, 32 of 32 still pictures equal. Ten quick
+      taps of the jump key: none heard before, all ten now. The rest is in FRAME_RATE.md §5. Not tried: a real controller,
+      a whole play-through, real screens at other rates than 144 Hz. The previous exe is out/b198/prev.exe.

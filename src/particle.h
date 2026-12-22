@@ -34,6 +34,7 @@ enum { PART_NONE, PART_STAR_GLOW, PART_STAR, PART_TRAIL, PART_SMOKE, PART_SMOKE_
        PART_T160 };
 
 typedef struct {
+    uint32_t id;            /* the port's: which one this is, whatever its place in the list (part_id) */
     float life, age, t;     /* +0, +4, +8 (t = age / life, set before the update) */
     float pos[3];           /* +0xc, the quad's centre */
     uint8_t rgba[4];        /* +0x1c..+0x1f */
@@ -167,6 +168,7 @@ typedef struct {
     float tw_pt[15][3], tw_sort[3], tw_eye[3];
     uint8_t tw_eye_on;
     int fn;                 /* PART_T_* */
+    uint32_t id;            /* the port's: as Particle's */
 } PartTimer;
 
 /* list M (0xa4 bytes, 500 at +0x5cc60, the count +0x70cbc; 0x48de20): quads turned by their own matrix */
@@ -188,6 +190,7 @@ typedef struct {
     float speed;            /* +0x80 in message 1512's: its speed */
     uint8_t grey;           /* +0x84 there: the colour 0x80 with the alpha only (else grey and alpha) */
     int fn;                 /* +0x98 */
+    uint32_t id;            /* the port's: as Particle's */
 } PartMat;
 
 /* the FX "WindyLeaf" of a blower (type 170, src/wind.c): 20 records of 0xa4 bytes at its +0x1ac + 4 (the ctor

@@ -27,7 +27,7 @@ StrawberryRE.exe --verify [DIR]
 StrawberryRE.exe --list <image | drive | folder>
 StrawberryRE.exe --dump-textures [DIR]
 StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync] [--fullscreen]
-                 [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150]
+                 [--smooth | --no-smooth] [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150]
                  [--renderer d3d11|vulkan] [--debug] [--skip-intro | --intro]
                  [--no-pad] [--no-mods] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]
 ```
@@ -118,6 +118,9 @@ some shadows, some particles, some objects and some camera motions are missing. 
 - **Wide screens.** The picture shows more at the sides, and the HUD and the menus keep their shape. `--hud-layout wide`
   puts the HUD at the screen's edges, `4:3` in its middle, `stretch` stretches all the 2D as the original does;
   `--hud-size 75|100|125|150` is its size in percent ([HUD.md](HUD.md) §11).
+- **Frame rate.** The game steps 100 times a second and is drawn at the screen's rate, whatever that is, or as fast as the
+  machine can with `--no-vsync` (vertical sync off in Graphics). The picture moves evenly between two steps;
+  `--no-smooth`, or `Smooth=0` in `graphics.ini`, turns that off ([FRAME_RATE.md](FRAME_RATE.md)).
 - **Texture packs.** A PNG of any size in `mods\textures` in the game folder replaces a texture of the game.
   `--dump-textures` writes all of them to `mods\dump` to start from; `--no-mods` leaves the pack out for one run
   ([TEXTURES.md](TEXTURES.md)).

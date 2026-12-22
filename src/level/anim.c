@@ -466,6 +466,31 @@ static void clock_run(InsAnimState *s, const InsModel *m, float now, float dt, i
     else *frame = s->slot[0] >= 0 && (uint32_t)s->slot[0] < m->nanim ? (float)m->anim[s->slot[0]].nframes * phase : 0;
 }
 
+int anim_keep(AnimKeep *k, const InsAnimState *s)
+{
+    if (s->blend) {
+        const uint32_t n = s->blend->nnode;
+        if (n > k->cap) {
+            float *p = realloc(k->slot, (size_t)n * 16 * sizeof *p);
+            if (!p) return -1;
+            k->slot = p, k->cap = n;
+        }
+        k->b = *s->blend;
+        for (int i = 0; i < 2; i++) memcpy(k->slot + (size_t)i * n * 8, s->blend->slot[i], (size_t)n * 8 * sizeof(float));
+    }
+    k->st = *s;
+    return 0;
+}
+
+void anim_put(const AnimKeep *k, InsAnimState *s)
+{
+    *s = k->st;
+    if (!s->blend) return;
+    *s->blend = k->b;
+    const uint32_t n = k->b.nnode;
+    for (int i = 0; i < 2; i++) memcpy(s->blend->slot[i], k->slot + (size_t)i * n * 8, (size_t)n * 8 * sizeof(float));
+}
+
 void anim_held(const InsAnimState *s, const InsModel *m, int *anim, float *frame)
 {
     if (clock_kept(s)) {   /* as its last run left it */
