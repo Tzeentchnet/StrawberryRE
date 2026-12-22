@@ -2,16 +2,13 @@
 
 A reimplementation of the engine of *Strawberry Shortcake: The Sweet Dreams Game* (PC, Eko Software, 2007), rebuilt by
 reverse engineering the original, following the method, tools and documentation of
-[WoodyRE](https://github.com/jjmhalew/WoodyRE) ([how the two compare](docs/WOODYRE.md)). It plays the original game
-from **your own disc**.
+[WoodyRE](https://github.com/jjmhalew/WoodyRE) ([how the two compare](docs/WOODYRE.md)). It works from **your own
+disc**: today it installs the original game and runs it on Windows 11, and the new engine that will replace the original's
+can be tried as a preview.
 
 > Unofficial fan project for preservation. Not affiliated with or endorsed by Eko Software or the owners of Strawberry
 > Shortcake. Strawberry Shortcake and related names are trademarks of their owners. You need your own copy of the original
 > game to play.
-
-**Why the original setup is painful on Windows 11:** it runs an NSIS installer that writes HKLM (needs admin), runs DXSETUP
-from 2006 to get `d3dx9_29.dll`, and relies on `Detect.exe` (an MFC app that calls DirectX-setup ordinals) to write
-`general.cfg`. None of that is needed if you copy `d3dx9_29.dll` next to the exe and write a valid `general.cfg` yourself.
 
 ## Goals
 
@@ -19,7 +16,8 @@ Keep the game playable on modern systems, from the disc people already own, with
 needs.
 
 1. **A native engine** (`StrawberryRE.exe`) that reads the original data files and runs on Windows 10/11 with no
-   runtimes installed, drawing through Direct3D 11 or Vulkan, and later on Linux and the Steam Deck.
+   runtimes installed, drawing through Direct3D 11 or Vulkan (Direct3D 9 on old machines), and later on Linux and the
+   Steam Deck.
 2. **An installer that needs nothing from the system.** It reads the disc or disc image directly and makes a
    self-contained folder: no admin rights, no registry, no DirectX redistributable.
 3. **The original kept beside it**, unmodified and runnable, both to play today and as the reference that every part
@@ -38,11 +36,12 @@ No game data is in this repository or its releases.
 | In a window, the mouse is dead and the cursor hidden | the shim frees the mouse and keeps the cursor visible |
 | Started from any other folder, it quits without a word | the launcher always starts it in its own folder |
 | The logo videos play at every start | can be skipped (the story videos still play) |
-| Only Direct3D 9, 32-bit, Windows | the new engine: Direct3D 11 or Vulkan (Direct3D 9 on old machines), XInput controllers and wide screens now; other platforms planned |
+| Only Direct3D 9, 32-bit, Windows | the new engine (a preview so far): 64-bit, Direct3D 11 or Vulkan (Direct3D 9 on old machines), XInput controllers and wide screens; other platforms planned |
 
 ## Installation
 
-You need the game's disc, or an image or copy of it, and Windows 10 or 11 (only Windows 11 has been tested so far).
+You need the game's disc, or an image or copy of it, about 750 MB of free space, and 64-bit Windows 10 or 11 (only
+Windows 11 has been tested so far).
 
 1. Download `StrawberryRE.exe` from the [Releases](../../releases) page, or build it yourself
    ([docs/BUILDING.md](docs/BUILDING.md)). Put it in a folder of its own. The exe is not signed, so Windows SmartScreen
@@ -51,11 +50,13 @@ You need the game's disc, or an image or copy of it, and Windows 10 or 11 (only 
    `.iso`, `.cue/.bin`, `.ccd/.img`, `.nrg`) or a folder copy.
 3. Pick the folder, the voice language and the options, and press **Install**, then **Play**.
 
-After that, double-clicking `StrawberryRE.exe` in the install folder starts the game. From a command prompt:
+After that, double-clicking `StrawberryRE.exe` in the install folder starts the original game, in a window. The new engine
+is started with `--view LvlMenu`. From a command prompt (in PowerShell, write `.\StrawberryRE.exe`):
 
 ```
 StrawberryRE.exe --install <Shortcake.mds | image.iso | image.cue | E: | folder> [--dest DIR] [--lang eng|fra|nor|dan]
-StrawberryRE.exe --play [DIR] [--skip-intro]
+StrawberryRE.exe --play [DIR] [--skip-intro]        the original game
+StrawberryRE.exe --view LvlMenu [--dir DIR]         the new engine (preview)
 StrawberryRE.exe --help
 ```
 
@@ -81,12 +82,17 @@ whose every file is checked against known SHA-1s. Other editions (English-only, 
 
 **The new engine: an experimental preview, not a game yet.** `StrawberryRE.exe --view LvlMenu` runs the game's own
 menus, levels, scripts, player, NPCs, tools and mini-games, with sound, voices, subtitles, the HUD and the videos,
-through Direct3D 11, Vulkan or Direct3D 9, played with the keyboard or an XInput controller. Its options menu also
-sets the graphics, the keys and the controller's buttons, it takes texture packs
-([docs/TEXTURES.md](docs/TEXTURES.md)), and it runs smoothly at any frame rate and window shape
-([docs/FRAME_RATE.md](docs/FRAME_RATE.md)). It goes from the logos to the end of the game, but nobody has yet
-played and checked it from start to end, so expect it to look or behave wrong in places. Bug reports are welcome; compare
-against the original before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
+through Direct3D 11, Vulkan or Direct3D 9.
+
+- Played with the keyboard or an XInput controller (so far tried only with simulated input, not a real controller).
+- Its options menu also sets the graphics, the keys and the controller's buttons.
+- Any window shape, wide screens included, and any frame rate: the game itself runs the same at all of them
+  ([docs/FRAME_RATE.md](docs/FRAME_RATE.md)).
+- Texture packs ([docs/TEXTURES.md](docs/TEXTURES.md)).
+
+It goes from the logos to the end of the game, but nobody has yet played and checked it from start to end, and it has only
+run on one Windows 11 machine with an NVIDIA GPU, so expect it to look or behave wrong in places. Bug reports are welcome;
+compare against the original before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
 
 ### Planned
 
@@ -95,7 +101,8 @@ against the original before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
 - **Platforms:** a Linux / Steam Deck build on Vulkan; controllers that only speak DirectInput.
 - **Tries on other machines:** a real controller, AMD and Intel GPUs, Windows 10, old PCs. You can help: the list is in
   [ROADMAP.md](ROADMAP.md) §7.1.
-- **Installer:** an optional Start-menu shortcut, game controllers in the original.
+- **Installer:** an optional Start-menu shortcut.
+- **The original:** game controllers tried with it.
 
 The plan, phase by phase, is in [ROADMAP.md](ROADMAP.md); what is done, with its findings, is in
 [docs/workdone.md](docs/workdone.md).
@@ -109,6 +116,7 @@ The plan, phase by phase, is in [ROADMAP.md](ROADMAP.md); what is done, with its
 - [docs/BUILDING.md](docs/BUILDING.md): building, the Python and Blender tools, the repository layout
 - [docs/WOODYRE.md](docs/WOODYRE.md): how this project compares with and complements WoodyRE
 - [docs/INSTALL.md](docs/INSTALL.md): what the original setup does, and what the installer does instead
+- [docs/ANALYSE.md](docs/ANALYSE.md): the analysis of the original `Strawberry.exe` and the tools for it
 - `docs/FORMAT_*.md` and the system notes (`VM.md`, `CAMERA.md`, `PLAYER_MOVE.md`, …): the reverse-engineered file
   formats and game systems
 

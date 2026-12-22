@@ -4,19 +4,28 @@
   "system": "PC (Windows)",
   "type": "port",
   "original": [
-    { "region": "France / Nordic", "revision": "\"Charlotte aux Fraises\" disc, Strawberry.exe linked 2007-08-10 (FRA/ENG/NOR/DAN)", "sha1": "91893096da02be870caa3ed69d6550775e8de36e" }
+    { "region": "France / Nordic", "revision": "\"Charlotte aux Fraises\" disc, Strawberry.exe linked 2007-08-10 (FRA/ENG/NOR/DAN)", "sha1": "91893096da02be870caa3ed69d6550775e8de36e",
+      "files": [
+        { "name": "Setup.exe", "sha1": "cb6b54a253d50f570a0e65c6347481afa28cf182" },
+        { "name": "DATA1.CAB", "sha1": "624d9b5d4b3c68a39396476963edc84c3e8b3516" },
+        { "name": "DirectX/Feb2006_d3dx9_29_x86.cab", "sha1": "54fb34fda11f2113f6dd11e76f4d447ab407cd49" }
+      ] }
   ],
   "project": "StrawberryRE",
   "status": "in-progress",
   "targets": ["Windows"],
-  "approach": "Engine reimplemented in C from the reverse-engineered Strawberry.exe (Eko Software's Cactus engine): script VM, asset formats, Direct3D 11 and Vulkan renderer, sound, video and game logic, each traced against the original, following the method and tools of WoodyRE; an installer reads the disc image directly and installs nothing system-wide",
+  "approach": "Engine reimplemented in C from the reverse-engineered Strawberry.exe (Eko Software's Cactus engine): script VM, asset formats, Direct3D 11, Vulkan and Direct3D 9 renderers, sound, video and game logic, each traced against the original, following the method and tools of WoodyRE; an installer reads the disc image directly and installs nothing system-wide",
   "launchers": [{ "path": "StrawberryRE.exe", "in": "release" }],
   "maintainers": [{ "name": "Tzeentchnet", "link": "https://github.com/Tzeentchnet" }],
   "help": [
     "Other editions of the disc (English-only, German, Spanish): the output of StrawberryRE.exe --list, and whether they install and run",
-    "Testing the Vulkan renderer on AMD and Intel GPUs",
-    "Testing on Windows 10"
+    "Playing the new engine from start to end and comparing it with the original",
+    "Testing with a real XInput controller",
+    "Testing the renderers on AMD and Intel GPUs, and Direct3D 9 on an old PC",
+    "Testing on Windows 10",
+    "A .nrg disc image written by Nero itself",
+    "Native readers for the Danish, Norwegian and French words of the new menus"
   ],
   "tags": ["engine-rewrite", "platformer", "3d"],
-  "notes": "The installer and launcher are usable: they install the original from your own disc or image with no admin rights, registry or DirectX redistributable, and run it on Windows 11 in a window (its full screen stays black there), with the logo videos skippable. The original Strawberry.exe stays unmodified next to the reimplementation and is the reference for traces. The new engine is an experimental preview (--view): the menus, levels, scripts, player, NPCs, tools and mini-games run through Direct3D 11 or Vulkan with sound, voices, subtitles and videos; the cartoon outlines, shadows, most particles, controllers and settings are missing, and no play-through from start to end has been checked. Next: the rest of the renderer, the whole game, controllers, widescreen, a Linux / Steam Deck build. See ROADMAP.md."
+  "notes": "The installer and launcher are usable: they install the original from your own disc or image with no admin rights, registry or DirectX redistributable, and run it on Windows 11 in a window (its full screen stays black there), with the logo videos skippable. The original Strawberry.exe stays unmodified next to the reimplementation and is the reference for traces. The new engine is an experimental preview (--view LvlMenu): it goes from the logos to the end of the game, with the menus, levels, scripts, player, NPCs, tools, mini-games, shadows, particles, sound, voices, subtitles and videos, any frame rate, wide screens, XInput controllers, rebindable controls, graphics settings and texture packs. No play-through from start to end has been checked, and it has only run on one Windows 11 machine with an NVIDIA GPU and simulated controller input. Next: checked play-throughs of the whole game, the new engine as what a double-click starts, a Linux / Steam Deck build. See ROADMAP.md."
 }
