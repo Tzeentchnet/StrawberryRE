@@ -48,7 +48,7 @@ You need the game's disc, or an image or copy of it, and Windows 10 or 11 (only 
    ([docs/BUILDING.md](docs/BUILDING.md)). Put it in a folder of its own. The exe is not signed, so Windows SmartScreen
    may say "Windows protected your PC" at the first start: *More info*, then *Run anyway*.
 2. Double-click it. The install window finds the disc in a CD/DVD drive, or lets you choose a disc image (`.mds/.mdf`,
-   `.iso`, `.cue/.bin`, `.ccd/.img`) or a folder copy.
+   `.iso`, `.cue/.bin`, `.ccd/.img`, `.nrg`) or a folder copy.
 3. Pick the folder, the voice language and the options, and press **Install**, then **Play**.
 
 After that, double-clicking `StrawberryRE.exe` in the install folder starts the game. From a command prompt:
@@ -65,7 +65,7 @@ Every option, the settings file and the windowed-mode shim are described in [doc
 whose every file is checked against known SHA-1s. Other editions (English-only, German, Spanish) install as
 "unverified" and have never been tried on a real disc. If you have one, please open an issue with the output of
 `StrawberryRE.exe --list <your disc>` (file names, sizes and SHA-1s; no game data) and whether it installs and runs.
-`.nrg` images are not read yet: mount or convert them. Details: [docs/USAGE.md](docs/USAGE.md) §6.
+`.nrg` (Nero) images have only been tried with ones we made ourselves. Details: [docs/USAGE.md](docs/USAGE.md) §6.
 
 ## Features
 
@@ -94,7 +94,7 @@ before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
   page.
 - **Platforms and quality of life:** DirectInput-only controllers, per-user saves,
   a Linux / Steam Deck build on Vulkan.
-- **Installer:** `.nrg` images, an optional Start-menu shortcut, game controllers in the original.
+- **Installer:** an optional Start-menu shortcut, game controllers in the original.
 - **Releases:** continuous builds and tagged downloads.
 
 The plan, phase by phase, is in [ROADMAP.md](ROADMAP.md); what is done, with its findings, is in

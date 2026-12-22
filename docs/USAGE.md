@@ -94,8 +94,9 @@ file of a disc or image with its size and SHA-1, marked against the known disc.
   unknown. If you have one, please open an issue with the output of `StrawberryRE.exe --list <your disc>` (file names,
   sizes and SHA-1s; no game data) and whether it installs and runs.
 - **Windows 11** only so far (Windows 10 is expected to work, but is untested). No Linux or macOS build yet.
-- **Disc sources**: `.mds/.mdf`, `.iso`, `.cue/.bin`, `.ccd/.img`, a mounted drive and a folder copy. `.nrg` (Nero)
-  images are not read: mount or convert them.
+- **Disc sources**: `.mds/.mdf`, `.iso`, `.cue/.bin`, `.ccd/.img`, `.nrg` (Nero), a mounted drive and a folder copy. The `.nrg` reader
+  has only been tried with images made by our own scripts from the published layout, not with one that Nero wrote; if
+  yours is refused, mount it or convert it, and please open an issue.
 - **The recomp's Vulkan renderer** has not been tried on AMD or Intel GPUs yet. Direct3D 11 is the default.
 
 ## 7. The engine preview: `--view`

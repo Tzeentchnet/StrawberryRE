@@ -66,7 +66,7 @@ disc and Setup.exe payload with SHA-1s (all 34 + 26 match), and `--verify [DIR]`
    - [x] Mounted drive / plain folder (Windows mounts `.iso` itself; `.mdf` needs our reader)
    - [x] ISO9660 reader (+Joliet names, multi-extent files); case-insensitive lookup, strip `;1`
 2. **Container readers**
-   - [x] **MS-CAB with LZX**: Windows' built-in `cabinet.dll` FDI API (`src/disc/cab.c`), streamed from the image
+   - [x] **MS-CAB with LZX** (our own decoder since step 196): Windows' built-in `cabinet.dll` FDI API (`src/disc/cab.c`), streamed from the image
          with no temporary copy of the 559 MB CAB; output hashed while written. Also unpacks the MSZIP d3dx CAB
    - [x] **NSIS 2.x** solid-LZMA payload: parse the firstheader, decompress (`src/disc/lzma.c`, our own decoder written
          from the public-domain LZMA spec, so no SDK to vendor), walk the header's entries to recover file names. Only
@@ -4464,3 +4464,19 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - **Checked.** The checks of TEXTURES.md §3. 60 s logs of the 15 levels byte-equal to step 194's. Not tried: a pack
       through a whole game, a texture above 2048 a side in a level. Per-user saves, the item before it, are put off. The
       previous exe is out/b195/prev.exe.
+196. ~~The disc reader on its own feet: LZX, `.nrg`, Linux (Phases 1 and 8).~~
+    Done 2026-12-21 ([docs/BUILDING.md](BUILDING.md) §1; src/disc/, src/inflate.c, src/inflate.h, src/pngread.c,
+    src/setupui.c, src/main.c, tools/disctool.c, tools/disctest.py, tools/disctest_lzx.cab, tools/disclib/image.py,
+    build.bat, build.sh).
+    - **Cabinets.** `src/disc/lzx.c`, written from Microsoft's description of the format, replaces `cabinet.dll`; MSZIP goes
+      through the PNG reader's inflate, now in `src/inflate.c`. No libmspack needed.
+    - **`.nrg`.** Nero's two versions, disc at once and track at once, in the C and the Python reader. The layout is
+      libmirage's; no image that Nero wrote was at hand.
+    - **Portable.** Every file call of `src/disc` goes through `osfile.c` (Windows and POSIX). `build.sh` builds
+      `disctool`, the reader alone, and `ekorun`; Zig compiles both for Linux from Windows.
+    - **Found.** The first version had 3 of DATA1.CAB's 521 files wrong: a match from almost a whole window back lies just
+      after its own copy and overlaps it, which `memcpy` does not allow. `disctest.py` now has data for that case.
+    - **Checked.** All 26 cabinets of the disc equal `expand.exe`'s output and `datafiles.h`; an install equals the previous
+      exe's in all 539 files, also from a `.nrg` made of the disc (12 s against 10 s with `cabinet.dll`); 10,000 damaged
+      cabinets, 3,000 of them in a build that stops on undefined behaviour, without a crash; step 195's 211 PNGs. 60 s logs
+      of the 15 levels byte-equal to step 195's. The previous exe is out/b196/prev.exe.

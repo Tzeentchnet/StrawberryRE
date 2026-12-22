@@ -13,7 +13,7 @@
  *     255 language string, each escape followed by 2 bytes.
  * Only solid LZMA is supported here (the format of this disc); the Python reference also reads the other layouts. */
 #include "disc.h"
-#include <windows.h>
+#include "osfile.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -50,7 +50,7 @@ static void nsis_string(const uint8_t *tab, size_t tab_len, int32_t p, wchar_t *
         for (; *ins && k < sizeof s - 2; ins++) s[k++] = *ins;
     }
     s[k] = 0;
-    if (!MultiByteToWideChar(1252, 0, s, -1, out, (int)outn)) out[0] = 0;
+    osf_from_1252(s, strlen(s), out, outn);
 }
 
 int nsis_open(nsis *n, const uint8_t *exe, size_t size)

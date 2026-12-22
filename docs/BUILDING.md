@@ -11,6 +11,7 @@ Windows 10/11, nothing to install first:
 build.bat          StrawberryRE.exe
 build.bat dev      out\strawberryre.exe (console build)
 build.bat ekorun   out\ekorun.exe (test harness of the script VM, docs/VM.md)
+build.bat disctool out\disctool.exe (the disc reader alone, for tools\disctest.py)
 build.bat padref   build\padref.exe (the original's pad code next to src\pad.c, docs/INPUT.md §9)
 build.bat shim     build\original\d3d9.dll only (the windowed-mode shim for the original exe)
 build.bat shaders  build\shaders\shaders_dxbc.h and shaders_spirv.h only (src\shaders\*.hlsl through tools\hlslc.c:
@@ -23,6 +24,14 @@ otherwise `build.bat` downloads the official build once into `tools\zig` and che
 otherwise the official v1.9.2609 release is downloaded once into `tools\dxc` and its SHA-256 checked the same way. The
 Vulkan declarations the build needs are in the repository (`src\render\vk_min.h`, from `tools\vkhdr.py`); running the
 Vulkan renderer needs only the GPU driver's `vulkan-1.dll`.
+
+On Linux, `sh build.sh` builds the parts that are portable so far: `out/disctool` (the disc reader, `src/disc`, whose
+file calls all go through `osfile.c`) and `out/ekorun` (the script VM's test harness). They can be cross-compiled on
+Windows, from Git Bash, with the Zig that `build.bat` uses: `CC="<path>/zig.exe cc -target x86_64-linux-gnu" sh build.sh`.
+
+`python tools/disctest.py out/disctool.exe` checks the disc reader without the game: a small volume in every image
+layout, stored, MSZIP and LZX cabinets, and hundreds of damaged ones, all made by the script. `--disc IMAGE` adds the
+real disc: all its cabinets against `datafiles.h` and Windows' `expand.exe`.
 
 ## 2. The Python tools
 

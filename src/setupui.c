@@ -212,8 +212,8 @@ static int pick(int folders, const wchar_t *title, wchar_t *out)
     IFileOpenDialog_SetTitle(d, title);
     if (!folders) {
         COMDLG_FILTERSPEC f[] = {
-            {L"Disc images (*.mds, *.mdf, *.iso, *.cue, *.bin, *.ccd, *.img)",
-             L"*.mds;*.mdf;*.iso;*.cue;*.bin;*.ccd;*.img"},
+            {L"Disc images (*.mds, *.mdf, *.iso, *.cue, *.bin, *.ccd, *.img, *.nrg)",
+             L"*.mds;*.mdf;*.iso;*.cue;*.bin;*.ccd;*.img;*.nrg"},
             {L"All files", L"*.*"},
         };
         IFileOpenDialog_SetFileTypes(d, 2, f);
@@ -276,7 +276,7 @@ static void start_install(void)
     get_text(ID_DEST, U.dest, MAX_PATH);
     if (!U.src[0]) {
         MessageBoxW(U.wnd, L"Choose the game's disc: a drive, a folder copy, or a disc image (.mds/.mdf, .iso, "
-                           L".cue/.bin, .ccd/.img).", L"StrawberryRE", MB_OK | MB_ICONINFORMATION);
+                           L".cue/.bin, .ccd/.img, .nrg).", L"StrawberryRE", MB_OK | MB_ICONINFORMATION);
         return;
     }
     if (!U.dest[0]) {

@@ -19,9 +19,10 @@ int disc_fail(const wchar_t *fmt, ...); /* formats into disc_err, returns -1 */
 /* --- image.c: sector reader ---------------------------------------------------------------------------------------- */
 /* User data (2048 bytes) of logical sector lba of the data track, whatever the layout on disk:
  *   .iso (2048), .bin/.img/.mdf raw 2352 (Mode 1: data at +16, Mode 2 Form 1: at +24), .mdf 2448 (2352 + 96 subchannel).
- * Layout from the descriptor (.mds, .cue, .ccd) when there is one, checked against the sync pattern of LBA 16. */
+ * Layout from the descriptor (.mds, .cue, .ccd, the trailer of a .nrg) when there is one, checked against the sync
+ * pattern of LBA 16. */
 typedef struct disc_image {
-    void *h;              /* HANDLE of the data file */
+    void *h;              /* the data file (osfile.h) */
     uint32_t sector_size; /* bytes per sector in the file */
     uint32_t data_off;    /* offset of the 2048 user bytes in a sector */
     uint64_t start;       /* file offset of LBA 0 */
@@ -55,7 +56,7 @@ typedef struct disc_fs {
     int n, cap;
 } disc_fs;
 
-/* src: an image file (.mds/.mdf/.iso/.bin/.cue/.img/.ccd), a drive ("E:" or "E:\") or a folder */
+/* src: an image file (.mds/.mdf/.iso/.bin/.cue/.img/.ccd/.nrg), a drive ("E:" or "E:\") or a folder */
 int fs_open(disc_fs *fs, const wchar_t *src);
 const disc_entry *fs_find(const disc_fs *fs, const wchar_t *path); /* case-insensitive, '/' or '\' */
 void fs_close(disc_fs *fs);
@@ -64,7 +65,7 @@ void fs_close(disc_fs *fs);
 typedef struct disc_file {
     disc_fs *fs;
     const disc_entry *e;
-    void *h;              /* folder source: HANDLE */
+    void *h;              /* folder source: the file (osfile.h) */
     uint64_t pos;
     uint8_t *buf;         /* image source: IMG_MAX_RUN sectors of user data */
     uint64_t buf_off;     /* file offset of buf[0] */
@@ -83,7 +84,7 @@ void sha1_init(sha1_ctx *c);
 void sha1_update(sha1_ctx *c, const void *data, size_t n);
 void sha1_hex(sha1_ctx *c, char out[41]); /* finishes the hash */
 
-/* --- cab.c: Microsoft Cabinet through Windows' cabinet.dll (FDI); stored, MSZIP and LZX ---------------------------- */
+/* --- cab.c: Microsoft Cabinet; stored, MSZIP and LZX --------------------------------------------------------------- */
 /* For each file of the cabinet, want() gives the destination path (or NULL to skip it). The file is written to
  * <dest>.partial, hashed while written, then renamed; done() is called with its size and SHA-1. */
 typedef struct cab_sink {
@@ -92,7 +93,13 @@ typedef struct cab_sink {
     void *ctx;
 } cab_sink;
 
-int cab_extract(disc_fs *fs, const disc_entry *cab, const cab_sink *sink);
+int cab_extract(disc_fs *fs, const disc_entry *e, const cab_sink *sink);
+
+/* --- lzx.c: the LZX decompressor of cabinets ------------------------------------------------------------------------ */
+typedef struct lzx lzx;
+lzx *lzx_new(int window_bits); /* 15 to 21; NULL = out of range or out of memory */
+int lzx_frame(lzx *z, const uint8_t *in, size_t in_size, uint8_t *out, uint32_t n); /* one CFDATA into n <= 32768 bytes */
+void lzx_free(lzx *z);
 
 /* --- lzma.c: raw LZMA (5 props bytes + stream, no end marker needed) ------------------------------------------------- */
 int lzma_decode_all(const uint8_t *in, size_t in_size, uint8_t **out, size_t *out_size);

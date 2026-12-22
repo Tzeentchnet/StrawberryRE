@@ -91,7 +91,7 @@ when the file is missing. Until then, the installer must not count a missing Eng
 |---|---|
 | `$PROGRAMFILES\The Game Factory\...` (admin) | `%LOCALAPPDATA%\StrawberryRE` or any folder the user picks, no admin |
 | NSIS payload (LZMA) | own NSIS reader (C port of `tools/disclib/nsis.py`): `Strawberry.exe`, `Setup.dll`, `dsetup.dll`, the 10 PC shaders, `Detect_<L>.exe` → `Detect.exe`, optional `Print_<L>.exe` → `Print.exe` |
-| `CABSetup.dll` Extract /ALL | `cabinet.dll` FDI (Windows) / libmspack (elsewhere). Everything except the other languages' `Voices\<Lang>\` (ROADMAP Q7 (b)) |
+| `CABSetup.dll` Extract /ALL | our own reader (`src/disc/cab.c`, `src/disc/lzx.c`; Windows' `cabinet.dll` until step 196). Everything except the other languages' `Voices\<Lang>\` (ROADMAP Q7 (b)) |
 | DXSETUP → `d3dx9_29.dll` in System32 | `d3dx9_29.dll` copied app-local from `DirectX\Feb2006_d3dx9_29_x86.cab`. This cabinet is **MSZIP**, not LZX, so it decodes with plain zlib/inflate |
 | Detect.exe at the first game start → `general.cfg` | our installer writes `general.cfg` when the folder has none (`src/gencfg.c`; fields in docs/SETUP.md) |
 | Shortcuts, `uninst.exe`, HKLM values | none. Uninstall = delete the folder |

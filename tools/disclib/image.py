@@ -7,7 +7,7 @@
 #   raw 2352, Mode 1 (.bin, .img, .mdf)                   sync(12) header(4) data(2048) EDC/ECC(288)  -> data at 16
 #   raw 2352, Mode 2 Form 1                               sync(12) header(4) subheader(8) data(2048)  -> data at 24
 #   raw 2352 + 96 subchannel = 2448 (.mdf, some .img)     as raw, then 96 bytes of P-W subchannel
-# The sector size and data offset come from the descriptor (.mds, .cue, .ccd) when there is one, and are checked against
+# The sector size and data offset come from the descriptor (.mds, .cue, .ccd, the trailer of a .nrg) when there is one, and are checked against
 # the sync pattern of sector 16 (the primary volume descriptor), so a wrong or missing descriptor still works.
 import os
 import re
@@ -162,6 +162,58 @@ def open_cue(cue_path):
     raise ImageError(f'{cue_path}: no data track')
 
 
+# --- Nero .nrg (first data track; the layout is described in src/disc/image.c) ----------------------------------------
+_NRG_SIZES = {3: 2336, 5: 2352, 6: 2352, 0xf: 2448, 0x11: 2448}
+
+
+def open_nrg(path):
+    name = os.path.basename(path)
+    with open(path, 'rb') as f:
+        n = f.seek(0, 2)
+        f.seek(max(0, n - 12))
+        t = f.read(12)
+        if t[:4] == b'NER5':
+            at, end = struct.unpack('>Q', t[4:])[0], n - 12
+        elif t[4:8] == b'NERO':
+            at, end = struct.unpack('>I', t[8:])[0], n - 8
+        else:
+            raise ImageError(f'{path}: not a Nero image (no NER5 or NERO at its end)')
+        while at + 8 <= end:
+            f.seek(at)
+            kind, size = struct.unpack('>4sI', f.read(8))
+            if kind == b'END!':
+                break
+            d = f.read(min(size, 22 + 99 * 42))
+            at += 8 + size
+            tracks = []     # mode, sector size (0 = from the mode), start, end
+            if kind in (b'DAOX', b'DAOI'):
+                fmt = '>12xHB3xQQQ' if kind == b'DAOX' else '>12xHB3xIII'
+                each = struct.calcsize(fmt)
+                for p in range(22, len(d) - each + 1, each):
+                    ss, mode, _pre, start, stop = struct.unpack_from(fmt, d, p)
+                    tracks.append((mode, ss, start, stop))
+            elif kind in (b'ETN2', b'ETNF'):
+                fmt = '>QQ3xB12x' if kind == b'ETN2' else '>II3xB8x'
+                each = struct.calcsize(fmt)
+                for p in range(0, len(d) - each + 1, each):
+                    start, length, mode = struct.unpack_from(fmt, d, p)
+                    tracks.append((mode, 0, start, start + length))
+            for mode, ss, start, stop in tracks:
+                if mode in (7, 0x10):
+                    continue
+                ss = ss or _NRG_SIZES.get(mode, 2048)
+                off = {2048: 0, 2336: 8}.get(ss)
+                if off is None:
+                    off = _sniff(f, start, ss)
+                if off is None:
+                    raise ImageError(f'{path}: sector 16 has no sync pattern at sector size {ss}')
+                how = 'disc at once' if kind[:3] == b'DAO' else 'track at once'
+                return SectorReader(path, ss, off, start, (stop - start) // ss,
+                                    f'{name} (Nero .nrg, {how}): mode {mode:#04x}, {ss}-byte sectors, data at +{off}, '
+                                    f'{(stop - start) // ss} sectors')
+    raise ImageError(f'{path}: no data track in the Nero image')
+
+
 def open_image(path):
     """a SectorReader for any supported image file"""
     ext = os.path.splitext(path)[1].lower()
@@ -180,6 +232,6 @@ def open_image(path):
                 path = p
                 break
     if ext == '.nrg':
-        raise ImageError('.nrg (Nero) images are not supported yet: convert to .iso, or mount it and give the drive')
+        return open_nrg(path)
     ss, off = _guess_raw(path)
     return SectorReader(path, ss, off, desc=f'{os.path.basename(path)}: {ss}-byte sectors, data at +{off} (sniffed)')

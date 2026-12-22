@@ -12,7 +12,7 @@
 # CFDATA:   u32 checksum, u16 compressed size, u16 uncompressed size (<= 32768), data reserve bytes, data
 # MSZIP:    each CFDATA = "CK" + a raw deflate block whose window carries over from the previous CFDATA of the folder.
 # LZX is not decoded here: discscan.py extracts LZX cabinets with Windows' expand.exe (cabinet.dll) or 7-Zip; the C
-# installer uses cabinet.dll's FDI API (Windows) or libmspack (elsewhere).
+# installer has its own decoder (src/disc/lzx.c).
 import struct
 import zlib
 

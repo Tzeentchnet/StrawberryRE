@@ -10,6 +10,7 @@ rem Windows build is downloaded once into tools\zig and checked against its SHA-
 rem is computed with .NET, not Get-FileHash: started from PowerShell 7, Windows PowerShell 5.1 inherits a PSModulePath
 rem that hides its own Microsoft.PowerShell.Utility module.
 rem   build.bat aviref build\aviref.exe, 32-bit: decodes a video with Windows' own codecs (tools\videocmp.py)
+rem   build.bat disctool out\disctool.exe: the disc reader (src\disc) alone, for tools\disctest.py; build.sh builds it elsewhere
 rem   build.bat padref build\padref.exe, 32-bit: runs the original's pad code next to src\pad.c and compares them
 rem   build.bat vsout  build\vsout.exe: runs a program of the compiled shaders on WARP (tools\shadercmp.py)
 rem   build.bat shaders only build\shaders\shaders_dxbc.h and shaders_spirv.h: the HLSL of src\shaders (list:
@@ -29,8 +30,8 @@ set "ZIG_NAME=zig-x86_64-windows-%ZIG_VER%"
 set "DXC_TAG=v1.9.2609"
 set "DXC_ZIP=dxc_2026_09_29"
 set "DXC_SHA=ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1"
-set "SRC=src\main.c src\avi.c src\video.c src\setupui.c src\install.c src\gencfg.c src\controls.c src\gametext.c src\disc\image.c src\disc\iso9660.c src\disc\cab.c src\disc\lzma.c src\disc\nsis.c src\disc\sha1.c src\view.c src\ekovm.c src\parallax.c src\player.c src\soft.c src\face.c src\dialog.c src\lossfade.c src\gasjet.c src\cloud.c src\sway.c src\sprite.c src\town.c src\wind.c src\flutter.c src\crate.c src\npc.c src\tool.c src\plant.c src\wand.c src\wandhud.c src\particle.c src\swarm.c src\splatbird.c src\dreamtank.c src\ride.c src\input.c src\pad.c src\collect.c src\voice.c src\text.c src\hud.c src\menu.c src\save.c src\sound.c src\audio.c src\way.c src\camera.c src\png.c src\pngread.c src\texpack.c src\level\sts.c src\level\mat.c src\level\ins.c src\level\hsm.c src\level\gel.c src\level\anim.c src\level\ani.c src\render\rhi.c src\render\render_d3d11.c src\render\render_vk.c"
-set "LIBS=-luser32 -lgdi32 -lshell32 -lkernel32 -lcabinet -lcomctl32 -lole32 -luuid"
+set "SRC=src\main.c src\avi.c src\video.c src\setupui.c src\install.c src\gencfg.c src\controls.c src\gametext.c src\disc\osfile.c src\disc\image.c src\disc\iso9660.c src\disc\cab.c src\disc\lzx.c src\disc\lzma.c src\disc\nsis.c src\disc\sha1.c src\view.c src\ekovm.c src\parallax.c src\player.c src\soft.c src\face.c src\dialog.c src\lossfade.c src\gasjet.c src\cloud.c src\sway.c src\sprite.c src\town.c src\wind.c src\flutter.c src\crate.c src\npc.c src\tool.c src\plant.c src\wand.c src\wandhud.c src\particle.c src\swarm.c src\splatbird.c src\dreamtank.c src\ride.c src\input.c src\pad.c src\collect.c src\voice.c src\text.c src\hud.c src\menu.c src\save.c src\sound.c src\audio.c src\way.c src\camera.c src\png.c src\inflate.c src\pngread.c src\texpack.c src\level\sts.c src\level\mat.c src\level\ins.c src\level\hsm.c src\level\gel.c src\level\anim.c src\level\ani.c src\render\rhi.c src\render\render_d3d11.c src\render\render_vk.c"
+set "LIBS=-luser32 -lgdi32 -lshell32 -lkernel32 -lcomctl32 -lole32 -luuid"
 rem zig cc targets the build machine's CPU unless told otherwise; plain x86-64 runs everywhere.
 set "CPU=-target x86_64-windows-gnu -mcpu=baseline"
 set "CFLAGS=-std=c99 -O2 -Wall -Wextra -DUNICODE -D_UNICODE"
@@ -42,6 +43,14 @@ if /i "%~1"=="ekorun" (
     echo Building out\ekorun.exe ^(script VM test harness^)...
     %ZIG% cc -std=c99 -O2 -Wall -Wextra %CPU% -o out\ekorun.exe src\ekorun.c src\ekovm.c || goto :fail
     echo Done: out\ekorun.exe
+    exit /b 0
+)
+
+if /i "%~1"=="disctool" (
+    if not exist out mkdir out
+    echo Building out\disctool.exe ^(the disc reader alone, for tools\disctest.py^)...
+    %ZIG% cc -std=c99 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -municode %CPU% -o out\disctool.exe tools\disctool.c src\inflate.c src\disc\osfile.c src\disc\image.c src\disc\iso9660.c src\disc\cab.c src\disc\lzx.c src\disc\lzma.c src\disc\nsis.c src\disc\sha1.c || goto :fail
+    echo Done: out\disctool.exe
     exit /b 0
 )
 

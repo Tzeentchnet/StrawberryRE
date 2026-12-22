@@ -8,7 +8,10 @@
  * extents follow), u8 unit, u8 gap, u16le+be volume seq, u8 name length (+32), name (+33). Records never cross a
  * sector: a 0 length byte means "skip to the next sector". */
 #include "disc.h"
-#include <windows.h>
+#include "osfile.h"
+#ifdef _WIN32
+#include <windows.h> /* the volume label of a drive */
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -66,7 +69,7 @@ static void decode_name(const disc_fs *fs, const uint8_t *raw, uint32_t nl, wcha
     if (fs->joliet) {
         for (uint32_t i = 0; i + 1 < nl && k < outn - 1; i += 2) out[k++] = (wchar_t)(raw[i] << 8 | raw[i + 1]);
     } else {
-        k = (size_t)MultiByteToWideChar(1252, 0, (const char *)raw, (int)nl, out, (int)outn - 1);
+        k = osf_from_1252((const char *)raw, nl, out, outn);
     }
     out[k] = 0;
     wchar_t *semi = wcschr(out, L';');
@@ -151,51 +154,37 @@ static int open_iso(disc_fs *fs, const wchar_t *path)
     return walk(fs, U32LE(v + 156 + 2), U32LE(v + 156 + 10), L"", 0);
 }
 
-static int cmp_ci(const wchar_t *a, const wchar_t *b) { return CompareStringOrdinal(a, -1, b, -1, TRUE) - CSTR_EQUAL; }
-
-static int walk_dir(disc_fs *fs, const wchar_t *root, const wchar_t *rel, int depth)
+static int walk_dir(disc_fs *fs, const wchar_t *root, const wchar_t *rel, int depth) /* root ends in a separator */
 {
     if (depth > 32) return disc_fail(L"%ls: folders nested deeper than 32", root);
-    wchar_t pat[MAX_PATH * 2];
-    _snwprintf(pat, MAX_PATH * 2 - 1, L"%ls%ls*", root, rel);
-    pat[MAX_PATH * 2 - 1] = 0;
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(pat, &fd);
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    /* collect, sort case-insensitively (as the Python FolderFS does), then add files and recurse */
-    WIN32_FIND_DATAW *list = NULL;
-    int n = 0, cap = 0, rc = 0;
-    do {
-        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
-        if (n == cap) {
-            cap = cap ? cap * 2 : 32;
-            WIN32_FIND_DATAW *l = realloc(list, sizeof *l * (size_t)cap);
-            if (!l) { rc = disc_fail(L"out of memory"); break; }
-            list = l;
-        }
-        list[n++] = fd;
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
+    wchar_t full[OSF_PATH * 2];
+    _snwprintf(full, OSF_PATH * 2 - 1, L"%ls%ls", root, rel);
+    full[OSF_PATH * 2 - 1] = 0;
+    osf_item *list;
+    int n = osf_list(full, &list), rc = 0;
+    if (n < 0) return disc_fail(L"out of memory");
+    /* sorted case-insensitively, as the Python FolderFS does */
     for (int i = 1; i < n; i++)
-        for (int j = i; j > 0 && cmp_ci(list[j - 1].cFileName, list[j].cFileName) > 0; j--) {
-            WIN32_FIND_DATAW t = list[j];
+        for (int j = i; j > 0 && osf_cmp_ci(list[j - 1].name, list[j].name) > 0; j--) {
+            osf_item t = list[j];
             list[j] = list[j - 1];
             list[j - 1] = t;
         }
     for (int i = 0; i < n && !rc; i++) {
-        wchar_t r[MAX_PATH * 2], full[MAX_PATH * 2];
-        _snwprintf(r, MAX_PATH * 2 - 1, L"%ls%ls", rel, list[i].cFileName);
-        r[MAX_PATH * 2 - 1] = 0;
-        if (list[i].dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            wcsncat(r, L"\\", MAX_PATH * 2 - 1 - wcslen(r));
+        wchar_t r[OSF_PATH * 2];
+        _snwprintf(r, OSF_PATH * 2 - 1, L"%ls%ls", rel, list[i].name);
+        r[OSF_PATH * 2 - 1] = 0;
+        if (list[i].dir) {
+            size_t len = wcslen(r);
+            if (len < OSF_PATH * 2 - 1) r[len] = OSF_SEP, r[len + 1] = 0;
             rc = walk_dir(fs, root, r, depth + 1);
             continue;
         }
-        _snwprintf(full, MAX_PATH * 2 - 1, L"%ls%ls", root, r);
-        full[MAX_PATH * 2 - 1] = 0;
+        _snwprintf(full, OSF_PATH * 2 - 1, L"%ls%ls", root, r);
+        full[OSF_PATH * 2 - 1] = 0;
         for (wchar_t *q = r; *q; q++)
-            if (*q == L'\\') *q = L'/';
-        rc = add(fs, r, (uint64_t)list[i].nFileSizeHigh << 32 | list[i].nFileSizeLow, full);
+            if (*q == OSF_SEP) *q = L'/';
+        rc = add(fs, r, list[i].size, full);
     }
     free(list);
     return rc;
@@ -204,32 +193,37 @@ static int walk_dir(disc_fs *fs, const wchar_t *root, const wchar_t *rel, int de
 int fs_open(disc_fs *fs, const wchar_t *src)
 {
     memset(fs, 0, sizeof *fs);
-    DWORD a = GetFileAttributesW(src);
-    size_t len = wcslen(src);
-    int drive = len >= 2 && len <= 3 && src[1] == L':';
-    if (drive || (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))) {
-        wchar_t root[MAX_PATH];
-        wcsncpy(root, src, MAX_PATH - 2);
-        root[MAX_PATH - 2] = 0;
-        len = wcslen(root);
-        if (len && root[len - 1] != L'\\' && root[len - 1] != L'/') wcscat(root, L"\\");
-        if (GetFileAttributesW(root) == INVALID_FILE_ATTRIBUTES)
+    int kind = osf_kind(src), drive = 0;
+#ifdef _WIN32
+    size_t sl = wcslen(src);
+    drive = sl >= 2 && sl <= 3 && src[1] == L':';
+#endif
+    if (drive || kind == OSF_DIR) {
+        wchar_t root[OSF_PATH];
+        wcsncpy(root, src, OSF_PATH - 2);
+        root[OSF_PATH - 2] = 0;
+        size_t len = wcslen(root);
+        if (len && root[len - 1] != OSF_SEP && root[len - 1] != L'/') root[len] = OSF_SEP, root[len + 1] = 0;
+        if (osf_kind(root) == OSF_NONE)
             return disc_fail(L"%ls: no disc in the drive, or the folder does not exist", src);
+        int named = 0;
+#ifdef _WIN32
         wchar_t vol[64] = L"";
-        if (drive && GetVolumeInformationW(root, vol, 64, NULL, NULL, NULL, NULL, 0)) {
-            wcsncpy(fs->label, vol, 63);
-        } else {
-            wchar_t tmp[MAX_PATH];
+        named = drive && GetVolumeInformationW(root, vol, 64, NULL, NULL, NULL, NULL, 0);
+        if (named) wcsncpy(fs->label, vol, 63);
+#endif
+        if (!named) {
+            wchar_t tmp[OSF_PATH];
             wcscpy(tmp, root);
             tmp[wcslen(tmp) - 1] = 0;
-            const wchar_t *b = wcsrchr(tmp, L'\\');
+            const wchar_t *b = wcsrchr(tmp, OSF_SEP);
             wcsncpy(fs->label, b ? b + 1 : tmp, 63);
         }
         int rc = walk_dir(fs, root, L"", 0);
         if (rc) fs_close(fs);
         return rc;
     }
-    if (a == INVALID_FILE_ATTRIBUTES) return disc_fail(L"%ls: not found", src);
+    if (kind == OSF_NONE) return disc_fail(L"%ls: not found", src);
     int rc = open_iso(fs, src);
     if (rc) {
         wchar_t keep[512];
@@ -249,7 +243,7 @@ const disc_entry *fs_find(const disc_fs *fs, const wchar_t *path)
     for (wchar_t *q = p; *q; q++)
         if (*q == L'\\') *q = L'/';
     for (int i = 0; i < fs->n; i++)
-        if (!cmp_ci(fs->e[i].path, p)) return &fs->e[i];
+        if (!osf_cmp_ci(fs->e[i].path, p)) return &fs->e[i];
     return NULL;
 }
 
@@ -272,11 +266,8 @@ int df_open(disc_file *f, disc_fs *fs, const disc_entry *e)
     f->fs = fs;
     f->e = e;
     if (e->fspath) {
-        HANDLE h = CreateFileW(e->fspath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                               FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-        if (h == INVALID_HANDLE_VALUE) return disc_fail(L"%ls: cannot open (error %lu)", e->fspath, GetLastError());
-        f->h = h;
-        return 0;
+        f->h = osf_open(e->fspath);
+        return f->h ? 0 : disc_fail(L"%ls: cannot open (error %lu)", e->fspath, osf_error());
     }
     f->buf = malloc(IMG_MAX_RUN * 2048);
     return f->buf ? 0 : disc_fail(L"out of memory");
@@ -309,15 +300,7 @@ size_t df_read(disc_file *f, void *dst, size_t n)
     if (f->pos >= f->e->size) return 0;
     if (n > f->e->size - f->pos) n = (size_t)(f->e->size - f->pos);
     if (f->h) {
-        LARGE_INTEGER li;
-        li.QuadPart = (LONGLONG)f->pos;
-        SetFilePointerEx(f->h, li, NULL, FILE_BEGIN);
-        size_t done = 0;
-        while (done < n) {
-            DWORD want = n - done > (1u << 30) ? (1u << 30) : (DWORD)(n - done), got = 0;
-            if (!ReadFile(f->h, (uint8_t *)dst + done, want, &got, NULL) || !got) break;
-            done += got;
-        }
+        size_t done = osf_read_at(f->h, f->pos, dst, n);
         f->pos += done;
         return done;
     }
@@ -344,7 +327,7 @@ int df_seek(disc_file *f, uint64_t pos)
 
 void df_close(disc_file *f)
 {
-    if (f->h) CloseHandle(f->h);
+    if (f->h) osf_close(f->h);
     free(f->buf);
     memset(f, 0, sizeof *f);
 }
