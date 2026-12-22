@@ -1,0 +1,85 @@
+# Builds StrawberryRE and runs the checks that need no game data (docs/BUILDING.md 1.1).
+# A pushed tag vX.Y.Z also makes a draft release with the exe, unless that release is there already.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            tools/zig
+            tools/dxc
+          key: tools-${{ hashFiles('build.bat') }}
+      - name: Build
+        shell: cmd
+        run: |
+          call build.bat || exit /b 1
+          call build.bat dev || exit /b 1
+          call build.bat ekorun || exit /b 1
+          call build.bat disctool || exit /b 1
+      - name: Disc reader
+        run: python tools/disctest.py out/disctool.exe
+      - name: The exe starts
+        shell: cmd
+        run: out\strawberryre.exe --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: StrawberryRE
+          path: |
+            StrawberryRE.exe
+            LICENSE
+          if-no-files-found: error
+
+  linux:   # the parts that are portable so far
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh build.sh
+      - run: python3 tools/disctest.py out/disctool
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is src/version.h's version
+        run: test "$TAG" = "v$(sed -n 's/^#define STRAWBERRYRE_VERSION  *"\(.*\)".*/\1/p' src/version.h)"
+      - uses: actions/download-artifact@v8
+        with:
+          name: StrawberryRE
+          path: dist
+      - name: Draft release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG has a release already: left as it is"
+            exit 0
+          fi
+          {
+            echo "Built by GitHub Actions from $GITHUB_SHA. This release has no game data."
+            echo
+            echo "\`StrawberryRE.exe\` SHA-256: \`$(sha256sum dist/StrawberryRE.exe | cut -d' ' -f1)\`"
+          } > notes.md
+          gh release create "$TAG" --draft --prerelease --title "StrawberryRE ${TAG#v} (preview)" --notes-file notes.md dist/StrawberryRE.exe
