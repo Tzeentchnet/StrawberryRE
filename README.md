@@ -38,7 +38,7 @@ No game data is in this repository or its releases.
 | In a window, the mouse is dead and the cursor hidden | the shim frees the mouse and keeps the cursor visible |
 | Started from any other folder, it quits without a word | the launcher always starts it in its own folder |
 | The logo videos play at every start | can be skipped (the story videos still play) |
-| Only Direct3D 9, 32-bit, Windows | the new engine: Direct3D 11 or Vulkan, XInput controllers and wide screens now; other platforms planned |
+| Only Direct3D 9, 32-bit, Windows | the new engine: Direct3D 11 or Vulkan (Direct3D 9 on old machines), XInput controllers and wide screens now; other platforms planned |
 
 ## Installation
 
@@ -81,7 +81,7 @@ whose every file is checked against known SHA-1s. Other editions (English-only, 
 
 **The new engine: an experimental preview, not a game yet.** `StrawberryRE.exe --view LvlMenu` runs the game's own
 menus, levels, scripts, player, NPCs, tools and mini-games, with sound, voices, subtitles, the HUD and the videos,
-through Direct3D 11 or Vulkan, played with the keyboard or an XInput controller. Its options menu also
+through Direct3D 11, Vulkan or Direct3D 9, played with the keyboard or an XInput controller. Its options menu also
 sets the graphics, the keys and the controller's buttons, it takes texture packs
 ([docs/TEXTURES.md](docs/TEXTURES.md)), and it runs smoothly at any frame rate and window shape
 ([docs/FRAME_RATE.md](docs/FRAME_RATE.md)). Missing: the cartoon outlines, the shadows, most particles,

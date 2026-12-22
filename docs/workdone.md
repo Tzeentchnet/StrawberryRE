@@ -3989,7 +3989,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       path `0x435897`), 1402 against 1401 from 1 s, the groups of sectors 36, 38 and 45 at 3 s. toolcmp and the
       `--frames` suite's summaries equal to step 172's. 60 s logs: 11 levels byte-equal; Level_01, 03, 07 and 08 add
       the paths' clock at tick 9 (TRAJF; the original clocks them in its frames at time 0, step 172), and Level_01
-      swaps two NOCOL lines at 10. The previous exe is out/b173/prev.exe.
+      swaps two NOCOL lines at 10. The previous exe was out/b173/prev.exe (pruned 2026-12-21).
 174. ~~The rest of Level_03's list order (step 173's open items: the blowers 1052 and 888, the box 1402, sectors 36, 38
     and 45).~~ Done 2026-12-16 ([docs/FORMAT_INS.md](FORMAT_INS.md) §9, §9.1, [docs/WIND.md](WIND.md) §3).
     - **The blowers.** The sphere cull `0x466430` ends (`0x4665d3`) as the base cull's `0x435897`: slot 3 when the
@@ -4015,7 +4015,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       0.49,0.5,0.51,0.52,0.53,1,2,3`): the port's lists equal the original's, order included, at all eight times (171
       of 171; the previous build 169..170, 1052 and 888 out of place); the saved run, F1 and F2: per sector equal or
       flipped, nothing else. toolcmp and the `--frames` suite's summaries equal to step 173's; 60 s logs of all 15
-      levels byte-equal. The previous exe is out/b174/prev.exe.
+      levels byte-equal. The previous exe was out/b174/prev.exe (pruned 2026-12-21).
 175. ~~The game's dt `[0x55a110]` under `--vm-frames` (ROADMAP §7 item 3): what reads it before Game::Frame's
     `0x487a70` sets it steps by the frame before's.~~ Done 2026-12-16 ([docs/VM.md](VM.md) §5, [docs/FACE.md](FACE.md),
     [docs/DIALOG.md](DIALOG.md); src/view.c, src/wand.c, src/wand.h).
@@ -4044,7 +4044,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       was 92), Level_03 (125 of 127, was 121), Level_08 and MG_02, Level_07 42 of 37 (was 40); animcmp MG_02 16 of 16
       requests aligned (was 14), Level_07's 5 s offsets gone; soundcmp Level_01 / 07 moved by the faces' `rand()`
       (the same with the ambience on its old dt). 60 s logs: MG_01 and MG_06 byte-equal, the others from her first
-      face step at 0.28 s. The previous exe is out/b175/prev.exe.
+      face step at 0.28 s. The previous exe was out/b175/prev.exe (pruned 2026-12-21).
 176. ~~Type 326, the wand's planters that come back (ROADMAP §7 item 3: its slot 6 `0x4606b0` read `[0x55a110]` and
     was not ported).~~ Done 2026-12-16 ([docs/TOOLS.md](TOOLS.md) §9.5, [docs/PARTICLE.md](PARTICLE.md) §36,
     [docs/VM.md](VM.md) §5; src/view.c, src/particle.c, src/particle.h, src/wand.c, src/wand.h).
@@ -4066,7 +4066,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       fades (TOOLS.md §9.5); `out/b176/chk.exe` (mk.py, cmp.py) replays the FX: 760 shards, 198 puffs, 511 seeds
       and 19,474 updates bit-exact, the axis equal to the original's `+0x34`. A free run converts 700 again at 78 s.
       No planter is listed in any level's first 60 s, so the 60 s logs of all 15 levels are byte-equal; toolcmp's
-      four reference runs equal. The previous exe is out/b176/prev.exe.
+      four reference runs equal. The previous exe was out/b176/prev.exe (pruned 2026-12-21).
 177. ~~Type 300, the dandelions (ROADMAP §7 item 3: its tick `0x4979c0` and its seeds' update `0x497760`, under
     `0x4975d0`, read `[0x55a110]` and were not ported).~~ Done 2026-12-16 ([docs/TOOLS.md](TOOLS.md) §10.11,
     [docs/PARTICLE.md](PARTICLE.md) §37, [docs/VM.md](VM.md) §5; src/flutter.c, src/flutter.h, src/particle.c,
@@ -4089,7 +4089,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       it and she walks on before falling, so 475 comes at 5.38 s there, 5.27 s in the port). Shots of both at 6.5 s
       show the heads and the seeds alike. No dandelion is blown or seen in any level's first 60 s, so the 60 s logs
       of all 15 levels are byte-equal but for the new DANDELION make lines; toolcmp's four reference runs equal. The
-      previous exe is out/b177/prev.exe.
+      previous exe was out/b177/prev.exe (pruned 2026-12-21).
 178. ~~Type 160, a spray of rings (ROADMAP §7 item 3: its update `0x4999a0`, under its start `0x499860`, read
     `[0x55a110]` and was not ported).~~ Done 2026-12-16 ([docs/PARTICLE.md](PARTICLE.md) §38, [docs/VM.md](VM.md) §5;
     src/particle.c, src/particle.h, src/view.c).
@@ -4113,7 +4113,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       the spray at the end gate's candy cane in both, nothing in the previous build. No 420 comes in any level's
       first 60 s: the 60 s logs of all 15 levels are byte-equal; toolcmp's four reference runs equal. MG_05's pair is
       not reached in a free run (the ride crashes without steering): `--send "10:420,16778591"` starts 1375 there.
-      The previous exe is out/b178/prev.exe.
+      The previous exe was out/b178/prev.exe (pruned 2026-12-21).
 179. ~~Type 340, the Garden's gift stands (ROADMAP §7 item 3: its tick `0x4643b0` read `[0x55a110]` and was the last
     reader not ported).~~ Done 2026-12-16 ([docs/COLLECT.md](COLLECT.md) §9, [docs/PARTICLE.md](PARTICLE.md) §39,
     [docs/VM.md](VM.md) §5, HUD.md §8, DIALOG.md, VOICE.md, TOOLS.md; src/view.c, src/hud.c, src/hud.h,
@@ -4145,7 +4145,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       camera: at 7 s the price, card and line as the original's (the first build lost the price in `--time` shots:
       the draw cleared the queue before the shot's frame); at 9.6 s the plant growing in its sparkle. The 60 s logs:
       14 levels byte-equal, the Garden's but for its 36 `T340MSG` lines; toolcmp's four reference runs and plantcmp's
-      saved Level_07 run equal. The previous exe is out/b179/prev.exe.
+      saved Level_07 run equal. The previous exe was out/b179/prev.exe (pruned 2026-12-21).
 
 180. ~~The playtest report of 2026-12-16: the rides (MG_01's car chase, MG_03's butterfly, MG_05, MG_06's dream
     boat) never failed when the time ran out, at any difficulty.~~ Done 2026-12-16 ([docs/MINIGAME.md](MINIGAME.md)
@@ -4160,8 +4160,8 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       16777216): she stops when the time is below 1 s (the timer at 0:00), the speed ramps to 0 and the time-up
       dialogue starts (MG_01 at tick 2651, MG_03 2051, MG_05 2271, MG_06 1701), none of which the previous build did;
       on MG_06 a press after it (`--press 25:enter`) ends the level with RequestLevel(0.5, 12, 1, 1), MG_06 again. The
-      60 s logs of all 15 levels are byte-equal (no ride's time runs out that early). The previous exe is
-      out/b180/prev.exe.
+      60 s logs of all 15 levels are byte-equal (no ride's time runs out that early). The previous exe was
+      out/b180/prev.exe (pruned 2026-12-21).
 
 181. ~~The load's frame on the Garden, MG_01 and MG_06 (ROADMAP §7 item 3: the viewer stepped the pool, the
     interpolators and the walk in each of ticks 1..9 by its own 0.01 s).~~ Done 2026-12-16 ([docs/VM.md](VM.md) §5,
@@ -4182,7 +4182,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       the A/B suite's other summaries equal to the previous build's. 60 s logs: 12 levels byte-equal, MG_03 and
       MG_05 but for `FX`'s dt; the Garden's loss clock state 1 at 100, not 101; MG_01's and MG_06's particles 0.01 s
       older. Left: the readers of the frame's own dt in the load's frame (the plants, the fades, the HUD's clocks, the
-      voice lines, the soft presses), still 9 × 0.01 s. The previous exe is out/b181/prev.exe.
+      voice lines, the soft presses), still 9 × 0.01 s. The previous exe was out/b181/prev.exe (pruned 2026-12-21).
 
 182. ~~Stuck in the fall after jumping up onto a moving cloud (the playtest report of 2026-12-16: she jumps up onto
     a Level_01 cloud, plays the fall and keeps it after she has left the cloud).~~ Done 2026-12-16
@@ -4208,7 +4208,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       original's in 1,022 of Level_01's 1,212 (Garden 1,840 / 2,082, Level_03 1,570 / 2,797, Level_07 2,056 /
       2,064; none before; the replay casts the recorded rays alone, not the floor queries between them), the hits'
       unchanged; the suite's other summaries equal. The 60 s logs of all 15 levels are byte-equal. The previous
-      exe is out/b182/prev.exe.
+      exe was out/b182/prev.exe (pruned 2026-12-21).
 183. ~~The load's frame's own dt on the Garden, MG_01 and MG_06 (ROADMAP §7 item 3: the readers of the clock's
     `+0x28` stepped 0.01 in each of the viewer's ticks 1..9, where the original's one load frame steps 0.1 once).~~
     Done 2026-12-17 ([docs/VM.md](VM.md) §5; src/view.c).
@@ -4227,7 +4227,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       voicecmp Garden: the first VIDLE at the original's 0.10 s (was 0.01 s). The `--frames` suite's other summaries,
       toolcmp's four reference runs and the A/B suite's other summaries equal to step 182's. 60 s logs: the 12 page
       levels byte-equal; the Garden's and the rides' only differences are the voice step's VRESET lines (once at 10,
-      not at 1..9) and the ring clock. The previous exe is out/b183/prev.exe.
+      not at 1..9) and the ring clock. The previous exe was out/b183/prev.exe (pruned 2026-12-21).
 184. ~~A frame replay for the faces in facecmp (ROADMAP §7 item 3: only step 175's tracer paired them per frame).~~
     Done 2026-12-17 ([docs/FACE.md](FACE.md) §2, §6, [docs/VM.md](VM.md) §5; src/face.c, src/view.c,
     tools/facecmp.py).
@@ -4264,7 +4264,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       KEYF) carry the next tick's time, as the original's; where a voice line's face reset now comes before a
       friend's blink, that blink's rand() draw moves a tick and the levels' later draws with it (Level_03 from
       13.53 s, Level_06 from 11.11 s); MG_01's and MG_06's first type-8 particles' angle by the 0.1f. The previous
-      exe is out/b184/prev.exe.
+      exe was out/b184/prev.exe (pruned 2026-12-21).
 185. ~~A frame replay for the dialogue cards in dialcmp (ROADMAP §7 item 3: its DCARD lines were the port's rows and
     the original's axes and scale, once a second, at 4 decimals).~~
     Done 2026-12-17 ([docs/DIALOG.md](DIALOG.md) §6; src/dialog.c, src/dialog.h, src/ekovm.h, src/view.c,
@@ -4287,7 +4287,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       the fix: the hold from 19.21 s), MG_05 1,630 of 1,630; all 66 events at the original's labels. The `--frames`
       suite (cam, npc, move, mg) and toolcmp's four reference runs: summaries equal to step 184's. 60 s logs: 12
       levels byte-equal; MG_02's and MG_04's DSTART hold and MG_05's NPC point value 1000000 → 999999.938. The
-      previous exe is out/b185/prev.exe.
+      previous exe was out/b185/prev.exe (pruned 2026-12-21).
 186. ~~The dialogue cards and the loss's cones drawn only in the frames their holder places them.~~
     Done 2026-12-18 ([docs/FADE.md](FADE.md) §2, §4, [docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §14.1; src/view.c).
     - **The original.** Type 110's card holder (`0x45cb5b`..`0x45cb74`) and type 210's loss fade (`0x45c394`..
@@ -4303,7 +4303,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - **Checked.** Level_03's pit test (`--set-pos 4:49,-1634,-1372`): the cones (objects 673..675) are drawn mid-fade,
       shots at 4.6 and 5.2 s equal to the previous exe's pixel for pixel; the Garden's and Level_03's cards drawn
       while their dialogue runs (6.5 s shot equal). 60 s logs: all 15 levels byte-equal (the change draws only). The
-      previous exe is out/b186/prev.exe.
+      previous exe was out/b186/prev.exe (pruned 2026-12-21).
 187. ~~The rand() stream under `--vm-frames`: the original's seed in the frame lines, and what it found (ROADMAP §7
     items 3 and 4: on the page levels the streams parted at the page, so no rand() user could be paired).~~
     Done 2026-12-19 ([docs/VM.md](VM.md) §5, [MENU.md](MENU.md) §6, [NPC.md](NPC.md) §5.1, [FACE.md](FACE.md) §4,
@@ -4336,8 +4336,8 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       sounds a tick off on Level_07, 08, MG_02, MG_05, the faces and the rand() users after them on Level_02, 03, 04,
       08, the bumper's sound on Level_02. Left: the pickups' orbits `0x495270` come before the NPCs' first step in the
       original and after it in the port, so Level_07's NPCs take each other's first bursts; Level_08's gas jets tick
-      in the original's page frames (their first puffs before the tick at 0), the port's not. The previous exe is
-      out/b187/prev.exe.
+      in the original's page frames (their first puffs before the tick at 0), the port's not. The previous exe was
+      out/b187/prev.exe (pruned 2026-12-21).
 188. ~~The level's first frames in the original's order: the NPCs' first step in the frame that closes page 0x20, the
     gas jets in the load's and the page's frames (ROADMAP §7 item 3's leftovers from step 187).~~
     Done 2026-12-19 ([docs/VM.md](VM.md) §5, [NPC.md](NPC.md) §6.1, [GASJET.md](GASJET.md) §4, [MENU.md](MENU.md) §6;
@@ -4373,7 +4373,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       first step (and their sounds) at tick 9 instead of 0; MG_02 one step fewer, a chatter burst a tick later and
       the rand() users after it; Level_07, 08 the draws in the new order (and Level_08's jets from tick 1). Left: on
       a run with long frames (out/b188/j8f) Level_08's fireflies retarget a frame off (step 187's exe too). The
-      previous exe is out/b188/prev.exe.
+      previous exe was out/b188/prev.exe (pruned 2026-12-21).
 189. ~~A player's four reports on 0.8.3: hurt when a jump from high up ends on a jump pad, alpha test faults, pickups
     drawn wrong, Strawberry standing in the air at the end of Level_03.~~
     Done 2026-12-21 ([docs/PLAYER_MOVE.md](PLAYER_MOVE.md) §8, [FADE.md](FADE.md) §4, [PARTICLE.md](PARTICLE.md) §3,
@@ -4395,7 +4395,8 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - **Checked.** 30 s logs of the 15 levels byte-equal to 0.8.3's; Vulkan and D3D11 give the same picture on 6 of
       the 8 levels compared, the other two (Level_03, Level_08) an animation tick apart, as before the change;
       shots next to pickups on Level_01, 02, 04, 07, 08 beside the original's. The backdrop's vertical cut where its
-      u passes below 0 is the original's own (its packets have it). The previous exe is out/b189/prev.exe.
+      u passes below 0 is the original's own (its packets have it). The previous exe was out/b189/prev.exe (pruned
+      2026-12-21).
 190. ~~Game controllers (Phase 8's first item).~~
     Done 2026-12-21 ([docs/INPUT.md](INPUT.md) §3.2, §9; src/pad.c, src/pad.h, src/view.c, tools/padref.c, build.bat).
     - **The original.** The pad object `0x484a70` read whole: axes in ±4096 with a dead zone of 0.3, the hat, axis
@@ -4408,7 +4409,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - **Checked.** `build\padref.exe` runs the original's own functions next to the port's: 1,000,000 random frames,
       every field of the action table equal bit for bit. 60 s logs of the 15 levels byte-equal to step 189's. Level_01
       with the stick or the cross all the way gives the arrow key's log; the logos, menus and pause work from the pad.
-      Not tried with a real controller. The previous exe is out/b190/prev.exe.
+      Not tried with a real controller. The previous exe was out/b190/prev.exe (pruned 2026-12-21).
 191. ~~Keyboard and controller rebinding (Phase 8).~~
     Done 2026-12-21 ([docs/INPUT.md](INPUT.md) §10; src/controls.c, src/controls.h, src/gencfg.c, src/main.c,
     src/setupui.c, src/view.c, build.bat).
@@ -4419,7 +4420,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - **The viewer's G and C** no longer act when they are bound.
     - **Checked.** A new file's bytes equal the previous exe's (four option sets) and tools/gencfg.py's. The checks of
       INPUT.md §10. 60 s logs of the 15 levels byte-equal to step 190's. Not tried: a real press in the controller's
-      column, the original with changed keys. The previous exe is out/b191/prev.exe.
+      column, the original with changed keys. The previous exe was out/b191/prev.exe (pruned 2026-12-21).
 192. ~~Graphics and controls in the game's own menus.~~
     Done 2026-12-21 ([docs/MENU.md](MENU.md) §11; src/menu.c, src/menu.h, src/gametext.c, src/gametext.h, src/view.c,
     src/controls.c, src/controls.h, src/render/, build.bat).
@@ -4432,7 +4433,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       original does.
     - **Checked.** The checks of MENU.md §11. 60 s logs of the 15 levels byte-equal to step 191's. Not tried: a real
       controller's button, a device without 8 samples, the exclusive full screen with the page. The Danish, Norwegian
-      and French words that are ours need a native reader. The previous exe is out/b192/prev.exe.
+      and French words that are ours need a native reader. The previous exe was out/b192/prev.exe (pruned 2026-12-21).
 193. ~~The hints name the player's own keys.~~
     Done 2026-12-21 ([docs/TEXT.md](TEXT.md) §4.1; src/gametext.c, src/gametext.h, src/controls.c, src/controls.h,
     src/text.c, src/text.h, src/view.c).
@@ -4440,8 +4441,8 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       `general.cfg`, or the controller's button when the controller was used last. A line made too long by it is drawn
       smaller.
     - **Checked.** The checks of TEXT.md §4.1. 60 s logs of the 15 levels byte-equal to step 192's. Not tried: a real
-      controller, a key changed in the pause menu and the hint after it in one run. The previous exe is
-      out/b193/prev.exe.
+      controller, a key changed in the pause menu and the hint after it in one run. The previous exe was
+      out/b193/prev.exe (pruned 2026-12-21).
 194. ~~Wide screens and the HUD's size (Phase 8).~~
     Done 2026-12-21 ([docs/HUD.md](HUD.md) §11; src/text.c, src/text.h, src/hud.c, src/menu.c, src/menu.h, src/gametext.c,
     src/gametext.h, src/wandhud.c, src/wandhud.h, src/view.c).
@@ -4452,7 +4453,7 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       3's backdrop ended before the right side; above 768 lines the splashes and blots were too small.
     - **Checked.** The checks of HUD.md §11: at 4:3, or stretched, every quad equals the previous step's. 60 s logs of the 15
       levels byte-equal to step 193's. Not tried: the KeyFinder in play on a wide screen. The Danish, Norwegian and
-      French words that are ours need a native reader. The previous exe is out/b194/prev.exe.
+      French words that are ours need a native reader. The previous exe was out/b194/prev.exe (pruned 2026-12-21).
 195. ~~Texture packs (Phase 8).~~
     Done 2026-12-21 ([docs/TEXTURES.md](TEXTURES.md); src/texpack.c, src/texpack.h, src/pngread.c, src/png.c, src/png.h,
     src/text.c, src/text.h, src/view.c, src/main.c, build.bat).
@@ -4503,3 +4504,19 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
       with keys on nine levels up to 500. Windowless logs byte-equal to step 197's, 32 of 32 still pictures equal. Ten quick
       taps of the jump key: none heard before, all ten now. The rest is in FRAME_RATE.md §5. Not tried: a real controller,
       a whole play-through, real screens at other rates than 144 Hz. The previous exe is out/b198/prev.exe.
+199. ~~The Direct3D 9 fallback and the choice of renderer (Phase 5).~~
+    Done 2026-12-21 ([docs/RENDER_STATES.md](RENDER_STATES.md) §11, §12; src/render/render_d3d9.c, src/render/rhi.c,
+    src/render/rhi.h, src/render/rhi_backend.h, src/render/render_vk.c, src/view.c, src/main.c, tools/rhitest.c,
+    tools/backendcmp.py, build.bat, .github/workflows/build.yml).
+    - **What.** All of `rhi.h` on Direct3D 9Ex, with the SM 2.0 programs, third in the automatic order. `--renderer d3d9`;
+      `Renderer=` in `graphics.ini`, which goes back to automatic when the one it names does not start.
+    - **`rhitest`** compares the backends without the game's data: every pipeline, those no level draws with too, and the rest
+      of the interface. The CI runs it on what starts there.
+    - **Found.** `backendcmp.py` compared a level's second frame, black or nearly so on most levels. It shoots at 4 s now, on
+      a fixed clock, with the levels side by side. With antialiasing the 2D's first row and column are half covered on every
+      backend: in the ROADMAP.
+    - **Checked.** The results of RENDER_STATES.md §12. Live D3D9 windows without a failed call: resize, F11, minimize,
+      `--fullscreen`, the Graphics page's settings, the logos, two level changes. The order, with D3D11 and Vulkan
+      kept from starting. 60 s logs of the 15 levels byte-equal to step 198's. Level_01 without vsync: 3,576 frames a second,
+      3,856 on D3D11. Not tried: an AMD or Intel GPU, an old machine, a VM, a remote session, the new CI step. The
+      previous exe is out/b199/prev.exe.

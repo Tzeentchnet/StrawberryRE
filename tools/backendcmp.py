@@ -5,18 +5,22 @@
 # or missing draw shows as a large difference.
 # SPDX-License-Identifier: GPL-3.0-or-later
 """usage: python tools/backendcmp.py [--level NAME ...] [--backends d3d11,vulkan] [--exe PATH] [--out DIR]
-                                  [--tolerance N] [--max-bad F] [-- EXTRA --view OPTIONS]
+                                  [--tolerance N] [--max-bad F] [--jobs N] [--at S] [-- EXTRA --view OPTIONS]
   --level: Level_01..08, Garden, MG_01..06, LvlMenu (default: Level_01 Level_07 Garden MG_03 LvlMenu); several allowed.
-  --backends: the first is the reference (default d3d11,vulkan).
+  --backends: the first is the reference (default d3d11,vulkan; d3d9 is the third).
   --exe: the recomp (default out/strawberryre.exe, else StrawberryRE.exe).
-  --out: where the pictures go (default out/backends): <LEVEL>_<backend>.png and <LEVEL>_diff.png (the difference x8).
+  --out: where the pictures go (default out/backends): <LEVEL>_<backend>.png and <LEVEL>_<backend>_diff.png (x8).
   --tolerance: a channel differing by more than this counts (default 2 of 255).
   --max-bad: the share of pixels past the tolerance that fails a level (default 0.001 = 0.1 %).
   Options after "--" go to every --view run (e.g. -- --msaa 4 --time 5 --cam X,Y,Z,YAW,PITCH).
-Each run is "--view LEVEL --shot FILE --debug", so the validation layers' messages are printed too.
+  --at: the seconds of the run shot (default 4: a level's first frames are black, its fade in).
+Each run is "--view LEVEL --shot FILE --shot-at S --debug --frame-rate 60 --mute --skip-intro": the validation layers'
+messages are printed too, and the frame shot is at the same moment however fast the machine is, so the levels run side
+by side (--jobs, default 4). A reference that is almost black fails: it compares nothing.
 Exit status 1 when a level fails or a run does not write its shot.
 """
 import argparse
+import concurrent.futures
 import os
 import subprocess
 import sys
@@ -37,6 +41,8 @@ def main():
     ap.add_argument('--out', default=os.path.join(ROOT, 'out', 'backends'))
     ap.add_argument('--tolerance', type=int, default=2)
     ap.add_argument('--max-bad', type=float, default=0.001)
+    ap.add_argument('--jobs', type=int, default=4)
+    ap.add_argument('--at', type=float, default=4)
     a = ap.parse_args(argv)
     try:
         from PIL import Image, ImageChops
@@ -50,30 +56,32 @@ def main():
     levels = a.level or ['Level_01', 'Level_07', 'Garden', 'MG_03', 'LvlMenu']
     backends = a.backends.split(',')
     os.makedirs(a.out, exist_ok=True)
-    failed = 0
-    for level in levels:
+    def compare(level):   # its lines, and how many comparisons failed
+        out, failed = [], 0
         shots = {}
         for b in backends:
             png = os.path.join(a.out, '%s_%s.png' % (level, b))
             if os.path.exists(png):
                 os.remove(png)
-            cmd = [exe, '--view', level, '--renderer', b, '--shot', png, '--debug'] + extra
+            cmd = [exe, '--view', level, '--renderer', b, '--shot', png, '--shot-at', str(a.at), '--debug',
+                   '--frame-rate', '60', '--mute', '--skip-intro'] + extra
             p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, errors='replace')
             for line in (p.stdout + p.stderr).splitlines():
                 if 'debug' in line or 'validation' in line or 'error' in line.lower():
-                    print('  %s %s: %s' % (level, b, line))
+                    out.append('  %s %s: %s' % (level, b, line))
             if p.returncode or not os.path.exists(png):
-                print('%s: %s wrote no shot (exit %d)' % (level, b, p.returncode))
-                failed += 1
-                break
+                out.append('%s: %s wrote no shot (exit %d)' % (level, b, p.returncode))
+                return out, 1
             shots[b] = Image.open(png).convert('RGBA')
-        if len(shots) < len(backends):
-            continue
         ref = shots[backends[0]]
+        lit = 1 - sum(ref.convert('L').histogram()[:24]) / (ref.size[0] * ref.size[1])
+        if lit < 0.05:
+            out.append('%s: %s is almost black (%.1f %% lit)' % (level, backends[0], 100 * lit))
+            failed += 1
         for b in backends[1:]:
             img = shots[b]
             if img.size != ref.size:
-                print('%s: %s is %dx%d, %s %dx%d' % (level, b, *img.size, backends[0], *ref.size))
+                out.append('%s: %s is %dx%d, %s %dx%d' % (level, b, *img.size, backends[0], *ref.size))
                 failed += 1
                 continue
             diff = ImageChops.difference(ref, img)
@@ -87,11 +95,18 @@ def main():
             share = bad / total
             ok = share <= a.max_bad
             failed += not ok
-            print('%s: %s vs %s: %d of %d pixels past %d (%.4f %%), largest %d; alpha past %d: %d  %s' %
+            out.append('%s: %s vs %s: %d of %d pixels past %d (%.4f %%), largest %d; alpha past %d: %d  %s' %
                   (level, b, backends[0], bad, total, a.tolerance, 100 * share, worst, a.tolerance, alpha_bad,
                    'OK' if ok else 'DIFFERENT'))
-            rgb.point(lambda v: min(255, v * 8)).save(os.path.join(a.out, '%s_diff.png' % level))
-    sys.exit(1 if failed else 0)
+            rgb.point(lambda v: min(255, v * 8)).save(os.path.join(a.out, '%s_%s_diff.png' % (level, b)))
+        return out, failed
+
+    total_failed = 0
+    with concurrent.futures.ThreadPoolExecutor(max(1, a.jobs)) as pool:
+        for out, failed in pool.map(compare, levels):
+            print('\n'.join(out), flush=True)
+            total_failed += failed
+    sys.exit(1 if total_failed else 0)
 
 
 if __name__ == '__main__':

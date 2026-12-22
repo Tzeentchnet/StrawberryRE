@@ -28,7 +28,7 @@ StrawberryRE.exe --list <image | drive | folder>
 StrawberryRE.exe --dump-textures [DIR]
 StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync] [--fullscreen]
                  [--smooth | --no-smooth] [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150]
-                 [--renderer d3d11|vulkan] [--debug] [--skip-intro | --intro]
+                 [--renderer d3d11|vulkan|d3d9] [--debug] [--skip-intro | --intro]
                  [--no-pad] [--no-mods] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]
 ```
 
@@ -97,7 +97,8 @@ file of a disc or image with its size and SHA-1, marked against the known disc.
 - **Disc sources**: `.mds/.mdf`, `.iso`, `.cue/.bin`, `.ccd/.img`, `.nrg` (Nero), a mounted drive and a folder copy. The `.nrg` reader
   has only been tried with images made by our own scripts from the published layout, not with one that Nero wrote; if
   yours is refused, mount it or convert it, and please open an issue.
-- **The recomp's Vulkan renderer** has not been tried on AMD or Intel GPUs yet. Direct3D 11 is the default.
+- **The recomp's Vulkan and Direct3D 9 renderers** have not been tried on AMD or Intel GPUs yet, nor Direct3D 9 on the old
+  machines it is for. Direct3D 11 is the default.
 
 ## 7. The engine preview: `--view`
 
@@ -129,15 +130,17 @@ some shadows, some particles, some objects and some camera motions are missing. 
   pause ([INPUT.md](INPUT.md) §9). The buttons follow `general.cfg`'s joystick table. `--no-pad` ignores it.
   Controllers that only speak DirectInput are not read. It has not been tried with a real controller yet: reports are
   welcome.
-- **Renderer.** It draws through Direct3D 11, or Vulkan when D3D11 cannot start (`--renderer d3d11|vulkan` picks one,
-  `--debug` turns on the API's validation). `--only sky|world|models` draws one part; `--no-models` leaves the models
+- **Renderer.** It draws through Direct3D 11, else Vulkan, else Direct3D 9: the first that starts.
+  `--renderer d3d11|vulkan|d3d9` picks one for a run. `Renderer=` in the `[Graphics]` section of `graphics.ini` (`auto`,
+  `d3d11`, `vulkan`, `d3d9`) picks one for good; if that one does not start, the choice is automatic again. `--debug`
+  turns on the API's validation. `--only sky|world|models` draws one part; `--no-models` leaves the models
   out.
 - **Cameras.** The level is seen through its own camera (the scripts' follow, fixed and cut-scene cameras,
   [CAMERA.md](CAMERA.md)) unless `--cam` is given; G switches to the free camera. With the free camera, right mouse
   drag or the arrow keys look around; WASD move, Q/E go down/up, Shift is faster. C prints the camera as a `--cam`
   value.
 - **Window.** F12 saves a PNG, F11 or Alt+Enter toggles borderless full screen. `--shot FILE.png` saves one frame and
-  exits (`python tools/backendcmp.py` takes the same shot through D3D11 and Vulkan and compares them).
+  exits (`python tools/backendcmp.py` takes the same shot through each renderer and compares them).
 - **Videos.** Any key skips the logo videos (`--skip-intro`, or `SkipIntro=1` in `StrawberryRE.ini`, leaves them
   out), and the bonus area's trailer plays too: the recomp decodes the Cinepak videos itself ([VIDEO.md](VIDEO.md)).
 

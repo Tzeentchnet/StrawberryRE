@@ -7,7 +7,7 @@ files go into this repository or its releases.
 
 *Working name: StrawberryRE. Status (2026-12-09): Phases 0, 2, 3 and 4 done; Phase 1 done apart from the small
 items below; Phase 5 in progress (`StrawberryRE.exe --view LEVEL` draws the levels with their scripts running, through
-D3D11 or Vulkan);
+D3D11, Vulkan or D3D9);
 Phase 6 done apart from the sounds of classes not ported yet (the sound and the videos play); Phase 7 not started; Phase 8 begun (controllers). Everything finished, with its findings and the step-by-step log, is in
 [docs/workdone.md](docs/workdone.md). Assessment date: 2026-12-02.*
 
@@ -295,14 +295,16 @@ graphics API directly.
       samples); the validation layer: 0 messages there and through full screen, resize, minimize and close.* Left:
       a window surface other than Win32 (with the Linux build below), a check on an AMD/Intel GPU (the D32S8 path),
       `VK_EXT_full_screen_exclusive` if a borderless window turns out not to be enough
-- [ ] **D3D9 fallback** (`render_d3d9.c`): only used when D3D11 can't be created (very old GPUs/drivers, some
+- [x] **D3D9 fallback** (`render_d3d9.c`): only used when neither D3D11 nor Vulkan starts (very old GPUs/drivers, some
       VMs/remote sessions). Plain `d3d9.dll` with shaders compiled ahead of time, **no D3DX**. It isn't required for
-      feature parity, and new effects may be D3D11/Vulkan-only
-- [ ] Backend choice: automatic (D3D11 → Vulkan → D3D9), with an option/command-line override
-      (`--renderer d3d11|vulkan|d3d9`) for testing. Comparing screenshots between backends is part of CI on test scenes.
-      *D3D11 → Vulkan and `--view --renderer d3d11|vulkan|auto` done 2026-12-07 (`src/render/rhi.c`), and the
-      comparison (`tools/backendcmp.py`). Left: D3D9 in the chain, the choice in the game's settings, a comparison in CI (it needs
-      a scene without game data)*
+      feature parity, and new effects may be D3D11/Vulkan-only. *Done 2026-12-21, step 199
+      ([docs/RENDER_STATES.md](docs/RENDER_STATES.md) §11): all of `rhi.h` on Direct3D 9Ex; the 15 levels and the menu equal
+      D3D11's but for a few edge pixels. Left: a try on an old machine, a VM or a remote session*
+- [x] Backend choice: automatic (D3D11 → Vulkan → D3D9), `--renderer d3d11|vulkan|d3d9` for a run, `Renderer=` in
+      `graphics.ini` for good. *Done 2026-12-07 and, with D3D9, step 199. The backends are compared with the game
+      (`tools/backendcmp.py`) and without its data (`tools/rhitest.c`, also in the CI: not run there yet)*
+- [ ] With antialiasing, the 2D's first row and column are half covered: a slightly brighter line at the top and left of the
+      menus, on every backend ([docs/RENDER_STATES.md](docs/RENDER_STATES.md) §12)
 
 ### Phase 6: Audio and video
 
@@ -387,7 +389,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–198 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–199 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -463,7 +465,7 @@ added the controls window (`--controls`), which changes the keys and buttons in 
 step 192 put them and the graphics in the game's own options menu. Step 193 made the game's hints name the player's
 own keys, or the controller's buttons, step 194 kept the 2D's shape on wide screens, and step 195 added texture packs. Step 196
 made the disc reader portable, with its own LZX decoder in place of `cabinet.dll`, and `.nrg` images; step 197 added the CI;
-step 198 freed the frame rate. Next:
+step 198 freed the frame rate, step 199 added the Direct3D 9 fallback. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

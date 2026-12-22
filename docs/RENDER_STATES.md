@@ -446,3 +446,40 @@ What differs from D3D11, and how it is made the same:
   tests compare the same values either way; only z-fighting between distinct surfaces could differ.
 - *Unbound textures* (§4.2) read a 1×1 white texture, as on D3D11: Vulkan has no null view without an extension.
 - *The one sampler* (§3) is an immutable sampler of descriptor set 0, so no draw binds one.
+
+## 11. On Direct3D 9
+
+`src/render/render_d3d9.c` (step 199) is the fallback where neither D3D11 nor Vulkan starts. It draws the same list (§4)
+through `game.hlsl`'s SM 2.0 programs, with no D3DX.
+
+- *Direct3D 9Ex*, which every Windows since Vista has: its textures and buffers outlive a resize, Alt-Tab and a locked
+  screen, so nothing is loaded again. It is loaded from the system folder, since our shim for the original is also called
+  `d3d9.dll`.
+- *What it asks for:* pixel shaders 2.0, the stencil's `INCR` and `DECR`, a D24S8 buffer. Without vertex shaders 2.0, six
+  streams or stream offsets the vertex programs run on the CPU.
+- *Pixel centres* are on integers, on halves in D3D11 and Vulkan. The 2D's positions are the original's, so
+  `ScreenToClip` has no shift here; the 3D matrices get half a pixel as they are uploaded (`x -= w / width`,
+  `y += w / height`), so that the three backends cover the same pixels.
+- *Constants* are registers: the skinned and the node block share `c0..`, so a block is uploaded again when a pipeline of the
+  other kind has drawn between.
+- *Antialiasing:* NVIDIA's D3D9 driver averages an edge's samples in linear light, D3D11's averages the bytes: half of 64 and
+  half of 32 give 51, not 48. Edges look slightly brighter; nothing else differs.
+- *Full screen* is a window over the monitor, as on Vulkan. *`--debug`* counts the calls that fail, since Windows no longer
+  has a D3D9 debug layer.
+
+## 12. Comparing the backends
+
+- `python tools/backendcmp.py --backends d3d11,vulkan,d3d9 --level NAME` compares pictures of the game. Until step 199 it
+  shot a level's second frame, which is black or nearly so on most levels (the fade in), so it compared little. It now
+  shoots at 4 s of the game's clock (`--at`) and fails a picture that is almost black.
+- `build\rhitest.exe` (`build.bat rhitest`) needs no game data: each pipeline of §4 alone, the node programs that no level
+  uses too, then the topologies, offsets, updates, extra targets, stencil shadows, and a change of size, samples and window.
+
+Results of step 199 (GeForce RTX 5070): `rhitest`, 49 cases on the three backends, 0 different at 1, 2, 4 and 8 samples, also
+with D3D9's vertex programs on the CPU. The 15 levels and the menu at 4 s (MG_04 at 20 s): Vulkan 0 to 5 pixels of 921,600
+past 2/255, D3D9 0 to 30 and 126 on MG_06, all single pixels on edges, where rounding decides the coverage. With 4 samples
+D3D9 differs in 1.1 % of the Garden's and Level_01's pixels, the edges of §11; `rhitest` allows for that by asking only that
+a pixel lies between the reference's pixels around it.
+
+**Open:** with antialiasing the 2D's first row and column are half covered on every backend, as D3D9's 0 is the middle of the
+first pixel. The menus show a slightly brighter line at the top and the left.

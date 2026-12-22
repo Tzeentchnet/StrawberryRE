@@ -24,7 +24,7 @@ are most likely siblings on the same engine, and a third project could start fro
 |---|---|---|
 | Game | Woody Woodpecker, 2001 | Strawberry Shortcake, 2007 |
 | Original's APIs | DirectDraw 7 / Direct3D 7, WinMM joystick, Cryo sound library | Direct3D 9 + D3DX, DirectInput 8, DirectSound, DirectShow |
-| Recomp's renderer | OpenGL 1.1 (Win32), OpenGL ES 2.0 (`src/gles/`) | Direct3D 11, Vulkan; HLSL compiled to DXBC and SPIR-V |
+| Recomp's renderer | OpenGL 1.1 (Win32), OpenGL ES 2.0 (`src/gles/`) | Direct3D 11, Vulkan, Direct3D 9; HLSL compiled to DXBC and SPIR-V |
 | Platforms | Windows, Linux / Steam Deck, Android, Switch (homebrew) | Windows; Linux / Steam Deck planned (ROADMAP Phase 8) |
 | Stage | a playable game, with releases | installer and launcher usable; the engine an experimental preview |
 | Licence | GPL-3.0-or-later | GPL-3.0-or-later |

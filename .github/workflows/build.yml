@@ -29,8 +29,12 @@ jobs:
           call build.bat dev || exit /b 1
           call build.bat ekorun || exit /b 1
           call build.bat disctool || exit /b 1
+          call build.bat rhitest || exit /b 1
       - name: Disc reader
         run: python tools/disctest.py out/disctool.exe
+      - name: Render backends   # those that start on a machine without a graphics card, maybe none
+        shell: cmd
+        run: build\rhitest.exe --need 0
       - name: The exe starts
         shell: cmd
         run: out\strawberryre.exe --version

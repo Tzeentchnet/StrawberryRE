@@ -13,6 +13,7 @@ build.bat dev      out\strawberryre.exe (console build)
 build.bat ekorun   out\ekorun.exe (test harness of the script VM, docs/VM.md)
 build.bat disctool out\disctool.exe (the disc reader alone, for tools\disctest.py)
 build.bat padref   build\padref.exe (the original's pad code next to src\pad.c, docs/INPUT.md §9)
+build.bat rhitest  build\rhitest.exe (the render backends compared, no game data; docs/RENDER_STATES.md §12)
 build.bat shim     build\original\d3d9.dll only (the windowed-mode shim for the original exe)
 build.bat shaders  build\shaders\shaders_dxbc.h and shaders_spirv.h only (src\shaders\*.hlsl through tools\hlslc.c:
                    Windows' d3dcompiler_47.dll for D3D11/D3D9, DXC for Vulkan's SPIR-V)
@@ -37,7 +38,8 @@ real disc: all its cabinets against `datafiles.h` and Windows' `expand.exe`.
 
 `.github/workflows/build.yml` runs only when started by hand (pushes, tags and pull requests start nothing):
 `gh workflow run build`, or *Run workflow* on the Actions page. It does all the Windows builds (`build.bat`,
-`dev`, `ekorun`, `disctool`) and `build.sh` on Linux, then `tools/disctest.py` on both. The exe is kept as the run's
+`dev`, `ekorun`, `disctool`, `rhitest`) and `build.sh` on Linux, then `tools/disctest.py` on both and `rhitest` on Windows,
+which compares the render backends that start there (none has to: the machines have no graphics card). The exe is kept as the run's
 artifact. Nothing there uses game data, so the checks against the game stay local.
 
 Started on a tag (`gh workflow run build --ref vX.Y.Z`) that equals `src/version.h`, it also makes a **draft** pre-release with the exe and its SHA-256, to be
@@ -98,6 +100,11 @@ Nothing from the disc is ever committed: the git-ignored folders above hold game
 they stay. The saved builds (`prev.exe`, `new*.exe`, …) and the port's run logs over 20 MB in `out\b94\`..`out\b171\`, `out\m1\`, `out\cmp93\` and `out\reg92\`
 were pruned on 2026-12-15 (out/ went from 156 GB to 36 GB); the original's own recordings were kept. Only the last steps' folders
 keep their builds. Rebuild an older exe from its step's commit if a diff needs it.
+
+Pruned again on 2026-12-21: the saved builds of steps 172..195 (but `out\b195\prev.exe`, which `out/b195/shots2.py` uses) and
+the port's run logs of any size, everywhere in `out\` but `out\b196\`, `out\b198\` and `out\shots\`. The original's recordings
+(`*_orig_*`, `trace_*`, `frames_*`) and the scripts were kept, so a compare tool's `--view-only` makes a `*_view_*` log again.
+A log of the port starts with an `MSTOP` line and a `FACE` line; `MSTOP` alone is also in the original's sound recordings.
 
 ## 5. Provenance
 

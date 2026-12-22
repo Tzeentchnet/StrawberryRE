@@ -1,7 +1,7 @@
 /* rhi_backend.h - what a backend of rhi.h exports, and how rhi.c reaches it (ROADMAP Phase 5).
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Each backend (render_d3d11.c, render_vk.c) implements the functions of rhi.h under its own names: it defines
+ * Each backend (render_d3d11.c, render_vk.c, render_d3d9.c) implements the functions of rhi.h under its own names: it defines
  * RHI_IMPL(name) before including this header, e.g. "#define RHI_IMPL(n) rhi_vk_##n", so its rhi_draw is
  * rhi_vk_draw and so on, and ends with RHI_BACKEND_OPS(vk), its table of them. rhi.c includes this header without
  * RHI_IMPL and holds the public rhi_* functions: rhi_create tries the backends (rhi.h's order and --renderer) and the
@@ -82,7 +82,7 @@
     R(int, read_pixels, (RhiDevice *d, void *out), (d, out))
 
 typedef struct RhiOps {
-    const char *name;                         /* "D3D11", "Vulkan": rhi_error's prefix when it could not start */
+    const char *name;                         /* "D3D11", "Vulkan", "D3D9": rhi_error's prefix when it could not start */
     RhiDevice *(*create)(const RhiDesc *d);
     const char *(*error)(void);
     void (*destroy)(RhiDevice *d);
@@ -93,7 +93,14 @@ typedef struct RhiOps {
 #undef RHI_OPS_V
 } RhiOps;
 
-extern const RhiOps rhi_ops_d3d11, rhi_ops_vk;
+extern const RhiOps rhi_ops_d3d11, rhi_ops_vk, rhi_ops_d3d9;
+
+#ifdef _WIN32
+#include <windows.h>
+/* rhi_set_fullscreen without an exclusive mode: the window over its whole monitor (on), or back where it was. 0 = done */
+typedef struct { WINDOWPLACEMENT place; LONG style; } RhiCover;
+int rhi_cover_monitor(HWND h, RhiCover *c, int on);   /* rhi.c */
+#endif
 
 /* at the end of a backend: its table. rhi_##name is pasted, then rescanned into the backend's own name */
 #define RHI_OPS_INIT_R(ret, name, params, args) rhi_##name,

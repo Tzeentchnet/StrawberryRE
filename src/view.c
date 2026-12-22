@@ -14148,6 +14148,7 @@ static struct {
     int keep;                  /* write the files: not for the checks (--shot, --anim-log) */
     uint32_t pad_was;          /* the buttons down at the last look, while a button is waited for */
     int smooth;                /* graphics.ini's Smooth: the draw between the ticks (docs/FRAME_RATE.md) */
+    int renderer;              /* its Renderer, an RhiBackend; read at the start, on no page */
     int pad_hold;              /* the controller is not the game's until its buttons are all up */
 } g_set;
 
@@ -14155,6 +14156,14 @@ static void settings_cells(void)
 {
     for (int r = 0; r < CONTROLS_ROWS; r++)
         for (int k = 0; k < 2; k++) controls_text(g_set.cfg, k, r, g_set.s.cell[r][k], 24);
+}
+
+static int renderer_named(const wchar_t *s)   /* an RhiBackend, -1 none */
+{
+    static const wchar_t *const name[] = { L"auto", L"d3d11", L"vulkan", L"d3d9" };   /* RhiBackend's order */
+    int i = 3;
+    while (i >= 0 && _wcsicmp(s, name[i])) i--;
+    return i;
 }
 
 /* the files read; the graphics only where the command line says nothing (the pointers not NULL) */
@@ -14180,6 +14189,12 @@ static void settings_load(const wchar_t *dir, int keep, int *rw, int *rh, int *m
     if (vsync) *vsync = GetPrivateProfileIntW(L"Graphics", L"VSync", 1, g_set.ini) != 0;
     if (full) *full = GetPrivateProfileIntW(L"Graphics", L"FullScreen", 0, g_set.ini) != 0;
     g_set.smooth = GetPrivateProfileIntW(L"Graphics", L"Smooth", 1, g_set.ini) != 0;
+    wchar_t r[16];
+    GetPrivateProfileStringW(L"Graphics", L"Renderer", L"auto", r, 16, g_set.ini);
+    if ((g_set.renderer = renderer_named(r)) < 0) {
+        say_err(L"%ls: Renderer=%ls: use auto, d3d11, vulkan or d3d9\n", g_set.ini, r);
+        g_set.renderer = RHI_BACKEND_AUTO;
+    }
 }
 
 static int res_place(MenuSettings *s, int w, int h)   /* the size's place in the list, by width then height */
@@ -14745,7 +14760,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     int hud_layout = -1, hud_size = -1;   /* --hud-layout, --hud-size */
     int mods = 1;   /* --no-mods */
     int fullscreen = 0, start_full = 0, size_set = 0, msaa_set = 0, vsync_set = 0;
-    RhiBackend backend = RHI_BACKEND_AUTO;   /* --renderer */
+    int renderer = -1;   /* --renderer: an RhiBackend; -1 graphics.ini's */
     float pscroll[PX_MAXLAYER][2];
     int npscroll = 0;
     float fov = 55.41f;   /* the original: 70 degrees across at 4:3 (xs = 1.428, ys = 1.904 live) */
@@ -14880,14 +14895,9 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             }
         }
         else if (!wcscmp(a, L"--debug")) debug = 1;
-        else if (!wcscmp(a, L"--renderer") && i + 1 < argc) {   /* the backend; default d3d11, then vulkan */
-            const wchar_t *r = argv[++i];
-            if (!wcscmp(r, L"d3d11")) backend = RHI_BACKEND_D3D11;
-            else if (!wcscmp(r, L"vulkan")) backend = RHI_BACKEND_VULKAN;
-            else if (!wcscmp(r, L"d3d9")) backend = RHI_BACKEND_D3D9;
-            else if (!wcscmp(r, L"auto")) backend = RHI_BACKEND_AUTO;
-            else {
-                say_err(L"--renderer %ls: use d3d11, vulkan or auto\n", r);
+        else if (!wcscmp(a, L"--renderer") && i + 1 < argc) {   /* the backend; default d3d11, then vulkan, then d3d9 */
+            if ((renderer = renderer_named(argv[++i])) < 0) {
+                say_err(L"--renderer %ls: use d3d11, vulkan, d3d9 or auto\n", argv[i]);
                 return 1;
             }
         }
@@ -14952,7 +14962,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
                 L"                [--obj-dump FILE] [--difficulty 0..4] [--anim-log FILE] [--early-save]\n"
-                L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug] [--renderer d3d11|vulkan] [--fullscreen] [--mute] [--sound-wav FILE] [--sound-log FILE]\n"
+                L"                [--lang eng|fra|dan|nor] [--q2d-dump FILE] [--hud-clock S[,G]] [--debug] [--renderer d3d11|vulkan|d3d9] [--fullscreen] [--mute] [--sound-wav FILE] [--sound-log FILE]\n"
                 L"                [--menu-page N] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
                 L"                [--menu-raw ORIG.raw] [--press S:KEY[:D][,S:KEY[:D]..]] [--press-vm]\n"
                 L"                [--shot-at S] [--save GAME.SAV] [--smooth|--no-smooth] [--frame-rate N] [--live S]\n"
@@ -15436,8 +15446,13 @@ next_level:
         world_free(NULL, &w);
         return 1;
     }
-    RhiDesc rd = { backend, hwnd, rw, rh, vsync && !shot, msaa, debug };
+    RhiDesc rd = { (RhiBackend)(renderer < 0 ? g_set.renderer : renderer), hwnd, rw, rh, vsync && !shot, msaa, debug };
     dev = rhi_create(&rd);
+    if (!dev && renderer < 0 && rd.backend != RHI_BACKEND_AUTO) {   /* the file names one that this machine has not */
+        say_err(L"graphics.ini's renderer does not start: %hs\n", rhi_error());
+        rd.backend = RHI_BACKEND_AUTO;
+        dev = rhi_create(&rd);
+    }
     if (!dev) {
         say_err(L"no renderer: %hs\n", rhi_error());
         DestroyWindow(hwnd);

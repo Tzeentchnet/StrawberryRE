@@ -158,8 +158,7 @@ struct RhiDevice {
 #ifdef _WIN32
     HMODULE dll;
     HWND hwnd;
-    WINDOWPLACEMENT place;     /* the window before rhi_set_fullscreen */
-    LONG style;
+    RhiCover cover;            /* the window before rhi_set_fullscreen */
 #else
     void *dll;
 #endif
@@ -1532,25 +1531,9 @@ int rhi_set_fullscreen(RhiDevice *d, int on)
 {
     if (!on == !d->want_fs) return 0;
 #ifdef _WIN32
-    HWND h = d->hwnd;
-    if (on) {
-        MONITORINFO mi;
-        mi.cbSize = sizeof mi;
-        d->place.length = sizeof d->place;
-        if (!GetWindowPlacement(h, &d->place) ||
-            !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY), &mi)) {
-            snprintf(err_buf, sizeof err_buf, "Vulkan: full screen: no monitor for the window");
-            return -1;
-        }
-        d->style = GetWindowLongW(h, GWL_STYLE);
-        SetWindowLongW(h, GWL_STYLE, (LONG)(d->style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
-        SetWindowPos(h, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
-                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
-    } else {
-        SetWindowLongW(h, GWL_STYLE, d->style);
-        SetWindowPlacement(h, &d->place);
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
-                     SWP_FRAMECHANGED);
+    if (rhi_cover_monitor(d->hwnd, &d->cover, on)) {
+        snprintf(err_buf, sizeof err_buf, "Vulkan: full screen: no monitor for the window");
+        return -1;
     }
 #endif
     d->want_fs = on != 0;

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The game code never calls a graphics API; it calls this. Backends: render_d3d11.c (the default on Windows),
- * render_vk.c (a goal: Linux/Steam Deck), render_d3d9.c (fallback only). Nothing here is a general engine: the states
+ * render_vk.c (Linux/Steam Deck to come), render_d3d9.c (where neither starts). Nothing here is a general engine: the states
  * are a CLOSED LIST, the pipelines that the original Strawberry.exe was seen drawing with, measured by the d3d9 shim's
  * render-state logger on every level (docs/RENDER_STATES.md, tools/rstates.py). A backend builds every pipeline of
  * RHI_PIPELINES once at start-up (D3D11 state objects, Vulkan pipelines + an on-disk cache), so nothing is compiled

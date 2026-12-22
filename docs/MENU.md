@@ -997,7 +997,7 @@ original) page 0x1d keeps its three items.
   the language is told by the number of glyphs (fra 103, eng 94, dan 101, nor 99). Most of the action names are
   Detect.exe's translations; the other words are ours and no native speaker has read them.
 - **What is kept:** the graphics in `graphics.ini` in the game folder (`--size`, `--msaa` and `--no-vsync` come before
-  it for a run), the keys, buttons and volumes in `general.cfg`, the volumes on the options' Continue as the original
+  it for a run; its `Smooth` and `Renderer` are on no page), the keys, buttons and volumes in `general.cfg`, the volumes on the options' Continue as the original
   does (`0x408511`). A run with `--shot` or `--anim-log` neither reads `graphics.ini` nor writes either file. Back on
   page 0x1d still puts the volumes back after a visit to the new pages.
 
