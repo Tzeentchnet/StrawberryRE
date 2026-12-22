@@ -95,7 +95,6 @@ before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
 - **Platforms and quality of life:** DirectInput-only controllers, per-user saves,
   a Linux / Steam Deck build on Vulkan.
 - **Installer:** an optional Start-menu shortcut, game controllers in the original.
-- **Releases:** continuous builds and tagged downloads.
 
 The plan, phase by phase, is in [ROADMAP.md](ROADMAP.md); what is done, with its findings, is in
 [docs/workdone.md](docs/workdone.md).

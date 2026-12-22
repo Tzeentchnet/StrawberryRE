@@ -299,7 +299,8 @@ graphics API directly.
 - [ ] Backend choice: automatic (D3D11 → Vulkan → D3D9), with an option/command-line override
       (`--renderer d3d11|vulkan|d3d9`) for testing. Comparing screenshots between backends is part of CI on test scenes.
       *D3D11 → Vulkan and `--view --renderer d3d11|vulkan|auto` done 2026-12-07 (`src/render/rhi.c`), and the
-      comparison (`tools/backendcmp.py`). Left: D3D9 in the chain, the choice in the game's settings, CI*
+      comparison (`tools/backendcmp.py`). Left: D3D9 in the chain, the choice in the game's settings, a comparison in CI (it needs
+      a scene without game data)*
 
 ### Phase 6: Audio and video
 
@@ -353,7 +354,9 @@ decompile → document the recipe → port → compare live with the tracer.
       page*
 - [x] Texture-pack mods. *Done 2026-12-21, step 195 (`src/texpack.c`, [docs/TEXTURES.md](docs/TEXTURES.md)): PNGs of any
       size in `mods\textures`, `--dump-textures` to start from, `--no-mods`*
-- [ ] CI (GitHub Actions: Windows + Linux builds, no data), tagged releases
+- [x] CI (GitHub Actions: Windows + Linux builds, no data), tagged releases. *Done 2026-12-21, step 197
+      (`.github/workflows/build.yml`, [docs/BUILDING.md](docs/BUILDING.md) §1.1): the exe on Windows, the portable parts on
+      Linux, `tools/disctest.py` on both. Left: the first release made from a pushed tag*
 - [ ] Linux/Steam Deck build (`build.sh`, SDL2 window/input + the Vulkan backend), with the disc reader working on image
       files. *The disc reader builds for Linux since step 196 (`build.sh`, `src/disc/osfile.c`). Left: the installer around
       it, the window, the input and the sound; put off while there is only a Windows machine to try them on*
@@ -382,7 +385,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–196 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–197 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -457,7 +460,7 @@ alpha test, the pickups' order, her standing in the air at Level_03's end) was s
 added the controls window (`--controls`), which changes the keys and buttons in `general.cfg`, and
 step 192 put them and the graphics in the game's own options menu. Step 193 made the game's hints name the player's
 own keys, or the controller's buttons, step 194 kept the 2D's shape on wide screens, and step 195 added texture packs. Step 196
-made the disc reader portable, with its own LZX decoder in place of `cabinet.dll`, and `.nrg` images. Next:
+made the disc reader portable, with its own LZX decoder in place of `cabinet.dll`, and `.nrg` images; step 197 added the CI. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

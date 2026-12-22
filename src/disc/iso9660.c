@@ -81,7 +81,7 @@ static void decode_name(const disc_fs *fs, const uint8_t *raw, uint32_t nl, wcha
 static int walk(disc_fs *fs, uint32_t lba, uint32_t size, const wchar_t *prefix, int depth)
 {
     if (depth > 32) return disc_fail(L"directory tree deeper than 32: corrupt image?");
-    uint8_t *d;
+    uint8_t *d = NULL;
     if (read_span(fs, lba, size, &d)) return -1;
     int rc = 0;
     disc_entry *pending = NULL;
