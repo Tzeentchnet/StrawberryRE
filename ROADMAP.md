@@ -349,7 +349,10 @@ decompile → document the recipe → port → compare live with the tracer.
       The game's hint texts name the player's keys, or the controller's buttons: step 193
       ([docs/TEXT.md](docs/TEXT.md) §4.1)*
 - [ ] Per-user saves (`%LOCALAPPDATA%`)
-- [ ] Widescreen/HUD scaling options, texture-pack mods (WoodyRE `texpack.c`)
+- [x] Widescreen/HUD scaling options. *Done 2026-12-21, step 194 ([docs/HUD.md](docs/HUD.md) §11): the HUD and the menus
+      keep their shape on any screen; the HUD's layout (wide, 4:3, stretched) and size (75 to 150 %) in the game's Graphics
+      page*
+- [ ] Texture-pack mods (WoodyRE `texpack.c`)
 - [ ] CI (GitHub Actions: Windows + Linux builds, no data), tagged releases
 - [ ] Linux/Steam Deck build (`build.sh`, SDL2 window/input + the Vulkan backend), with the disc reader working on image
       files

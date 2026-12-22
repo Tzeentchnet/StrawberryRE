@@ -130,7 +130,9 @@ typedef struct {
 
 /* the settings pages 0x2c and 0x2d (ours): what they show, and what the player changed; the view fills it and does the
  * work (src/view.c). changed: MENU_SET_* bits, cleared by the view */
-enum { MENU_SET_GRAPHICS = 1, MENU_SET_DEFAULTS = 2, MENU_SET_VOLUMES = 4 };
+enum { MENU_SET_GRAPHICS = 1, MENU_SET_DEFAULTS = 2, MENU_SET_VOLUMES = 4, MENU_SET_HUD = 8 };
+#define MENU_HUD_SIZES 4       /* 75, 100, 125, 150 % */
+#define MENU_HUD_PERCENT(i) (75 + 25 * (i))
 #define MENU_SET_ROWS 10       /* src/controls.h's rows: the four directions first */
 #define MENU_SET_DIRS 4
 typedef struct {
@@ -138,6 +140,7 @@ typedef struct {
     int nres, cur_res;         /* the render size: cur_res of the nres it may be */
     int full, vsync;
     int msaa, nmsaa;           /* 1 << msaa samples; nmsaa the steps the device has */
+    int layout, hud;           /* TEXT_WIDE .. TEXT_STRETCH; the HUD's size, MENU_HUD_PERCENT */
     int changed;
     wchar_t cell[MENU_SET_ROWS][2][24];   /* a row's key and its button, as text */
     int has_pad;
@@ -209,6 +212,7 @@ typedef struct {
     int32_t sync_spark[20];
     Hud *hud;          /* the dashboard's particles [0x559e6c], shared with the HUD (src/hud.c): pages 0x1f, 0x21 and
                         * 0x25 clear, start and run them; the view sets it, NULL leaves them out */
+    int side;          /* ours: the units a wide screen shows on each side of the 640 (text_side) */
     MenuSettings *set;  /* the settings pages' (menu_settings), NULL: the original's options alone */
 } Menu;
 

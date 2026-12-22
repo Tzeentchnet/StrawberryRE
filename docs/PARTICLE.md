@@ -551,6 +551,8 @@ Each line is checked against its update's closed form. Results, 2026-12-09:
   pickups, a power-up and a key (Level_02, 04, 07).
 - `+0x174` is the camera's view at 4:3 in the original. In a wider window the port widens the test with the picture
   (`view_aspect`, step 189); before, the pickups at the sides of a wide window were not drawn.
+- The splashes (§31) and blots (§33) on the screen are sized in pixels; above 768 lines the port scales them
+  (`fx_screen`, step 194, [HUD.md](HUD.md) §11).
 
 ## 14. The loss's fade (list T)
 

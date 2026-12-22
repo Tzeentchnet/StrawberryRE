@@ -35,6 +35,10 @@ static const wchar_t *const TEXT[GT_END - GT_FIRST][4] = {   /* fra, eng, dan, n
     { L"Rêve précédent", L"Previous dream", L"Forrige drøm", L"Tidligere drøm" },
     { L"Retour", L"Back", L"Tilbage", L"Tilbake" },
     { L"Pause", L"Pause", L"Pause", L"Pause" },
+    { L"Affichage", L"HUD layout", L"Paneler", L"Paneler" },
+    { L"Taille affichage", L"HUD size", L"Panelstørrelse", L"Panelstørrelse" },
+    { L"Large", L"Wide", L"Bredt", L"Bredt" },
+    { L"étiré", L"Stretched", L"Strakt", L"Strukket" },
 };
 
 static int font_lang(const TextBank *b)

@@ -26,6 +26,7 @@ StrawberryRE.exe --controls [DIR]
 StrawberryRE.exe --verify [DIR]
 StrawberryRE.exe --list <image | drive | folder>
 StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync] [--fullscreen]
+                 [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150]
                  [--renderer d3d11|vulkan] [--debug] [--skip-intro | --intro]
                  [--no-pad] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]
 ```
@@ -109,9 +110,12 @@ some shadows, some particles, some objects and some camera motions are missing. 
   `.\StrawberryRE.exe --view LvlMenu`. The game is looked for next to the exe, in `%LOCALAPPDATA%\StrawberryRE`, in
   `game\` next to the exe, then in the current folder and its `game\`; `--dir DIR` names another.
 - **Settings.** Options in the main menu or the pause menu has **Graphics** (resolution, full screen, vertical sync,
-  antialiasing) and **Controls** (keys and controller buttons: choose one, confirm, press the new one; Esc leaves it).
+  antialiasing, the HUD's layout and size) and **Controls** (keys and controller buttons: choose one, confirm, press the new one; Esc leaves it).
   Changes apply at once. The graphics are kept in `graphics.ini` in the game folder, which `--size`, `--msaa` and
   `--no-vsync` override for one run; the controls and the volumes in `general.cfg`, which the original reads too.
+- **Wide screens.** The picture shows more at the sides, and the HUD and the menus keep their shape. `--hud-layout wide`
+  puts the HUD at the screen's edges, `4:3` in its middle, `stretch` stretches all the 2D as the original does;
+  `--hud-size 75|100|125|150` is its size in percent ([HUD.md](HUD.md) §11).
 - **Controller.** The first XInput controller connected, at any time: left stick or cross to walk and in the menus,
   right stick for the camera, A to jump and confirm, X to use the dream, B back, LB / RB to change dream, Start to
   pause ([INPUT.md](INPUT.md) §9). The buttons follow `general.cfg`'s joystick table. `--no-pad` ignores it.

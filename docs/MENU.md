@@ -981,7 +981,8 @@ the original's 44, in the second base's look (§7.5): `menu_settings` puts **Gra
 Continue on page 0x1d, on the front end and in the pause menu. With `--menu-sync` or `--menu-raw` (a comparison with the
 original) page 0x1d keeps its three items.
 
-- **Page 0x2c, the graphics:** the resolution, full screen, vertical sync, antialiasing (none, 2x, 4x, 8x), Continue.
+- **Page 0x2c, the graphics:** the resolution, full screen, vertical sync, antialiasing (none, 2x, 4x, 8x), the HUD's
+  layout and size (step 194, [HUD.md](HUD.md) §11), Continue.
   Left, right and confirm turn a value over, and it applies at once: `rhi_set_options` makes the main target again
   between two frames (and the pipelines when the samples change). The resolution is the render size; the sizes are
   the display's modes from 640 x 480 up, and the one in use. A window takes the size too; full screen (the borderless

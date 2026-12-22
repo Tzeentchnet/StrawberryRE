@@ -30,6 +30,7 @@ void wandhud_begin(WandHud *h, float fov, int outfit)
     float a = (float)((double)fov * K_DEG * 0.5);   /* fst: the cosine reads the stored half angle */
     double ah = (double)fov * K_DEG * 0.5;
     h->tanh = (float)(sin(ah) / cos((double)a));
+    if (h->tan_k > 0 && h->tan_k != 1) h->tanh *= h->tan_k;
     h->aspect = h->screen_aspect;
     static const int k_idx[6] = { 0, 5, 1, 2, 4, 3 };   /* the switch 0x48c580 */
     if (outfit + 1 >= 0 && outfit + 1 <= 5) h->idx = k_idx[outfit + 1];
@@ -93,6 +94,7 @@ void wandhud_backdrop(WandHud *h)
     int sprite = h->idx + 48;
     if (!hud_sprite_rect(sprite, &img, r)) return;
     float s = (float)(640.0 / (double)(r[2] - r[0] + 1));
+    if (h->cover > 1) s *= h->cover;
     const float pos[3] = { 320, 240, 0 };
     quad3d(h, pos, 10000, sprite, s, s, 0xff808080u);
 }
@@ -119,6 +121,7 @@ void wandhud_flash(WandHud *h, float a)
     int img, r[4];
     if (!hud_sprite_rect(40, &img, r)) return;
     float sx = (float)(640.0 / (double)(r[2] - r[0] + 1) * 2.0), sy = (float)(480.0 / (double)(r[3] - r[1] + 1) * 2.0);
+    if (h->cover > 1) sx *= h->cover, sy *= h->cover;
     uint32_t b = (uint32_t)fistp((double)a * 128.0);
     uint32_t col = (((b << 8) + b) << 8) + b - 0x1000000u;   /* lea [edx + eax - 0x1000000]: alpha 0xff for 0..255 */
     sprite2d(h, 320, 240, 40, sx, sy, col, 0x207);

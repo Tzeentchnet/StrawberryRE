@@ -221,12 +221,13 @@ void menu_settings(Menu *m, MenuSettings *s)
     static const MenuItem p1d[] = { { 0x2002f, 0x10, 0, 0 }, { 0x20030, 0x10, 0, 0 }, { GT_GRAPHICS, 1, 0x40, 0 },
                                     { GT_CONTROLS, 1, 0x41, 0 }, { 0x2001c, 1, 3, 0 } };
     static const MenuItem p2c[] = { { GT_RESOLUTION, 0x1001, 0, 0 }, { GT_FULLSCREEN, 0x101, 0, 0 },
-                                    { GT_VSYNC, 0x101, 0, 0 }, { GT_MSAA, 0x1001, 0, 0 }, { 0x2001c, 1, 3, 0 } };
+                                    { GT_VSYNC, 0x101, 0, 0 }, { GT_MSAA, 0x1001, 0, 0 },
+                                    { GT_HUDLAYOUT, 0x1001, 0, 0 }, { GT_HUDSIZE, 0x1001, 0, 0 }, { 0x2001c, 1, 3, 0 } };
     MenuPage *p = &m->page[0x2d];
     m->set = s;
     page_items(&m->page[0x1d], p1d, 5);
     options_values(m);
-    page_items(&m->page[0x2c], p2c, 5);
+    page_items(&m->page[0x2c], p2c, 7);
     p->item[0] = (MenuItem){ 0x20001, 2, 0, 0 };   /* the columns' heads */
     for (int i = 0; i < MENU_SET_ROWS; i++) p->item[1 + i] = (MenuItem){ GT_UP + (uint32_t)i, 1, 0, 0 };
     p->item[MENU_SET_ROWS + 1] = (MenuItem){ GT_DEFAULTS, 1, 0, 0 };
@@ -495,7 +496,8 @@ static void base_side(Menu *m, MenuPage *p, int right)   /* 0x44e8f0 right, 0x44
         p->arrow_t = 0, p->arrow_dir = (uint8_t)!right;
     }
     if ((it->flags & 0x1000) && m->set) {   /* ours (menu_settings) */
-        int n = p->cursor == 0 ? m->set->nres : m->set->nmsaa;
+        int n = it->str == GT_RESOLUTION ? m->set->nres : it->str == GT_MSAA ? m->set->nmsaa
+                : it->str == GT_HUDLAYOUT ? TEXT_STRETCH + 1 : MENU_HUD_SIZES;
         if (n > 0) it->value = (it->value + (right ? 1 : n - 1)) % n;
         snd_menu(0x42);
         m->pulse = k_half;
@@ -593,8 +595,11 @@ static void panel_k(Ctx *c, int logo, int pics, int with_panel, int keep)
         if (n <= 0) continue;
         uint32_t v = (uint32_t)(n < 20 ? n * 8 : (40 - n) * 8);
         quad4(col, 0xfe000000u | v << 16 | v << 8 | v);
+        text_anchor_point(l, (float)k_spark_x[i], (float)k_spark_y[i]);
         text_quad_int(l, cb, IMG_SPARK, k_spark_x[i] - 30, k_spark_y[i] - 30, 60, 60, 0, 0, 64, 64, col, 0x207);
     }
+    text_anchor(l, 0, 0);
+    int wide = 2 * (int)lrintf(text_side(l));   /* ours: 0 on a 4:3 screen */
     uint32_t fc[4];
     quad4(fc, flash);
     if (with_panel) {
@@ -604,21 +609,28 @@ static void panel_k(Ctx *c, int logo, int pics, int with_panel, int keep)
         const float xy[4][2] = { { xa, 301.9f }, { xb, 301.9f }, { xb, 480 }, { xa, 480 } };
         const float st[4][2] = { { 375, 184 }, { 375, 511 }, { 511, 511 }, { 511, 184 } };
         quad4(col, 0xaa808080u);
+        text_anchor(l, 1, 1);
         if (m->state != 2 || keep) text_quad_free(l, cb, IMG_PANEL, xy, st, col, 0x107);
         if (flash) text_quad_free(l, lb, 2, xy, st, fc, 0x207);
         quad4(col, 0xfe808080u);   /* the bottom left, x - 379.6 k' */
         int32_t cx = -ftol(379.599976f * kq), by = -ftol(124 * kq);
-        text_quad_int(l, cb, IMG_PANEL, cx, 480 - 150, 380, 150, 220, 67, 292, 115, col, 0x107);
-        if (flash) text_quad_int(l, lb, 2, cx, 480 - 150, 380, 150, 220, 67, 292, 115, fc, 0x207);
+        if (wide) cx = -ftol((380.0f + (float)wide) * kq);
+        text_anchor(l, -1, 1);   /* as wide as it takes to meet the one on the right */
+        text_quad_int(l, cb, IMG_PANEL, cx, 480 - 150, 380 + wide, 150, 220, 67, 292, 115, col, 0x107);
+        if (flash) text_quad_int(l, lb, 2, cx, 480 - 150, 380 + wide, 150, 220, 67, 292, 115, fc, 0x207);
+        text_anchor(l, -1, -1);
         quad4(col, 0x80808080u);   /* the top banner, mirrored, y - 124 k' */
-        text_quad_int(l, cb, IMG_PANEL, 0, by, 640, 124, 0, 182, -512, -116, col, 0x107);
-        if (flash) text_quad_int(l, lb, 2, 0, by, 640, 124, 0, 182, -512, -116, fc, 0x207);
+        text_quad_int(l, cb, IMG_PANEL, 0, by, 640 + wide, 124, 0, 182, -512, -116, col, 0x107);
+        if (flash) text_quad_int(l, lb, 2, 0, by, 640 + wide, 124, 0, 182, -512, -116, fc, 0x207);
+        text_anchor(l, 0, 0);
     }
     quad4(col, 0xfe808080u);
     if (pics) {
         int32_t y0 = ftol(c0 * 20) + 130;
+        text_anchor(l, -1, 0);
         if (m->state != 2) text_quad_int(l, lb, 0, -20, y0, 256, 157, 298, 0, 213, 131, col, 0x107);
         if (flash) text_quad_int(l, lb, 1, -20, y0, 256, 157, 298, 0, 213, 131, fc, 0x207);
+        text_anchor(l, 0, 0);
     }
     if (logo) {   /* by the language App+0x18c: fra 6, dan 10, nor 9; eng the level image 0's corner */
         int img = m->lang == 0 ? 6 : m->lang == 2 ? 10 : m->lang == 3 ? 9 : 0;
@@ -626,8 +638,10 @@ static void panel_k(Ctx *c, int logo, int pics, int with_panel, int keep)
     }
     if (pics) {
         int32_t y1 = ftol((1 - c1) * 20) + 15;
+        text_anchor(l, 1, 0);
         if (m->state != 2) text_quad_int(l, lb, 0, 390, y1, 383, 239, 0, 147, 319, 199, col, 0x107);
         if (flash) text_quad_int(l, lb, 1, 390, y1, 383, 239, 0, 147, 319, 199, fc, 0x207);
+        text_anchor(l, 0, 0);
     }
     if (logo && c->f) {
         TextFont *f = c->f;
@@ -710,10 +724,18 @@ static int item_value(Ctx *c, const MenuItem *it, const uint16_t *str, uint16_t 
             if (it->str == GT_RESOLUTION) {
                 int i = it->value >= 0 && it->value < set->nres ? it->value : 0;
                 swprintf(t, 32, L"%dx%d", set->res[i].w, set->res[i].h);
-            } else
+            } else if (it->str == GT_HUDSIZE)
+                swprintf(t, 32, L"%d%%", MENU_HUD_PERCENT(it->value));
+            else if (it->str == GT_HUDLAYOUT)
+                swprintf(t, 32, L"4:3");
+            else
                 swprintf(t, 32, L"%dx", 1 << it->value);
             gametext_encode(c->cb, t, e, 32);
-            wcat(buf, n, it->str == GT_RESOLUTION || it->value ? e : text_string(c->cb, ref), cap);
+            const uint16_t *val = e;
+            if (it->str == GT_MSAA && !it->value) val = text_string(c->cb, ref);
+            if (it->str == GT_HUDLAYOUT && it->value != TEXT_43)
+                val = gametext_string(c->cb, it->value == TEXT_WIDE ? GT_WIDE : GT_STRETCHED);
+            wcat(buf, n, val, cap);
         } else
             wcat(buf, n, text_string(c->cb, ref), cap);
     } else
@@ -957,10 +979,10 @@ static int32_t controls_confirm(Menu *m, MenuPage *p)
 /* page 0x2c, ours: its items are the view's settings, which may change under it (F11) */
 static void graphics_values(MenuPage *p, MenuSettings *s, int store)
 {
-    int *v[4] = { &s->cur_res, &s->full, &s->vsync, &s->msaa };
-    for (int i = 0; i < 4; i++) {
+    int *v[6] = { &s->cur_res, &s->full, &s->vsync, &s->msaa, &s->layout, &s->hud };
+    for (int i = 0; i < 6; i++) {
         if (!store) p->item[i].value = *v[i];
-        else if (p->item[i].value != *v[i]) *v[i] = p->item[i].value, s->changed |= MENU_SET_GRAPHICS;
+        else if (p->item[i].value != *v[i]) *v[i] = p->item[i].value, s->changed |= i < 4 ? MENU_SET_GRAPHICS : MENU_SET_HUD;
     }
 }
 
@@ -1097,7 +1119,7 @@ static void lang_draw(Ctx *c, MenuPage *p)
     uint32_t col[4];
     if (p->b1c) return;   /* +0x1c == 1 */
     quad4(col, 0xfe808080u);
-    text_quad_int(c->l, c->lb, 5, 0, 0, 640, 480, 0, 0x1ff, 0x200, -383, col, 0x107);
+    text_quad_cover(c->l, c->lb, 5, 0, 0, 0x1ff, 0x200, -383, col, 0x107);
     float y = 148;
     for (int i = 0; i < 4; i++) {
         quad4(col, p->i18 != i ? 0x80808080u : 0xfe808080u);
@@ -1158,35 +1180,44 @@ static void page1_draw(Ctx *c, MenuPage *p)
                              { 640 + kp * 329, 480 } };
     const float st[4][2] = { { 375, 184 }, { 375, 511 }, { 511, 511 }, { 511, 184 } };
     const TextBank *cb = c->cb, *lb = c->lb;
+    int wide = 2 * (int)lrintf(text_side(l));   /* ours, as the panel's */
     quad4(q, 0xaa808080u);
+    text_anchor(l, 1, 1);
     text_quad_free(l, cb, IMG_PANEL, xy, st, q, 0x107);
     quad4(q, flash);
     if (flash) text_quad_free(l, lb, 2, xy, st, q, 0x207);
     int bx = -ftol(kp * 379.599976f);
+    if (wide) bx = -ftol(kp * (380.0f + (float)wide));
     quad4(q, 0xfe808080u);
-    text_quad_int(l, cb, IMG_PANEL, bx, 480 - 150, 380, 150, 220, 67, 292, 115, q, 0x107);
+    text_anchor(l, -1, 1);
+    text_quad_int(l, cb, IMG_PANEL, bx, 480 - 150, 380 + wide, 150, 220, 67, 292, 115, q, 0x107);
     quad4(q, flash);
-    if (flash) text_quad_int(l, lb, 2, bx, 480 - 150, 380, 150, 220, 67, 292, 115, q, 0x207);
+    if (flash) text_quad_int(l, lb, 2, bx, 480 - 150, 380 + wide, 150, 220, 67, 292, 115, q, 0x207);
     int by = -ftol(kp * 124);
+    text_anchor(l, -1, -1);
     quad4(q, 0x80808080u);
-    text_quad_int(l, cb, IMG_PANEL, 0, by, 640, 124, 0, 182, -512, -116, q, 0x107);
+    text_quad_int(l, cb, IMG_PANEL, 0, by, 640 + wide, 124, 0, 182, -512, -116, q, 0x107);
     quad4(q, flash);
-    if (flash) text_quad_int(l, lb, 2, 0, by, 640, 124, 0, 182, -512, -116, q, 0x207);
+    if (flash) text_quad_int(l, lb, 2, 0, by, 640 + wide, 124, 0, 182, -512, -116, q, 0x207);
     int dy = ftol(c0 * 20), dx = ftol((1 - mv) * 250);
+    text_anchor(l, -1, 0);
     quad4(q, 0xfe808080u);
     text_quad_int(l, lb, 0, -20 - dx, dy + 130, 256, 157, 298, 0, 213, 131, q, 0x107);
     quad4(q, flash);
     if (flash) text_quad_int(l, lb, 1, -20 - dx, dy + 130, 256, 157, 298, 0, 213, 131, q, 0x207);
+    text_anchor(l, 0, 0);
     int img = m->lang == 0 ? 6 : m->lang == 2 ? 10 : m->lang == 3 ? 9 : 0, lx = 320 - 313 / 2;
     quad4(q, col);
     text_quad_int(l, lb, img, lx, 60, 313, 175, 0, 0, img ? 255 : 261, img ? 255 : 146, q, 0x107);
     quad4(q, flash);
     if (flash) text_quad_int(l, lb, 1, lx, 60, 313, 175, 0, 0, 261, 146, q, 0x207);
     int dy2 = ftol((1 - c1) * 20);
+    text_anchor(l, 1, 0);
     quad4(q, 0xfe808080u);
     text_quad_int(l, lb, 0, dx + 390, dy2 + 15, 383, 239, 0, 147, 319, 199, q, 0x107);
     quad4(q, flash);
     if (flash) text_quad_int(l, lb, 1, dx + 390, dy2 + 15, 383, 239, 0, 147, 319, 199, q, 0x207);
+    text_anchor(l, 0, 0);
     TextFont *f = c->f;
     if (!f) return;
     uint32_t a = col & 0xff000000u;
@@ -1430,10 +1461,10 @@ static int32_t end_update(Ctx *c, MenuPage *p, float dt)
         p->show = 0;
     }
     quad4(col, 0xfe808080u);
-    text_quad_int(c->l, c->lb, p->pic, 0, 0, 640, 480, 0, 0, 512, 383, col, 0x107);
+    text_quad_cover(c->l, c->lb, p->pic, 0.5f, 0, 0, 512, 383, col, 0x107);
     if (p->alpha > 0) {
         quad4(col, (uint32_t)p->alpha << 24 | 0x808080u);
-        text_quad_int(c->l, c->lb, p->pic_next, 0, 0, 640, 480, 0, 0, 512, 383, col, 0x107);
+        text_quad_cover(c->l, c->lb, p->pic_next, 0.5f, 0, 0, 512, 383, col, 0x107);
     }
     int idx = ftol((p->fly + 0.5f) * 256) & 0x1ff;
     float cs = hud_cos_table()[idx], s = p->fly * 0.1f;
@@ -2077,7 +2108,7 @@ static int32_t slots_update(Ctx *c, MenuPage *p, float dt)
             p->gst = 6, p->gt = 0;
             for (int i = 0; i < SAVE_SLOTS; i++) {
                 int wd = frame_width(p->slot[i].wkind) / 2;
-                frame_move(&p->slot[i], i & 1 ? wd + 640 : -wd, i < 2 ? 152 : 392, 600);
+                frame_move(&p->slot[i], i & 1 ? wd + 640 + c->m->side : -wd - c->m->side, i < 2 ? 152 : 392, 600);
             }
         }
         break;
@@ -2353,7 +2384,7 @@ static void page_enter(Menu *m, int id)
         }
         for (int i = 0; i < SAVE_SLOTS; i++) {   /* from outside the screen to (160|480, 152|392) at 600 a second */
             int wd = frame_width(p->slot[i].wkind) / 2, y = i < 2 ? 152 : 392;
-            frame_place(&p->slot[i], i & 1 ? wd + 640 : -wd, y);
+            frame_place(&p->slot[i], i & 1 ? wd + 640 + m->side : -wd - m->side, y);
         }
         for (int i = 0; i < SAVE_SLOTS; i++) frame_move(&p->slot[i], i & 1 ? 480 : 160, i < 2 ? 152 : 392, 600);
         p->cursor = 0, p->gst = 0, p->gt = 0;
@@ -2577,7 +2608,7 @@ void menu_draw_backdrop(TextList *l, const TextBank *b)   /* 0x4080d8 */
 {
     uint32_t c[4];
     quad4(c, 0xfe808080u);
-    text_quad_int(l, b, IMG_BACKDROP, 0, 0, 640, 480, 0, 0x1ff, 0x200, -383, c, 0x107);
+    text_quad_cover(l, b, IMG_BACKDROP, 0, 0, 0x1ff, 0x200, -383, c, 0x107);
 }
 
 int32_t menu_frame(Menu *m, TextList *l, TextFont *f, const TextBank *cb, const TextBank *lb, float dt, uint32_t keys)
@@ -2587,6 +2618,7 @@ int32_t menu_frame(Menu *m, TextList *l, TextFont *f, const TextBank *cb, const 
     if (!p->ported) return 0;
     Ctx c = { m, l, f, cb, lb, keys, dt };
     m->keys = keys;
+    m->side = (int)lrintf(text_side(l));
     enter_font(&c, p);
     if (m->dt == 0) m->dt = dt;   /* a page opened first that runs no base update (0x29) has no [0x4cb994] before it */
     int32_t act = page_update(&c, p, dt);

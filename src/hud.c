@@ -543,6 +543,7 @@ static void timer(TextList *l, TextFont *f, const TextBank *b, const HudIn *in)
 void hud_town_draw(TextList *l, TextFont *f, const TextBank *b, uint32_t alpha, const int32_t n[2],
                    const float size[2], const uint32_t col[2])
 {
+    text_anchor_hud(l, 1, 0);
     static const float y[2] = { 185.0f, 265.0f };   /* 0x4bd7b8, 0x4bd7b0 */
     const uint16_t *dg = text_string(b, 0x20000);
     for (int k = 0; k < 2; k++) {
@@ -558,6 +559,7 @@ void hud_town_draw(TextList *l, TextFont *f, const TextBank *b, uint32_t alpha, 
         f->colour = alpha + col[k];
         text_font_draw(f, l, &x, &yy, s);
     }
+    text_anchor(l, 0, 0);
 }
 
 /* 0x46ba40, from MG_04's game's tick (src/dreamtank.c): the count's text and its places, the shadow's (xy[0], xy[1])
@@ -579,14 +581,17 @@ int hud_tank_layout(TextFont *f, const TextBank *b, int32_t left, float size, ui
 /* sprite 18 at (512, 320) x 0.9, then the count, shadowed */
 void hud_tank_draw(TextList *l, TextFont *f, const TextBank *b, uint32_t alpha, int32_t left, float size, uint32_t col)
 {
+    text_anchor_hud(l, 1, 1);
     sprite_int(l, b, 512, 320, &k_sprite[18], 0.9f, 0.9f, alpha + 0x808080u, 0x107);   /* 0x3f666666 */
     uint16_t s[16];
     float xy[4];
-    if (!hud_tank_layout(f, b, left, size, s, xy)) return;
-    f->colour = alpha + 0x330033u;
-    text_font_draw(f, l, &xy[0], &xy[1], s);
-    f->colour = alpha + col;
-    text_font_draw(f, l, &xy[2], &xy[3], s);
+    if (hud_tank_layout(f, b, left, size, s, xy)) {
+        f->colour = alpha + 0x330033u;
+        text_font_draw(f, l, &xy[0], &xy[1], s);
+        f->colour = alpha + col;
+        text_font_draw(f, l, &xy[2], &xy[3], s);
+    }
+    text_anchor(l, 0, 0);
 }
 
 /* 0x459750(price, pulse), a stand's price (type 340): "Seeds needed:" (string 0x20300) and the second code of string
@@ -597,6 +602,7 @@ void hud_price_draw(TextList *l, TextFont *f, const TextBank *b, int32_t price, 
 {
     const uint16_t *lb = text_string(b, 0x20300), *sp = text_string(b, 0x20018), *dg = text_string(b, 0x20000);
     if (!f || !lb || !sp || !sp[0] || !dg) return;
+    text_anchor_hud(l, 1, -1);
     uint16_t s[0x104];
     int n = 0;
     while (lb[n] && n < 0x100) s[n] = lb[n], n++;   /* 0x4287d0 */
@@ -621,11 +627,21 @@ void hud_price_draw(TextList *l, TextFont *f, const TextBank *b, int32_t price, 
     x = xe, y = 30.0f;
     f->colour = 0xaaff66ccu - ((uint32_t)g << 8) - (uint32_t)bl;
     text_font_draw(f, l, &x, &y, s);
+    text_anchor(l, 0, 0);
 }
+
+static void ride_bar(TextList *l, TextFont *f, const TextBank *b, const HudIn *in);
 
 void hud_ride_draw(TextList *l, TextFont *f, const TextBank *b, const HudIn *in)
 {
     if (!in->ride) return;
+    text_anchor_hud(l, 1, -1);
+    ride_bar(l, f, b, in);
+    text_anchor(l, 0, 0);
+}
+
+static void ride_bar(TextList *l, TextFont *f, const TextBank *b, const HudIn *in)
+{
     /* 0x47f9b0: the bar at x 606 from y 46 down, its marker by the distance */
     float y = (float)(k_sprite[76].y1 - k_sprite[76].y0) + 46.0f;   /* 0x4bedcc */
     sprite_centred(l, b, 606, 46, &k_sprite[76], 1, 1, 0xfe808080u, 0x107);   /* 0x44178000, 0x42380000 */
@@ -762,11 +778,30 @@ static void dash_menu_draw(const DashPart *p, TextList *l, const TextBank *lb)
     sprite_turned(l, lb, u + p->x, y + p->y, &r[p->flag != 0], p->ang, s, s, 0xfe808080u, 0x207);
 }
 
+/* ours: a flight goes between a point of the picture and the HUD (a seed's panel on the left, the energy's gauge on the
+ * right; k < 0: a seed that leaves the panel), which are not in the same map: the way between the two on the screen */
+static void flight_map(const DashPart *p, TextList *l)
+{
+    int trail = p->kind == DASH_SEED_TRAIL || p->kind == DASH_ENERGY_TRAIL;
+    int seed = p->kind == DASH_SEED || p->kind == DASH_SEED_TRAIL, out = seed && p->k < 0;
+    float w = trail ? p->w : 0, v = p->t + p->t;
+    float f = trail ? w + v * (1.0f - w) * 0.33333334f : p->t * 3.3333333f;
+    float x0 = p->x - w * p->dx, y0 = p->y - w * p->dy, a[2], b[2];
+    text_anchor_hud(l, seed ? -1 : 1, -1);
+    text_pixel(l, x0, y0, a);
+    text_pixel(l, x0 + p->dx, y0 + p->dy, b);
+    float *pic = out ? b : a;
+    pic[0] = (out ? x0 + p->dx : x0) * (l->sw / 640), pic[1] = (out ? y0 + p->dy : y0) * (l->sh / 480);
+    text_anchor_to(l, x0 + f * p->dx, y0 + f * p->dy, a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]),
+                   l->hud > 0 ? l->hud : 1);
+}
+
 static void dash_draw(const Hud *h, TextList *l, const TextBank *b, const TextBank *lb, int group)
 {
     for (int i = 0; i < 20; i++) {
         const DashPart *p = &h->dash[i];
         if (!p->used || !p->drawn || p->group != group) continue;
+        if (p->kind != DASH_MENU && p->kind != DASH_SPARK) flight_map(p, l);
         switch (p->kind) {
         case DASH_MENU: dash_menu_draw(p, l, lb); break;
         case DASH_SPARK: {
@@ -825,6 +860,7 @@ static void dash_draw(const Hud *h, TextList *l, const TextBank *b, const TextBa
         }
         }
     }
+    if (group == 0) text_anchor(l, 0, 0);
 }
 
 static void gauge(const Hud *h, TextList *l, const TextBank *b, int n)
@@ -940,22 +976,30 @@ void hud_draw(const Hud *h, TextList *l, TextFont *f, const TextBank *b, const H
 {
     if (!hud_shown(h)) return;
     int lv = in->level;
-    if (mg_timed(lv)) ring(h, l, b);   /* 0x4908b0 */
+    if (mg_timed(lv)) {   /* 0x4908b0 */
+        text_anchor_point(l, h->ring_x, h->ring_y);
+        ring(h, l, b);
+    }
     dash_draw(h, l, b, in->lbank, 0);   /* 0x472d80(0), the dashboard's particles: the pickups' flights and trails */
+    text_anchor_hud(l, -1, -1);
     if (lv != 8) {   /* 0x457f70: the outfit's icon */
         int k = in->outfit + 1;
         sprite_int(l, b, 15, 5, &k_sprite[k >= 0 && k <= 5 ? 21 + k : 27], 1, 1, 0xff808080u, 0x107);
     }
     /* 0x459250 at difficulty 0, the KeyFinder: its state in keyfinder_tick (src/view.c), the frame's draw here */
+    text_anchor(l, 0, 0);
     hud_keyfinder_draw(h, l, b);
     if (menu(lv)) return;
+    text_anchor_hud(l, -1, -1);
     if (lv != 8 && lv != 3) panel(h, l, f, b, in);
-    if (!story(lv)) {
-        if (mg_timed(lv)) timer(l, f, b, in);   /* 0x458b30 */
-        return;
+    int n = story(lv) ? tools_owned(in) : 0;
+    if (mg_timed(lv)) {   /* never a story level */
+        text_anchor_hud(l, 0, -1);
+        timer(l, f, b, in);   /* 0x458b30 */
+    } else if (n >= 1) {   /* the gauge and the wheel come from the right to the middle as they slide */
+        text_anchor_hud(l, 1 - h->slide, h->slide - 1);
+        gauge(h, l, b, n);
+        wheel(h, l, b, in, n);
     }
-    int n = tools_owned(in);
-    if (n < 1) return;
-    gauge(h, l, b, n);
-    wheel(h, l, b, in, n);
+    text_anchor(l, 0, 0);
 }

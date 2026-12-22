@@ -28,6 +28,10 @@ enum {
     GT_PREV,
     GT_BACK,
     GT_PAUSE,
+    GT_HUDLAYOUT,
+    GT_HUDSIZE,
+    GT_WIDE,
+    GT_STRETCHED,
     GT_END
 };
 

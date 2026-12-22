@@ -61,7 +61,28 @@ typedef struct {
     TextQuad *q;
     int n, cap;
     float sw, sh;   /* the render size in pixels ([0x4ec378]+4/+8) */
+    /* ours (docs/HUD.md 11): how the 640 x 480 units lie on a screen that is not 4:3. mapped 0: stretched over it, the
+     * original's own arithmetic; else x mx + ox, y my + oy */
+    int layout;     /* TEXT_WIDE .. TEXT_STRETCH */
+    float hud;      /* the HUD's size, 1 the original's (0 too) */
+    int mapped;
+    float mx, my, ox, oy;
 } TextList;
+enum { TEXT_WIDE, TEXT_43, TEXT_STRETCH };   /* the HUD at the screen's edges; in its 4:3 middle; all stretched */
+
+/* the maps, for the quads and the text queued after them. On a 4:3 screen, or with TEXT_STRETCH, all of them are the
+ * original's at size 1 */
+void text_begin(TextList *l);                          /* the list emptied, the map text_anchor(l, 0, 0) */
+void text_anchor(TextList *l, float ax, float ay);     /* in shape, on the screen's left (-1), middle (0), right (1) and
+                                                        * top (-1) .. bottom (1) */
+void text_anchor_hud(TextList *l, float ax, float ay); /* the same for the HUD: its layout and its size */
+void text_anchor_fill(TextList *l);                    /* stretched over the whole screen */
+/* in shape, (x, y) at the pixel (px, py), at k times the size; text_anchor_point: where a point of the picture,
+ * projected to 640 x 480, is on the screen */
+void text_anchor_to(TextList *l, float x, float y, float px, float py, float k);
+void text_anchor_point(TextList *l, float x, float y);
+void text_pixel(const TextList *l, float x, float y, float out[2]);   /* a point through the map */
+float text_side(const TextList *l);   /* the units a wide screen shows left of 0 (and right of 640) */
 
 /* 0x421ed0: a quad in 640 x 480 units from image img of the bank, its source rectangle in texels, uv = s / W and
  * 1 - t / H, clipped to the screen; flag 0x107 or 0x207 */
@@ -71,6 +92,10 @@ void text_quad_virtual(TextList *l, const TextBank *b, int img, float x, float y
  * dv; du or dv < 0 mirrors), uv = (s + 0.5) / W and 1 - (t + 0.5) / H, clipped to the screen; flag 0x107 or 0x207 */
 void text_quad_int(TextList *l, const TextBank *b, int img, int x, int y, int w, int h, int u, int v, int du, int dv,
                    const uint32_t c[4], int flag);
+/* the same for a picture of the whole screen: in shape, cut at the sides or at the top and bottom (fy: 0 keeps the top,
+ * 0.5 the middle) */
+void text_quad_cover(TextList *l, const TextBank *b, int img, float fy, int u, int v, int du, int dv,
+                     const uint32_t c[4], int flag);
 /* 0x422330: four corners v0..v3 in 640 x 480 units with their texel uvs, not clipped */
 void text_quad_free(TextList *l, const TextBank *b, int img, const float xy[4][2], const float st[4][2],
                     const uint32_t c[4], int flag);

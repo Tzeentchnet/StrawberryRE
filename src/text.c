@@ -156,6 +156,66 @@ static TextQuad *push_quad(TextList *l)
     return &l->q[l->n++];
 }
 
+/* ---- the maps (ours, docs/HUD.md 11) ---- */
+
+static float fit_scale(const TextList *l)
+{
+    float a = l->sw / 640, b = l->sh / 480;
+    return a < b ? a : b;
+}
+
+/* the original's own arithmetic will do: nothing to keep in shape, nothing resized */
+static int plain(const TextList *l, float k)
+{
+    return k == 1 && (l->layout == TEXT_STRETCH || l->sw * 3 == l->sh * 4);
+}
+
+static void anchor(TextList *l, float ax, float ay, float k, int box)
+{
+    l->mapped = !plain(l, k);
+    if (!l->mapped) return;
+    float s = fit_scale(l), bw = l->sw, bh = l->sh;
+    l->mx = l->my = s * k;
+    if (l->layout == TEXT_STRETCH) l->mx = l->sw / 640 * k, l->my = l->sh / 480 * k;
+    else if (box) bw = 640 * s, bh = 480 * s;
+    l->ox = (l->sw - bw) * 0.5f + (bw - 640 * l->mx) * (ax + 1) * 0.5f;
+    l->oy = (l->sh - bh) * 0.5f + (bh - 480 * l->my) * (ay + 1) * 0.5f;
+}
+
+static float hud_scale(const TextList *l) { return l->hud > 0 ? l->hud : 1; }
+
+void text_begin(TextList *l)
+{
+    l->n = 0;
+    text_anchor(l, 0, 0);
+}
+
+void text_anchor(TextList *l, float ax, float ay) { anchor(l, ax, ay, 1, 0); }
+void text_anchor_hud(TextList *l, float ax, float ay) { anchor(l, ax, ay, hud_scale(l), l->layout == TEXT_43); }
+void text_anchor_fill(TextList *l) { l->mapped = 0; }
+
+void text_anchor_to(TextList *l, float x, float y, float px, float py, float k)
+{
+    anchor(l, 0, 0, k, 0);
+    if (l->mapped) l->ox = px - x * l->mx, l->oy = py - y * l->my;
+}
+
+void text_anchor_point(TextList *l, float x, float y)
+{
+    text_anchor_to(l, x, y, x * (l->sw / 640), y * (l->sh / 480), 1);
+}
+
+void text_pixel(const TextList *l, float x, float y, float out[2])
+{
+    out[0] = l->mapped ? x * l->mx + l->ox : x * (l->sw / 640);
+    out[1] = l->mapped ? y * l->my + l->oy : y * (l->sh / 480);
+}
+
+float text_side(const TextList *l)
+{
+    return plain(l, 1) || !(l->sh > 0) ? 0 : (l->sw / fit_scale(l) - 640) * 0.5f;
+}
+
 /* one quad in pixels: x0 < x1, y0 < y1 on screen; the uvs at its corners; the colours top left, bottom left, bottom
  * right, top right. Clipped to the screen as 0x421ed0 and 0x422630 clip (the uv moved with the edge, the colours
  * kept); nothing when it lies outside */
@@ -176,6 +236,18 @@ static void emit(TextList *l, int tex, float x0, float y0, float x1, float y1, f
     q->v[0] = tl, q->v[1] = bl, q->v[2] = br, q->v[3] = tl, q->v[4] = br, q->v[5] = tr;
 }
 
+/* a quad in 640 x 480 units, through the map */
+static void emit_units(TextList *l, int tex, float x0, float y0, float x1, float y1, float u0, float v0, float u1,
+                       float v1, const uint32_t c[4])
+{
+    if (l->mapped) {
+        emit(l, tex, x0 * l->mx + l->ox, y0 * l->my + l->oy, x1 * l->mx + l->ox, y1 * l->my + l->oy, u0, v0, u1, v1, c);
+        return;
+    }
+    float sx = l->sw * (1.0f / 640), sy = l->sh * (1.0f / 480);   /* 0x4bbeb4, 0x4bbeb0 */
+    emit(l, tex, x0 * sx, y0 * sy, x1 * sx, y1 * sy, u0, v0, u1, v1, c);
+}
+
 static int visible(uint32_t c) { return (c & 0xff000000u) >= 0x2000000u; }
 
 /* 0x421ed0: a quad in 640 x 480 units from a texture's source rectangle (texels, counted as 0x421ed0 counts them:
@@ -184,8 +256,7 @@ static void quad_virtual(TextList *l, int tex, int tw, int th, float x, float y,
                          float du, float dv, const uint32_t c[4])
 {
     if (!visible(c[0]) && !visible(c[1]) && !visible(c[2]) && !visible(c[3])) return;
-    float sx = l->sw * (1.0f / 640), sy = l->sh * (1.0f / 480);
-    emit(l, tex, x * sx, y * sy, (x + w) * sx, (y + h) * sy, u / tw, 1 - v / th, (u + du) / tw, 1 - (v + dv) / th, c);
+    emit_units(l, tex, x, y, x + w, y + h, u / tw, 1 - v / th, (u + du) / tw, 1 - (v + dv) / th, c);
 }
 
 void text_quad_virtual(TextList *l, const TextBank *b, int img, float x, float y, float w, float h, float u, float v,
@@ -203,11 +274,27 @@ void text_quad_int(TextList *l, const TextBank *b, int img, int x, int y, int w,
     if (!visible(c[0]) && !visible(c[1]) && !visible(c[2]) && !visible(c[3])) return;
     if (img < 0 || (uint32_t)img >= b->nimg || !b->img[img].w || !b->img[img].h) return;
     float W = (float)b->img[img].w, H = (float)b->img[img].h;
-    float sx = l->sw * (1.0f / 640), sy = l->sh * (1.0f / 480);   /* 0x4bbeb4, 0x4bbeb0 */
-    int n = l->n;
-    emit(l, b->tex_base + img, (float)x * sx, (float)y * sy, (float)(x + w) * sx, (float)(y + h) * sy, ((float)u + 0.5f) / W,
+    int n = l->n, mapped = l->mapped;
+    if (b == text_white_bank() && !x && !y && w == 640 && h == 480) l->mapped = 0;   /* a colour over the whole screen */
+    emit_units(l, b->tex_base + img, (float)x, (float)y, (float)(x + w), (float)(y + h), ((float)u + 0.5f) / W,
          1 - ((float)v + 0.5f) / H, ((float)(u + du) + 0.5f) / W, 1 - ((float)(v + dv) + 0.5f) / H, c);
+    l->mapped = mapped;
     if (l->n > n) l->q[n].add = (flag >> 8) == 2;
+}
+
+void text_quad_cover(TextList *l, const TextBank *b, int img, float fy, int u, int v, int du, int dv,
+                     const uint32_t c[4], int flag)
+{
+    const float o[4] = { l->mx, l->my, l->ox, l->oy };
+    int mapped = l->mapped;
+    text_anchor(l, 0, 0);
+    if (l->mapped) {
+        float a = l->sw / 640, h = l->sh / 480;
+        l->mx = l->my = a > h ? a : h;
+        l->ox = (l->sw - 640 * l->mx) * 0.5f, l->oy = (l->sh - 480 * l->my) * fy;
+    }
+    text_quad_int(l, b, img, 0, 0, 640, 480, u, v, du, dv, c, flag);
+    l->mx = o[0], l->my = o[1], l->ox = o[2], l->oy = o[3], l->mapped = mapped;
 }
 
 void text_quad_free(TextList *l, const TextBank *b, int img, const float xy[4][2], const float st[4][2],
@@ -216,11 +303,12 @@ void text_quad_free(TextList *l, const TextBank *b, int img, const float xy[4][2
     if (!visible(c[0]) && !visible(c[1]) && !visible(c[2]) && !visible(c[3])) return;
     if (img < 0 || (uint32_t)img >= b->nimg || !b->img[img].w || !b->img[img].h) return;
     float W = (float)b->img[img].w, H = (float)b->img[img].h;
-    float sx = l->sw * (1.0f / 640), sy = l->sh * (1.0f / 480);
+    float sx = l->mapped ? l->mx : l->sw * (1.0f / 640), sy = l->mapped ? l->my : l->sh * (1.0f / 480);
     TextVtx p[4];
     for (int k = 0; k < 4; k++) {
         TextVtx t = { xy[k][0] * sx, xy[k][1] * sy, 0, 1, c[k], (st[k][0] + 0.5f) / W, 1 - (st[k][1] + 0.5f) / H };
         p[k] = t;
+        if (l->mapped) p[k].x += l->ox, p[k].y += l->oy;
     }
     TextQuad *q = push_quad(l);
     if (!q) return;
@@ -303,7 +391,8 @@ void text_font_draw(TextFont *f, TextList *l, float *x, float *y, const uint16_t
         if (!g) continue;
         float h = cell_h(f), w = rdf(g) * f->k;   /* 0x428a50, 0x428a40 */
         float px = x0 * f->sx, py = y0 * f->sy;   /* 0x4289d0 with the offsets (0 in mode 3) */
-        w *= f->sx, h *= f->sy;
+        if (l->mapped) px = x0 * l->mx + l->ox, py = y0 * l->my + l->oy, w *= l->mx, h *= l->my;
+        else w *= f->sx, h *= f->sy;
         if (!visible(f->colour)) continue;   /* 0x422630 */
         int gx = rd16(g + 8), gy = rd16(g + 10), gw = rd16(g + 12), gh = rd16(g + 14), page = rd16(g + 16);
         float ps = (float)f->b->page;
@@ -572,4 +661,8 @@ void text_cloud_box(TextList *l, const TextBank *b, float y)
     quad_virtual(l, 83, tw, th, 150, y, 170, 170, 0.5f, 0.5f, 127.5f, 127.5f, left);
     quad_virtual(l, 83, tw, th, 320, y, 170, 170, 0.5f, 0.5f, 127.5f, 127.5f, mid);
     quad_virtual(l, 83, tw, th, 490, y, 170, 170, 127.5f, 0.5f, -127.5f, 127.5f, mid);
+    if (text_side(l) > 0) {   /* ours: a wide screen does not end at 640: one more, fading out */
+        const uint32_t right[4] = { 0xff808080u, 0xff808080u, 0x00808080u, 0x00808080u };
+        quad_virtual(l, 83, tw, th, 660, y, 170, 170, 0.5f, 0.5f, 127.5f, 127.5f, right);
+    }
 }

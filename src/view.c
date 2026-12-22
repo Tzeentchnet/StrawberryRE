@@ -3632,6 +3632,16 @@ static void wade_reset(Obj *o)
     o->wade_len = 10.0f;
 }
 
+/* the screen in the pixels of its splashes and blots (0x495cf0, 0x48f790): their sizes and the wipe's reach are in
+ * pixels, made for a screen of 480 to 768 lines. A higher one is 768 lines high for them, and draw_2d scales what they
+ * make by the factor returned */
+static float fx_screen(const World *w, int *sw, int *sh)
+{
+    float W = w->q2d.sw > 0 ? w->q2d.sw : 640, H = w->q2d.sh > 0 ? w->q2d.sh : 480, k = H > 768 ? H / 768 : 1;
+    *sw = (int)(W / k), *sh = (int)(H / k);
+    return k;
+}
+
 /* 0x466b20, from her contacts: once (+0x178), her wade +0xd30 = +0x180 (0x454ea0); the splash 0x490350(its
  * position + (0, 75, 0), 1.5, 1: 20 drops of 6 rand() and a flash of 1) and the screen's 0x495cf0(10, +0x180: 10
  * splashes of 5 rand(), docs/PARTICLE.md §31); +0x17c = +0x180, the mesh mask +0x150 = 4, +0x178 = 1, sound 10 (2D),
@@ -3647,7 +3657,9 @@ static void wade_take(World *w, uint32_t slot)
     at[1] = at[1] + 75.0f;   /* 0x4bdd00 */
     if (w->part) {
         part_splash(w->part, at, 1.5f, 1);
-        part_splats(w->part, 10, o->wade_len, w->q2d.sw > 0 ? (int)w->q2d.sw : 640, w->q2d.sh > 0 ? (int)w->q2d.sh : 480);
+        int sw, sh;
+        fx_screen(w, &sw, &sh);
+        part_splats(w->part, 10, o->wade_len, sw, sh);
     } else
         for (int k = 0; k < 20 * 6 + 1 + 10 * 5; k++) crt_rand();
     if (w->animlog)
@@ -3667,6 +3679,7 @@ static void wade_take(World *w, uint32_t slot)
  * widened to the window's (view_aspect); no live camera: not in view */
 static int cam_sees(const World *w, const float c[3], float radius);
 
+
 /* width / height of the picture for the tests of what the camera sees: the window's, which shows more at the sides than
  * the original's 4:3 (the height's angle is kept), never less than 4:3; 4:3 before the first frame. With a fixed 4:3 the
  * pickups' quads, which are made only while the camera sees them, were missing at the sides of a wide window */
@@ -3674,6 +3687,24 @@ static float view_aspect(const World *w)
 {
     float a = w->aspect_hw > 0 ? 1 / w->aspect_hw : 0;
     return a > 4.0f / 3.0f ? a : 4.0f / 3.0f;
+}
+
+/* the tangents of half the picture's angles, from a holder's fov: across at the original's 4:3, so the height's angle
+ * comes from it and the width's follows the screen's shape */
+static void screen_tan(const World *w, float fov, float *tx, float *ty)
+{
+    float hw = w->aspect_hw > 0 ? w->aspect_hw : 0.75f, t = tanf(fov * 3.14159265f / 360);
+    *tx = t, *ty = t * hw;
+    if (hw != 0.75f) *ty = t * 0.75f, *tx = *ty / hw;
+}
+
+/* the same of the part of the screen the 640 x 480 of the HUD's middle lie on (src/text.c's map) */
+static void box_tan(const World *w, float fov, float *tx, float *ty)
+{
+    screen_tan(w, fov, tx, ty);
+    if (w->q2d.layout == TEXT_STRETCH) return;
+    if (*tx * 0.75f > *ty) *tx = *ty / 0.75f;
+    else if (*tx * 0.75f < *ty) *ty = *tx * 0.75f;
 }
 
 static int sphere_seen(const World *w, const float c[3], float radius)
@@ -4871,7 +4902,13 @@ static void wand_hud_in(World *w, float now, int32_t t)
     h->bank = w->have_text ? &w->bank : NULL;
     h->clock = now;
     h->dt = w->vip_dt;   /* [0x55a110] in her update: the frame before's */
-    h->screen_aspect = w->aspect_hw > 0 ? w->aspect_hw : 0.75f;
+    h->screen_aspect = 0.75f, h->tan_k = h->cover = 1;
+    if (w->aspect_hw > 0 && w->aspect_hw != 0.75f) {
+        float sx, sy, bx, by;
+        screen_tan(w, 90, &sx, &sy);
+        box_tan(w, 90, &bx, &by);
+        h->screen_aspect = by / bx, h->tan_k = bx, h->cover = sx / bx;   /* tan(90 / 2) = 1 */
+    }
     for (int i = w->nwhrep - 1; i >= 0; i--)   /* the last frame of the tick, as the original's lines keep */
         if (w->whrep[i].t == t) {
             h->clock = w->whrep[i].clock;
@@ -4887,7 +4924,8 @@ static void wand_hud_in(World *w, float now, int32_t t)
     camera_axes(atan2f(ch->f[0], ch->f[2]), asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]), r, u, fw);
     float x = d[0] * r[0] + d[1] * r[1] + d[2] * r[2], y = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
     float z = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2];
-    float tx = tanf(ch->fov * 3.14159265f / 360), ty = tx * h->screen_aspect;
+    float tx, ty;
+    box_tan(w, ch->fov, &tx, &ty);
     if (z > 0 && tx > 0) h->her[0] = (x / (z * tx) + 1) * 320, h->her[1] = (1 - y / (z * ty)) * 240;
 }
 
@@ -5446,8 +5484,7 @@ static int ph_cam_f(void *c, float out[3])
 static float ph_bird_lvl(void *c) { World *w = c; return w->sbird.slot >= 0 ? w->sbird.lvl : 0; }
 static void ph_screen(void *c, int *sw, int *sh)
 {
-    World *w = c;
-    *sw = w->q2d.sw > 0 ? (int)w->q2d.sw : 640, *sh = w->q2d.sh > 0 ? (int)w->q2d.sh : 480;
+    fx_screen(c, sw, sh);
 }
 static float ph_clock(void *c) { return ((World *)c)->sb_now; }
 /* type 102's NPC for its whirlwind (docs/WHIRLWIND.md): +0x3fc, +0x408, +0x41c, +0x2e3 */
@@ -5838,8 +5875,8 @@ static int mh_project(void *c, const float p[3], float out[2])
     camera_axes(atan2f(ch->f[0], ch->f[2]), asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]), r, u, fw);
     float x = d[0] * r[0] + d[1] * r[1] + d[2] * r[2], y = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
     float z = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2];
-    float aspect = w->aspect_hw > 0 ? w->aspect_hw : 0.75f;
-    float tx = tanf(ch->fov * 3.14159265f / 360), ty = tx * aspect;
+    float tx, ty;
+    screen_tan(w, ch->fov, &tx, &ty);
     if (!(z > 0) || !(tx > 0)) return 0;
     out[0] = (x / (z * tx) + 1) * 0.5f, out[1] = (1 - y / (z * ty)) * 0.5f;
     return 1;
@@ -9439,15 +9476,11 @@ static void sb_splash(void *c, const float at[3])
     if (w->animlog)
         fprintf(w->animlog, "SBSPLASH %d at=%.9g,%.9g,%.9g\n", w->vm ? w->vm->time : 0, at[0], at[1], at[2]);
 }
-static void sb_screen(World *w, int *sw, int *sh)
-{
-    *sw = w->q2d.sw > 0 ? (int)w->q2d.sw : 640, *sh = w->q2d.sh > 0 ? (int)w->q2d.sh : 480;
-}
 static void sb_blots(void *c, int32_t n)
 {
     World *w = c;
     int sw, sh;
-    sb_screen(w, &sw, &sh);
+    fx_screen(w, &sw, &sh);
     if (w->part) part_blots(w->part, n, sw, sh);
 }
 static void sb_wipe(void *c) { World *w = c; if (w->part) part_blots_wipe(w->part); }
@@ -11579,8 +11612,8 @@ static void keyfinder_tick(World *w, int32_t t)
         camera_axes(atan2f(ch->f[0], ch->f[2]), asinf(ch->f[1] > 1 ? 1 : ch->f[1] < -1 ? -1 : ch->f[1]), r, u, fw);
         float x = e[0] * r[0] + e[1] * r[1] + e[2] * r[2], y = e[0] * u[0] + e[1] * u[1] + e[2] * u[2];
         float z = e[0] * fw[0] + e[1] * fw[1] + e[2] * fw[2];
-        float aspect = w->aspect_hw > 0 ? w->aspect_hw : 0.75f;
-        float tx = tanf(ch->fov * 3.14159265f / 360), ty = tx * aspect;
+        float tx, ty;
+        box_tan(w, ch->fov, &tx, &ty);   /* the arrows' circle is in the HUD's middle */
         float sx = 0.5f, sy = 0.5f;
         if (z != 0 && tx > 0) sx = (x / (z * tx) + 1) * 0.5f, sy = (1 - y / (z * ty)) * 0.5f;
         float kx = sx - 0.5f, ky = sy - 0.5f;
@@ -13264,7 +13297,9 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         if (w->req.pending) w->req.t -= w->frame_dt;
         return;
     }
-    w->q2d.n = 0;
+    text_begin(&w->q2d);
+    int fw, fh;
+    float fk = fx_screen(w, &fw, &fh);
     /* 0x402d10: the HUD 0x458da0 first, then 0x44cac0; not while App+0 is 0 (a paused game); in the menus only
      * App::StateMachine's 0x458da0(.., 2), on page 0 (0x408069) */
     for (int i = 0; i < w->nscreen; i++) menu_draw_screen(&w->q2d, w->screen[i]);   /* queued by the VM's frame */
@@ -13301,6 +13336,7 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         for (int i = 3; i + 6 <= w->part->blot.nv; i += 6) {
             TextVtx v[6];
             memcpy(v, &w->part->blot.v[i], sizeof v);
+            for (int k = 0; k < 6; k++) v[k].x *= fk, v[k].y *= fk;
             text_quad_raw(&w->q2d, &w->bank, 86, v, 0x107);   /* + 0x68d0 */
         }
     if (w->part && !w->paused)   /* the splashes on the screen (0x495e00, the pool's frame before its walk): list 7 */
@@ -13308,17 +13344,21 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
             TextVtx v[6];
             _Static_assert(sizeof(TextVtx) == sizeof(PartSVert), "FVF 0x144");
             memcpy(v, &w->part->scr.v[i], sizeof v);
+            for (int k = 0; k < 6; k++) v[k].x *= fk, v[k].y *= fk;
             text_quad_raw(&w->q2d, &w->bank, 86, v, 0x107);   /* + 0x68d0 */
         }
     for (int i = 0; w->part && !w->paused && i < w->part->nspr; i++) {   /* 0x457c10 from the walk: the wipe's foam,
                                                                          * bubbles and glints */
         const PartSpr *q = &w->part->spr[i];
+        text_anchor_point(&w->q2d, q->x, q->y);   /* along the blots, over the whole screen */
         hud_sprite(&w->q2d, &w->bank, q->x, q->y, q->sprite, q->sx, q->sy, q->c, q->flag);
     }
     for (int i = 0; w->part && !w->paused && i < w->part->nt; i++) {   /* the shoe's strips (0x49b240, the pool's walk) */
         const PartTimer *t = &w->part->tl[i];
         if (t->fn != PART_T_SHOE || !t->pw_on) continue;
         const uint32_t cc[4] = { t->pw_col, t->pw_col, t->pw_col, t->pw_col };
+        text_anchor(&w->q2d, -1, 0);   /* from the left edge, 1524 long */
+        if (1524 * w->q2d.sh < 480 * w->q2d.sw) text_anchor_fill(&w->q2d);
         text_quad_int(&w->q2d, &w->bank, 113, 0, t->pw_n, 1524, 254, t->pw_u, 0, 381, 127, cc, 0x207);
     }
     if (w->swarm.icon && w->have_vp && !w->paused) {   /* 0x45da10 from Game::Frame, before the HUD's quads */
@@ -13327,9 +13367,11 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
         float x = c[0] * vp->m[0][0] + c[1] * vp->m[1][0] + c[2] * vp->m[2][0] + vp->m[3][0];
         float y = c[0] * vp->m[0][1] + c[1] * vp->m[1][1] + c[2] * vp->m[2][1] + vp->m[3][1];
         float z = c[0] * vp->m[0][3] + c[1] * vp->m[1][3] + c[2] * vp->m[2][3] + vp->m[3][3];
+        if (z > 0) text_anchor_point(&w->q2d, (x / z + 1) * 320, (1 - y / z) * 240);
         if (z > 0)   /* 0x413790's projection to 640 x 480, here through the frame's own; 0x45da70: sprite 0x50 at 0.7 */
             hud_sprite(&w->q2d, &w->bank, (x / z + 1) * 320, (1 - y / z) * 240, 0x50, 0.7f, 0.7f, 0xfe808080u, 0x107);
     }
+    text_anchor(&w->q2d, 0, 0);
     if (hud_runs(w)) {
         HudIn hi = hud_in(w);
         hud_draw(&w->hud, &w->q2d, &w->font, &w->bank, &hi);
@@ -13718,6 +13760,33 @@ static int res_place(MenuSettings *s, int w, int h)   /* the size's place in the
     return i;
 }
 
+static const wchar_t *const k_layout[3] = { L"wide", L"4:3", L"stretch" };   /* TEXT_WIDE .. TEXT_STRETCH */
+
+static int hud_size_step(int percent)   /* the step of MENU_HUD_PERCENT, -1 none */
+{
+    for (int i = 0; i < MENU_HUD_SIZES; i++)
+        if (MENU_HUD_PERCENT(i) == percent) return i;
+    return -1;
+}
+
+/* the HUD's layout and size: the command line's (-1: nothing said), else the file's, else wide and 100 % */
+static void settings_hud(int layout, int hud)
+{
+    MenuSettings *s = &g_set.s;
+    int file = g_set.keep && g_set.ini[0];
+    if (layout < 0 && file) layout = (int)GetPrivateProfileIntW(L"Graphics", L"HudLayout", TEXT_WIDE, g_set.ini);
+    if (hud < 0 && file) hud = hud_size_step((int)GetPrivateProfileIntW(L"Graphics", L"HudSize", 100, g_set.ini));
+    s->layout = layout < TEXT_WIDE || layout > TEXT_STRETCH ? TEXT_WIDE : layout;
+    s->hud = hud < 0 ? hud_size_step(100) : hud;
+}
+
+static void settings_list(TextList *l, int rw, int rh)
+{
+    l->sw = (float)rw, l->sh = (float)rh;
+    l->layout = g_set.s.layout;
+    l->hud = (float)MENU_HUD_PERCENT(g_set.s.hud) * 0.01f;
+}
+
 /* what the pages show at the start: the render size among the display's modes */
 static void settings_start(HWND hwnd, int rw, int rh, int msaa, int vsync)
 {
@@ -13777,11 +13846,13 @@ static void window_size(HWND h, int rw, int rh)
 
 static void settings_save_ini(int rw, int rh, int msaa, int vsync)
 {
-    const struct { const wchar_t *k; int v; } e[5] = { { L"Width", rw }, { L"Height", rh }, { L"FullScreen", is_full() },
-                                                       { L"VSync", vsync }, { L"Antialiasing", msaa } };
+    const struct { const wchar_t *k; int v; } e[7] = { { L"Width", rw }, { L"Height", rh }, { L"FullScreen", is_full() },
+                                                       { L"VSync", vsync }, { L"Antialiasing", msaa },
+                                                       { L"HudLayout", g_set.s.layout },
+                                                       { L"HudSize", MENU_HUD_PERCENT(g_set.s.hud) } };
     int ok = g_set.ini[0] != 0;
     if (!g_set.keep) return;
-    for (int i = 0; i < 5 && ok; i++) {
+    for (int i = 0; i < 7 && ok; i++) {
         wchar_t t[16];
         _snwprintf(t, 15, L"%d", e[i].v);
         t[15] = 0;
@@ -13855,6 +13926,11 @@ static void settings_apply(World *w, HWND hwnd, InputBindings *keep, int *rw, in
     if (ch & MENU_SET_DEFAULTS) gencfg_default_keys(g_set.cfg), settings_keys(w, keep);
     if ((ch & MENU_SET_VOLUMES) && memcmp(g_set.cfg + 0x84, w->menu.vol, 8))   /* the sound effects', the music's */
         memcpy(g_set.cfg + 0x84, w->menu.vol, 8), settings_save_cfg();
+    if (ch & MENU_SET_HUD) {
+        settings_list(&w->q2d, *rw, *rh);
+        settings_save_ini(*rw, *rh, *msaa, *vsync);
+        say(L"HUD: %ls, %d %%\n", k_layout[s->layout], MENU_HUD_PERCENT(s->hud));
+    }
     if (!(ch & MENU_SET_GRAPHICS)) return;
     int nw = s->res[s->cur_res].w, nh = s->res[s->cur_res].h, want = 1 << s->msaa;
     int got = rhi_set_options(ui.dev, nw, nh, want, s->vsync);
@@ -13874,7 +13950,7 @@ static void settings_apply(World *w, HWND hwnd, InputBindings *keep, int *rw, in
         free(*pixels);
         *pixels = malloc((size_t)nw * nh * 4);   /* NULL: the screenshot says so */
         text_font_init(&w->font, &w->bank, (float)nw, (float)nh);
-        w->q2d.sw = (float)nw, w->q2d.sh = (float)nh;
+        settings_list(&w->q2d, nw, nh);
         window_size(hwnd, nw, nh);
     }
     set_full(hwnd, s->full);
@@ -14229,6 +14305,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     MenuRaw raw;
     float raw_dt = 0;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
+    int hud_layout = -1, hud_size = -1;   /* --hud-layout, --hud-size */
     int fullscreen = 0, start_full = 0, size_set = 0, msaa_set = 0, vsync_set = 0;
     RhiBackend backend = RHI_BACKEND_AUTO;   /* --renderer */
     float pscroll[PX_MAXLAYER][2];
@@ -14245,7 +14322,18 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             }
             size_set = 1;
         } else if (!wcscmp(a, L"--msaa") && i + 1 < argc) msaa = _wtoi(argv[++i]), msaa_set = 1;
-        else if (!wcscmp(a, L"--fov") && i + 1 < argc) fov = fov_free = (float)_wtof(argv[++i]);
+        else if (!wcscmp(a, L"--hud-layout") && i + 1 < argc) {
+            for (hud_layout = TEXT_STRETCH, i++; hud_layout >= 0 && wcscmp(argv[i], k_layout[hud_layout]);) hud_layout--;
+            if (hud_layout < 0) {
+                say_err(L"--hud-layout %ls: use wide, 4:3 or stretch\n", argv[i]);
+                return 1;
+            }
+        } else if (!wcscmp(a, L"--hud-size") && i + 1 < argc) {
+            if ((hud_size = hud_size_step(_wtoi(argv[++i]))) < 0) {
+                say_err(L"--hud-size %ls: use 75, 100, 125 or 150\n", argv[i]);
+                return 1;
+            }
+        } else if (!wcscmp(a, L"--fov") && i + 1 < argc) fov = fov_free = (float)_wtof(argv[++i]);
         else if (!wcscmp(a, L"--no-vsync")) vsync = 0, vsync_set = 1;
         else if (!wcscmp(a, L"--time") && i + 1 < argc) pre_time = (float)_wtof(argv[++i]);
         else if (!wcscmp(a, L"--skin-dump") && i + 1 < argc) skindump = argv[++i];   /* the palettes of frame 3 */
@@ -14416,6 +14504,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     }
     if (!level) {
         say_err(L"usage: StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
+                L"                [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150]\n"
                 L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models]\n"
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
@@ -14472,6 +14561,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     }
     settings_load(gamedir, !shot && !animlog, size_set ? NULL : &rw, &rh, msaa_set ? NULL : &msaa,
                   vsync_set ? NULL : &vsync, &start_full);
+    settings_hud(hud_layout, hud_size);
     /* App+0xc0 and App+0xc4: the progress and the save object outlive the level too */
     SaveProgress keep_game;
     SaveFile keep_save;
@@ -14561,7 +14651,7 @@ next_level:
             w.hud_clock[0] = hud_clock[0], w.hud_clock[1] = hud_clock[1];
             w.voice.box = &w.box;
             w.voice.font = &w.font;
-            w.q2d.sw = (float)rw, w.q2d.sh = (float)rh;
+            settings_list(&w.q2d, rw, rh);
         }
     }
     if (w.have_text && w.level_index == 15) {   /* LvlMenu: the menus (src/menu.c) and the level's bank */
@@ -14602,9 +14692,9 @@ next_level:
             say_err(L"%ls: no \"menu\" line\n", menu_sync);
         if (menu_synced && !menu_raw) {   /* the original's shot is taken once its page has settled: run its intro first */
             TextList scratch = { 0 };
-            scratch.sw = w.q2d.sw, scratch.sh = w.q2d.sh;
+            scratch.sw = w.q2d.sw, scratch.sh = w.q2d.sh, scratch.layout = w.q2d.layout;
             for (int k = 0; k < 300; k++) {
-                scratch.n = 0;
+                text_begin(&scratch);
                 menu_frame(&w.menu, &scratch, &w.font, &w.bank, &w.lbank, 1.0f / 60, 0);
             }
             free(scratch.q);

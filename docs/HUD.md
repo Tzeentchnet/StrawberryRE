@@ -387,3 +387,41 @@ Results (2026-12-05, ENG, 1024 × 768, difficulty 0):
 
 The subtitle checks of TEXT.md §7 (Garden 6 s, Level_05 12 s, Level_03 11 s) fall while 1150 hides the HUD, and are
 unchanged.
+
+## 11. Screens that are not 4:3, and the HUD's size (ours)
+
+The original multiplies x by width / 640 and y by height / 480, so a wide screen stretches its 2D. Since step 194 the
+port keeps the shapes. `TextList` (`src/text.c`) holds a map, x mx + ox and y my + oy, that the quads and the text go
+through; the callers choose where the 640 x 480 lie:
+
+- **the HUD** (`text_anchor_hud`): the outfit icon and the panel at the top left; the gauge, the wheel, the ride's bar,
+  the stand's price and MG_02's counts on the right, MG_04's at the bottom right; the timer at the top. The gauge and the
+  wheel go from the right to the middle with the change's slide (§5);
+- **a point of the picture** (`text_anchor_point`): the mini-games' ring, the swarm's icon, the wipe's foam and bubbles,
+  the menus' sparkles;
+- **the flights** (§8): from the one to the other (`flight_map`);
+- **the middle** (`text_anchor`): the voice lines, the text box, the KeyFinder, the forks, tool 3's pictures, the menus;
+- **the whole screen**: a colour over 640 x 480. A picture of 640 x 480 covers it in shape, cut at the edges
+  (`text_quad_cover`). The menus' clouds, castle and bees are at the screen's own edges, the lower left clouds and
+  the top ones as much longer as the screen is wider.
+
+**The options** (page 0x2c, [MENU.md](MENU.md) §11; `--hud-layout wide|4:3|stretch`, `--hud-size 75|100|125|150`;
+`HudLayout` and `HudSize` in `graphics.ini`): *Wide* as above, *4:3* the HUD at the edges of the 4:3 middle (for very
+wide screens), *Stretched* the original's. The size is the HUD's only: the voice lines and the menus already take the
+width they have.
+
+**What else a wide screen had wrong**, all from a fov that is across at 4:3 being taken as the window's:
+
+- the points projected for the 2D (`0x413790`: the ring, the flights' start, the KeyFinder's way) were too near the
+  middle (`screen_tan`, `box_tan` in `src/view.c`);
+- tool 3's quads in the view (§9.4 of [TOOLS.md](TOOLS.md)) were squashed and ended before the screen's side;
+- the splashes and blots on the screen are sized in pixels: on a screen of more than 768 lines they are now made for 768
+  and scaled (`fx_screen`). At 2160 lines they were a third of their size.
+
+**Checked.** The 2D code of the step before and this one's on the same inputs (every menu page in four languages, the
+HUD of the sixteen level indices, tool 3's pictures; 15,071,710 quads a run): every quad equal bit for bit at 640 x 480,
+1024 x 768 and 1600 x 1200, and with *Stretched* at 1280 x 720 and 2560 x 1080. 60 s logs of the 15 levels byte-equal.
+Shots at 16:9, 21:9 and 5:4. The two options changed in the menu, kept and read back, on D3D11 and Vulkan with the
+validation layers on (no message). The flights' ends on five sizes, the three layouts and the four sizes of the HUD: 360,
+within 1.6 units of the picture's point and the HUD's. Not tried: the KeyFinder in play on a wide screen, a screen wider
+than 21:9.

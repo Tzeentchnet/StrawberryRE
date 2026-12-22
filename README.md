@@ -38,7 +38,7 @@ No game data is in this repository or its releases.
 | In a window, the mouse is dead and the cursor hidden | the shim frees the mouse and keeps the cursor visible |
 | Started from any other folder, it quits without a word | the launcher always starts it in its own folder |
 | The logo videos play at every start | can be skipped (the story videos still play) |
-| Only Direct3D 9, 32-bit, Windows | the new engine: Direct3D 11 or Vulkan and XInput controllers now; other platforms and widescreen planned |
+| Only Direct3D 9, 32-bit, Windows | the new engine: Direct3D 11 or Vulkan, XInput controllers and wide screens now; other platforms planned |
 
 ## Installation
 
@@ -91,7 +91,7 @@ before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
 - **The renderer finished:** the cartoon outlines, shadows and particles, and a Direct3D 9 fallback for old GPUs.
 - **The whole game in the new engine:** every level and mini-game from start to end, saves and progression, an options
   page.
-- **Platforms and quality of life:** DirectInput-only controllers, widescreen and HUD scaling, per-user saves,
+- **Platforms and quality of life:** DirectInput-only controllers, per-user saves,
   texture-pack mods, a Linux / Steam Deck build on Vulkan.
 - **Installer:** `.nrg` images, an optional Start-menu shortcut, game controllers in the original.
 - **Releases:** continuous builds and tagged downloads.

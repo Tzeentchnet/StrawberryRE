@@ -4442,3 +4442,14 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - **Checked.** The checks of TEXT.md §4.1. 60 s logs of the 15 levels byte-equal to step 192's. Not tried: a real
       controller, a key changed in the pause menu and the hint after it in one run. The previous exe is
       out/b193/prev.exe.
+194. ~~Wide screens and the HUD's size (Phase 8).~~
+    Done 2026-12-21 ([docs/HUD.md](HUD.md) §11; src/text.c, src/text.h, src/hud.c, src/menu.c, src/menu.h, src/gametext.c,
+    src/gametext.h, src/wandhud.c, src/wandhud.h, src/view.c).
+    - **What.** The 2D is no longer stretched on a screen that is not 4:3: the HUD at the edges, the menus and the voice
+      lines in the middle, the pictures cut to cover. HUD layout and HUD size on the Graphics page, `--hud-layout`,
+      `--hud-size`.
+    - **Fixed on the way.** In a wide window the ring, the flights and the KeyFinder were placed as if it were 4:3, and tool
+      3's backdrop ended before the right side; above 768 lines the splashes and blots were too small.
+    - **Checked.** The checks of HUD.md §11: at 4:3, or stretched, every quad equals the previous step's. 60 s logs of the 15
+      levels byte-equal to step 193's. Not tried: the KeyFinder in play on a wide screen. The Danish, Norwegian and
+      French words that are ours need a native reader. The previous exe is out/b194/prev.exe.

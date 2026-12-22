@@ -36,7 +36,9 @@ typedef struct {
     float her[2];       /* 0x48d060(0): her feet + (0, 100, 0) through the camera, in 640 x 480 */
     float clock;        /* [0x50d174]+0x20: the game's clock, seconds */
     float dt;           /* [0x55a110] */
-    float screen_aspect;/* [0x4ec378]+8 / +4 */
+    float screen_aspect;/* [0x4ec378]+8 / +4; ours: of the part of the screen the 640 x 480 lie on */
+    float tan_k;        /* ours: that part's width, 1 the 4:3 the fov is across */
+    float cover;        /* ours: how much wider the screen is than it: the backdrop and the flash grow with it */
     /* the tick's pictures, in the order the original makes them */
     WhQuad q[WH_MAXQ];
     int nq;
