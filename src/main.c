@@ -22,6 +22,8 @@
  *   StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png]
  *                                                 draw a level's static world through the renderer (Phase 5,
  *                                                 src/view.c); GAME defaults as for --play, then .\game
+ *   StrawberryRE.exe --dump-textures [DIR]        every texture of the game as a PNG in DIR\mods\dump, to make a texture pack
+ *                                                 from (docs/TEXTURES.md)
  *   StrawberryRE.exe --avi-dump FILE.avi OUT     decode a video (src/avi.c) into OUT.rgb and OUT.pcm, the files
  *                                                 tools/aviref.c writes with the system's codecs (tools/videocmp.py)
  *   StrawberryRE.exe --version
@@ -31,6 +33,7 @@
 #include "controls.h"
 #include "install.h"
 #include "setupui.h"
+#include "texpack.h"
 #include "disc/disc.h"
 #include "gencfg.h"
 #include "view.h"
@@ -99,7 +102,8 @@ static void usage(void)
             L"       StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
             L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]\n"
             L"                [--debug] [--renderer d3d11|vulkan] [--fullscreen] [--skip-intro | --intro]\n"
-            L"                [--no-pad]\n"
+            L"                [--no-pad] [--no-mods]\n"
+            L"       StrawberryRE.exe --dump-textures [DIR]\n"
             L"       StrawberryRE.exe --avi-dump FILE.avi OUT\n"
             L"       StrawberryRE.exe --list <image|drive|folder>\n"
             L"       StrawberryRE.exe --version\n"
@@ -126,6 +130,8 @@ static void usage(void)
             L"StrawberryRE.ini says (needs the windowed-mode shim); --wait waits for the game and returns its exit code.\n"
             L"--view LvlMenu starts as the game does, with the logo videos (StrawData\\Videos\\0.avi to 3.avi) unless\n"
             L"--skip-intro, STRAWBERRYRE_SKIPINTRO=1 or SkipIntro=1 in GAME\\StrawberryRE.ini; a key skips them.\n"
+            L"--dump-textures writes every texture of the game once, as a PNG, into DIR\\mods\\dump. A PNG of any size\n"
+            L"put into DIR\\mods\\textures under the same number replaces it in --view (--no-mods: not this run).\n"
             L"--avi-dump decodes a video into OUT.rgb (every frame, BGRA) and OUT.pcm (16-bit PCM), for checks.\n"
             L"--setup opens the install window, which does what --install does, with a progress bar.\n"
             L"Started with no arguments, StrawberryRE.exe does the same as --play when it finds an install, and\n"
@@ -456,6 +462,11 @@ int main(void)
             say_err(L"%ls\n", disc_err);
             rc = 1;
         }
+    } else if (mode && !wcscmp(mode, L"--dump-textures")) {
+        wchar_t dir[MAX_PATH] = L"";
+        if (argc >= 3) wcsncpy(dir, argv[2], MAX_PATH - 1), dir[MAX_PATH - 1] = 0;
+        if (argc > 3) usage(), rc = 1;
+        else if ((!dir[0] && find_game(dir)) || texpack_dump(dir)) rc = 1;
     } else if (mode && !wcscmp(mode, L"--view")) {
         wchar_t dir[MAX_PATH] = L"";
         wchar_t **rest = malloc(sizeof *rest * (size_t)argc);

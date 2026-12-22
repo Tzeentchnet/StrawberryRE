@@ -43,6 +43,7 @@ int text_bank_load(const wchar_t *path, TextBank *b, char *err, size_t errlen); 
 int text_bank_load_level(const wchar_t *path, TextBank *b, char *err, size_t errlen);
 /* a bank of one image, the white 32 x 32 texture [0x50c570] (image 0, quads' texture TEXT_TEX_WHITE) */
 const TextBank *text_white_bank(void);
+uint32_t *text_image_pixels(const TextImage *im);   /* its texture's pixels (0x4323b0: A forced without alpha); free them */
 void text_bank_free(TextBank *b);
 const uint16_t *text_string(const TextBank *b, uint32_t ref);   /* 0x446ec0 for 0x0002xxxx; NULL when absent */
 

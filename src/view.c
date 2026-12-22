@@ -71,6 +71,7 @@
 #include "dreamtank.h"
 #include "input.h"
 #include "pad.h"
+#include "texpack.h"
 #include "text.h"
 #include "hud.h"
 #include "menu.h"
@@ -816,8 +817,7 @@ static int upload_material(RhiDevice *dev, World *w, uint32_t mi)
         uint32_t fi = m->first + k;
         if (fi >= w->mat.nframe || w->tex[fi] || !w->mat.frame[fi].bgra) continue;
         const MatFrame *f = &w->mat.frame[fi];
-        const void *lv = f->bgra;
-        if (!(w->tex[fi] = rhi_texture_create(dev, (int)f->w, (int)f->h, 1, &lv))) return -1;
+        if (!(w->tex[fi] = texpack_texture(dev, f->bgra, (int)f->w, (int)f->h, 0))) return -1;
     }
     return 0;
 }
@@ -13261,11 +13261,9 @@ static RhiTexture *text_texture(RhiDevice *dev, World *w, int tex)
         if (!w->ltex && !(w->ltex = calloc(w->lbank.nimg, sizeof *w->ltex))) return NULL;
         if (w->ltex[k]) return w->ltex[k];
         const TextImage *im = &w->lbank.img[k];
-        uint32_t *px = malloc((size_t)im->w * im->h * 4);
+        uint32_t *px = text_image_pixels(im);
         if (!px) return NULL;
-        for (int j = 0; j < im->w * im->h; j++) px[j] = im->alpha ? im->px[j] : im->px[j] | 0xff000000u;
-        const void *lv = px;
-        w->ltex[k] = rhi_texture_create(dev, im->w, im->h, 1, &lv);
+        w->ltex[k] = texpack_texture(dev, px, im->w, im->h, 1);
         free(px);
         return w->ltex[k];
     }
@@ -13276,16 +13274,13 @@ static RhiTexture *text_texture(RhiDevice *dev, World *w, int tex)
     if (i < w->bank.nimg) {   /* the file's rows in the file's order (0x4323b0), A forced to 255 without alpha */
         const TextImage *im = &w->bank.img[i];
         if (!im->px) return NULL;
-        uint32_t *px = malloc((size_t)im->w * im->h * 4);
+        uint32_t *px = text_image_pixels(im);
         if (!px) return NULL;
-        for (int k = 0; k < im->w * im->h; k++) px[k] = im->alpha ? im->px[k] : im->px[k] | 0xff000000u;
-        const void *lv = px;
-        w->ttex[i] = rhi_texture_create(dev, im->w, im->h, 1, &lv);
+        w->ttex[i] = texpack_texture(dev, px, im->w, im->h, 1);
         free(px);
     } else {
         uint32_t pg = i - w->bank.nimg, n = w->bank.page;
-        const void *lv = w->bank.pages + (size_t)pg * n * n;
-        w->ttex[i] = rhi_texture_create(dev, (int)n, (int)n, 1, &lv);
+        w->ttex[i] = texpack_texture(dev, w->bank.pages + (size_t)pg * n * n, (int)n, (int)n, 0);
     }
     return w->ttex[i];
 }
@@ -14306,6 +14301,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     float raw_dt = 0;
     int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
     int hud_layout = -1, hud_size = -1;   /* --hud-layout, --hud-size */
+    int mods = 1;   /* --no-mods */
     int fullscreen = 0, start_full = 0, size_set = 0, msaa_set = 0, vsync_set = 0;
     RhiBackend backend = RHI_BACKEND_AUTO;   /* --renderer */
     float pscroll[PX_MAXLAYER][2];
@@ -14357,6 +14353,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             }
         }
         else if (!wcscmp(a, L"--no-pad")) use_pad = 0;
+        else if (!wcscmp(a, L"--no-mods")) mods = 0;   /* GAME\mods\textures left out (src/texpack.c) */
         else if (!wcscmp(a, L"--pad-press") && i + 1 < argc) {   /* a test: a controller's state */
             if (parse_pad_press(argv[++i], pad_press, &npad_press)) {
                 say_err(L"--pad-press %ls: use S:CONTROL[=V][:D][,..], CONTROL a, b, x, y, lb, rb, back, start, ls, rs, "
@@ -14504,7 +14501,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     }
     if (!level) {
         say_err(L"usage: StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
-                L"                [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150]\n"
+                L"                [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150] [--no-mods]\n"
                 L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models]\n"
                 L"                [--parallax TURN:MOVE[,TURN:MOVE]]\n"
                 L"                [--no-models] [--no-vis] [--vis-pos X,Y,Z] [--vis-dump FILE] [--time S] [--skin-dump FILE]\n"
@@ -14562,6 +14559,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     settings_load(gamedir, !shot && !animlog, size_set ? NULL : &rw, &rh, msaa_set ? NULL : &msaa,
                   vsync_set ? NULL : &vsync, &start_full);
     settings_hud(hud_layout, hud_size);
+    texpack_open(mods && !animlog ? gamedir : NULL);
     /* App+0xc0 and App+0xc4: the progress and the save object outlive the level too */
     SaveProgress keep_game;
     SaveFile keep_save;

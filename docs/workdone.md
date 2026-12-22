@@ -4453,3 +4453,14 @@ what is left of each item is in the ROADMAP. Status at 2026-12-15 (step 159, ver
     - **Checked.** The checks of HUD.md §11: at 4:3, or stretched, every quad equals the previous step's. 60 s logs of the 15
       levels byte-equal to step 193's. Not tried: the KeyFinder in play on a wide screen. The Danish, Norwegian and
       French words that are ours need a native reader. The previous exe is out/b194/prev.exe.
+195. ~~Texture packs (Phase 8).~~
+    Done 2026-12-21 ([docs/TEXTURES.md](TEXTURES.md); src/texpack.c, src/texpack.h, src/pngread.c, src/png.c, src/png.h,
+    src/text.c, src/text.h, src/view.c, src/main.c, build.bat).
+    - **What.** A PNG of any size in the game folder's `mods\textures` replaces a material's frame, a bank's picture or a
+      font page, found by a hash of the original's pixels in its name, as in WoodyRE. `--dump-textures` writes all 928
+      textures once, with a list of their 3,242 uses; `--no-mods` leaves the pack out.
+    - **The reader** (`png_read`) is our own, every kind of PNG, with its own inflate: no library, no system codec.
+    - **Smaller levels** stop at the original's size, since the game has no mipmaps: an unchanged copy draws the original's picture.
+    - **Checked.** The checks of TEXTURES.md §3. 60 s logs of the 15 levels byte-equal to step 194's. Not tried: a pack
+      through a whole game, a texture above 2048 a side in a level. Per-user saves, the item before it, are put off. The
+      previous exe is out/b195/prev.exe.

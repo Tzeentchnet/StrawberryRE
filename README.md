@@ -82,7 +82,8 @@ whose every file is checked against known SHA-1s. Other editions (English-only, 
 **The new engine: an experimental preview, not a game yet.** `StrawberryRE.exe --view LvlMenu` runs the game's own
 menus, levels, scripts, player, NPCs, tools and mini-games, with sound, voices, subtitles, the HUD and the videos,
 through Direct3D 11 or Vulkan, played with the keyboard or an XInput controller. Its options menu also
-sets the graphics, the keys and the controller's buttons. Missing: the cartoon outlines, the shadows, most particles,
+sets the graphics, the keys and the controller's buttons, and it takes texture packs
+([docs/TEXTURES.md](docs/TEXTURES.md)). Missing: the cartoon outlines, the shadows, most particles,
 some objects and camera motions, and there is no checked play-through from start to end. Expect it to look and behave wrong in places. Bug reports are welcome; compare against the original
 before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
 
@@ -92,7 +93,7 @@ before reporting. See [docs/USAGE.md](docs/USAGE.md) §7.
 - **The whole game in the new engine:** every level and mini-game from start to end, saves and progression, an options
   page.
 - **Platforms and quality of life:** DirectInput-only controllers, per-user saves,
-  texture-pack mods, a Linux / Steam Deck build on Vulkan.
+  a Linux / Steam Deck build on Vulkan.
 - **Installer:** `.nrg` images, an optional Start-menu shortcut, game controllers in the original.
 - **Releases:** continuous builds and tagged downloads.
 
@@ -103,6 +104,7 @@ The plan, phase by phase, is in [ROADMAP.md](ROADMAP.md); what is done, with its
 
 - [docs/USAGE.md](docs/USAGE.md): every command and option, the windowed-mode shim, the engine preview, comparing with
   the original
+- [docs/TEXTURES.md](docs/TEXTURES.md): making and using texture packs
 - [docs/BUILDING.md](docs/BUILDING.md): building, the Python and Blender tools, the repository layout
 - [docs/WOODYRE.md](docs/WOODYRE.md): how this project compares with and complements WoodyRE
 - [docs/INSTALL.md](docs/INSTALL.md): what the original setup does, and what the installer does instead

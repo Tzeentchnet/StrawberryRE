@@ -120,6 +120,14 @@ int text_bank_load_level(const wchar_t *path, TextBank *b, char *err, size_t err
     return bank_load(path, b, err, errlen, 0);
 }
 
+uint32_t *text_image_pixels(const TextImage *im)
+{
+    size_t n = (size_t)im->w * im->h;
+    uint32_t *px = malloc(n * 4);
+    for (size_t i = 0; px && i < n; i++) px[i] = im->alpha ? im->px[i] : im->px[i] | 0xff000000u;
+    return px;
+}
+
 void text_bank_free(TextBank *b)
 {
     free(b->data);

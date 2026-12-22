@@ -348,11 +348,12 @@ decompile → document the recipe → port → compare live with the tracer.
       Graphics (resolution, full screen, vsync, antialiasing) and Controls (keys and buttons), in the four languages.
       The game's hint texts name the player's keys, or the controller's buttons: step 193
       ([docs/TEXT.md](docs/TEXT.md) §4.1)*
-- [ ] Per-user saves (`%LOCALAPPDATA%`)
+- [ ] Per-user saves (`%LOCALAPPDATA%`): put off for now (decided 2026-12-21)
 - [x] Widescreen/HUD scaling options. *Done 2026-12-21, step 194 ([docs/HUD.md](docs/HUD.md) §11): the HUD and the menus
       keep their shape on any screen; the HUD's layout (wide, 4:3, stretched) and size (75 to 150 %) in the game's Graphics
       page*
-- [ ] Texture-pack mods (WoodyRE `texpack.c`)
+- [x] Texture-pack mods. *Done 2026-12-21, step 195 (`src/texpack.c`, [docs/TEXTURES.md](docs/TEXTURES.md)): PNGs of any
+      size in `mods\textures`, `--dump-textures` to start from, `--no-mods`*
 - [ ] CI (GitHub Actions: Windows + Linux builds, no data), tagged releases
 - [ ] Linux/Steam Deck build (`build.sh`, SDL2 window/input + the Vulkan backend), with the disc reader working on image
       files
@@ -381,7 +382,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–193 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
+Steps 1–195 are done; their log is in [docs/workdone.md](docs/workdone.md) §7. The playtester's report of
 2026-12-12 (the key did nothing; damaging terrain did not hurt her) was steps 124 and 123, and that of 2026-12-13
 (the planted trees had no collision: the dream plant's leaves) step 130. The report on 0.3.0 (the moving cloud
 before Level_01's gate did not move; the other pickups showed a seed) was step 136, and that on 0.3.1 (she vanished away
@@ -455,7 +456,7 @@ alpha test, the pickups' order, her standing in the air at Level_03's end) was s
 (`0x4043a0` and the pad object `0x484a70`) and feeds them from XInput. Step 191
 added the controls window (`--controls`), which changes the keys and buttons in `general.cfg`, and
 step 192 put them and the graphics in the game's own options menu. Step 193 made the game's hints name the player's
-own keys, or the controller's buttons. Next:
+own keys, or the controller's buttons, step 194 kept the 2D's shape on wide screens, and step 195 added texture packs. Next:
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are

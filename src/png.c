@@ -39,9 +39,9 @@ static void chunk(FILE *f, const char *type, const unsigned char *data, uint32_t
     fwrite(h, 1, 4, f);
 }
 
-int png_write(FILE *f, const void *bgra, int w, int h, size_t pitch)
+static int write_any(FILE *f, const void *bgra, int w, int h, size_t pitch, int alpha)
 {
-    size_t row = (size_t)w * 3 + 1, raw_n = row * h;
+    size_t row = (size_t)w * (alpha ? 4 : 3) + 1, raw_n = row * h;
     unsigned char *raw = malloc(raw_n);
     size_t nblk = (raw_n + 65534) / 65535, z_n = 2 + raw_n + nblk * 5 + 4;
     unsigned char *z = malloc(z_n);
@@ -54,7 +54,10 @@ int png_write(FILE *f, const void *bgra, int w, int h, size_t pitch)
         unsigned char *o = raw + row * y;
         const unsigned char *s = (const unsigned char *)bgra + pitch * y;
         *o++ = 0;
-        for (int x = 0; x < w; x++, s += 4) *o++ = s[2], *o++ = s[1], *o++ = s[0];
+        for (int x = 0; x < w; x++, s += 4) {
+            *o++ = s[2], *o++ = s[1], *o++ = s[0];
+            if (alpha) *o++ = s[3];
+        }
     }
     size_t o = 0;
     z[o++] = 0x78, z[o++] = 0x01;
@@ -74,7 +77,7 @@ int png_write(FILE *f, const void *bgra, int w, int h, size_t pitch)
     unsigned char ihdr[13];
     put_be(ihdr, (uint32_t)w);
     put_be(ihdr + 4, (uint32_t)h);
-    ihdr[8] = 8, ihdr[9] = 2, ihdr[10] = ihdr[11] = ihdr[12] = 0;   /* 8-bit RGB */
+    ihdr[8] = 8, ihdr[9] = alpha ? 6 : 2, ihdr[10] = ihdr[11] = ihdr[12] = 0;   /* 8-bit RGB or RGBA */
     fwrite(sig, 1, 8, f);
     chunk(f, "IHDR", ihdr, 13);
     chunk(f, "IDAT", z, (uint32_t)o);
@@ -83,3 +86,6 @@ int png_write(FILE *f, const void *bgra, int w, int h, size_t pitch)
     free(z);
     return ferror(f) ? -1 : 0;
 }
+
+int png_write(FILE *f, const void *bgra, int w, int h, size_t pitch) { return write_any(f, bgra, w, h, pitch, 0); }
+int png_write_alpha(FILE *f, const void *bgra, int w, int h, size_t pitch) { return write_any(f, bgra, w, h, pitch, 1); }

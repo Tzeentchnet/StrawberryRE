@@ -43,6 +43,7 @@ policy and the zero-install build (`build.bat` with a SHA-256-pinned Zig) are Wo
 | `src/ekovm.c`, `src/ekovm.h` | the same files | the Strawberry VM differences (§3.1), listed in `ekovm.h` |
 | `src/ekorun.c` | the same file | Strawberry's two-pass init |
 | `src/crtrand.h` | the same file | Strawberry seeds with `srand(1)` at each level load |
+| `src/texpack.c` | the file names, folders and kind of hash of its `texpack.c` | our own PNG reader, other hashed pixels, smaller levels only down to the original's size ([TEXTURES.md](TEXTURES.md)) |
 
 **Tools:** `disasm.py`, `funcinfo.py`, `string_refs.py`, `exe_strings.py`, `exe_tables.py` (D3D9/DInput8/DSound/
 DirectShow GUIDs in place of DDraw7/D3D7), `coverage.py`, `ekodisasm.py` (the 65-slot opcode table),
@@ -55,8 +56,8 @@ Strawberry's loaders differ. [ANALYSE.md](ANALYSE.md) has the full tool table wi
 `MESSAGES.md`), [SETUP.md](SETUP.md), [TEXT.md](TEXT.md), the `FORMAT_*.md` notes and
 [PLAYER_MOVE.md](PLAYER_MOVE.md). Each credits WoodyRE where it takes from it.
 
-**Not taken yet:** the platform layer (`plat.h`, `plat_sdl.c`, `pad_sdl.c`) and the texture packs (`texpack.c`).
-Both are planned for Phase 8, for the Linux build, game controllers and mods.
+**Not taken yet:** the platform layer (`plat.h`, `plat_sdl.c`, `pad_sdl.c`), planned for Phase 8 with the
+Linux build.
 
 ## 3. Where the engines differ
 

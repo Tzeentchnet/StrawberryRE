@@ -25,10 +25,11 @@ StrawberryRE.exe --config [DIR] [--mode WxH] [--quality 0-2] [--pad keyboard|ana
 StrawberryRE.exe --controls [DIR]
 StrawberryRE.exe --verify [DIR]
 StrawberryRE.exe --list <image | drive | folder>
+StrawberryRE.exe --dump-textures [DIR]
 StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync] [--fullscreen]
                  [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150]
                  [--renderer d3d11|vulkan] [--debug] [--skip-intro | --intro]
-                 [--no-pad] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]
+                 [--no-pad] [--no-mods] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]
 ```
 
 `StrawberryRE.exe --help` lists them all.
@@ -116,6 +117,9 @@ some shadows, some particles, some objects and some camera motions are missing. 
 - **Wide screens.** The picture shows more at the sides, and the HUD and the menus keep their shape. `--hud-layout wide`
   puts the HUD at the screen's edges, `4:3` in its middle, `stretch` stretches all the 2D as the original does;
   `--hud-size 75|100|125|150` is its size in percent ([HUD.md](HUD.md) §11).
+- **Texture packs.** A PNG of any size in `mods\textures` in the game folder replaces a texture of the game.
+  `--dump-textures` writes all of them to `mods\dump` to start from; `--no-mods` leaves the pack out for one run
+  ([TEXTURES.md](TEXTURES.md)).
 - **Controller.** The first XInput controller connected, at any time: left stick or cross to walk and in the menus,
   right stick for the camera, A to jump and confirm, X to use the dream, B back, LB / RB to change dream, Start to
   pause ([INPUT.md](INPUT.md) §9). The buttons follow `general.cfg`'s joystick table. `--no-pad` ignores it.

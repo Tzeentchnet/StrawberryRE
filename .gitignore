@@ -3,6 +3,8 @@ extract/
 game/
 data/
 StrawData/
+# texture packs and dumps (game art)
+mods/
 *.mdf
 *.mds
 *.iso
