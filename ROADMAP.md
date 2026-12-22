@@ -5,7 +5,7 @@ Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, 
 [jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
 files go into this repository or its releases.
 
-*Working name: StrawberryRE. Status (2026-12-21, version 0.10.0, step 201): Phases 0 and 2 to 4 done, Phases 1, 5 and 6 done
+*Working name: StrawberryRE. Status (2026-12-21, version 0.10.0, step 202): Phases 0 and 2 to 4 done, Phases 1, 5 and 6 done
 apart from the small items below, Phase 7 (the whole game, checked from start to end) in progress, Phase 8 in progress
 (Linux is the big item left). Everything finished, with its findings and the step-by-step log, is in
 [docs/workdone.md](docs/workdone.md). Assessment date: 2026-12-02.*
@@ -244,11 +244,13 @@ without the logic that moves it: `--view LvlMenu` plays from the logos to the en
 first minute or two; the bugs that stop a player were found by playing. Left, in this order:
 
 1. **Nothing the scripts ask for is dropped.** Every message without a handler is told on the console ("dropped message ...") and
-   by `tools/msgaudit.py` for all 16 levels at once ([docs/VM.md](docs/VM.md) §6.1; step 201). Left:
-   - [ ] message 90, the camera zones that force scenery shown or hidden: 39 sends on Level_01, Level_04, MG_01, MG_03, MG_05
-         and MG_06 ([docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md) §2.1). It changes the frame's lists, so it needs
-         its own comparison with the original
-   - [ ] the kinds and sub-ids inside a message that are not ported (122's kind 1 on Level_04, Level_06 and the Garden)
+   by `tools/msgaudit.py` for all 16 levels at once ([docs/VM.md](docs/VM.md) §6.1; step 201). None is left since step 202 (the
+   camera zones of message 90). Left:
+   - [ ] the kinds and sub-ids inside a message that are not ported. Known: 122's kind 1 ([docs/SOFT_PRESS.md](docs/SOFT_PRESS.md)
+         §1), a body of its own (`0x4adf50` to `0x4b2040`) for 11 props: the Garden's 2, Level_04's 46 to 48, 62 and 63,
+         Level_06's 304 to 308
+   - [ ] where the eye has no `.vis` entry the original draws only what a camera zone shows, the port every batch
+         ([docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md) §2.1): whether play gets there
 2. **The frame's length: decided 2026-12-21, the fixed 0.01 s step stays** (§7.2 item 5). The play-throughs below are done on it.
 3. [ ] **A scripted run of each level's key points to its own end** (message 1076; the Garden's 1078), at difficulties 0 and 4, so
        that a later change can be checked again without playing. The test options are there: `--set-pos`, `--press`,
@@ -331,7 +333,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 The order of work is Phase 7's list. Not needed for it, and not to hold it up: §7.2's items 1 to 4, the Linux build,
 and the small items left of Phases 1, 3, 4 and 8.
 
-Steps 1–201 are done; their log is in [docs/workdone.md](docs/workdone.md) §7.
+Steps 1–202 are done; their log is in [docs/workdone.md](docs/workdone.md) §7.
 
 ### 7.1 To be tried
 

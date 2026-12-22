@@ -131,21 +131,43 @@ On Garden this model (identity, plus the 101 pairs at the instances' floor group
 table read live after the first frame. Level_05, Level_06, MG_02 and MG_04 open nothing, so there each floor group draws
 only its own group.
 
-**Message 90 [zone, x, kind]** (`0x43b19b`; read 2026-12-21, **not ported**): a camera zone. Each send adds a record {kind,
-target, next} to the zone object's list (`[0x4efd80]+0xd8` + 4 × its slot). Each frame `0x41c150` takes the zones among the
-objects of the eye's cell (`0x41c090`), and those with the eye inside one of their volumes (`0x437cb0`) make their records count for
-that frame:
+**Message 90 [zone, x, kind]** (`0x43b19b`; ported in step 202: `zones_at`, `cull_world` and `zones_list` in `src/view.c`): a
+camera zone. Each send puts a record {kind, target, next} at the head of the zone object's list (`[0x4efd80]+0xd8` + 4 × its
+slot). Each frame `0x41c150` takes the zones among the `.col` refs of the eye's cell (`0x41c090`: a record, kind 1, volume
+nodes; each once), poses each through its slot 3, and those with the eye inside one of their volumes (`0x437cb0`) make their
+records count for that frame. Each counting record goes to the head of the list `0x4efc68`:
 
 | kind | target | effect |
 |---|---|---|
-| 0 | x | listed (`0x41c300`; its case `0x41c4ea` not read in full) |
+| 0 | x | listed, when it has a floor group (`0x41c4ea`) |
 | 1 | x's floor group | drawn |
 | 2 | x's floor group | drawn, with every object standing on it |
 | 3 | x | hidden: stamped as listed before the lists are made (`0x41c2a0`) |
 | 4 | x's floor group | hidden, the same way |
 
-Kinds 3 and 4 run before `0x4147b0`, 0 to 2 after it. The scripts send 39: Level_01 3, Level_04 6, MG_01 6, MG_03 5, MG_05 13,
-MG_06 6.
+The target of kinds 1, 2 and 4 is x's floor group when the message comes; without one the message does nothing. Kinds 3 and 4
+run before `0x4147b0` (`0x41c2a0`), 0 to 2 after it (`0x41c300`): a shown group goes to the head of `gel+0x38`, a shown object to
+the head of `gel+0x44` and through its cull. A group hidden by kind 4 keeps its viewport bit, so its sectors are still walked for
+the objects that stand on other groups.
+
+**A listed object is not yet drawn.** Both culls (`0x4357d3`, `0x466494`) drop it unless the group of its `+0x18` has the
+viewport's bit, or that of `+0x80` (message 93) is in the frame's list with it. For the objects of `0x4147b0` that always holds;
+for kind 0 it is what decides (`Obj.dark`). So MG_05's zone 409 lists 120 to 123, and the two with a message 93 (122, 123) show
+from more floor groups. A model with neither mesh nor hull nodes passes without the test (MG_01's and MG_06's 2 to 7).
+
+The scripts send 39: Level_01 3, Level_04 6, MG_01 6, MG_03 5, MG_05 13, MG_06 6. On MG_05 zones 408 and 412 show the room behind
+the corridor's door; without them the corridor ended in a hole.
+
+**Checked** (2026-12-21, `out/b202`): the original's eye point was overwritten at `0x402722` with 240 points in and around the 16
+zones, one a frame, and the groups, records and list read at `0x402768`; the port looked from the same points at the same VM times.
+116 of them are in a zone. The floor group and the entry agree at all 240 and the batches, in order, at the 203 with an entry; the
+objects listed at 235. The other 5 come from the original's earlier points (each poses and relinks what it lists): with the
+original held at one point from the level's start, 4 points tried, 3 of the 5 among them, gave the port's list. At one of the
+points, on a zone's top face, the last bit decides, so the volume test now computes as the exe does, for her volumes too.
+In the picture, MG_05 at 35.5 s inside zone 408 has the original's batches, and one NPC less in its list (her place on the track
+differs).
+
+Not as the original: at an eye with no `.vis` entry it draws only the groups a zone shows; the viewer draws every batch.
 
 ### 2.2 Check
 

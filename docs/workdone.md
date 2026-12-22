@@ -479,7 +479,7 @@ played and checked from start to end. None of the five is finished. Most of the 
 "the game drawn in `--view`", because the renderer cannot be checked against the original without the logic that
 moves what it draws. `StrawberryRE.exe --view LvlMenu` therefore already plays the game from its logos to its end
 with the keyboard ([USAGE.md](USAGE.md) §7). This section records, item by item, what of Phase 7 that work covers;
-what is left is in the ROADMAP. Status at 2026-12-21 (step 201, version 0.10.0).
+what is left is in the ROADMAP. Status at 2026-12-21 (step 202, version 0.10.0).
 
 - (partly done) **1. Boot flow.** *The logo videos, then the story videos 10 and 20, skippable (Phase 6,
   [docs/VIDEO.md](VIDEO.md)). The menus: the language page and the main menu (step 50), the front end (51), the pause
@@ -4695,3 +4695,15 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
     - **Not checked.** Level_07's skip (not reached in 40 s runs with the button held); MG_02's 1082; the exit from a Garden
       entered out of a story level; anything by ear. None of the new pictures was compared with one of the original.
       The previous exe is out/b201/prev.exe.
+202. ~~Message 90, the camera zones (Phase 7 item 1): the last message the port dropped.~~
+    Done 2026-12-21 ([FORMAT_COL_VIS_LIT.md](FORMAT_COL_VIS_LIT.md) §2.1, [VM.md](VM.md) §6.1; src/view.c).
+    - **What it does.** While the eye is in one of a zone's volumes, scenery is shown or hidden whatever the `.vis` data says. On
+      MG_05 the corridor ended in a hole where the door and the room behind it are.
+    - **Also.** A listed object whose floor group, or message 93's, is not seen is not drawn (the culls' mask). The volume test,
+      her volumes' too, computes in the exe's floats and order; the inverse in doubles is gone.
+    - **Checked.** 240 points in and around the 16 zones, the original's eye put there: the batches equal at the 203 with a
+      `.vis` entry, the lists at 235; the rest from the original's earlier points (FORMAT_COL_VIS_LIT.md §2.1). Step 201's
+      build has other lists at 31 of the 75 points on MG_01, MG_03 and MG_06. 60 s logs: 12 levels byte-equal to step 201's,
+      MG_01 and MG_06 but for the new ZONE line; MG_05 differs from 35.03 s, where its camera enters zone 408.
+    - **Not checked.** The pictures of the zones other than MG_05's 408, 412; a whole ride. Tools: out/b202 (zorig.py, zhold.py,
+      zcmp.py). The previous exe is out/b202/prev.exe.

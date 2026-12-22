@@ -215,6 +215,8 @@ typedef struct {
     uint8_t gone;            /* +8 bit 0x40: faded past 0.9 (clear_tick_all); the floor and wall queries skip it */
     uint8_t moves;           /* +8 bit 0x20, as far as ported: the dream plant (0x46c9b5) and its leaves (360); dyn_list */
     int drawn;               /* +8 bit 0x80 this frame */
+    uint8_t dark;            /* listed, but neither its floor group nor floor2's is seen in this frame: the culls drop it
+                              * (0x4357d3, 0x466494). Only a camera zone (message 90, kind 0) lists such an object */
     uint8_t late;            /* +0x9c = 0x4d62ec (messages 372, 426, 455): 0x443014 links its render blocks into that
                               * list, which 0x40adf0 draws last, after clearing the depth (draw_models) */
     AnimCtl *ctl;           /* the class's animation controller (types 1, 100, 101), NULL = none */
@@ -355,6 +357,11 @@ static float press_value(int code)
     return code == ACT_LEFT || code == ACT_UP || code == ACT_RSTICK || code == ACT_RSTICK + 2 ? -1.0f : 1.0f;
 }
 
+/* message 90 [zone, x, kind] (0x43b19b): while the eye is in one of zone's volumes, x is shown or hidden: 0 = x listed,
+ * 1 = its floor group drawn, 2 = that and every object standing on it listed, 3 = x hidden, 4 = its floor group hidden.
+ * target: x's slot (0, 3) or its floor group when the message came (1, 2, 4) */
+typedef struct { int32_t zone, target; uint32_t kind; } ZoneRec;
+
 typedef struct { int ok; float eye[3], f[3], fov; } CamAt;   /* a camera holder's place, for the draw between two ticks */
 
 typedef struct {
@@ -364,7 +371,12 @@ typedef struct {
     Obj *obj;                /* per object slot (Ins.nslots) */
     int32_t *head;           /* per sector: its first object, -1 = none; one list when there is no .gel */
     uint32_t *sect;          /* scratch: the sectors 0x4147b0 walks this frame */
-    uint8_t *gmark;          /* scratch: per .gel group, in this frame's group list */
+    uint8_t *gmark;          /* scratch: per .gel group of this frame, 1 = in the group list (its stamp +0), 2 = seen
+                              * from the viewport (its bit in +4), 4 = put in the list by a camera zone */
+    ZoneRec zrec[64];        /* message 90's records in the order they came ([0x4efd80]+0xd8 heads each zone's) */
+    int nzrec;
+    int zlog[2];             /* the last ZONE line's records and first zone */
+    int zon[64], nzon;       /* 0x4efc68: the records that count in this frame, in its order (zones_at) */
     int32_t *listed;         /* this frame's object list (gel+0x44), in the original's order */
     uint32_t *tick_order;    /* scratch: the slots in class_tick's order */
     uint32_t nlisted, nhead, stamp;
@@ -1946,6 +1958,7 @@ static int obj_setup(World *w)
     w->col_contact = -1;
     w->sbox = -1;
     w->nalways = 0;
+    w->nzrec = w->nzon = w->zlog[0] = 0;
     for (int k = 0; k < 6; k++) w->friends[k] = -1;
     w->nfriend = 0;
     w->her_model = w->her_inst = -1;
@@ -2331,7 +2344,6 @@ static int obj_clock(World *w, int32_t slot, float now);
 static int obj_bit20(const World *w, int32_t slot);
 /* the pickup classes' slot 3 is a stub (0x402ff0, ret 4): a call through it poses nothing */
 static int slot3_stub(uint32_t type) { return type == 20 || type == 21 || (type >= 23 && type <= 26); }
-static int mat34_inverse(const Mat34 *a, Mat34 *o);
 static int obj_scale(const World *w, const Obj *o, float s[3]);
 static void mat34_inverse_scaled(const Mat34 *a, const float sc[3], Mat34 *o);
 static void obj_base(const World *w, const Obj *o, Mat34 *base);
@@ -3291,8 +3303,7 @@ static void player_contacts(World *w)
  * original's order (the x87 at 24 bits) */
 /* 0x4a9e60's general path (its scales unequal: 0x4b6ef0 passes 1, 2, 3) at the game's 24-bit x87, so in floats: the
  * inverse by cofactors, the six products of the last two columns first, the reciprocal of the determinant (0 for a
- * zero determinant), then the translation from the inverse's entries. mat34_inverse keeps doubles, which the
- * original never has */
+ * zero determinant), then the translation from the inverse's entries. */
 static void mat34_inverse_x87(const Mat34 *a, Mat34 *o)
 {
     const float (*m)[4] = a->m;
@@ -9302,28 +9313,23 @@ static void soft_tick_all(World *w, float dt)
 
 static void obj_pose(World *w, const Obj *o, float now, int *anim, float *frame);
 
-static int mat34_inverse(const Mat34 *a, Mat34 *o)
+/* pt in the v-th volume of the object, whose nodes are posed into w->pose: behind every face in the node's frame. In
+ * floats in the order of 0x437d1d and 0x438076 (the x87 at 24 bits), which decides a point on a face */
+static int vol_holds(World *w, const Obj *o, uint32_t v, const float pt[3])
 {
-    const float (*m)[4] = a->m;
-    double c00 = (double)m[1][1] * m[2][2] - (double)m[1][2] * m[2][1];
-    double c01 = (double)m[1][2] * m[2][0] - (double)m[1][0] * m[2][2];
-    double c02 = (double)m[1][0] * m[2][1] - (double)m[1][1] * m[2][0];
-    double det = m[0][0] * c00 + m[0][1] * c01 + m[0][2] * c02;
-    if (fabs(det) < 1e-12) return -1;
-    double inv[3][3] = {
-        { c00, (double)m[0][2] * m[2][1] - (double)m[0][1] * m[2][2], (double)m[0][1] * m[1][2] - (double)m[0][2] * m[1][1] },
-        { c01, (double)m[0][0] * m[2][2] - (double)m[0][2] * m[2][0], (double)m[0][2] * m[1][0] - (double)m[0][0] * m[1][2] },
-        { c02, (double)m[0][1] * m[2][0] - (double)m[0][0] * m[2][1], (double)m[0][0] * m[1][1] - (double)m[0][1] * m[1][0] },
-    };
-    for (int r = 0; r < 3; r++) {
-        double t = 0;
-        for (int c = 0; c < 3; c++) {
-            o->m[r][c] = (float)(inv[r][c] / det);
-            t += inv[r][c] / det * m[c][3];
-        }
-        o->m[r][3] = (float)-t;
-    }
-    return 0;
+    const InsModel *md = &w->ins.model[o->model];
+    const InsNode *n = &md->node[md->volnode[v] - 1];
+    Mat34 inv;
+    float sc[3], q[3];
+    obj_scale(w, o, sc);
+    mat34_inverse_scaled(&w->pose[md->volnode[v]], sc, &inv);
+    for (int r = 0; r < 3; r++)
+        q[r] = ((inv.m[r][2] * pt[2] + inv.m[r][1] * pt[1]) + inv.m[r][0] * pt[0]) + inv.m[r][3];
+    uint32_t k = 0;
+    while (k < n->nface &&
+           !(((n->face[k][2] * q[2] + n->face[k][1] * q[1]) + n->face[k][0] * q[0]) + n->face[k][3] > 0))
+        k++;
+    return k == n->nface;
 }
 
 /* One owner's volumes about pt for an actor: the player's slot 20 (0x437fd0, or 0x464f40 for the pickup classes; perso:
@@ -9348,20 +9354,7 @@ static void obj_volume(World *w, EkoVM *vm, Obj *o, const float pt[3], uint32_t 
         obj_pose(w, o, now, &anim, &frame);
     }
     for (uint32_t v = 0; v < md->nvol; v++) {
-        const InsNode *n = &md->node[md->volnode[v] - 1];
-        Mat34 inv;
-        int inside = 0;
-        if (!stale) {
-            if (mat34_inverse(&w->pose[md->volnode[v]], &inv)) continue;
-            float q[3];
-            for (int r = 0; r < 3; r++)
-                q[r] = inv.m[r][0] * pt[0] + inv.m[r][1] * pt[1] + inv.m[r][2] * pt[2] + inv.m[r][3];
-            uint32_t k = 0;
-            while (k < n->nface &&
-                   !(n->face[k][0] * q[0] + n->face[k][1] * q[1] + n->face[k][2] * q[2] + n->face[k][3] > 0))
-                k++;
-            inside = k == n->nface;
-        }
+        const int inside = !stale && vol_holds(w, o, v, pt);
         int had = eko_vol_has_actor_f1(vm, in->vol[v], actor);
         if (perso) {
             if (inside && had) eko_vol_perso_in(vm, in->vol[v], actor);
@@ -10692,7 +10685,7 @@ static void vip_start(World *w, EkoVM *vm, const EkoMsg *m);
 typedef struct { uint16_t lo, hi; int16_t t0, t1; } MsgTaker;
 static const MsgTaker k_msg_sent[] = {
     { 1, 5, -1, -1 }, { 7, 8, -1, -1 }, { 10, 12, -1, -1 }, { 17, 17, -1, -1 }, { 21, 21, -1, -1 }, { 23, 25, -1, -1 },
-    { 30, 30, -1, -1 }, { 60, 60, -1, -1 }, { 65, 65, -1, -1 }, { 91, 95, -1, -1 }, { 115, 115, -1, -1 },
+    { 30, 30, -1, -1 }, { 60, 60, -1, -1 }, { 65, 65, -1, -1 }, { 90, 95, -1, -1 }, { 115, 115, -1, -1 },
     { 122, 123, -1, -1 }, { 300, 300, 20, 27 }, { 302, 302, 100, 102 }, { 304, 304, 50, 50 }, { 305, 305, 24, 26 },
     { 310, 311, 1, 1 }, { 315, 315, 5, 5 }, { 316, 316, 1, 1 }, { 320, 321, -1, -1 }, { 325, 325, 1, 1 },
     { 330, 330, 1, 1 }, { 330, 330, 350, 350 }, { 331, 339, 1, 1 }, { 340, 340, 11, 11 }, { 345, 345, 11, 11 },
@@ -11588,6 +11581,20 @@ static void script_drain(World *w, Script *sc)
             else if (m->args[1] == 4 && m->nargs >= 4)
                 soft_param(o->soft, m->args[2], (int32_t)m->args[3]);
             break;
+        case 90: {   /* [zone, x, kind] (0x43b19b): a camera zone's record (ZoneRec, zones_at) */
+            const uint32_t kind = m->nargs >= 3 ? m->args[2] : 5;
+            if (kind > 4 || !b || !w->have_vis) break;
+            const int32_t target = kind == 0 || kind == 3 ? (int32_t)(m->args[1] & 0xffffff) : b->floor;
+            if (target < 0) break;   /* 0x43b239: no floor group under x */
+            int k = 0;   /* the same record again changes nothing */
+            while (k < w->nzrec && !(w->zrec[k].zone == (int32_t)slot && w->zrec[k].target == target &&
+                                     w->zrec[k].kind == kind))
+                k++;
+            if (k == w->nzrec && k < (int)(sizeof w->zrec / sizeof w->zrec[0]))
+                w->zrec[w->nzrec++] = (ZoneRec){ (int32_t)slot, target, kind };
+            sc->vis_applied++;
+            break;
+        }
         case 91: case 92: case 95:
             if (!w->have_vis || !b || o->floor < 0 || b->floor < 0) break;
             if (m->id == 91) vis_hide(&w->vis, o->floor, b->floor);
@@ -12806,16 +12813,83 @@ static void script_run(World *w, Script *sc, int32_t t)
     }
 }
 
+/* 0x41c150: message 90's records that count for the eye at p, into w->zon in the order of 0x4efc68. The zones are the
+ * objects with a record and a volume that the .col refs of p's cell name (0x41c090), each once; each is posed by its
+ * slot 3 (tick; the draw between two ticks leaves the state alone), and with p in one of its volumes (0x437cb0) its
+ * records, the newest first, go one by one to the list's head. --anim-log: ZONE t slot.. when the zones change */
+static void zones_at(World *w, const float p[3], float now, int tick)
+{
+    w->nzon = 0;
+    if (!w->nzrec || !w->obj || !w->pose || !w->astate) return;
+    int32_t cell = gel_cell_at(&w->gel, p), zone[64];
+    int nz = 0, n = 0;
+    if (cell < 0 || (uint32_t)cell >= w->gel.ncell) return;
+    const GelCell *cl = &w->gel.cell[cell];
+    for (uint32_t k = 0; k < cl->nref; k++) {
+        const int32_t i = (int32_t)(cl->ref[k] & 0xffff);
+        int r = 0, j = 0;
+        while (r < w->nzrec && w->zrec[r].zone != i) r++;
+        while (j < nz && zone[j] != i) j++;
+        if (r == w->nzrec || j < nz || w->obj[i].model < 0 || !w->ins.model[w->obj[i].model].nvol) continue;
+        zone[nz++] = i;   /* at most one a record */
+    }
+    for (int k = 0; k < nz; k++) {
+        const Obj *o = &w->obj[zone[k]];
+        const InsModel *md = &w->ins.model[o->model];
+        int anim, inside = 0;
+        float frame;
+        if (tick && !slot3_stub(o->type)) obj_clock(w, zone[k], now);
+        if (tick) obj_pose(w, o, now, &anim, &frame);
+        else pose_apart(w, o, now, &anim, &frame);
+        for (uint32_t v = 0; v < md->nvol && !inside; v++) inside = vol_holds(w, o, v, p);
+        for (int r = w->nzrec - 1; r >= 0 && inside; r--)
+            if (w->zrec[r].zone == zone[k]) w->zon[n++] = r;
+    }
+    for (int a = 0, b = n - 1; a < b; a++, b--) {
+        const int t = w->zon[a];
+        w->zon[a] = w->zon[b], w->zon[b] = t;
+    }
+    w->nzon = n;
+    const int first = n ? w->zrec[w->zon[0]].zone : -1;
+    if (tick && w->animlog && w->vm && (n != w->zlog[0] || (n && first != w->zlog[1]))) {
+        w->zlog[0] = n, w->zlog[1] = first;
+        fprintf(w->animlog, "ZONE %d", w->vm->time);
+        for (int k = 0; k < n; k++)
+            if (!k || w->zrec[w->zon[k]].zone != w->zrec[w->zon[k - 1]].zone)
+                fprintf(w->animlog, " %d", w->zrec[w->zon[k]].zone);
+        fputc(10, w->animlog);
+    }
+}
+
 /* The batches of this frame: those the .vis entry under pos names (0x4143c0, 0x4147b0, then the walk of 0x40b1ff),
- * or all of them without .vis data or when pos has no entry. Returns the entry, NULL when every batch is drawn */
-static const VisEntry *cull_world(World *w, const float pos[3], int32_t *sector, int32_t *floor)
+ * without those a camera zone hides (0x41c2a0) and with those one shows, at the list's head (0x41c300); or all of them
+ * without .vis data or when pos has no entry. Returns the entry, NULL when every batch is drawn. gmark is left as
+ * 0x4147b0 leaves the groups, the zones' own marked 4, for obj_list */
+static const VisEntry *cull_world(World *w, const float pos[3], int32_t *sector, int32_t *floor, float now, int tick)
 {
     const VisEntry *e = w->have_vis ? vis_entry(&w->gel, &w->vis, pos, sector, floor) : NULL;
+    if (w->have_vis) zones_at(w, pos, now, tick);
+    if (w->gmark) memset(w->gmark, 0, w->gel.ngroup);
     if (e) {
         uint32_t n = vis_groups(&w->gel, &w->vis, e, *floor, w->list);
         w->nlist = 0;
+        for (uint32_t i = 0; i < n && w->gmark; i++) w->gmark[w->list[i]] = 3;
+        for (int k = 0; k < w->nzon && w->gmark; k++) {   /* stamped before the walk: only its viewport bit is set */
+            const ZoneRec *z = &w->zrec[w->zon[k]];
+            if (z->kind == 4 && (uint32_t)z->target < w->gel.ngroup) w->gmark[z->target] &= ~1;
+        }
         for (uint32_t i = 0; i < n; i++)
-            if (w->list[i] < w->sts.nbatch) w->list[w->nlist++] = w->list[i];
+            if (w->list[i] < w->sts.nbatch && (!w->gmark || (w->gmark[w->list[i]] & 1)))
+                w->list[w->nlist++] = w->list[i];
+        for (int k = 0; k < w->nzon && w->gmark; k++) {
+            const ZoneRec *z = &w->zrec[w->zon[k]];
+            const uint32_t g = (uint32_t)z->target;
+            if ((z->kind != 1 && z->kind != 2) || g >= w->gel.ngroup || g >= w->sts.nbatch || (w->gmark[g] & 5)) continue;
+            w->gmark[g] |= 4;
+            memmove(w->list + 1, w->list, w->nlist * sizeof *w->list);
+            w->list[0] = g;
+            w->nlist++;
+        }
         return e;
     }
     for (w->nlist = 0; w->nlist < w->sts.nbatch; w->nlist++) w->list[w->nlist] = w->nlist;
@@ -13059,8 +13133,40 @@ static int cull_view(World *w, Obj *o, const CullView *cv)
     if ((md->nmesh || md->nhull) && (sphere ? !slot3_stub(o->type) : md->bbox >= 1 && md->bbox <= md->nnode)) {
         if (is_cloud(o->type)) cloud_tap(w, (uint32_t)(o - w->obj));   /* 0x4355dd: its slot 3 (1) counts */
         obj_clock(w, (int32_t)(o - w->obj), cv->now);
+        if (o->dark) return 0;
     }
     return 1;
+}
+
+static void list_put(World *w, int32_t i, const CullView *cv)   /* 0x414949: i joins the frame's list, then its cull */
+{
+    Obj *o = &w->obj[i];
+    o->stamp = w->stamp;
+    o->drawn = 0;
+    w->listed[w->nlisted++] = i;
+    if (cv && o->model >= 0) o->drawn = obj_bit20(w, i) || cull_view(w, o, cv);   /* +8 bit 0x80 (slot 7) */
+}
+
+/* 0x41c300: what the camera zones show, after the walk of the sectors */
+static void zones_list(World *w, const CullView *cv)
+{
+    for (int k = 0; k < w->nzon; k++) {
+        const ZoneRec *z = &w->zrec[w->zon[k]];
+        if (z->kind == 0) {
+            Obj *o = (uint32_t)z->target < w->ins.nslots ? &w->obj[z->target] : NULL;
+            if (!o || o->model < 0 || o->stamp == w->stamp || o->floor == -1) continue;
+            o->dark = !(w->gmark[o->floor] & 2) && !(o->floor2 >= 0 && (w->gmark[o->floor2] & 3) == 3);
+            list_put(w, z->target, cv);
+        } else if ((z->kind == 1 || z->kind == 2) && (uint32_t)z->target < w->gel.ngroup) {
+            w->gmark[z->target] |= 3;
+            for (uint32_t i = 0; i < w->ins.nslots && z->kind == 2; i++) {
+                Obj *o = &w->obj[i];
+                if (o->model < 0 || o->stamp == w->stamp || o->floor != z->target) continue;
+                o->dark = 0;
+                list_put(w, (int32_t)i, cv);
+            }
+        }
+    }
 }
 
 static void obj_list(World *w, const VisEntry *e, int32_t floor, const CullView *cv)
@@ -13069,12 +13175,15 @@ static void obj_list(World *w, const VisEntry *e, int32_t floor, const CullView 
     w->stamp++;
     w->nlisted = 0;
     if (!w->obj) return;
-    if (e) {
-        memset(w->gmark, 0, w->gel.ngroup);
-        for (uint32_t i = 0; i < w->nlist; i++) w->gmark[w->list[i]] = 1;
+    for (int k = 0; k < w->nzon; k++) {   /* 0x41c2d9: stamped as listed already, so nothing below lists it */
+        const ZoneRec *z = &w->zrec[w->zon[k]];
+        if (z->kind == 3 && (uint32_t)z->target < w->ins.nslots)
+            w->obj[z->target].stamp = w->stamp, w->obj[z->target].drawn = 0;
+    }
+    if (e)
         ns = vis_sectors(&w->gel, &w->vis, e, floor, w->sect);
-    } else if (w->have_vis)
-        return;   /* an eye with no .vis entry: 0x4145f0 keeps the lookup's 0 (0x4143c0) and 0x4147b0 lists nothing
+    else if (w->have_vis)
+        ns = 0;   /* an eye with no .vis entry: 0x4145f0 keeps the lookup's 0 (0x4143c0) and 0x4147b0 lists nothing
                    * (Level_05's (0, 0, 0) before the camera's first motion: an empty list, out/b170/py/ltr.py) */
     else
         for (ns = 0; ns < w->nhead; ns++) w->sect[ns] = ns;
@@ -13082,12 +13191,11 @@ static void obj_list(World *w, const VisEntry *e, int32_t floor, const CullView 
         for (int32_t i = w->head[w->sect[k]], nx; i != -1; i = nx) {
             Obj *o = &w->obj[i];
             nx = o->next;   /* read before the cull, whose clock can move o to a sector's head (obj_clock) */
-            if (o->stamp == w->stamp || o->floor == -1 || (e && !w->gmark[o->floor])) continue;
-            o->stamp = w->stamp;
-            o->drawn = 0;
-            w->listed[w->nlisted++] = i;
-            if (cv && o->model >= 0) o->drawn = obj_bit20(w, i) || cull_view(w, o, cv);   /* +8 bit 0x80 (slot 7) */
+            if (o->stamp == w->stamp || o->floor == -1 || (e && !(w->gmark[o->floor] & 1))) continue;
+            o->dark = 0;
+            list_put(w, i, cv);
         }
+    zones_list(w, cv);
     for (uint32_t a = 0, b = w->nlisted; a + 1 < b; a++, b--) {
         int32_t t = w->listed[a];
         w->listed[a] = w->listed[b - 1];
@@ -13111,7 +13219,7 @@ static void tick_list(World *w)
                                                           * 0x4026a0's point at 0x402722 on Level_04 until the walk
                                                           * after the VM's tick at 10 (out/b170/py/ltr.py) */
     int32_t sect = -1, floor = -1;
-    const VisEntry *e = cull_world(w, at, &sect, &floor);
+    const VisEntry *e = cull_world(w, at, &sect, &floor, w->vm ? vm_now(w, w->vm->time) : 0, 1);
     /* the list's cull with camera 0's view (its holder, as the window draws it) at the original's 640 x 480 (the
      * shots' frustum (P00, P11) = (1.428, 1.904)) or the window's wider picture; only the free eye's point without it */
     CullView cv = { .now = w->vm ? vm_now(w, w->vm->time) : 0, .eye = at };
@@ -13571,7 +13679,7 @@ static int obj_cull(World *w, Obj *o, const Mat4 *vp, float xs, float ys, const 
     o->fade = 0;
     if (o->type == 11 && o->crate && o->crate->state == 1) return 1;   /* 0x4701c0: flying, +0x7c = 0 and drawn */
     if (cr > 0) {
-        if (!in_frustum(vp, xs, ys, md->inst[o->inst].pos, cr)) return 0;
+        if (!in_frustum(vp, xs, ys, md->inst[o->inst].pos, cr) || o->dark) return 0;
         if ((md->nmesh || md->nhull) && !slot3_stub(o->type))   /* 0x4664dd: in view, slot 3 (1) */
             obj_clock(w, (int32_t)(o - w->obj), now);
         if (!distance_cut(w, o, eye)) return 0;
@@ -13614,7 +13722,7 @@ static int obj_cull(World *w, Obj *o, const Mat4 *vp, float xs, float ys, const 
          * shadow of its own kind (+0x128 bit 0) */
         if (o->sph == 0 && st->speed == 0 && !obj_bit20(w, slot) && !o->pc_no && !(o->look & 1)) o->sph = 1;
     }
-    if (!in_frustum(vp, xs, ys, o->center, o->radius) || !distance_cut(w, o, eye)) return 0;
+    if (!in_frustum(vp, xs, ys, o->center, o->radius) || o->dark || !distance_cut(w, o, eye)) return 0;
     obj_clock(w, slot, now);   /* 0x435897: slot 3 (1) when not posed in this frame (a kept sphere's object) */
     return 1;
 }
@@ -15806,7 +15914,7 @@ next_level:
 
         int32_t vsect = -1, vfloor = -1;
         const float *vis_at = have_vispos ? vispos : eye;
-        const VisEntry *ve = cull_world(&w, vis_at, &vsect, &vfloor);
+        const VisEntry *ve = cull_world(&w, vis_at, &vsect, &vfloor, sc.vm ? sc.vm->time * 0.01f : 0, !w.lists);
         if (visdump && frame == 2) dump_vis(visdump, &w, vis_at, ve, vsect, vfloor);
 
         rhi_begin_frame(dev);

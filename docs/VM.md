@@ -589,11 +589,11 @@ A message that reaches no handler does nothing, in the original as in the port, 
 does not happen. `src/view.c` has two tables, `k_msg_sent` (SEND) and `k_msg_now` (SENDNOW): the ids the port handles and the
 class (message 1200's type) of the object they go to. Whatever is in neither is told once per level, id and class:
 
-    dropped message 90 at 0.00 s of MG_01: not ported; 0x1000204 0x2 0x0
+    dropped message 90 at 0.00 s of MG_01: not ported; 0x1000204 0x2 0x0      (until step 202)
 
 `python tools/msgaudit.py` sets every send of the 16 levels against the same tables, without running anything. A new handler
-needs its line there. Neither looks inside a message: a kind or sub-id that a handler passes over is not told. Since step 201 only
-90 is left ([FORMAT_COL_VIS_LIT.md](FORMAT_COL_VIS_LIT.md) §2.1). 1010 (122 sends) is a debug print through the empty `0x42de10`.
+needs its line there. Neither looks inside a message: a kind or sub-id that a handler passes over is not told. Since step 202 none
+is left. 1010 (122 sends) is a debug print through the empty `0x42de10`.
 
 ## 7. Engine → VM entry points
 
