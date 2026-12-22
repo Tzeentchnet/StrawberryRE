@@ -5,7 +5,7 @@ Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, 
 [jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
 files go into this repository or its releases.
 
-*Working name: StrawberryRE. Status (2026-12-21, version 0.10.0, step 200): Phases 0 and 2 to 4 done, Phases 1, 5 and 6 done
+*Working name: StrawberryRE. Status (2026-12-21, version 0.10.0, step 201): Phases 0 and 2 to 4 done, Phases 1, 5 and 6 done
 apart from the small items below, Phase 7 (the whole game, checked from start to end) in progress, Phase 8 in progress
 (Linux is the big item left). Everything finished, with its findings and the step-by-step log, is in
 [docs/workdone.md](docs/workdone.md). Assessment date: 2026-12-02.*
@@ -236,19 +236,57 @@ The port plays every sound event that the original's classes send. Left:
 
 - [ ] The DirectSound 3D pan is approximated, without doppler and cones ([docs/SOUND.md](docs/SOUND.md) §10, §11)
 
-### Phase 7: Game logic (the long one)
+### Phase 7: The whole game in the new engine
 
-In progress. Nearly all of it was ported under Phase 5, since the picture cannot be checked without the logic that moves it:
-`--view LvlMenu` plays from the logos to the end of the game. [docs/workdone.md](docs/workdone.md) Phase 7 lists what
-each item covers. Nobody has yet played it from start to end and checked it. Left:
+In progress, and the main goal now. Nearly all of the game logic was ported under Phase 5, since the picture cannot be checked
+without the logic that moves it: `--view LvlMenu` plays from the logos to the end of the game.
+[docs/workdone.md](docs/workdone.md) Phase 7 lists what is covered. The comparisons with the original mostly cover a level's
+first minute or two; the bugs that stop a player were found by playing. Left, in this order:
 
-1. [ ] Boot flow: the game as its own start (a double-click still starts the original; the new engine is `--view LvlMenu`)
-2. [ ] `Garden`, the player, camera and collision: the last frames that drift on fresh runs (§7.2 items 1 and 2)
-3. [ ] `Level_01`…`Level_08`: a checked play-through of each
-4. [ ] Mini-games `MG_01`…`MG_06`: a checked play-through of each; whether the game runs the machine's real frames, on which
-       MG_05's stop depends (§7.2 item 5)
-5. [ ] Results, saves and progression checked over a whole game. *The options, graphics and controls pages are done (steps 191
-       to 194)*
+1. **Nothing the scripts ask for is dropped.** Every message without a handler is told on the console ("dropped message ...") and
+   by `tools/msgaudit.py` for all 16 levels at once ([docs/VM.md](docs/VM.md) §6.1; step 201). Left:
+   - [ ] message 90, the camera zones that force scenery shown or hidden: 39 sends on Level_01, Level_04, MG_01, MG_03, MG_05
+         and MG_06 ([docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md) §2.1). It changes the frame's lists, so it needs
+         its own comparison with the original
+   - [ ] the kinds and sub-ids inside a message that are not ported (122's kind 1 on Level_04, Level_06 and the Garden)
+2. **The frame's length: decided 2026-12-21, the fixed 0.01 s step stays** (§7.2 item 5). The play-throughs below are done on it.
+3. [ ] **A scripted run of each level's key points to its own end** (message 1076; the Garden's 1078), at difficulties 0 and 4, so
+       that a later change can be checked again without playing. The test options are there: `--set-pos`, `--press`,
+       `--send`, `--difficulty`
+4. [ ] **A play-through by hand** of the 14 levels and the Garden at difficulty 0, the console's output kept. A box is ticked
+       when that part works:
+
+   | Level | start | goal | loss and restart | its end | save and reload |
+   |---|---|---|---|---|---|
+   | Level_01 | | | | | |
+   | MG_01 | | | | | |
+   | Level_02 | | | | | |
+   | MG_02 | | | | | |
+   | Level_03 | | | | | |
+   | MG_03 | | | | | |
+   | Level_04 | | | | | |
+   | Level_05 | | | | | |
+   | MG_04 | | | | | |
+   | Level_06 | | | | | |
+   | MG_05 | | | | | |
+   | Level_07 | | | | | |
+   | MG_06 | | | | | |
+   | Level_08 | | | | | |
+   | Garden | | | | | |
+
+5. [ ] **The chain**: a new game to the credits, then the next difficulty (Level_08's end starts Level_01 again one higher, up to
+       4: other objects, her tools from the start, other times on the rides); the bonus area, the friends and the recipes; a
+       `game.sav` taken from the original and back
+6. **As a program**, before a double-click starts it:
+   - [ ] Esc closes the game at once, with no question
+   - [ ] it runs on when its window loses the focus (the original pauses)
+   - [ ] G and C are the developer's camera keys in play too
+   - [ ] a lost graphics device (a driver update or reset) is not noticed by the D3D11 backend
+   - [ ] it saves in `saves\game.sav`; progress in the original's `game.sav` is not offered
+7. [ ] **Its own start**: a double-click starts the new engine; `--play` keeps starting the original
+
+**Done when** someone has finished the game from a double-click without a developer option, every level above is ticked, and no
+dropped message is left unexplained.
 
 Each feature gets a doc (`docs/<SYSTEM>.md`), using the WoodyRE method: decompile → document the recipe → port → compare
 live with the tracer.
@@ -290,7 +328,10 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 
 ## 7. Next steps
 
-Steps 1–200 are done; their log is in [docs/workdone.md](docs/workdone.md) §7.
+The order of work is Phase 7's list. Not needed for it, and not to hold it up: §7.2's items 1 to 4, the Linux build,
+and the small items left of Phases 1, 3, 4 and 8.
+
+Steps 1–201 are done; their log is in [docs/workdone.md](docs/workdone.md) §7.
 
 ### 7.1 To be tried
 
@@ -304,7 +345,9 @@ Written and checked here, but only on one Windows 11 machine with an NVIDIA GPU 
 - [ ] another edition of the disc, and a `.nrg` image that Nero wrote
 - [ ] a native reader for the Danish, Norwegian and French words of our own menus
 
-### 7.2 Exactness against the original
+### 7.2 Exactness against the original (optional)
+
+Differences of a frame or of a value's last digits; kept for when a comparison needs them.
 
 1. The x87's precision. The original runs at 24 bits (control word 0x007f, Direct3D's), so every x87 operation rounds
    to a float. Since steps 103 to 108 the soft presses, her physics, the Ways, the rides, the cameras and the NPCs are
@@ -343,6 +386,9 @@ Written and checked here, but only on one Windows 11 machine with an NVIDIA GPU 
    `out/shots` has them; only blendcmp Level_03's and camcmp MG_05's fresh runs do. Runs from step 187 on also carry
    the seeds (soundcmp Level_07: 158 of 195 lines, the rest mostly the NPCs' chatter of item 3). `--frames` also settles the old
    pairing question at a gap, since the viewer's labels are then the original's.
-5. Without the flags the viewer still runs one 0.01 s frame per VM time, in its window too, at any screen rate (step 198). Whether the game build should run the
-   machine's real frames (App::UpdateTime's dt, one or two a VM time) is left for Phase 7; MG_05's stop and Level_03's
-   jump heights depend on it.
+5. Without the flags the viewer still runs one 0.01 s frame per VM time, in its window too, at any screen rate
+   (step 198). **Decided 2026-12-21: it stays so in the game too**, and does not run the machine's real frames
+   (App::UpdateTime's dt, one or two a VM time). The run is then the same on every machine, and step 198 builds on it.
+   The cost: MG_05's stop is about 15 to 20 units from the original's, whose own runs differ by 7
+   ([docs/MINIGAME.md](docs/MINIGAME.md)), and a jump is not lower after a long frame, as the original's is
+   ([docs/PLAYER_MOVE.md](docs/PLAYER_MOVE.md)).

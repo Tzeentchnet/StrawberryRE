@@ -474,11 +474,12 @@ the sound event queue `0x456200` has its counterpart in `src/`, the last one, he
 
 ### Phase 7: Game logic (in progress: what is done so far)
 
-None of the five roadmap items is finished. Most of the game logic was ported early, step by step under Phase 5's
+The numbers below are the roadmap's five items as they were until step 200; the list there is now the way to a game
+played and checked from start to end. None of the five is finished. Most of the game logic was ported early, step by step under Phase 5's
 "the game drawn in `--view`", because the renderer cannot be checked against the original without the logic that
 moves what it draws. `StrawberryRE.exe --view LvlMenu` therefore already plays the game from its logos to its end
 with the keyboard ([USAGE.md](USAGE.md) §7). This section records, item by item, what of Phase 7 that work covers;
-what is left of each item is in the ROADMAP. Status at 2026-12-21 (step 199, version 0.10.0).
+what is left is in the ROADMAP. Status at 2026-12-21 (step 201, version 0.10.0).
 
 - (partly done) **1. Boot flow.** *The logo videos, then the story videos 10 and 20, skippable (Phase 6,
   [docs/VIDEO.md](VIDEO.md)). The menus: the language page and the main menu (step 50), the front end (51), the pause
@@ -4675,3 +4676,22 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
       60 s logs of the 15 levels: a voice at each fidget whose draw is 0 (ten on six levels) and at no other, a mixer
       channel after it on Level_06, nothing else; the nine levels without one byte-equal to step 198's. Not checked by ear.
       The previous exe is out/b200/prev.exe.
+201. ~~The messages the port dropped (Phase 7), found by a review of the roadmap.~~
+    Done 2026-12-21 ([docs/VM.md](VM.md) §6.1, [MENU.md](MENU.md) §1, [VOICE.md](VOICE.md) §4,
+    [FORMAT_COL_VIS_LIT.md](FORMAT_COL_VIS_LIT.md) §2.1; src/view.c, src/voice.c, src/voice.h, src/text.c, src/text.h,
+    tools/msgaudit.py).
+    - **What it was.** A message without a handler vanished without a word, as 348 had until step 180. Five did: 1078 (the
+      Garden's way out did nothing), 1140 (Level_04's locked chest stood with its keys already in the locks), 1062 (a
+      skipped cutscene's line and box stayed), and 30 and 1082 as SENDNOW (a pickup missing on MG_01 and MG_06; on
+      MG_02 only the first tick of a black screen, which a queued 1082 repeats).
+    - **Now** they are ported, and `msg_check` tells each dropped message once per level, id and class. `tools/msgaudit.py` sets
+      all 32,983 sends of the scripts against the same tables: only message 90's 39 are left (ROADMAP Phase 7 item 1).
+      1010 is the original's debug print, an empty function.
+    - **Checked.** She is put in the Garden's volume 78: page 0x1e; No goes back to the game, Yes to page 6, then a save or page 7
+      and LvlMenu's page 5. 60 s logs: 14 levels byte-equal to step 200's; MG_01 differs from 16.10 s, where pickup 40
+      appears, the tick at which the original's trace sends it. Cutscenes
+      skipped: at 9 s MG_01's playing line stops and MG_05's box goes; on MG_02 and MG_06 the reset comes with nothing up.
+      Level_04's chest before and after: its keys are hidden now.
+    - **Not checked.** Level_07's skip (not reached in 40 s runs with the button held); MG_02's 1082; the exit from a Garden
+      entered out of a story level; anything by ear. None of the new pictures was compared with one of the original.
+      The previous exe is out/b201/prev.exe.

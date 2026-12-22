@@ -131,6 +131,22 @@ On Garden this model (identity, plus the 101 pairs at the instances' floor group
 table read live after the first frame. Level_05, Level_06, MG_02 and MG_04 open nothing, so there each floor group draws
 only its own group.
 
+**Message 90 [zone, x, kind]** (`0x43b19b`; read 2026-12-21, **not ported**): a camera zone. Each send adds a record {kind,
+target, next} to the zone object's list (`[0x4efd80]+0xd8` + 4 × its slot). Each frame `0x41c150` takes the zones among the
+objects of the eye's cell (`0x41c090`), and those with the eye inside one of their volumes (`0x437cb0`) make their records count for
+that frame:
+
+| kind | target | effect |
+|---|---|---|
+| 0 | x | listed (`0x41c300`; its case `0x41c4ea` not read in full) |
+| 1 | x's floor group | drawn |
+| 2 | x's floor group | drawn, with every object standing on it |
+| 3 | x | hidden: stamped as listed before the lists are made (`0x41c2a0`) |
+| 4 | x's floor group | hidden, the same way |
+
+Kinds 3 and 4 run before `0x4147b0`, 0 to 2 after it. The scripts send 39: Level_01 3, Level_04 6, MG_01 6, MG_03 5, MG_05 13,
+MG_06 6.
+
 ### 2.2 Check
 
 `tools/shotcmp.py --level L` reads the original's state at its screenshot: the position, floor group and entry of the

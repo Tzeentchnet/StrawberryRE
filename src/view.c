@@ -524,6 +524,8 @@ typedef struct {
     double setpos_more_t[3]; /* --set-pos's later points (T:X,Y,Z;T:X,Y,Z...), each taken up when one fires */
     float setpos_more[3][3];
     int nsetpos_more;
+    struct { uint32_t id; int32_t type; int now; } dropped[64];   /* msg_check: the drops already told */
+    int ndropped;
     int32_t list_log[8];     /* --list-log: the VM times (1/100 s) whose list --anim-log writes (OLIST) */
     int nlist_log;
     uint32_t soft_log[8];    /* --soft-log: object slots whose SOFT line --anim-log writes from the start (movecmp --soft) */
@@ -10683,6 +10685,87 @@ static void cam_refresh(World *w, Camera *c)
 
 static void vip_start(World *w, EkoVM *vm, const EkoMsg *m);
 
+/* The messages the port handles, by the class word type (1200's) of the object they go to; t0 = -1: whatever it is.
+ * script_drain and script_now do the work; this only says, once per message and class, what reaches neither: a dropped
+ * message was behind the rides that never ran out of time (348) and the Garden's exit that did nothing (1078).
+ * tools/msgaudit.py reads the two tables and sets the 16 levels' scripts against them. docs/VM.md §6.1 */
+typedef struct { uint16_t lo, hi; int16_t t0, t1; } MsgTaker;
+static const MsgTaker k_msg_sent[] = {
+    { 1, 5, -1, -1 }, { 7, 8, -1, -1 }, { 10, 12, -1, -1 }, { 17, 17, -1, -1 }, { 21, 21, -1, -1 }, { 23, 25, -1, -1 },
+    { 30, 30, -1, -1 }, { 60, 60, -1, -1 }, { 65, 65, -1, -1 }, { 91, 95, -1, -1 }, { 115, 115, -1, -1 },
+    { 122, 123, -1, -1 }, { 300, 300, 20, 27 }, { 302, 302, 100, 102 }, { 304, 304, 50, 50 }, { 305, 305, 24, 26 },
+    { 310, 311, 1, 1 }, { 315, 315, 5, 5 }, { 316, 316, 1, 1 }, { 320, 321, -1, -1 }, { 325, 325, 1, 1 },
+    { 330, 330, 1, 1 }, { 330, 330, 350, 350 }, { 331, 339, 1, 1 }, { 340, 340, 11, 11 }, { 345, 345, 11, 11 },
+    { 349, 349, 1, 1 }, { 351, 355, 340, 340 }, { 360, 360, 60, 60 }, { 365, 365, 150, 150 }, { 368, 368, 1, 1 },
+    { 370, 371, 71, 71 }, { 372, 376, 110, 110 }, { 380, 387, 120, 120 }, { 395, 397, 330, 330 }, { 400, 401, 130, 130 },
+    { 405, 406, 310, 310 }, { 410, 410, 1, 1 }, { 415, 419, 320, 320 }, { 420, 421, 160, 160 }, { 425, 426, 321, 321 },
+    { 430, 432, 170, 170 }, { 436, 436, 102, 102 }, { 445, 447, 190, 190 }, { 450, 452, -1, -1 }, { 455, 457, 210, 210 },
+    { 460, 460, 220, 220 }, { 465, 466, 240, 240 }, { 470, 470, 280, 280 }, { 473, 473, 27, 27 }, { 475, 477, 300, 300 },
+    { 480, 481, 22, 22 }, { 483, 483, 303, 303 }, { 485, 488, 301, 301 }, { 490, 491, 302, 302 }, { 493, 493, 325, 325 },
+    { 495, 495, 1, 1 }, { 500, 564, -1, -1 },
+    { 1010, 1010, -1, -1 },   /* 0x44b028: the scripts' debug print, through the empty 0x42de10: nothing to do */
+    { 1020, 1020, -1, -1 }, { 1030, 1030, -1, -1 }, { 1057, 1058, -1, -1 }, { 1061, 1063, -1, -1 }, { 1075, 1076, -1, -1 },
+    { 1078, 1078, -1, -1 }, { 1080, 1085, -1, -1 }, { 1100, 1100, -1, -1 }, { 1105, 1105, -1, -1 }, { 1110, 1111, -1, -1 },
+    { 1120, 1122, -1, -1 }, { 1130, 1130, -1, -1 }, { 1140, 1140, -1, -1 }, { 1150, 1151, -1, -1 }, { 1172, 1173, -1, -1 },
+    { 1180, 1181, -1, -1 }, { 1190, 1192, -1, -1 }, { 1195, 1197, -1, -1 }, { 1200, 1202, -1, -1 }, { 1510, 1512, -1, -1 },
+    { 1700, 1700, -1, -1 }, { 1702, 1756, -1, -1 },
+};
+static const MsgTaker k_msg_now[] = {
+    { 9, 9, -1, -1 }, { 30, 30, -1, -1 }, { 110, 110, -1, -1 }, { 348, 348, 1, 1 }, { 482, 482, 22, 22 },
+    { 1064, 1064, -1, -1 }, { 1082, 1082, -1, -1 }, { 1100, 1100, -1, -1 }, { 1175, 1175, -1, -1 }, { 1181, 1181, -1, -1 },
+    { 1701, 1701, -1, -1 },
+};
+
+static void msg_check(World *w, const EkoMsg *m, int t, int now)
+{
+    const MsgTaker *k = now ? k_msg_now : k_msg_sent;
+    const int n = (int)(now ? sizeof k_msg_now : sizeof k_msg_sent) / (int)sizeof *k;
+    const Obj *o = m->id < 500 && m->nargs >= 1 ? msg_obj(w, m->args[0]) : NULL;
+    const int32_t type = o ? (int32_t)o->type : -1;   /* -1: no class, or no object */
+    int known = 0;
+    for (int i = 0; i < n; i++)
+        if (m->id >= k[i].lo && m->id <= k[i].hi) {
+            if (k[i].t0 < 0 || (type >= k[i].t0 && type <= k[i].t1)) return;
+            known = 1;
+        }
+    for (int i = 0; i < w->ndropped; i++)
+        if (w->dropped[i].id == m->id && w->dropped[i].type == type && w->dropped[i].now == now) return;
+    if (w->ndropped >= (int)(sizeof w->dropped / sizeof w->dropped[0])) return;
+    w->dropped[w->ndropped].id = m->id, w->dropped[w->ndropped].type = type, w->dropped[w->ndropped++].now = now;
+    say(L"dropped message %u%ls at %.2f s of %ls: ", m->id, now ? L" (SENDNOW)" : L"", t * 0.01,
+        k_level_name[w->level_index < 0 || w->level_index > 17 ? 15 : w->level_index]);
+    if (known) say(L"not for class %d;", type);
+    else say(L"not ported;");
+    for (uint32_t i = 0; i < m->nargs; i++) say(L" 0x%x", m->args[i]);
+    say(L"\n");
+}
+
+/* 1080..1085 [n] (0x44ae33 .. 0x44ae9b): App's screen fades, to and from black or white, and the full screens of
+ * 1082 / 1085, for this frame */
+static void screen_msg(World *w, const EkoMsg *m)
+{
+    uint32_t colour = m->id >= 1083 ? 0xffffffu : 0;
+    int k = (int)(m->id - 1080) % 3;
+    float len = m->nargs >= 1 ? eko_arg_k(m->args[0], 0.01f) : 0;
+    if (k == 0 && m->nargs >= 1) menu_fade_in(&w->menu, len, colour);          /* 0x401e20 */
+    else if (k == 1 && m->nargs >= 1) menu_fade_out(&w->menu, len, colour);    /* 0x401e70 */
+    else if (k == 2 && w->nscreen < 8) w->screen[w->nscreen++] = colour;       /* 0x401ec0, 0x401ed0 */
+}
+
+/* 30 [inst, on] (the base handler 0x43a7d0, 0x43af26): attached or detached */
+static void show_msg(World *w, const EkoMsg *m)
+{
+    Obj *o = m->nargs >= 2 ? msg_obj(w, m->args[0]) : NULL;
+    if (!o) return;
+    if (m->args[1]) obj_attach(w, m->args[0] & 0xffffff);
+    else obj_detach(w, m->args[0] & 0xffffff);
+    if (o->npc) {   /* 0x4628be: 0x463910 shows it (fade snapped to 0), 0x4638f0 hides it (snapped to 1) */
+        o->clear = o->clear_to = m->args[1] == 1 ? 0.0f : 1.0f;
+        o->gone = m->args[1] != 1;
+        o->npc->hidden = m->args[1] != 1;   /* +0x2e3 */
+    }
+}
+
 static void script_drain(World *w, Script *sc)
 {
     EkoVM *vm = sc->vm;
@@ -10692,13 +10775,9 @@ static void script_drain(World *w, Script *sc)
         if (script_anim(w, sc, &sc->defer[i]) && sc->ndefer < MAX_DEFER) sc->defer[sc->ndefer++] = sc->defer[i];
     for (int i = 0; i < eko_msg_count(vm); i++) {
         const EkoMsg *m = eko_msg_get(vm, i);
-        if (m->id >= 1080 && m->id <= 1085 && w->in_game) {   /* App's screen fades (0x44ae33 .. 0x44ae9b) */
-            uint32_t colour = m->id >= 1083 ? 0xffffffu : 0;
-            int k = (m->id - 1080) % 3;
-            float len = m->nargs >= 1 ? eko_arg_k(m->args[0], 0.01f) : 0;
-            if (k == 0 && m->nargs >= 1) menu_fade_in(&w->menu, len, colour);          /* 0x401e20 */
-            else if (k == 1 && m->nargs >= 1) menu_fade_out(&w->menu, len, colour);    /* 0x401e70 */
-            else if (k == 2 && w->nscreen < 8) w->screen[w->nscreen++] = colour;     /* 0x401ec0, 0x401ed0 */
+        msg_check(w, m, vm->time, 0);
+        if (m->id >= 1080 && m->id <= 1085 && w->in_game) {
+            screen_msg(w, m);
             continue;
         }
         if (m->nargs < 1) continue;
@@ -10709,6 +10788,15 @@ static void script_drain(World *w, Script *sc)
         }
         if (m->id == 1076) {   /* [n] (0x44aab0): the level's end, 0x4079f0 */
             level_end(w);
+            continue;
+        }
+        if (m->id == 1078) {   /* [n] (0x44b097 -> 0x407fe0), from the Garden's volume 78, its way out: page 0x1e "Are
+                                * you sure?" over the level (App+0 = 0), with no page before it, so No goes back to
+                                * the game; Yes goes to page 6 there, then where the Garden was entered from */
+            if (!w->have_text) continue;
+            menu_goto(&w->menu, 0x1e);
+            w->paused = 1;
+            say(L"page 0x1e (message 1078) at %.2f s of the level's code\n", vm->time * 0.01);
             continue;
         }
         if (m->id == 1075) {   /* [level] (0x44aab0): RequestLevel(1.5, level, 1, 1); only Level_03 sends it */
@@ -10773,6 +10861,11 @@ static void script_drain(World *w, Script *sc)
         }
         if (m->id == 1063 && m->nargs >= 1) {   /* [k] (0x44b29f): the cloud box's portrait, 0x471f20 */
             voice_portrait(&w->voice, (int32_t)m->args[0]);
+            continue;
+        }
+        if (m->id == 1062) {   /* [n] (0x44b2b7 -> 0x471ec0): a skipped cutscene's line and box go */
+            VoiceHost vh = voice_host(w);
+            voice_reset(&w->voice, &vh);
             continue;
         }
         if (m->id == 1061 && m->nargs >= 4) {   /* [line, text 2, text 3, var] (0x44b275): a voice line, 0x471c80 */
@@ -10896,17 +10989,15 @@ static void script_drain(World *w, Script *sc)
             if (o->model >= 0) traj_msg(w, o, m, vm_now(w, vm->time));
             break;
         case 30:
-            if (m->args[1]) obj_attach(w, slot);
-            else obj_detach(w, slot);
-            if (o->npc) {   /* 0x4628be: 0x463910 shows it (fade snapped to 0), 0x4638f0 hides it (snapped to 1) */
-                o->clear = o->clear_to = m->args[1] == 1 ? 0.0f : 1.0f;
-                o->gone = m->args[1] != 1;
-                o->npc->hidden = m->args[1] != 1;   /* +0x2e3 */
-            }
+            show_msg(w, m);
             sc->obj_applied++;
             break;
         case 1180:   /* [inst, mask] (0x44ad62): kept only when mask has the difficulty's bit, else detached */
             if (!(m->args[1] & (1u << sc->difficulty))) obj_detach(w, slot);
+            break;
+        case 1140:   /* [inst, mask] (0x44ae0d): the mesh mask +0x150, the packs the draw shows. Level_04 sends it at
+                      * 0.01 s to 669..672 and 1023 with 1 */
+            o->mask = m->args[1];
             break;
         case 1110: case 1111:   /* [inst, a, other] (0x44ac9c, 0x44acad -> 0x455b20): inst joins the dream
                                  * convertible objects (src/wand.c) with other as its replacement, which leaves the
@@ -11591,7 +11682,12 @@ static void vip_start(World *w, EkoVM *vm, const EkoMsg *m)
 static void script_now(EkoVM *vm, const EkoMsg *m, void *user)
 {
     Script *sc = user;
+    if (sc->w) msg_check(sc->w, m, vm->time, 1);
     if (m->id == 1100 && sc->w) vip_start(sc->w, vm, m);
+    /* the same handlers as when they are sent: MG_01 and MG_06 show and hide object 40 with 30, MG_02 blacks the screen
+     * with 1082 as its last fade ends */
+    if (m->id == 30 && sc->w) show_msg(sc->w, m);
+    if (m->id == 1082 && sc->w && sc->w->in_game) screen_msg(sc->w, m);
     if (m->id == 1181 && m->nargs >= 1) eko_set_var(vm, m->args[0], sc->difficulty);
     /* 348 [player, var] (her handler's case 0x45457a): var = _ftol(+0xb84), the mini-game's time. MG_01, 03, 05 and
      * 06 poll it each tick; at 0 she is held and stopped, the time-up dialogue plays and the button's 1076 plays the

@@ -53,6 +53,9 @@ float voice_len(const Voice *v, const VoiceHost *h, uint32_t line, int32_t var);
 /* 0x471f20, message 1063 [k] (0x44b29f): the portrait +0x28 = k. No script sends it */
 void voice_portrait(Voice *v, int32_t k);
 void voice_end(Voice *v, const VoiceHost *h);    /* 0x471e60: the line ends, its box goes */
+/* 0x471ec0, message 1062 (0x44b2b7), which the cutscenes send when they are skipped: the box gone at once, a playing
+ * line stopped */
+void voice_reset(Voice *v, const VoiceHost *h);
 void voice_tick(Voice *v, const VoiceHost *h, float dt);   /* 0x4718b0, from 0x44cac0 at the end of the frame */
 
 #endif

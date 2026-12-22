@@ -139,6 +139,9 @@ pages ported:
 | 0x1e | 14 (Yes) | on level 16 `0x407dd0(0.5)` (the game ends: `App+0x151`); on Garden (14) page 6; else RequestLevel(0.5, 16, 0, 1) and `[0x4c5854]` = 0 (`0x408d74`) |
 | 0x1e | 15 (No) or 0x1c | on level 16 page 2; else, when a page came before, `0x407fa0` (the pause page); else `0x401d60(1)` (`0x408d30`) |
 
+Page 0x1e also comes from the game: message **1078** (`0x44b097` → `0x407fe0`), which only the Garden sends, when she walks into
+volume 78, its way out, once its opening is over. No page comes before it then, so No goes back to the game (step 201).
+
 The pause page comes from the game: App::Frame's `0x403ff8` calls `0x407fa0` when the pause key
 (`Input::Pressed(0xb)`) goes down while the state is 1 and `0x44bad0` allows it (§1.3).
 
@@ -945,8 +948,7 @@ as `--view` does after 3 s, and from 0x23 to RequestLevel(0.5, 16, 0, 1) after 5
   credits' picture entries and other alignments (in no entry).
 - The mini-game's countdown of `+0xb84` (`0x47e813`); `App+0x190` bit 0x20's reader.
 - The pad's value in the slots (`[0x559fd8]+4`): the recomp keeps what the file had.
-- The Garden's page 6 after Quit's Yes; the other fade starters (`0x45f36f`, `0x45f547`,
-  `0x47ef1e`).
+- The other fade starters (`0x45f36f`, `0x45f547`, `0x47ef1e`).
 
 ## 10. The progress and `game.sav`
 

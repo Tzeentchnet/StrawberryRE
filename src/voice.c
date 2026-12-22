@@ -190,6 +190,20 @@ void voice_end(Voice *v, const VoiceHost *h)
     }
 }
 
+void voice_reset(Voice *v, const VoiceHost *h)
+{
+    say(h, "VCLEAR", v->state, 0);
+    if (v->box) textbox_reset(v->box);   /* 0x471f40 */
+    v->state = 0;
+    v->shown = 0;
+    if (v->playing) {   /* as voice_end's; a line queued and not started (+0xc) is left as it is */
+        h->face(h->user, 0);
+        v->playing = 0;
+        snd_voice_stop(1.0f);
+        snd_music_duck(1.0f, 0.5f);
+    }
+}
+
 void voice_tick(Voice *v, const VoiceHost *h, float dt)
 {
     float y = BOX_UP;

@@ -101,6 +101,10 @@ Results (2026-12-05, ENG, 25 s each):
 - Level_01 has no VTALK: its three lines (`0x2009d`, `0x200a0`, `0x200a7`) are not in the table. They are subtitles
   with no voice, so the box comes up in 0.5 s and the speaker stays reset.
 
+**Message 1062** (`0x44b2b7` → `0x471ec0`; `voice_reset`, step 201), which the cutscenes of Level_07, MG_01, 02, 05 and 06 send
+0.4 s after they are skipped (MG_05 0.2 s): the box is gone at once (`0x471f40`), the state 0, and a playing line stops as
+at its end. `--anim-log`: `VCLEAR t state`.
+
 ## 6. Not ported
 
 Nothing known. The box's clouds, text and portrait (`+0x28`, message 1063) are drawn by `src/text.c` ([TEXT.md](TEXT.md)

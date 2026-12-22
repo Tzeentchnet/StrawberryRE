@@ -138,7 +138,8 @@ typedef struct {
     uint32_t colour;        /* the font colour the state gave this frame (0x4724f0 before its draw) */
 } TextBox;
 
-void textbox_init(TextBox *t);                          /* 0x471f40 */
+void textbox_init(TextBox *t);                          /* a new box, then 0x471f40 */
+void textbox_reset(TextBox *t);                         /* 0x471f40: hidden, no variable, its place and colours */
 void textbox_hide(TextBox *t);                          /* 0x4723d0 */
 void textbox_pos(TextBox *t, float x, float y);         /* 0x472ab0 */
 void textbox_alpha(TextBox *t, float a);                /* 0x472ad0: the alpha byte of +0x80 / +0x84 = ftol(a) */

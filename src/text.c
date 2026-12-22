@@ -429,7 +429,14 @@ void text_font_draw(TextFont *f, TextList *l, float *x, float *y, const uint16_t
 void textbox_init(TextBox *t)
 {
     memset(t, 0, sizeof *t);
+    textbox_reset(t);
+}
+
+void textbox_reset(TextBox *t)
+{
     t->var = -1;
+    t->state = 0;
+    t->px = t->py = 0;
     t->shadow = 1;
     t->c88 = 0xffff0000u;
     t->c8c = 0xff00ff00u;

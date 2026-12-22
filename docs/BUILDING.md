@@ -52,7 +52,7 @@ The Python tools in `tools\` need Python 3.10 or later.
 - **Disc and install tools** need nothing else.
 - **Analysis tools** for `Strawberry.exe` (`disasm.py`, `funcinfo.py`, `comcalls.py`, `coverage.py`, …; see
   [ANALYSE.md](ANALYSE.md)) also need `pip install capstone pefile`.
-- **Script VM tools** (`ekodisasm.py`, `vmtrace.py`, `tracecmp.py`, `typemap.py`) are described in [VM.md](VM.md).
+- **Script VM tools** (`ekodisasm.py`, `msgaudit.py`, `vmtrace.py`, `tracecmp.py`, `typemap.py`) are described in [VM.md](VM.md).
 - **Data-format parsers** (`insparse.py`, `gelparse.py`, `hsmparse.py`, `matparse.py`, `colvislit.py`,
   `stsparse.py`, `mb2parse.py`, `aniparse.py`, `rckparse.py`, `vsconst.py`, …) are described in the format notes:
   [FORMAT_INS.md](FORMAT_INS.md), [FORMAT_GEL.md](FORMAT_GEL.md), [FORMAT_HSM.md](FORMAT_HSM.md),

@@ -146,6 +146,9 @@ it goes from the logos to the end, but nobody has yet played and checked it from
 - **Videos.** Any key skips the logo videos (`--skip-intro`, or `SkipIntro=1` in `StrawberryRE.ini`, leaves them
   out), and the bonus area's trailer plays too: the recomp decodes the Cinepak videos itself ([VIDEO.md](VIDEO.md)).
 
+- **Reporting a bug.** Started from a command prompt, it tells there what the level's scripts asked for and it cannot do yet
+  ("dropped message ..."). Please add those lines to the report.
+
 ## 8. Comparing with the original
 
 `Shot=1` in the `[Original]` section of `StrawberryRE.ini` makes F12 in `Strawberry.exe` save `shots\orig_NNNN.png`.

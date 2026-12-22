@@ -583,6 +583,18 @@ player's own messages (325, 330, 331, 339, 368) are in [FORMAT_ANI.md](FORMAT_AN
 The bonus collectors have locks (type 310): 405 [lock, placed, collector, a, b, f] adds an entry and 406 [lock]
 makes the lock the active one (handler `0x4677f0`). The KeyFinder reads them ([HUD.md](HUD.md) §7).
 
+### 6.1 Messages the port drops
+
+A message that reaches no handler does nothing, in the original as in the port, so a missing one shows only as something that
+does not happen. `src/view.c` has two tables, `k_msg_sent` (SEND) and `k_msg_now` (SENDNOW): the ids the port handles and the
+class (message 1200's type) of the object they go to. Whatever is in neither is told once per level, id and class:
+
+    dropped message 90 at 0.00 s of MG_01: not ported; 0x1000204 0x2 0x0
+
+`python tools/msgaudit.py` sets every send of the 16 levels against the same tables, without running anything. A new handler
+needs its line there. Neither looks inside a message: a kind or sub-id that a handler passes over is not told. Since step 201 only
+90 is left ([FORMAT_COL_VIS_LIT.md](FORMAT_COL_VIS_LIT.md) §2.1). 1010 (122 sends) is a debug print through the empty `0x42de10`.
+
 ## 7. Engine → VM entry points
 
 These are the calls through which the engine changes VM state. The tracer logs them (`EV` lines), and `ekorun` replays

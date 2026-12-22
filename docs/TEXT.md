@@ -178,7 +178,8 @@ textures are the bank's pixels in file order, so the original's uvs apply unchan
 (`textbox_tick`) run in the 100 Hz tick right after `voice_tick`. The draw (`textbox_draw`) runs every rendered frame.
 
 The button icons and the portrait are drawn as the original's (`button_icon`, `voice_portrait`), though no subtitle
-uses an icon and no script sends 1063. Not ported: `0x44bc40`'s box, message 1062's reset.
+uses an icon and no script sends 1063. Not ported: `0x44bc40`'s box. Message 1062's reset is
+`textbox_reset` (step 201).
 
 ## 7. Checks
 
