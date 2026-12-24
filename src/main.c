@@ -323,9 +323,25 @@ static int avi_dump(const wchar_t *path, const wchar_t *out)
     avi_close(a);
     return rc;
 }
+/* The release exe is a windowed program: it takes the console it was started from. AttachConsole puts that console in
+   place of the files and pipes cmd.exe gave it (cmd leaves STARTF_USESTDHANDLES out), so they are put back. */
+static void attach_console(void)
+{
+    static const DWORD which[2] = { STD_OUTPUT_HANDLE, STD_ERROR_HANDLE };
+    HANDLE old[2];
+    DWORD mode;
+    if (GetConsoleWindow()) return;
+    for (int i = 0; i < 2; i++) old[i] = GetStdHandle(which[i]);
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    for (int i = 0; i < 2; i++)
+        if (old[i] && old[i] != INVALID_HANDLE_VALUE && !GetConsoleMode(old[i], &mode) &&
+            GetFileType(old[i]) != FILE_TYPE_UNKNOWN)
+            SetStdHandle(which[i], old[i]);
+}
+
 int main(void)
 {
-    if (!GetConsoleWindow()) AttachConsole(ATTACH_PARENT_PROCESS);
+    attach_console();
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return 1;

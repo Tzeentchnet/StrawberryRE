@@ -4723,3 +4723,13 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
       `disctest.py` with the disc, `rhitest`, `padref`, `videocmp.py`, `shadercmp.py`, `backendcmp.py`, `constcmp.py`,
       `msgaudit.py` and the format parsers pass.
     - **Not checked.** The original was not run; the compare tools' A/B suite was not run, since the logs are equal; anything by ear.
+204. ~~Output redirected in cmd.exe, found while 0.10.1 was tested.~~
+    Done 2026-12-24 (src/main.c).
+    - **What it was.** In cmd.exe, `StrawberryRE.exe --help > help.txt` and `StrawberryRE.exe --help | more` gave nothing, and so
+      did every other option: the text went to the console. The release exe is a windowed program, and `AttachConsole` put the
+      console in place of the file or pipe that cmd had given it. PowerShell and Git Bash were not affected, nor was the `dev`
+      build, a console program. The line is as old as the launcher.
+    - **Now** `attach_console` puts a redirected output back.
+    - **Checked.** The release exe before and after, in a cmd console: a file, `| find`, `| more`, `> NUL`, the error output to a
+      file, only the standard output to a file, a `--view` run to a file; and that without a redirection the text is on the screen,
+      from cmd and from PowerShell. 60 s logs of the 15 levels byte-equal to step 202's.
