@@ -29,7 +29,8 @@ StrawberryRE.exe --dump-textures [DIR]
 StrawberryRE.exe --view LEVEL [--dir DIR] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync] [--fullscreen]
                  [--smooth | --no-smooth] [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150]
                  [--renderer d3d11|vulkan|d3d9] [--debug] [--skip-intro | --intro]
-                 [--no-pad] [--no-mods] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]
+                 [--no-pad] [--no-mods] [--mute] [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models]
+                 [--no-models]
 ```
 
 `StrawberryRE.exe --help` lists them too, and `--version` prints the version. The options that the comparison tools use

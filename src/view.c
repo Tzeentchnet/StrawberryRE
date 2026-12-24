@@ -298,7 +298,7 @@ typedef struct {
         float timer;         /* +0x17c */
         float back;          /* +0x180: 5 s, its wait from the conversion (less the 2 of state 1) */
     } t326;
-    struct {                 /* type 340, a gift stand of the Garden (t340_tick, docs/COLLECT.md §11) */
+    struct {                 /* type 340, a gift stand of the Garden (t340_tick, docs/COLLECT.md §9) */
         int32_t item;        /* +0x16c: the progress's bonus byte it sells (message 351) */
         int32_t holder;      /* +0x174: the dialogue holder (type 110, message 353), -1 = none */
         int32_t gift;        /* +0x178: what it shows once bought (message 354), -1 = none */
@@ -1760,7 +1760,7 @@ static void draw_lists(RhiDevice *dev, World *w, const float eye[3], float yaw, 
     }
 }
 
-/* the packets as text, in the form of the shim's "px" lines (src/shim/shot.c), for tools/pxcmp.py */
+/* --px-dump: the packets as text, in the form of the shim's "px" lines (src/shim/shot.c) */
 static void dump_parallax(const wchar_t *path, const Parallax *px)
 {
     FILE *f = _wfopen(path, L"w");
@@ -2436,7 +2436,7 @@ static int obj_marker1_pts(World *w, const Obj *o, float now, float p0[3], float
     return 0;
 }
 
-/* 0x438bd0, the instance's share of the floor query (docs/PLAYER_MOVE.md §4.2): ref is the .col (or dynamic) entry
+/* 0x438bd0, the instance's share of the floor query (docs/PLAYER_MOVE.md §5.1): ref is the .col (or dynamic) entry
  * that named it. Tested once a query (the stamp +0x20), when attached, not faded out (+8 bit 0x40) and its pose's
  * phase bit (+0xfc, 0x443cd6) is in the ref's mask. Per press node: unless the node is out of reach (uniform scale
  * only: farther in xz than its radius times the scale, or its origin higher above p than that), p and p - (0, 1, 0)
@@ -7923,7 +7923,7 @@ static void t326_tick(World *w, Obj *o, float now)
                 (unsigned)(o - w->obj), s0, o->t326.state, o->t326.timer, o->clear, o->gone, ax[0], ax[1], ax[2]);
 }
 
-/* ---- type 340, a gift stand of the Garden (vtable 0x4bb4dc on the base 0x4345b0; docs/COLLECT.md §11) ---- */
+/* ---- type 340, a gift stand of the Garden (vtable 0x4bb4dc on the base 0x4345b0; docs/COLLECT.md §9) ---- */
 
 static DialogHost dial_host(World *w);
 static VoiceHost voice_host(World *w);
@@ -11426,7 +11426,7 @@ static void script_drain(World *w, Script *sc)
                 }
             }
             break;
-        case 351: case 352: case 353: case 354: case 355:   /* type 340's handler 0x4649e0 (docs/COLLECT.md §11) */
+        case 351: case 352: case 353: case 354: case 355:   /* type 340's handler 0x4649e0 (docs/COLLECT.md §9) */
             if (o->type == 340) t340_msg(w, o, m, vm_now(w, vm->time));
             break;
         case 475: case 476: case 477:   /* [obj], type 300's handler 0x4686e0 */

@@ -98,13 +98,18 @@ Nothing from the disc is ever committed: the git-ignored folders above hold game
 
 `out\bNNN\` is step NNN's scratch folder. The docs cite the trace and compare scripts in it (`out/b157/str.py`, …), so
 they stay. The saved builds (`prev.exe`, `new*.exe`, …) and the port's run logs over 20 MB in `out\b94\`..`out\b171\`, `out\m1\`, `out\cmp93\` and `out\reg92\`
-were pruned on 2026-12-15 (out/ went from 156 GB to 36 GB); the original's own recordings were kept. Only the last steps' folders
-keep their builds. Rebuild an older exe from its step's commit if a diff needs it.
+were pruned on 2026-12-15 (out/ went from 156 GB to 36 GB); the original's own recordings were kept. Rebuild an older exe from
+its step's commit if a diff needs it.
 
 Pruned again on 2026-12-21: the saved builds of steps 172..195 (but `out\b195\prev.exe`, which `out/b195/shots2.py` uses) and
 the port's run logs of any size, everywhere in `out\` but `out\b196\`, `out\b198\` and `out\shots\`. The original's recordings
 (`*_orig_*`, `trace_*`, `frames_*`) and the scripts were kept, so a compare tool's `--view-only` makes a `*_view_*` log again.
 A log of the port starts with an `MSTOP` line and a `FACE` line; `MSTOP` alone is also in the original's sound recordings.
+
+Pruned again on 2026-12-24 (48 GB to 9.5 GB): every saved build, `out\b195\prev.exe` too (`shots2.py` and the other scripts that
+name a `prev.exe` need one put there first); the port's run logs but the newest 60 s ones, `out\b202\s60\new2_*`; test pictures
+of the port; and the copies of `out\shots`' recordings that `out/b98/ab.py` makes in each run folder, each compared byte for byte
+with the one kept in `out\shots`. The scripts used are in `out\b203\` (`inv.py`, `dup.py`, `hdr.py`, `plan.py`, `clean.py`).
 
 ## 5. Provenance
 

@@ -20,7 +20,6 @@ The original runs once a rendered frame, the viewer once a tick: for each VM tim
 tick (the state the last frame of the tick before left) is compared with the viewer's state at the start of the
 tick."""
 import argparse
-import math
 import os
 import struct
 import subprocess

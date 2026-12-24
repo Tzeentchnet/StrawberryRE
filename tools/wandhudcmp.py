@@ -22,7 +22,6 @@ Lines (t in 1/100 s of VM time; the original's last frame of each tick):
   WH3 t i img= n= c=COLOUR x,y,d,u,v ...                  a quad of list 4 (n vertices)
   WH2 t i sprite= x= y= sx= sy= c= flag=                  a 2D sprite (0x457c10)"""
 import argparse
-import math
 import os
 import struct
 import subprocess

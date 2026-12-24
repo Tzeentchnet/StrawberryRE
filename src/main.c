@@ -50,24 +50,30 @@ void (*say_hook)(int is_err, const wchar_t *text);
 
 static void put(DWORD which, const wchar_t *fmt, va_list ap)
 {
-    wchar_t buf[2048];
-    int n = _vsnwprintf(buf, 2047, fmt, ap);
-    if (n < 0) n = 2047;
+    wchar_t fixed[2048], *big = NULL, *buf = fixed;
+    va_list len;
+    va_copy(len, ap);
+    int n = _vscwprintf(fmt, len);   /* the help is longer than fixed */
+    va_end(len);
+    if (n < 0) return;
+    if (n > 2047) {
+        if ((big = malloc(((size_t)n + 1) * sizeof *big))) buf = big;
+        else n = 2047;
+    }
+    _vsnwprintf(buf, (size_t)n, fmt, ap);
     buf[n] = 0;
-    if (say_hook) {
-        say_hook(which == STD_ERROR_HANDLE, buf);
-        return;
-    }
-    HANDLE h = GetStdHandle(which);
-    if (!h || h == INVALID_HANDLE_VALUE) return;
+    HANDLE h = say_hook ? NULL : GetStdHandle(which);
     DWORD mode, done;
-    if (GetConsoleMode(h, &mode)) {
-        WriteConsoleW(h, buf, (DWORD)n, &done, NULL);
-        return;
+    if (say_hook) say_hook(which == STD_ERROR_HANDLE, buf);
+    else if (!h || h == INVALID_HANDLE_VALUE) {}
+    else if (GetConsoleMode(h, &mode)) WriteConsoleW(h, buf, (DWORD)n, &done, NULL);
+    else {
+        char *u = malloc(3 * (size_t)n + 1);   /* UTF-8 takes at most 3 bytes for a UTF-16 unit */
+        int k = u ? WideCharToMultiByte(CP_UTF8, 0, buf, n, u, 3 * n, NULL, NULL) : 0;
+        if (k > 0) WriteFile(h, u, (DWORD)k, &done, NULL);
+        free(u);
     }
-    char u[6144];
-    int k = WideCharToMultiByte(CP_UTF8, 0, buf, n, u, sizeof u, NULL, NULL);
-    WriteFile(h, u, (DWORD)k, &done, NULL);
+    free(big);
 }
 
 void say(const wchar_t *fmt, ...)
@@ -86,57 +92,58 @@ void say_err(const wchar_t *fmt, ...)
     va_end(ap);
 }
 
-static void usage(void)
+/* out: say when it was asked for (--help), say_err after a mistake */
+static void usage(void (*out)(const wchar_t *fmt, ...))
 {
-    say_err(L"StrawberryRE " STRAWBERRYRE_VERSION_W L"\n"
-            L"usage: StrawberryRE.exe --install <image|drive|folder> [--dest DIR] [--lang eng|fra|nor|dan]\n"
-            L"                [--all-voices] [--print] [--fullscreen | --borderless] [--scale 1-4]\n"
-            L"                [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]\n"
-            L"                [--skip-intro]\n"
-            L"       StrawberryRE.exe --setup\n"
-            L"       StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]\n"
-            L"       StrawberryRE.exe --config [DIR] [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]\n"
-            L"                [--key ACTION=KEY] [--button ACTION=BUTTON] [--defaults]\n"
-            L"       StrawberryRE.exe --controls [DIR]\n"
-            L"       StrawberryRE.exe --verify [DIR]\n"
-            L"       StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
-            L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]\n"
-            L"                [--debug] [--renderer d3d11|vulkan|d3d9] [--fullscreen] [--skip-intro | --intro]\n"
-            L"                [--smooth | --no-smooth] [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150]\n"
-            L"                [--no-pad] [--no-mods]\n"
-            L"       StrawberryRE.exe --dump-textures [DIR]\n"
-            L"       StrawberryRE.exe --avi-dump FILE.avi OUT\n"
-            L"       StrawberryRE.exe --list <image|drive|folder>\n"
-            L"       StrawberryRE.exe --version\n"
-            L"--install reads the disc directly (.mds/.mdf, .iso, .cue/.bin, .ccd/.img, .nrg, a drive or a folder copy)\n"
-            L"and installs the original game into DIR (default %%LOCALAPPDATA%%\\StrawberryRE), with nothing written\n"
-            L"outside DIR. The game always starts in English and has its own language menu, so the text of all four\n"
-            L"languages is installed, but only the voices of --lang (about 70 MB each; --all-voices: all four).\n"
-            L"--lang also picks the language of Detect.exe and Print.exe.\n"
-            L"The original's full screen stays black on Windows 11, so --install also puts our windowed-mode shim\n"
-            L"(d3d9.dll + StrawberryRE.ini) next to it; --fullscreen leaves it out (and removes it from an earlier\n"
-            L"install), --borderless and --scale N set\n"
-            L"the window in a new StrawberryRE.ini. Strawberry.exe itself is never changed.\n"
-            L"It also writes general.cfg (the original's settings, so Detect.exe never has to run) unless DIR\n"
-            L"already has one; --config changes the settings it is given (--defaults: and resets the others). --mode is the game's resolution (default 1024x768 if the\n"
-            L"display lists it), --quality the graphic quality (default 1), --pad the controller (default\n"
-            L"keyboard, as the original setup).\n"
-            L"--controls opens a window to change the keys and the controller's buttons; --config --key jump=c or\n"
-            L"--button jump=B does the same. ACTION: up, down, left, right (keys only), jump, use, next, prev,\n"
-            L"back, pause. The action that had the key takes the old one. For the new engine and the original.\n"
-            L"--skip-intro writes SkipIntro=1 in a new StrawberryRE.ini: the shim then skips the logo videos.\n"
-            L"--play starts the original Strawberry.exe in DIR (default: this exe's folder if it holds one, else\n"
-            L"%%LOCALAPPDATA%%\\StrawberryRE) with DIR as its working directory, which it needs: it finds its files\n"
-            L"relative to it. --skip-intro / --intro skip or play the logo videos for this run, whatever\n"
-            L"StrawberryRE.ini says (needs the windowed-mode shim); --wait waits for the game and returns its exit code.\n"
-            L"--view LvlMenu starts as the game does, with the logo videos (StrawData\\Videos\\0.avi to 3.avi) unless\n"
-            L"--skip-intro, STRAWBERRYRE_SKIPINTRO=1 or SkipIntro=1 in GAME\\StrawberryRE.ini; a key skips them.\n"
-            L"--dump-textures writes every texture of the game once, as a PNG, into DIR\\mods\\dump. A PNG of any size\n"
-            L"put into DIR\\mods\\textures under the same number replaces it in --view (--no-mods: not this run).\n"
-            L"--avi-dump decodes a video into OUT.rgb (every frame, BGRA) and OUT.pcm (16-bit PCM), for checks.\n"
-            L"--setup opens the install window, which does what --install does, with a progress bar.\n"
-            L"Started with no arguments, StrawberryRE.exe does the same as --play when it finds an install, and\n"
-            L"opens the install window when it does not.\n");
+    out(L"StrawberryRE " STRAWBERRYRE_VERSION_W L"\n"
+        L"usage: StrawberryRE.exe --install <image|drive|folder> [--dest DIR] [--lang eng|fra|nor|dan]\n"
+        L"                [--all-voices] [--print] [--fullscreen | --borderless] [--scale 1-4]\n"
+        L"                [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]\n"
+        L"                [--skip-intro]\n"
+        L"       StrawberryRE.exe --setup\n"
+        L"       StrawberryRE.exe --play [DIR] [--skip-intro | --intro] [--wait]\n"
+        L"       StrawberryRE.exe --config [DIR] [--mode WxH] [--quality 0-2] [--pad keyboard|analog|digital]\n"
+        L"                [--key ACTION=KEY] [--button ACTION=BUTTON] [--defaults]\n"
+        L"       StrawberryRE.exe --controls [DIR]\n"
+        L"       StrawberryRE.exe --verify [DIR]\n"
+        L"       StrawberryRE.exe --view LEVEL [--dir GAME] [--size WxH] [--msaa N] [--fov DEG] [--no-vsync]\n"
+        L"                [--cam X,Y,Z,YAW,PITCH] [--shot FILE.png] [--only sky|world|models] [--no-models]\n"
+        L"                [--debug] [--renderer d3d11|vulkan|d3d9] [--fullscreen] [--skip-intro | --intro]\n"
+        L"                [--smooth | --no-smooth] [--hud-layout wide|4:3|stretch] [--hud-size 75|100|125|150]\n"
+        L"                [--no-pad] [--no-mods] [--mute]\n"
+        L"       StrawberryRE.exe --dump-textures [DIR]\n"
+        L"       StrawberryRE.exe --avi-dump FILE.avi OUT\n"
+        L"       StrawberryRE.exe --list <image|drive|folder>\n"
+        L"       StrawberryRE.exe --version\n"
+        L"--install reads the disc directly (.mds/.mdf, .iso, .cue/.bin, .ccd/.img, .nrg, a drive or a folder copy)\n"
+        L"and installs the original game into DIR (default %%LOCALAPPDATA%%\\StrawberryRE), with nothing written\n"
+        L"outside DIR. The game always starts in English and has its own language menu, so the text of all four\n"
+        L"languages is installed, but only the voices of --lang (about 70 MB each; --all-voices: all four).\n"
+        L"--lang also picks the language of Detect.exe and Print.exe.\n"
+        L"The original's full screen stays black on Windows 11, so --install also puts our windowed-mode shim\n"
+        L"(d3d9.dll + StrawberryRE.ini) next to it; --fullscreen leaves it out (and removes it from an earlier\n"
+        L"install), --borderless and --scale N set the window in a new StrawberryRE.ini. Strawberry.exe itself\n"
+        L"is never changed.\n"
+        L"It also writes general.cfg (the original's settings, so Detect.exe never has to run) unless DIR\n"
+        L"already has one; --config changes the settings it is given (--defaults: and resets the others).\n"
+        L"--mode is the game's resolution (default 1024x768 if the display lists it), --quality the graphic\n"
+        L"quality (default 1), --pad the controller (default keyboard, as the original setup).\n"
+        L"--controls opens a window to change the keys and the controller's buttons; --config --key jump=c or\n"
+        L"--button jump=B does the same. ACTION: up, down, left, right (keys only), jump, use, next, prev,\n"
+        L"back, pause. The action that had the key takes the old one. For the new engine and the original.\n"
+        L"--skip-intro writes SkipIntro=1 in a new StrawberryRE.ini: the shim then skips the logo videos.\n"
+        L"--play starts the original Strawberry.exe in DIR (default: this exe's folder if it holds one, else\n"
+        L"%%LOCALAPPDATA%%\\StrawberryRE) with DIR as its working directory, which it needs: it finds its files\n"
+        L"relative to it. --skip-intro / --intro skip or play the logo videos for this run, whatever\n"
+        L"StrawberryRE.ini says (needs the windowed-mode shim); --wait waits for the game and returns its exit code.\n"
+        L"--view LvlMenu starts as the game does, with the logo videos (StrawData\\Videos\\0.avi to 3.avi) unless\n"
+        L"--skip-intro, STRAWBERRYRE_SKIPINTRO=1 or SkipIntro=1 in GAME\\StrawberryRE.ini; a key skips them.\n"
+        L"--dump-textures writes every texture of the game once, as a PNG, into DIR\\mods\\dump. A PNG of any size\n"
+        L"put into DIR\\mods\\textures under the same number replaces it in --view (--no-mods: not this run).\n"
+        L"--avi-dump decodes a video into OUT.rgb (every frame, BGRA) and OUT.pcm (16-bit PCM), for checks.\n"
+        L"--setup opens the install window, which does what --install does, with a progress bar.\n"
+        L"Started with no arguments, StrawberryRE.exe does the same as --play when it finds an install, and\n"
+        L"opens the install window when it does not.\n");
 }
 
 static void exe_dir(wchar_t *out, DWORD n)
@@ -327,7 +334,7 @@ int main(void)
     if (mode && !wcscmp(mode, L"--version")) {
         say(L"StrawberryRE %ls\n", STRAWBERRYRE_VERSION_W);
     } else if (mode && (!wcscmp(mode, L"--help") || !wcscmp(mode, L"-h") || !wcscmp(mode, L"/?"))) {
-        usage();
+        usage(say);
     } else if (mode && !wcscmp(mode, L"--install")) {
         install_opts o = {0};
         o.cfg.quality = 1;
@@ -363,7 +370,7 @@ int main(void)
             }
         }
         if (!o.src) {
-            usage();
+            usage(say_err);
             rc = 1;
         }
         if (rc != 1) {
@@ -455,7 +462,7 @@ int main(void)
     } else if (mode && !wcscmp(mode, L"--controls")) {
         wchar_t dir[MAX_PATH] = L"";
         if (argc >= 3) wcsncpy(dir, argv[2], MAX_PATH - 1), dir[MAX_PATH - 1] = 0;
-        if (argc > 3) usage(), rc = 1;
+        if (argc > 3) usage(say_err), rc = 1;
         else if (!dir[0] ? find_game(dir) != 0 : !has_file(dir, L"Strawberry.exe")) {
             if (argc >= 3) say_err(L"%ls has no Strawberry.exe\n", dir);
             rc = 1;
@@ -466,7 +473,7 @@ int main(void)
     } else if (mode && !wcscmp(mode, L"--dump-textures")) {
         wchar_t dir[MAX_PATH] = L"";
         if (argc >= 3) wcsncpy(dir, argv[2], MAX_PATH - 1), dir[MAX_PATH - 1] = 0;
-        if (argc > 3) usage(), rc = 1;
+        if (argc > 3) usage(say_err), rc = 1;
         else if ((!dir[0] && find_game(dir)) || texpack_dump(dir)) rc = 1;
     } else if (mode && !wcscmp(mode, L"--view")) {
         wchar_t dir[MAX_PATH] = L"";
@@ -485,7 +492,7 @@ int main(void)
     } else if (mode && !wcscmp(mode, L"--list") && argc >= 3) {
         rc = install_list(argv[2]);
     } else if (mode) {
-        usage();
+        usage(say_err);
         rc = 1;
     } else {
         /* no engine yet (ROADMAP Phase 5+): start the original when there is one, else the install window */

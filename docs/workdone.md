@@ -4612,7 +4612,7 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
     - **Smaller levels** stop at the original's size, since the game has no mipmaps: an unchanged copy draws the original's picture.
     - **Checked.** The checks of TEXTURES.md §3. 60 s logs of the 15 levels byte-equal to step 194's. Not tried: a pack
       through a whole game, a texture above 2048 a side in a level. Per-user saves, the item before it, are put off. The
-      previous exe is out/b195/prev.exe.
+      previous exe was out/b195/prev.exe (pruned 2026-12-24).
 196. ~~The disc reader on its own feet: LZX, `.nrg`, Linux (Phases 1 and 8).~~
     Done 2026-12-21 ([docs/BUILDING.md](BUILDING.md) §1; src/disc/, src/inflate.c, src/inflate.h, src/pngread.c,
     src/setupui.c, src/main.c, tools/disctool.c, tools/disctest.py, tools/disctest_lzx.cab, tools/disclib/image.py,
@@ -4628,7 +4628,7 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
     - **Checked.** All 26 cabinets of the disc equal `expand.exe`'s output and `datafiles.h`; an install equals the previous
       exe's in all 539 files, also from a `.nrg` made of the disc (12 s against 10 s with `cabinet.dll`); 10,000 damaged
       cabinets, 3,000 of them in a build that stops on undefined behaviour, without a crash; step 195's 211 PNGs. 60 s logs
-      of the 15 levels byte-equal to step 195's. The previous exe is out/b196/prev.exe.
+      of the 15 levels byte-equal to step 195's. The previous exe was out/b196/prev.exe (pruned 2026-12-24).
 197. ~~Continuous builds (Phase 8).~~
     Done 2026-12-21 ([docs/BUILDING.md](BUILDING.md) §1.1; .github/workflows/build.yml).
     - **What.** GitHub Actions builds everything on Windows and the portable parts on Linux, runs `tools/disctest.py` on
@@ -4651,7 +4651,7 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
     - **Checked.** The window's 60 s logs equal the windowless ones on the 15 levels at 30, 60 and 144 frames a second, and
       with keys on nine levels up to 500. Windowless logs byte-equal to step 197's, 32 of 32 still pictures equal. Ten quick
       taps of the jump key: none heard before, all ten now. The rest is in FRAME_RATE.md §5. Not tried: a real controller,
-      a whole play-through, real screens at other rates than 144 Hz. The previous exe is out/b198/prev.exe.
+      a whole play-through, real screens at other rates than 144 Hz. The previous exe was out/b198/prev.exe (pruned 2026-12-24).
 199. ~~The Direct3D 9 fallback and the choice of renderer (Phase 5).~~
     Done 2026-12-21 ([docs/RENDER_STATES.md](RENDER_STATES.md) §11, §12; src/render/render_d3d9.c, src/render/rhi.c,
     src/render/rhi.h, src/render/rhi_backend.h, src/render/render_vk.c, src/view.c, src/main.c, tools/rhitest.c,
@@ -4667,7 +4667,7 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
       `--fullscreen`, the Graphics page's settings, the logos, two level changes. The order, with D3D11 and Vulkan
       kept from starting. 60 s logs of the 15 levels byte-equal to step 198's. Level_01 without vsync: 3,576 frames a second,
       3,856 on D3D11. Not tried: an AMD or Intel GPU, an old machine, a VM, a remote session, the new CI step. The
-      previous exe is out/b199/prev.exe.
+      previous exe was out/b199/prev.exe (pruned 2026-12-24).
 200. ~~Her voice while she stands idle (sound 0x6f; found by the audit of 2026-12-21).~~
     Done 2026-12-21 ([docs/SOUND.md](SOUND.md) §3; src/player.c, src/player.h, src/view.c).
     - **What.** The frame that takes her past 3 s of standing draws `rand() % 3`, and 0 queues event 0x6f, 2D (`0x47d13d`). The port
@@ -4675,7 +4675,7 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
     - **Checked.** Level_07 against the original's recording: event 0x6f and its sample 0x75 at 4.50 s, the original's at 4.51.
       60 s logs of the 15 levels: a voice at each fidget whose draw is 0 (ten on six levels) and at no other, a mixer
       channel after it on Level_06, nothing else; the nine levels without one byte-equal to step 198's. Not checked by ear.
-      The previous exe is out/b200/prev.exe.
+      The previous exe was out/b200/prev.exe (pruned 2026-12-24).
 201. ~~The messages the port dropped (Phase 7), found by a review of the roadmap.~~
     Done 2026-12-21 ([docs/VM.md](VM.md) §6.1, [MENU.md](MENU.md) §1, [VOICE.md](VOICE.md) §4,
     [FORMAT_COL_VIS_LIT.md](FORMAT_COL_VIS_LIT.md) §2.1; src/view.c, src/voice.c, src/voice.h, src/text.c, src/text.h,
@@ -4694,7 +4694,7 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
       Level_04's chest before and after: its keys are hidden now.
     - **Not checked.** Level_07's skip (not reached in 40 s runs with the button held); MG_02's 1082; the exit from a Garden
       entered out of a story level; anything by ear. None of the new pictures was compared with one of the original.
-      The previous exe is out/b201/prev.exe.
+      The previous exe was out/b201/prev.exe (pruned 2026-12-24).
 202. ~~Message 90, the camera zones (Phase 7 item 1): the last message the port dropped.~~
     Done 2026-12-21 ([FORMAT_COL_VIS_LIT.md](FORMAT_COL_VIS_LIT.md) §2.1, [VM.md](VM.md) §6.1; src/view.c).
     - **What it does.** While the eye is in one of a zone's volumes, scenery is shown or hidden whatever the `.vis` data says. On
@@ -4706,4 +4706,20 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
       build has other lists at 31 of the 75 points on MG_01, MG_03 and MG_06. 60 s logs: 12 levels byte-equal to step 201's,
       MG_01 and MG_06 but for the new ZONE line; MG_05 differs from 35.03 s, where its camera enters zone 408.
     - **Not checked.** The pictures of the zones other than MG_05's 408, 412; a whole ride. Tools: out/b202 (zorig.py, zhold.py,
-      zcmp.py). The previous exe is out/b202/prev.exe.
+      zcmp.py). The previous exe was out/b202/prev.exe (pruned 2026-12-24).
+203. ~~An audit of the code, the tools and the docs, and a clean-up of out/.~~
+    Done 2026-12-24 (src/main.c, src/avi.c, src/level/gel.c, src/level/ins.c, src/level/hsm.c, comments in src/view.c, unused
+    imports in seven tools, [USAGE.md](USAGE.md) §2, [BUILDING.md](BUILDING.md) §4).
+    - **`--help` was cut off** after 2,047 characters, in the middle of the paragraph on `--install`: `put` formatted into a fixed
+      buffer. It takes the length it needs now. Asked for, the help goes to the standard output (after a mistake still to the
+      error output), its two badly broken lines are wrapped, and `--mute` is in it.
+    - **Damaged files.** A video whose sound says fewer than 2 samples a block made `adpcm_block` write past its buffer; it is
+      refused now. A `.vis` with a bad entry count read a null pointer while it was freed. By reading only: the `.ins` reader could free
+      a block twice when out of memory, the `.hsm` reader looked at an unset value for an unknown stream. None of it happens with
+      the disc's own files.
+    - **Checked.** All 15 levels for 60 s, and for 80 s with keys at `--difficulty 4`, drawing on the three backends and five runs
+      through menus and level changes, without a report from Clang's address and undefined-behaviour checkers. The readers of the PNG,
+      AVI and level files on files damaged at random (out/b203/fz.c). 60 s logs of the 15 levels byte-equal to step 202's.
+      `disctest.py` with the disc, `rhitest`, `padref`, `videocmp.py`, `shadercmp.py`, `backendcmp.py`, `constcmp.py`,
+      `msgaudit.py` and the format parsers pass.
+    - **Not checked.** The original was not run; the compare tools' A/B suite was not run, since the logs are equal; anything by ear.

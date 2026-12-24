@@ -260,7 +260,7 @@ Avi *avi_open(const wchar_t *path, int *missing, char *err, size_t errsz)
             if (fread(b, 1, n, f) != n) break;
             if (nstream - 1 == vstream && n >= 20) {
                 a->w = (int)rd32(b + 4), a->h = (int)rd32(b + 8);
-                if (a->h < 0) a->h = -a->h;
+                if (a->h < 0) a->h = (int)(0u - (uint32_t)a->h);   /* the lowest int stays below 0: refused below */
                 if (memcmp(b + 16, "cvid", 4) && memcmp(b + 16, "CVID", 4)) why = "the video is not Cinepak";
             } else if (nstream - 1 == astream && n >= 16) {
                 int tag = rd16(b);
@@ -268,6 +268,7 @@ Avi *avi_open(const wchar_t *path, int *missing, char *err, size_t errsz)
                 if (tag != 2 || n < 22 || ad.ch < 1 || ad.ch > 2 || ad.align < 7 * ad.ch) why = "the sound is not MS-ADPCM";
                 else {
                     ad.spb = rd16(b + 18), ad.ncoef = rd16(b + 20);
+                    if (ad.spb < 2) why = "bad MS-ADPCM header";   /* a block's header alone holds two samples */
                     if (ad.ncoef > 32) ad.ncoef = 32;
                     for (int i = 0; i < ad.ncoef && 22 + 4 * i + 4 <= (int)n; i++)
                         ad.coef[i][0] = (int16_t)rd16(b + 22 + 4 * i), ad.coef[i][1] = (int16_t)rd16(b + 24 + 4 * i);

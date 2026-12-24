@@ -9,7 +9,6 @@
 import argparse
 import collections
 import os
-import struct
 import sys
 
 here = os.path.dirname(os.path.abspath(__file__))

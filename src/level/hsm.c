@@ -69,7 +69,7 @@ static const char *read_mesh(Rd *r, HsmObject *o)
     for (uint32_t s = 0; s < nvs + nis; s++) {
         uint32_t tag = u32(r), size = u32(r), type = u32(r), not_native = u32(r), fmt = u32(r), comp = u32(r);
         if (r->bad || tag != TAG_STR1 || size < 16 || size - 16 > r->n - r->o) return "bad stream";
-        uint32_t want_fmt, want_comp;
+        uint32_t want_fmt = 0, want_comp = 0;
         int slot = stream_slot(type, &want_fmt, &want_comp);
         uint64_t count = slot == HSM_NSTREAM ? o->ntri : o->nvert;
         uint64_t esize = want_fmt == 1 ? 4 : want_fmt == 4 ? 2 : 1;

@@ -181,8 +181,8 @@ static const char *read_model(Rd *r, InsModel *m, uint32_t **npolys)
     m->nnode = B - 1;
     m->node = calloc(B, sizeof *m->node);
     uint32_t *np = realloc(*npolys, B * sizeof *np);
+    if (np) *npolys = np;   /* the old block is gone: the caller frees this one */
     if (!m->node || !np) return "out of memory";
-    *npolys = np;
     for (uint32_t k = 0; k < m->nnode && !r->bad; k++) {
         InsNode *n = &m->node[k];
         n->id = u32(r);

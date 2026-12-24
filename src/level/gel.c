@@ -196,6 +196,7 @@ int vis_load(const wchar_t *path, const Gel *g, Vis *v, char *err, size_t errn)
         u32(&r);   /* npair_total: only sizes the exe's block */
         if (r.bad || vs->nentry > (size - r.o) / 8 || !(vs->entry = calloc(vs->nentry ? vs->nentry : 1,
                                                                             sizeof *vs->entry))) {
+            vs->nentry = 0;   /* no entries: vis_free walks them */
             r.bad = 1;
             break;
         }
