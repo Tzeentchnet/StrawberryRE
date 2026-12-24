@@ -5,7 +5,7 @@ Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, 
 [jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
 files go into this repository or its releases.
 
-*Working name: StrawberryRE. Status (2026-12-24, version 0.10.0, step 203): Phases 0 and 2 to 4 done, Phases 1, 5 and 6 done
+*Working name: StrawberryRE. Status (2026-12-24, version 0.10.1, step 204): Phases 0 and 2 to 4 done, Phases 1, 5 and 6 done
 apart from the small items below, Phase 7 (the whole game, checked from start to end) in progress, Phase 8 in progress
 (Linux is the big item left). Everything finished, with its findings and the step-by-step log, is in
 [docs/workdone.md](docs/workdone.md). Assessment date: 2026-12-02.*
