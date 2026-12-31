@@ -364,6 +364,20 @@ typedef struct { int32_t zone, target; uint32_t kind; } ZoneRec;
 
 typedef struct { int ok; float eye[3], f[3], fov; } CamAt;   /* a camera holder's place, for the draw between two ticks */
 
+/* what a ground test 0x4b7210 stood its body on, as 0x4b6ef0 keeps it for the platform motion 0x4b6ac0: hers (+0x314) and
+ * her box's (type 350's +0x17c) */
+typedef struct {
+    int32_t slot;        /* +4: the object, -1 = the world or none (type 0, 0x4b6aa0) */
+    uint32_t nd;         /* +8: its press node's index (0x4ec208), here the node itself */
+    float local[3];      /* +0xc: the contact point in the node's frame (the inverse of its posed matrix) */
+    float pt[3];         /* +0x18: the contact point (her feet on the hit; the floor under the box) */
+    float nloc[3];       /* +0x24: the hit's normal in the node's frame, as inv (pt + n) - inv pt */
+    float n[3];          /* +0x30: the hit's normal, (0, 1, 0) after 0x4b6aa0: her ground test's ray off the world */
+    float floc[3];       /* +0x3c: her facing, negated and laid on the contact's plane, in the node's frame
+                          * (0x4b6b30, plat_fwd): the second row of the frame 0x4b6d40 builds */
+    int64_t col;         /* +0x54: the VM collision it presses (contact_col), -1 = none */
+} Contact;
+
 typedef struct {
     Sts sts;
     Mat mat;
@@ -441,6 +455,7 @@ typedef struct {
     int32_t tk_target;       /* --tank-target N, a test: message 383's target replaced by N (0: kept) */
     float box_vy, box_slide; /* the box's +0x170 (its fall's speed), +0x174 (message 330: along the Way) */
     uint8_t box_fall, box_ground; /* +0x178 (0x45fd50 at the use's end), +0x179 (0x4b7210 found the ground) */
+    Contact box_con;         /* +0x17c: what it stands on */
     int32_t lock[16];        /* type 150 in the order messages 1200 made them ("Trop de StrawberryBox Lock !!!") */
     float lock_r[16];        /* +0x240: 1000 from the ctor, message 365 */
     WandObj lock_glow[16];   /* +0x16c: its glow (0x48dfc0, height 100; src/wand.c), ticked by its slot 6 0x46d6c0 */
@@ -558,18 +573,8 @@ typedef struct {
     float npc_speed;     /* --npc-speed: > 0 overrides the NPCs' +0x1c8 at each step (tools/npccmp.py --speed) */
     int32_t logged_req;
     int32_t contact;     /* her contact's object (+0x318) after the last physics, -1 = the world or none */
-    int64_t col_contact; /* +0x54: the VM collision she presses (0x4b7210's events), -1 = none */
     int32_t soft_last;   /* +0x3d4: the last object with a behaviour she pressed, -1 = none */
-    struct {             /* her contact +0x314 as 0x4b6ef0 keeps it for the platform motion 0x4b6ac0 */
-        int32_t slot;    /* +0x318: the object, -1 = the world or none (type 0, 0x4b6aa0) */
-        uint32_t nd;     /* +0x31c: its press node's index (0x4ec208), here the node itself */
-        float local[3];  /* +0x320: the contact point in the node's frame (the inverse of its posed matrix) */
-        float pt[3];     /* +0x32c: the contact point (her feet on the hit) */
-        float nloc[3];   /* +0x338: the hit's normal in the node's frame, as inv (pt + n) - inv pt */
-        float floc[3];   /* +0x350: her facing, negated and laid on the contact's plane, in the node's frame
-                          * (0x4b6b30, plat_fwd): the second row of the frame 0x4b6d40 builds */
-        float n[3];      /* +0x30: the hit's normal, (0, 1, 0) after 0x4b6aa0: the ground test's ray off the world */
-    } plat;
+    Contact plat;        /* her contact +0x314 */
     Dialog *dial;        /* [0x558638]: the type-110 holder of the dialogue cards (src/dialog.c), NULL = none */
     DialogCam cam;       /* the camera object as the frame leaves it for 0x45c920 */
     Voice voice;         /* App+0x132c: the voice lines and their subtitle box (src/voice.c) */
@@ -1954,8 +1959,8 @@ static int obj_setup(World *w)
         o->mask = 0xffffffffu;
     }
     w->cut[0] = 4000, w->cut[1] = 1200, w->cut[2] = 400;
-    w->contact = w->soft_last = w->plat.slot = -1;
-    w->col_contact = -1;
+    w->contact = w->soft_last = w->plat.slot = w->box_con.slot = -1;
+    w->plat.col = w->box_con.col = -1;
     w->sbox = -1;
     w->nalways = 0;
     w->nzrec = w->nzon = w->zlog[0] = 0;
@@ -2242,7 +2247,7 @@ static void player_place(World *w, const float pos[3], int drop, float now)
  *   drop. Both drops find the same floor */
 static void instance_rows(const InsInstance *in, float rows[3][4]);
 static void instance_rot(const InsInstance *in, float R[3][3]);
-static void plat_reset(World *w);
+static void plat_reset(Contact *c);
 static void reset_add(World *w, uint32_t slot);
 static void player_save(World *w, const Obj *so, float now);
 static void player_loss(World *w, int32_t kind);
@@ -2296,7 +2301,7 @@ static void player_begin(World *w)
      * request 0 and the init's (MG_05's ride start 0x44), so the ride's first 0x4c (1009) wins in the frame that
      * closes page 0x20 */
     if (o->ctl) o->ctl->nreq = 0, o->ctl->hold = 0, o->ctl->cur = -1;
-    plat_reset(w);   /* 0x451578: the start's reset of her contact +0x314 */
+    plat_reset(&w->plat);   /* 0x451578: the start's reset of her contact +0x314 */
     memcpy(w->player.pos, ins, sizeof w->player.pos);   /* +0x3fc, the snap alone */
     player_way_snap(&w->ways, w->player.pos, dir);
     player_drop(w, 0);
@@ -2331,7 +2336,7 @@ static void player_restart(World *w)
     p->reverse = 0;
     if (o->ctl) o->ctl->nreq = 0, o->ctl->hold = 0, o->ctl->cur = -1;
     player_jump_reset(p);
-    plat_reset(w);
+    plat_reset(&w->plat);
     player_start(p);
     flutter_start(w, p->pos);
     if (w->save_on) *cam_follow(&w->camera) = w->save_cam;
@@ -2350,6 +2355,7 @@ static void obj_base(const World *w, const Obj *o, Mat34 *base);
 static void obj_at(const World *w, const Obj *o, float p[3]);
 static void obj_pose_at(World *w, const Obj *o, const Mat34 *base, float now, int *anim, float *frame);
 static void npc_volumes(World *w, Obj *o, float now);
+static void actor_volumes(World *w, const Obj *o, const float pt[3], float now);
 static void traj_fresh(World *w, Obj *o, float now);
 
 /* 0x4372c0 (mask 1, the first match), as the teleport 311 asks it of its target (0x4546b8): the first of the
@@ -3326,20 +3332,20 @@ static void mat34_inverse_x87(const Mat34 *a, Mat34 *o)
 }
 
 /* 0x4b6aa0: no contact (type 0) and the normal +0x30 up */
-static void plat_reset(World *w)
+static void plat_reset(Contact *c)
 {
-    w->plat.slot = -1;
-    w->plat.n[0] = 0, w->plat.n[1] = 1, w->plat.n[2] = 0;
+    c->slot = -1;
+    c->n[0] = 0, c->n[1] = 1, c->n[2] = 0;
 }
 
 /* 0x4b6ef0 from the ground test: the contact on object slot (her feet pt on its press node nd), or the world's / none
  * (slot -1). The point goes into the node's frame through the inverse of its posed matrix (0x4a9e60). The contact's
  * normal in that frame (+0x24) is not kept: nothing the port runs reads it */
-static void plat_store(World *w, int32_t slot, int32_t press, const float pt[3], const float n[3], float now)
+static void plat_store(World *w, Contact *c, int32_t slot, int32_t press, const float pt[3], const float n[3], float now)
 {
-    w->plat.slot = -1;
-    memcpy(w->plat.pt, pt, sizeof w->plat.pt);   /* +0x32c, on the world's floor too */
-    memcpy(w->plat.n, n, sizeof w->plat.n);      /* +0x30 (0x4b6f23) */
+    c->slot = -1;
+    memcpy(c->pt, pt, sizeof c->pt);   /* +0x32c, on the world's floor too */
+    memcpy(c->n, n, sizeof c->n);      /* +0x30 (0x4b6f23) */
     if (slot < 0 || (uint32_t)slot >= w->ins.nslots) return;
     Obj *o = &w->obj[slot];
     if (o->model < 0 || press < 0 || (uint32_t)press >= w->ins.model[o->model].npress) return;
@@ -3352,33 +3358,67 @@ static void plat_store(World *w, int32_t slot, int32_t press, const float pt[3],
     mat34_inverse_x87(&w->pose[nd], &inv);
     const float (*a)[4] = inv.m;
     for (int r = 0; r < 3; r++)
-        w->plat.local[r] = ((a[r][2] * pt[2] + a[r][1] * pt[1]) + a[r][0] * pt[0]) + a[r][3];
+        c->local[r] = ((a[r][2] * pt[2] + a[r][1] * pt[1]) + a[r][0] * pt[0]) + a[r][3];
     const float q[3] = { pt[0] + n[0], n[1] + pt[1], n[2] + pt[2] };   /* 0x4b6f38 */
     for (int r = 0; r < 3; r++)
-        w->plat.nloc[r] = (((a[r][2] * q[2] + a[r][1] * q[1]) + a[r][0] * q[0]) + a[r][3]) - w->plat.local[r];
-    w->plat.nd = nd;
-    w->plat.slot = slot;
+        c->nloc[r] = (((a[r][2] * q[2] + a[r][1] * q[1]) + a[r][0] * q[0]) + a[r][3]) - c->local[r];
+    c->nd = nd;
+    c->slot = slot;
+}
+
+/* The VM's collision events at the end of 0x4b7210 (0x4b731e), for the body whose id is actor: on the ground on an
+ * instance's press node (its index press) whose flags' second byte is 1, the VM collision inst+0x84[S+0x44 +
+ * (flags >> 16)] is pressed (0x449b70, the old one unpressed first by 0x449bf0) or, the same as +0x54, pressed still
+ * (0x449bb0); otherwise (slot -1: the world or the air) the one in +0x54 is unpressed. Her box calls the same three as
+ * she does, the "perso" ones, so the scripts' COL_FLAG4..6 take it for her: a button goes down under either.
+ * --anim-log: tag t press / unpress id */
+static void contact_col(World *w, Contact *c, int32_t slot, int32_t press, uint32_t actor, const char *tag)
+{
+    int64_t col = -1;
+    if (slot >= 0 && (uint32_t)slot < w->ins.nslots) {
+        const Obj *o = &w->obj[slot];
+        const InsModel *md = o->model >= 0 ? &w->ins.model[o->model] : NULL;
+        const InsInstance *in = md ? &md->inst[o->inst] : NULL;
+        if (md && md->ncol && in->vol && press >= 0 && (uint32_t)press < md->npress) {
+            const InsNode *n = &md->node[md->press[press] - 1];
+            int32_t k = (int32_t)md->nvol + ((int32_t)n->flags >> 16);
+            if (((n->flags >> 8) & 0xff) == 1 && k >= 0 && (uint32_t)k < md->nvol + md->ncol) col = in->vol[k];
+        }
+    }
+    if (col >= 0 && col == c->col) {
+        eko_col_perso_in(w->vm, (uint32_t)col, actor);
+        return;
+    }
+    if (c->col >= 0) {
+        eko_col_perso_unpress(w->vm, (uint32_t)c->col, actor);
+        if (w->animlog) fprintf(w->animlog, "%s %d unpress %u\n", tag, w->vm->time, (uint32_t)c->col);
+    }
+    if (col >= 0) {
+        eko_col_perso_press(w->vm, (uint32_t)col, actor);
+        if (w->animlog) fprintf(w->animlog, "%s %d press %u\n", tag, w->vm->time, (uint32_t)col);
+    }
+    c->col = col;
 }
 
 /* 0x4b6ac0, the platform motion: the contact point carried by its node's pose now (0x438490, the object posed first
  * when it was not this frame), less where it was. Zero on the world or in the air. A soft press she stands on sinks
  * between her updates (its tick comes after hers, SOFT_PRESS.md §4), and this carries her down with it: a step of
  * 2.53 at Level_03's 2.17 s, past the ground test's 2.2 */
-static void plat_motion(World *w, float now, float mv[3])
+static void plat_motion(World *w, const Contact *c, float now, float mv[3])
 {
     mv[0] = mv[1] = mv[2] = 0.0f;
-    if (w->plat.slot < 0) return;
-    Obj *o = &w->obj[w->plat.slot];
+    if (c->slot < 0) return;
+    Obj *o = &w->obj[c->slot];
     if (o->model < 0) return;
     int anim;
     float frame;
     traj_fresh(w, o, now);   /* 0x438490 poses a stale object through its clock: the path's point now */
     obj_pose(w, o, now, &anim, &frame);
-    const float (*m)[4] = w->pose[w->plat.nd].m;
-    const float *l = w->plat.local;
+    const float (*m)[4] = w->pose[c->nd].m;
+    const float *l = c->local;
     for (int r = 0; r < 3; r++) {
         float q = ((m[r][2] * l[2] + m[r][1] * l[1]) + m[r][0] * l[0]) + m[r][3];
-        mv[r] = q - w->plat.pt[r];
+        mv[r] = q - c->pt[r];
     }
 }
 
@@ -3562,7 +3602,7 @@ static void player_move(World *w, float now)
     if (w->player_slot >= 0) wind_push(w, w->obj[w->player_slot].ctl);   /* 0x479012: the blowers */
     int had = w->plat.slot >= 0;   /* 0x47948b: the contact's type before the ground test */
     /* 0x4791aa: the sweep's target, her feet + the platform motion + the step */
-    plat_motion(w, now, mv);
+    plat_motion(w, &w->plat, now, mv);
     for (int i = 0; i < 3; i++) t[i] = (p->pos[i] + mv[i]) + p->step[i];
     if (!w->floor_stamp) {
         memcpy(p->pos, t, sizeof t);
@@ -3613,38 +3653,12 @@ static void player_move(World *w, float now)
             p->ground[0] = 0, p->ground[1] = 1, p->ground[2] = 0;   /* 0x4b6aa0 */
         }
     }
-    if (w->vm && w->player_slot >= 0) {
-        /* 0x4b731e: on the ground on an instance's press node whose flags' second byte is 1, the VM collision
-         * inst+0x84[S+0x44 + (flags >> 16)] is pressed (0x449b70, the old one unpressed first by 0x449bf0) or, the same
-         * as +0x54, pressed still (0x449bb0); otherwise the one in +0x54 is unpressed. The hit is the ray's or, past
-         * it, the floor query's under the ray's start (0x4ec204 the object, 0x4ec208 the press node) */
-        int64_t col = -1;
-        if (ground && contact >= 0 && (uint32_t)contact < w->ins.nslots) {
-            const Obj *o = &w->obj[contact];
-            const InsModel *md = o->model >= 0 ? &w->ins.model[o->model] : NULL;
-            const InsInstance *in = md ? &md->inst[o->inst] : NULL;
-            if (md && md->ncol && in->vol && hit_node >= 0 && (uint32_t)hit_node < md->npress) {
-                const InsNode *n = &md->node[md->press[hit_node] - 1];
-                int32_t k = (int32_t)md->nvol + ((int32_t)n->flags >> 16);
-                if (((n->flags >> 8) & 0xff) == 1 && k >= 0 && (uint32_t)k < md->nvol + md->ncol) col = in->vol[k];
-            }
-        }
-        if (col >= 0 && col == w->col_contact)
-            eko_col_perso_in(w->vm, (uint32_t)col, w->player_id);
-        else {
-            if (w->col_contact >= 0) {
-                eko_col_perso_unpress(w->vm, (uint32_t)w->col_contact, w->player_id);
-                if (w->animlog) fprintf(w->animlog, "PCOL %d unpress %u\n", w->vm->time, (uint32_t)w->col_contact);
-            }
-            if (col >= 0) {
-                eko_col_perso_press(w->vm, (uint32_t)col, w->player_id);
-                if (w->animlog) fprintf(w->animlog, "PCOL %d press %u\n", w->vm->time, (uint32_t)col);
-            }
-            w->col_contact = col;
-        }
-    }
-    if (ground) plat_store(w, contact, hit_type == 3 ? hit_node : -1, p->pos, p->ground, now);   /* 0x4b7353, 0x4b740e */
-    else plat_reset(w);
+    /* the hit is the ray's or, past it, the floor query's under the ray's start (0x4ec204 the object, 0x4ec208 the press
+     * node) */
+    if (w->vm && w->player_slot >= 0)
+        contact_col(w, &w->plat, ground ? contact : -1, hit_node, w->player_id, "PCOL");
+    if (ground) plat_store(w, &w->plat, contact, hit_type == 3 ? hit_node : -1, p->pos, p->ground, now);   /* 0x4b7353, 0x4b740e */
+    else plat_reset(&w->plat);
     player_slope(p, plane);   /* 0x4798a0, still with the last frame's +0x26c */
     if (!had && w->plat.slot >= 0) plat_fwd(w, now, back);   /* 0x479556: a contact she did not have */
     p->on_ground = (uint8_t)ground;
@@ -5049,6 +5063,12 @@ static void box_reset(World *w)   /* the box's slot 2 0x45f930 */
     o->gone = 0;   /* the base reset 0x456840 */
     w->box_fall = w->box_ground = 0;
     w->box_vy = w->box_slide = 0;
+    if (w->box_con.col >= 0) {   /* 0x45f959: off its button, by the plain unpress 0x449cb0 */
+        if (w->vm) eko_col_unpress(w->vm, (uint32_t)w->box_con.col, w->ins.model[o->model].inst[o->inst].id);
+        if (w->animlog) fprintf(w->animlog, "BCOL %d reset %u\n", w->vm ? w->vm->time : 0, (uint32_t)w->box_con.col);
+        w->box_con.col = -1;
+    }
+    plat_reset(&w->box_con);
 }
 
 static void tc_box_take(void *c)
@@ -5108,7 +5128,7 @@ static void tc_box_end(void *c)   /* 0x483889 */
 {
     World *w = ((ToolCtx *)c)->w;
     Obj *o = &w->obj[w->sbox];
-    if (w->contact == w->sbox) w->contact = -1;   /* her contact +0x314 (0x4b6aa0) */
+    if (w->contact == w->sbox) w->contact = -1, plat_reset(&w->plat);   /* her contact +0x314 (0x4b6aa0) */
     float p[3];
     memcpy(p, box_pos(w, o), sizeof p);
     obj_detach(w, (uint32_t)w->sbox);
@@ -6181,40 +6201,78 @@ static void swarm_frame(World *w, float now)
 
 /* 0x4b7210(-1, p, r, obj, n) with n = (0, -1, 0), as the box asks it: the ray from p to p - (r + 2.2) n (up), a hit
  * before its end counts (frac in *f4); else the floor under p, on the ground when p is less than r + 0.2 above it
- * (its distance in *f4). The contact's plane and volumes (0x4b6ef0, 0x449b70) are not modelled */
-static int box_ground_test(World *w, const float p[3], float r, float now, float *f4)
+ * (its distance in *f4). What it stands on goes into its contact +0x17c, and the collision of a press node there is
+ * pressed with its id: the buttons */
+static int box_ground_test(World *w, const Obj *o, const float p[3], float r, float now, float *f4)
 {
-    float b[3] = { p[0], (float)(((double)r + 2.2f) + p[1]), p[2] };
+    float b[3] = { p[0], (float)(((double)r + 2.2f) + p[1]), p[2] }, pt[3];
+    int32_t slot = -1, press = -1;   /* 0x4ec204, 0x4ec208 */
+    int ground;
     GelRay ray;
     ray_test(w, p, b, now, &ray);
     if ((ray.type == 2 || ray.type == 3) && ray.frac < 1.0f) {
         *f4 = ray.frac;
-        return 1;
+        for (int i = 0; i < 3; i++) pt[i] = (b[i] - p[i]) * ray.frac + p[i];
+        if (ray.type == 3) slot = (int32_t)ray.inst, press = ray.node;
+        ground = 1;
+    } else {
+        GelFloor f;
+        floor_query(w, p, now, &f);
+        *f4 = f.dist;
+        double h = (double)p[1] - f.dist;
+        pt[0] = p[0], pt[1] = (float)h, pt[2] = p[2];
+        if (f.type == 3) slot = (int32_t)f.inst, press = f.poly;
+        ground = (double)p[1] - (h + r) < 0.2f;
     }
-    GelFloor f;
-    floor_query(w, p, now, &f);
-    *f4 = f.dist;
-    double h = (double)p[1] - f.dist;
-    return (double)p[1] - (h + r) < 0.2f;
+    if (ground) plat_store(w, &w->box_con, slot, press, pt, w->qplane, now);   /* 0x4b7353, 0x4b740e */
+    else plat_reset(&w->box_con), slot = -1;                                   /* 0x4b744d */
+    if (w->vm) contact_col(w, &w->box_con, slot, press, w->ins.model[o->model].inst[o->inst].id, "BCOL");
+    return ground;
 }
 
-/* type 350's slot 6 0x45f990 once +0x178 is set (her box after a use): it falls at 500 per s^2 (at most 0.9 x 50
- * a frame), and sits on the ground test's floor at 50 above it. Not ported: the platform motion of its contact
- * (0x4b6ac0), the slide along the Way (+0x174, message 330, which no script sends a box) and the push back from her
- * (0x43bc90), which only a horizontal move can trigger */
+/* 0x43bc90(p, p, r1, q, r2, h): does a ball of radius r1 at p meet an upright body, radius r2 and height h from its feet
+ * q? The original sweeps the ball between two points; its one caller, the box, passes the same one twice, which leaves
+ * the test at rest: the cylinder between the body's two end balls, then each of them (0x43bf30) */
+static int ball_meets_body(const float p[3], float r1, const float q[3], float r2, float h)
+{
+    const float dx = p[0] - q[0], dz = p[2] - q[2], sum = r1 + r2, rr = sum * sum;
+    if (!((dz * dz + dx * dx) - rr < 0)) return 0;
+    if (q[1] - r1 > p[1] || (r1 + h) + q[1] < p[1]) return 0;
+    const float lo = r2 + q[1], hi = (h + q[1]) - r2;
+    if (hi > p[1] && lo < p[1]) return 1;
+    const float a = p[1] - lo, b = p[1] - hi;
+    return ((dz * dz + a * a) + dx * dx) - rr < 0 || ((dz * dz + b * b) + dx * dx) - rr < 0;
+}
+
+/* type 350's slot 6 0x45f990 once +0x178 is set (her box after a use), from the walk 0x402990 over the frame's list, so
+ * not once it has faded out: it falls at 500 per s^2 (at most 0.9 x 50 a frame), what it stands on carries it (the
+ * platform motion 0x4b6ac0: a button that goes down), message 330 slides it along the Way (the conveyor belts), and it
+ * sits on the ground test's floor at 50 above it. A move toward her that brings it against her is taken back in x and z.
+ * Then the volumes it is in, with its id as the actor (0x43ced0), which the belts wait for */
 static void box_tick(World *w, float now)
 {
     if (w->sbox < 0 || !w->box_fall) return;
     Obj *o = &w->obj[w->sbox];
-    if (o->model < 0) return;
+    if (o->model < 0 || o->sector < 0 || (w->stamp && o->stamp != w->stamp)) return;
     const float dt = w->vip_dt, r = 50.0f;   /* the game's dt [0x55a110], in the walk the frame before's */
-    float p[3];
+    float p[3], was[3], mv[3];
     memcpy(p, box_pos(w, o), sizeof p);
+    memcpy(was, p, sizeof was);
     w->box_vy = (float)((double)w->box_vy - (double)dt * 500.0f);
     double dy = (double)w->box_vy * dt, lim = (float)((double)r * 0.9f);
     if (dy > lim) dy = lim;
     p[1] = (float)(dy + p[1]);
-    if (w->box_slide > 0) {   /* the slide's decay (its motion is not ported) */
+    plat_motion(w, &w->box_con, now, mv);   /* 0x45fa0a */
+    for (int i = 0; i < 3; i++) p[i] = mv[i] + p[i];
+    if (w->box_slide != 0) {   /* 0x45fa2b: the Way's direction there, flat; behind it, turned round, for a negative slide */
+        float q[3] = { p[0], p[1], p[2] }, d[3];
+        if (way_query(&w->ways, q, d, w->box_slide >= 0, NULL, NULL)) {
+            float k = dt * w->box_slide;
+            if (w->box_slide < 0) k = -k;
+            p[0] = d[0] * k + p[0], p[2] = d[2] * k + p[2];
+        }
+    }
+    if (w->box_slide > 0) {   /* the slide's decay */
         w->box_slide = (float)(w->box_slide - (double)dt * 200.0f);
         if (w->box_slide < 0) w->box_slide = 0;
     } else if (w->box_slide < 0) {
@@ -6224,13 +6282,21 @@ static void box_tick(World *w, float now)
     uint8_t g = o->gone;
     o->gone = 1;
     float f4;
-    w->box_ground = (uint8_t)box_ground_test(w, p, r, now, &f4);
+    w->box_ground = (uint8_t)box_ground_test(w, o, p, r, now, &f4);
     if (w->box_ground) {
         p[1] = (float)(((double)r - f4) + p[1]);
         w->box_vy = 0;
     }
+    if (w->player_slot >= 0 && w->contact != w->sbox) {   /* 0x45fbee: she is not on it */
+        const float *h = w->player.pos;
+        /* 0x45fcbb: the sign of its move . the way to her, both normalized in the original */
+        if ((p[2] - was[2]) * (h[2] - p[2]) + (p[0] - was[0]) * (h[0] - p[0]) > 0 &&
+            ball_meets_body(p, r * 1.2f, h, 50.0f, 170.0f))
+            p[0] = was[0], p[2] = was[2];
+    }
     o->gone = g;
-    obj_detach(w, (uint32_t)w->sbox);   /* 0x43ced0, 0x413ab0(0) */
+    actor_volumes(w, o, p, now);   /* 0x45fd35 */
+    obj_detach(w, (uint32_t)w->sbox);   /* 0x413ab0(0) */
     box_set(w, o, p, 1.0f, 0);
     obj_attach(w, (uint32_t)w->sbox);
 }
@@ -8858,8 +8924,9 @@ static void class_tick(World *w, float now, int mode)
                         bp[r] = bo->placed ? bo->rows[r][3] :
                                 bo->model >= 0 ? w->ins.model[bo->model].inst[bo->inst].pos[r] : 0;
                     fprintf(w->animlog, "BOX %d tool=%d bt=%.4f g=%.4f hold=%.4f clear=%.4f cell=%d pos=%.3f,%.3f,%.3f "
-                            "scale=%.4f fall=%d vy=%.3f gr=%d\n", t, w->player.tool, w->player.box_t, w->player.gauge, w->player.land,
-                            bo->clear, bo->sector, bp[0], bp[1], bp[2], sc, w->box_fall, w->box_vy, w->box_ground);
+                            "scale=%.4f fall=%d vy=%.3f gr=%d slide=%.3f on=%d col=%d\n", t, w->player.tool, w->player.box_t,
+                            w->player.gauge, w->player.land, bo->clear, bo->sector, bp[0], bp[1], bp[2], sc, w->box_fall,
+                            w->box_vy, w->box_ground, w->box_slide, w->box_con.slot, (int)w->box_con.col);
                 }
                 if (w->animlog && (w->player.tool == 4 || w->player.ride)) {   /* tools/ridecmp.py */
                     const Player *pl = &w->player;
@@ -9401,15 +9468,11 @@ static void player_volumes(World *w, EkoVM *vm, float now)
     }
 }
 
-/* 0x4625b7, in an NPC's step after the camera's test: with +0x2fc (sub-id 48 [1]) 0x43ced0(its +0xc + (0, 71, 0), -1,
- * itself) asks slot 19 of each kind-1 object the .gel cell under that point lists (0x414330, its .col refs & 0xffff),
- * with no stamp and no dynamic list, the NPC's id as the actor. MG_05's slot 431 runs ahead of her this way and its
- * volumes start the obstacles' animations (docs/NPC.md §5, MINIGAME.md §7) */
-static void npc_volumes(World *w, Obj *o, float now)
+/* 0x43ced0(pt, -1, o) asks slot 19 of each kind-1 object the .gel cell under pt lists (0x414330, its .col refs &
+ * 0xffff), with no stamp and no dynamic list, o's id as the actor. Its two callers: an NPC's step and her box's tick */
+static void actor_volumes(World *w, const Obj *o, const float pt[3], float now)
 {
-    if (!o->npc->volumes || !w->vm || !w->obj || !w->pose || !w->astate) return;
-    const float *p = o->npc->pos;
-    float pt[3] = { p[0], (float)((double)p[1] + 71.0f), p[2] };   /* 0x4bb270 */
+    if (!w->vm || !w->obj || !w->pose || !w->astate) return;
     int32_t cell = gel_cell_at(&w->gel, pt);   /* 0x43cee6: 0x414330 */
     if (cell < 0 || (uint32_t)cell >= w->gel.ncell) return;
     const GelCell *cl = &w->gel.cell[cell];
@@ -9421,6 +9484,17 @@ static void npc_volumes(World *w, Obj *o, float now)
         if (!slot3_stub(t->type)) obj_clock(w, (int32_t)i, now);
         obj_volume(w, w->vm, &w->obj[i], pt, id, 0, now);
     }
+}
+
+/* 0x4625b7, in an NPC's step after the camera's test: with +0x2fc (sub-id 48 [1]) 0x43ced0 at its +0xc + (0, 71, 0).
+ * MG_05's slot 431 runs ahead of her this way and its volumes start the obstacles' animations (docs/NPC.md §5,
+ * MINIGAME.md §7) */
+static void npc_volumes(World *w, Obj *o, float now)
+{
+    if (!o->npc->volumes) return;
+    const float *p = o->npc->pos;
+    const float pt[3] = { p[0], (float)((double)p[1] + 71.0f), p[2] };   /* 0x4bb270 */
+    actor_volumes(w, o, pt, now);
 }
 
 /* Type 190 (handler 0x468ca0): the scripts' mocap. 445 [obj, name] loads StrawData\name into obj (0x468ac0, +0x16c);
@@ -12272,7 +12346,7 @@ static void player_loss(World *w, int32_t kind)
     if (kind == 1) {
         p->loss_t = 0.5f;
         player_jump_drop(p, 0);
-        plat_reset(w);
+        plat_reset(&w->plat);
     }
     if (kind == 4 && p->tw_obj >= 0 && w->obj[p->tw_obj].npc) {   /* 0x453a83: the spin about the whirlwind */
         const float *W = w->obj[p->tw_obj].npc->pos;

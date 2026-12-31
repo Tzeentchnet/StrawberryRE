@@ -183,7 +183,8 @@ null entry. Slot 18 stops the loop of every NPC that is out of the list with its
 With sub-id 48 [1], the step calls `0x43ced0`(its `+0xc` + (0, 71, 0), −1, itself) (`0x4625b7`; 71 is `0x4bb270`).
 It takes the `.gel` cell under the point (`0x414330`). For each of the cell's `.col` refs (`+0x40/+0x44`, `& 0xffff`,
 no phase mask) whose object is of kind 1 (`+8 & 0x1f`) and has volume nodes (S`+0x44`), it calls slot 19 `0x437df0`
-(point, the NPC). There is no stamp and no dynamic list, unlike the player's `0x43cf50` (FORMAT_INS.md §10).
+(point, the NPC). There is no stamp and no dynamic list, unlike the player's `0x43cf50` (FORMAT_INS.md §10). Its one other caller is her
+StrawberryBox's tick, at the box's own position ([TOOLS.md](TOOLS.md) §8.4).
 
 Slot 19 is the base class's for every class. It skips a detached owner (`+0x1c` = −1) and refreshes a stale pose
 (`+0x64`) through the owner's slot 3. It then takes the test of FORMAT_INS.md §10, and calls `0x449570`(volume, the

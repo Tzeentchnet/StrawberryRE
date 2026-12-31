@@ -605,7 +605,7 @@ them.
 | `0x4493e0` | `VM::SetVar` | var = value; wakes the watchers. Also called by `STOREVAR`, and those calls are not events |
 | `0x449950` / `0x4499c0` / `0x449a20` | volume enter / in / leave | callbacks 101 / 103 / 102 through `0x52b670`; record args 1, 2 = volume, actor |
 | `0x449ab0` / `0x449af0` / `0x449b30` | player volume enter / in / leave | |
-| `0x449b70` / `0x449bb0` / `0x449bf0` | player collision press / in / unpress | |
+| `0x449b70` / `0x449bb0` / `0x449bf0` | player collision press / in / unpress | her StrawberryBox calls them too, with its own id ([TOOLS.md](TOOLS.md) §8.4) |
 | `0x449c30` / `0x449c70` / `0x449cb0` | collision press / in / unpress | |
 | `0x4495a0` / `0x4495e0` | message mask set / clear | per-object bits that `MSGTEST`/`MSGCLEAR` read |
 | `0x449730` | `VM::ActorLeaveAll` | removes an actor from every volume and collision list |

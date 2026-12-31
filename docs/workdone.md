@@ -4733,3 +4733,20 @@ Moved here from the ROADMAP on 2026-12-21; its open items are still there.
     - **Checked.** The release exe before and after, in a cmd console: a file, `| find`, `| more`, `> NUL`, the error output to a
       file, only the standard output to a file, a `--view` run to a file; and that without a redirection the text is on the screen,
       from cmd and from PowerShell. 60 s logs of the 15 levels byte-equal to step 202's.
+205. ~~The StrawberryBox on a button (Phase 7), reported from play: the box lay on it and the button stayed up.~~
+    Done 2026-12-31 ([TOOLS.md](TOOLS.md) §8.1, §8.4, §8.5, §9.3; src/view.c, tools/boxcmp.py).
+    - **What it was.** In the original, the box's ground test ends like hers: it presses the collision of what the box stands on,
+      by the same calls, so a button goes down under either of them. The port had left that out, together with the box's
+      volume events, the motion of what it stands on, its slide along the Way and the push back from her. TOOLS.md said that no
+      script slides a box; the conveyor belts of Level_05 and Level_06 do, once its volume events tell them that it is there.
+    - **Now** all of it is ported. The box holds a button down, sinks with it, and lets go when it grows at its next place. The belts
+      carry it. Her press events moved out of `player_move` into `contact_col`, which both use.
+    - **Checked against the original.** Level_07's lock 614: the press at 28.00 / 28.01 s and the box within 0.193 of the original's
+      at rest; a second use elsewhere: the button up at 36.00 / 36.01 s. A belt of Level_06: the same speed and the same last
+      place, and with her in its way the box stops within a frame's step of the original's.
+    - **Checked in the port.** The box presses 23 of the 25 buttons of Level_05 to Level_08; the other two are hidden by their own script.
+      Pictures of Level_07's button: red and up before, green and down now. 60 s logs of the 15 levels equal to step 202's but
+      for the BOX lines' three new fields. The compare tools' saved runs (out/b98/ab.py): the 94 that run without extra options
+      give the same summaries as step 204's build. `constcmp.py` and `msgaudit.py` pass.
+    - **Not checked.** The original on Level_05 and Level_08; what a button opens, beyond its colour and its animation; anything
+      by ear.

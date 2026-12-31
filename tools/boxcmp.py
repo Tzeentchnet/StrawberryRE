@@ -3,20 +3,25 @@
 # 0x45f990) in the ORIGINAL Strawberry.exe and in StrawberryRE.exe --view, side by side, with the same keys.
 # The original runs under tools/vmtrace.py (its level warp, --keys-vm) with a breakpoint just after the use returned
 # (0x47de67, esi = the player): her +0xbd8, gauge +0xbac and hold +0x278, and the box's fade +0x78, cell +0x1c,
-# position +0xc, scale +0x58, +0x178 (falling), +0x170 (its speed) and +0x179 (on the ground). StrawberryRE.exe --view
+# position +0xc, scale +0x58, +0x178 (falling), +0x170 (its speed), +0x179 (on the ground), +0x174 (its slide), and of
+# its contact +0x17c the object and the collision it presses (+0x1d0: a button). StrawberryRE.exe --view
 # LEVEL --time S --press-vm --press ... --anim-log FILE writes the same BOX lines (src/view.c). Written for ROADMAP
 # Phase 5 (docs/TOOLS.md §8).
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""usage: python tools/boxcmp.py LEVEL [GAME_DIR] [--seconds N] [--keys "T:KEY[:D] ..."] [--out DIR]
-                         [--exe PATH] [--view-only] [--tag NAME] [-v]
+"""usage: python tools/boxcmp.py LEVEL [GAME_DIR] [--seconds N] [--keys "T:KEY[:D] ..."] [--set-pos T:X,Y,Z[;T:X,Y,Z]]
+                         [--out DIR] [--exe PATH] [--view-only] [--tag NAME] [-v]
   LEVEL: a level whose script gives her a box (message 333): Level_04..08, MG_04, MG_06. N: seconds of level time
   (default 14). --keys as tools/plantcmp.py's (USE, NEXT, PREV, LEFT, ...); default "3:NEXT 3.5:NEXT 5:USE".
+  --set-pos: her feet are moved there at T s of level time, in both, near a lock for example (the scripts' 1200
+  [obj, 150]; the box goes to the lock within its radius of her, which is a button on Level_05..08).
   Writes DIR/box_orig_LEVEL.txt and DIR/box_view_LEVEL.txt (default out/shots), then compares, tick by tick: when
   +0xbd8 was set (the use) and the gauge and hold then; when the box was detached by the fade, attached again, began
-  to fall and landed; the gap in its position and scale over its growth and after it.
+  to fall and landed; the collisions it pressed; the gap in its position and scale over its growth and after it.
 
 Lines (t in 1/100 s of VM time):
-  BOX t tool=+0xba8 bt=+0xbd8 g=+0xbac hold=+0x278 clear=+0x78 cell=+0x1c pos=X,Y,Z scale=+0x58 fall=+0x178 vy=+0x170 gr=+0x179"""
+  BOX t tool=+0xba8 bt=+0xbd8 g=+0xbac hold=+0x278 clear=+0x78 cell=+0x1c pos=X,Y,Z scale=+0x58 fall=+0x178 vy=+0x170 gr=+0x179
+      slide=+0x174 on=its contact's object col=+0x1d0
+  HER t pos=X,Y,Z (her feet +0xc; the original only, the viewer has them in its POS lines)"""
 import argparse
 import math
 import os
@@ -66,14 +71,23 @@ def run_original(a, path):
                 dbg.kill()
                 return
             p = ctx.Esi
+            if a.moves and t >= a.moves[0][0] * 100:
+                xyz = struct.pack('<3f', *a.moves.pop(0)[1])
+                dbg.write(p + 0xc, xyz)
+                dbg.write(p + 0x240, xyz)
+                out.write('SETPOS %d\n' % t)
             b = dbg.u32(p + 0xc10)
             if not b:
                 return
             fl = dbg.read(b + 0x178, 2)
+            c = dbg.u32(b + 0x180)
+            out.write('HER %d pos=%.3f,%.3f,%.3f\n' % ((t,) + vec(p + 0xc)))
             out.write('BOX %d tool=%d bt=%.4f g=%.4f hold=%.4f clear=%.4f cell=%d pos=%.3f,%.3f,%.3f scale=%.4f fall=%d '
-                      'vy=%.3f gr=%d\n' % ((t, i32(p + 0xba8), f32(p + 0xbd8), f32(p + 0xbac), f32(p + 0x278), f32(b + 0x78),
+                      'vy=%.3f gr=%d slide=%.3f on=%d col=%d\n' % ((t, i32(p + 0xba8), f32(p + 0xbd8), f32(p + 0xbac), f32(p + 0x278), f32(b + 0x78),
                                             i32(b + 0x1c)) + vec(b + 0xc) + (f32(b + 0x58), fl[0], f32(b + 0x170),
-                                                                             fl[1])))
+                                                                             fl[1], f32(b + 0x174),
+                                                                             dbg.u32(c + 4) & 0xffffff if c else -1,
+                                                                             i32(b + 0x1d0))))
 
         dbg.pre_bps[vmtrace.BP_LOAD] = on_load
         dbg.pre_bps[BP_USED] = on_used
@@ -96,7 +110,8 @@ def load(path):
         kv = dict(x.split('=') for x in p[2:])
         r[int(p[1])] = dict(tool=int(kv.get('tool', 0)), bt=float(kv['bt']), g=float(kv['g']), hold=float(kv['hold']), clear=float(kv['clear']),
                             cell=int(kv['cell']), pos=[float(x) for x in kv['pos'].split(',')],
-                            scale=float(kv['scale']), fall=int(kv['fall']), vy=float(kv['vy']), gr=int(kv['gr']))
+                            scale=float(kv['scale']), fall=int(kv['fall']), vy=float(kv['vy']), gr=int(kv['gr']),
+                            slide=float(kv.get('slide', 0)), on=int(kv.get('on', -1)), col=int(kv.get('col', -1)))
     return r
 
 
@@ -116,6 +131,9 @@ def events(s):
                 ev.append((t, 'falls' if x['fall'] else 'fall over'))
             if x['gr'] != prev['gr']:
                 ev.append((t, 'on the ground' if x['gr'] else 'in the air'))
+            if x['col'] != prev['col']:
+                ev.append((t, 'presses %d of object %d' % (x['col'], x['on']) if x['col'] >= 0 else
+                           'releases %d' % prev['col']))
         prev = x
     return ev
 
@@ -127,6 +145,7 @@ def main():
     ap.add_argument('gamedir', nargs='?', default=os.path.join(root, 'game'))
     ap.add_argument('--seconds', type=float, default=14)
     ap.add_argument('--keys', default='3:NEXT 3.5:NEXT 5:USE')
+    ap.add_argument('--set-pos', default='')
     ap.add_argument('--out', default=os.path.join(root, 'out', 'shots'))
     ap.add_argument('--exe')
     ap.add_argument('--view-only', action='store_true')
@@ -135,6 +154,8 @@ def main():
     ap.add_argument('-v', '--verbose', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    a.moves = [(float(m.split(':')[0]), [float(x) for x in m.split(':')[1].split(',')])
+               for m in a.set_pos.split(';') if m]
     tag = a.level + ('_' + a.tag if a.tag else '')
     orig = os.path.join(a.out, 'box_orig_%s.txt' % tag)
     view = os.path.join(a.out, 'box_view_%s.txt' % tag)
@@ -147,6 +168,8 @@ def main():
     cmd = [exe, '--view', a.level] + vmtrace.stall_args(a, orig) + [
            '--dir', a.gamedir, '--time', str(a.seconds), '--press-vm',
            '--press', plantcmp.keys_for(a.keys, 1), '--anim-log', view, '--mute']
+    if a.set_pos:
+        cmd += ['--set-pos', a.set_pos]
     rc = subprocess.call(cmd, stdout=subprocess.DEVNULL)
     if rc:
         sys.exit('%s exited with %d' % (exe, rc))

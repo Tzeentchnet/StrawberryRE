@@ -502,9 +502,10 @@ targets, a four-key sequence `+0xcfc` shown by the HUD `0x48c3c0`..`0x48d5d0`, s
 Every story level from Level_02 on gives her one box with **333 [player, obj]** (`0x454333`: `+0xc10`, `+8` bit 0x20,
 detached; Level_07: object 580). It is type 350 (vtable `0x4bb3bc`, 0x1dc bytes): its init `0x45f8e0` sets the
 radius `+0x16c` = 50 and `+8` bit 0x20, its reset `0x45f930` detaches it and clears `+0x170`..`+0x179` and its
-contact `+0x17c`, its handler `0x45fd60` takes **330 [box, v]** into `+0x174` only while on the ground (no script
-sends one to a box), and its tick `0x45f990` does nothing until `+0x178` is set (§8.4). It does not run the base
-tick `0x456920`, so nothing else moves its `+0x78`. On the dynamic list (`+8` bit 0x20) she can stand on it.
+contact `+0x17c` (off its button by `0x449cb0`, §8.4), its handler `0x45fd60` takes **330 [box, v]** into `+0x174` only
+while on the ground, and its tick `0x45f990` does nothing until `+0x178` is set (§8.4). The conveyor belts send the 330:
+Level_05's volumes 238 to 241 and 19 of Level_06's, each while the box is in it (`VOL_HAS [volume, box]`). It does not run
+the base tick `0x456920`, so nothing else moves its `+0x78`. On the dynamic list (`+8` bit 0x20) she can stand on it.
 Each end of her update (`0x451ce0`) sets its mesh mask `+0x150`: 0x20 while she is herself (`+0xba4` = −1), else
 `1 << 3, 2, 4, 1, 6` for the friends 0..4 (MENU.md §7.14), so the box shows the one look of the character worn. The
 port drew all of them at once (mask −1) until step 169 (`dtank_her`).
@@ -513,7 +514,8 @@ Type 150 (ctor `0x46d470`, 0x24c bytes) is a **lock**, a place the box snaps to:
 most 16, "Trop de StrawberryBox Lock !!!") with the radius `+0x240` = 1000, which **365 [lock, n]** sets (`0x46d700`;
 the scripts give 150 to 800; Level_07's six 500). `0x46d5e0(p, out)` takes the nearest lock whose radius is more than its distance
 from p (from 1e20 down), copies its position to out and lights it for the frame (`0x46d6a0`: `+0x23c`, its glow
-`+0x16c`'s forced light at 1; its tick `0x46d6c0` puts it back to 0). Level_04..08 have 1, 4, 6, 6 and 9 locks, MG_02 one. The ctor inits
+`+0x16c`'s forced light at 1; its tick `0x46d6c0` puts it back to 0). Level_04..08 have 1, 4, 6, 6 and 9 locks, MG_02 one.
+The 25 of Level_05..08 are the round floor buttons, which the box holds down (§8.4). The ctor inits
 that glow with `0x48dfc0(obj, 0, 0)` (`0x46d546`), which draws one rand() (the phase), and sets its height to 100
 (`0x48e680`). The glow wakes only while the lock is picked: [PARTICLE.md](PARTICLE.md) §5 (ported in step 150).
 
@@ -557,10 +559,23 @@ which decays by 200 a second. Then with bit 0x40 set, the ground test `0x4b7210(
 the ray from its centre to 52.2 above it, a hit counting as ground (y += 50 − the fraction); else the floor under it,
 on the ground within 50.2 of it (y = the floor + 50). On the ground (`+0x179`) its speed is 0. If she is not standing
 on it and it moved toward her since the frame began, `0x43bc90(pos, 60, her feet, 50, 170)` (not decompiled; a
-radius 60 against her body of radius 50 and height 170) can put it back in x and z. Then it is re-celled (`0x43ced0`) and attached.
+radius 60 against her body of radius 50 and height 170) can put it back in x and z. Then `0x43ced0(pos, −1, the box)`
+raises the enter / in / leave events of the volumes it is in, with its id as the actor (NPC.md §5.3; the belts wait for
+them), and it is attached again.
 
-The port does all of it but the platform motion, the move along the Way and `0x43bc90` (no horizontal move happens
-without them), and the contact's plane and volumes of the ground test. `0x415f20` is the ray to 100000 up (RAY.md §4).
+**The buttons.** The ground test ends as hers does (§9.3): on a press node with a collision id it presses that collision
+(`0x449b70`), with the box's id. These are the *player's* events, so the scripts' `COL_FLAG4` to `COL_FLAG6` cannot tell the
+box from her: under either of them a button turns green (25) and goes down (3), and it comes back up when neither is on it.
+The platform motion keeps the box on a button that sinks.
+
+**When it lets go.** The tick is slot 6, run by the walk `0x402990` over the frame's list. A box that has faded out (§8.3, 5 to
+2 s) is not listed and does not tick, so its button stays down until the box grows at its new place, falls and tests the ground
+again. Its reset (slot 2 `0x45f930`) unpresses by the plain `0x449cb0`, not by the player's `0x449bf0`; `COL_FLAG6`, which
+six of Level_08's nine buttons wait on to come up, does not see that one.
+
+The port does all of it since step 205. Until then it left out the collision and volume events, the platform motion, the
+slide and the push back from her: a box on a button did nothing, and a belt did not carry it. `ball_meets_body` is
+`0x43bc90` for a ball at rest, since its only caller passes the same point twice. `0x415f20` is the ray to 100000 up (RAY.md §4).
 
 ### 8.5 Checked
 
@@ -576,8 +591,23 @@ BOX lines. Level_07, difficulty 0 (2026-12-06):
   one attached at 17.00 / 16.99, in the air until 18.64 / 18.63 (it grew over a drop); within 2.6 of the original's
   (her walk).
 
-A lock was not reached live (Level_08's nearest is 5000 units along a Way she stops on); no room (sound `0x66`) and the
-gauge's end were not run either. movecmp (Level_01, 02, 07, MG_02, Garden), toolcmp (Level_02, 07, MG_02, Garden),
+**On a button** (step 205, 2026-12-31). The BOX lines also hold `slide=` (`+0x174`), `on=` and `col=` (the contact's object and
+collision), and `--set-pos` puts her near a lock. "21:NEXT 21.5:NEXT 23:USE" against the original:
+
+- Level_07, her feet at (13680, −200, 849) at 20 s: the box snaps to lock 614 and presses collision 117440535 at 28.00 /
+  28.01; it goes down with the button; at rest the two are within 0.193 (median 0.000).
+- The same, then (13000, −200, 849) at 31.5 s and a second use at 33 s: the box is detached at 34.00 in both with the button
+  still down, which comes up at 36.00 / 36.01. The box's last x is 20.3 off (step 204's build has the same difference: her place).
+- Level_06, (20350, 450, −11469) at 20 s, on a belt: the box slides at 300 a second in both, leaves the belt, and stops at
+  (22158.2, 49.1, −11461.0) in both. It started 69 apart, her own place on the belt.
+- The same with her in the box's way beside the belt, at (21965.5, −0.8, −11532.0) (where she came to rest in the original
+  after a move at 29 s): the push back stops it at x 21858.06 / 21860.07, within a frame's step of 3.
+
+In the port alone, the box was used beside all 25 buttons (Level_05 at `--difficulty 1`: at 0 she
+has tool 2 only from MG_04 on). It presses 23. The other two, Level_06's 709 and 713, are hidden by their own script (30 [obj, 0]) and
+never shown. Level_08's 1844 and 1902 are the wand's replacements for 1853 and 1901 (1111, §9.1) and were made with it first.
+
+No room (sound `0x66`) and the gauge's end were not run. movecmp (Level_01, 02, 07, MG_02, Garden), toolcmp (Level_02, 07, MG_02, Garden),
 npccmp (Level_07, 08), plantcmp, animcmp and blendcmp Level_02 give the same numbers as before. With vmtrace's keyboard fix
 (2026-12-07, the NEXT taps now released in the original) the first run's box is within 2.4 of the original's.
 
@@ -660,7 +690,8 @@ is 1 and the model has collision ids (S`+0x5c`), id = `inst+0x84`[S`+0x44` + (fl
 the volume ids). The same as `+0x54`: `0x449bb0` (in); else the old one is unpressed (`0x449bf0`) and the new one
 pressed (`0x449b70`), `+0x54` = id. Anything else, or not on the ground: the old one is unpressed, `+0x54` = −1. The
 scripts' `COL_ACTOR_*` tests wake on them: Level_07's object 12 sends message 338 (her big jump) when she lands on it.
-Ported in `player_move` (`src/view.c`); the loader keeps the collision ids (`src/level/ins.c`).
+The box's ground test does the same with its own id (§8.4). Ported in `contact_col` (`src/view.c`), for both; the loader keeps
+the collision ids (`src/level/ins.c`). `--anim-log`: PCOL lines for hers, BCOL lines for the box's.
 
 ### 9.4 The HUD of states 2..8 (`0x48c340` .. `0x48d5d0`)
 
