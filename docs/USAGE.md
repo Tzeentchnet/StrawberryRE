@@ -138,9 +138,9 @@ it goes from the logos to the end, but nobody has yet played and checked it from
   turns on the API's validation. `--only sky|world|models` draws one part; `--no-models` leaves the models
   out.
 - **Cameras.** The level is seen through its own camera (the scripts' follow, fixed and cut-scene cameras,
-  [CAMERA.md](CAMERA.md)) unless `--cam` is given; G switches to the free camera. With the free camera, right mouse
-  drag or the arrow keys look around; WASD move, Q/E go down/up, Shift is faster. C prints the camera as a `--cam`
-  value.
+  [CAMERA.md](CAMERA.md)) unless `--cam` is given. With `--cam`, `--debug` or `--dev-keys`, G switches to the free
+  camera: right mouse drag or the arrow keys look around; WASD move, Q/E go down/up, Shift is faster. C prints the
+  camera as a `--cam` value.
 - **Window.** F12 saves a PNG, F11 or Alt+Enter toggles borderless full screen. `--shot FILE.png` saves one frame and
   exits (`python tools/backendcmp.py` takes the same shot through each renderer and compares them).
 - **Sound.** The volumes are in the game's options; `--mute` runs without sound ([SOUND.md](SOUND.md)).

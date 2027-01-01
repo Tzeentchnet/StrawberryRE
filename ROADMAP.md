@@ -280,11 +280,11 @@ first minute or two; the bugs that stop a player were found by playing. Left, in
        4: other objects, her tools from the start, other times on the rides); the bonus area, the friends and the recipes; a
        `game.sav` taken from the original and back
 6. **As a program**, before a double-click starts it:
-   - [ ] Esc closes the game at once, with no question
-   - [ ] it runs on when its window loses the focus (the original pauses)
-   - [ ] G and C are the developer's camera keys in play too
-   - [ ] a lost graphics device (a driver update or reset) is not noticed by the D3D11 backend
-   - [ ] it saves in `saves\game.sav`; progress in the original's `game.sav` is not offered
+   - [x] Esc pauses in play / goes back in menus (does not close the game at once)
+   - [x] pauses when its window loses the focus (in interactive runs)
+   - [x] G and C are gated behind `--cam`, `--debug` or `--dev-keys`
+   - [x] D3D11 notices a lost graphics device (`DXGI_ERROR_DEVICE_REMOVED`/`RESET`)
+   - [x] offers to copy the original's `game.sav` into `saves\game.sav` when missing
 7. [ ] **Its own start**: a double-click starts the new engine; `--play` keeps starting the original
 
 **Done when** someone has finished the game from a double-click without a developer option, every level above is ticked, and no

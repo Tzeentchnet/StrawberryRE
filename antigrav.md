@@ -20,7 +20,7 @@
 | AUD-06 | Medium | Memory safety / Leaks | [install.c](src/install.c), [setupui.c](src/setupui.c) | **Fixed** | Checked `_wcsdup()` return values in `install.c`; freed `_wcsdup()` copy in `setupui.c` if `PostMessageW()` fails |
 | AUD-07 | Medium | Audio / Safety | [audio.c](src/audio.c) | **Partial** | Fixed rate/pos guard, `A.rec` locking, handle leak on `CreateThread()` failure, and double `audio_record()` leak. *Deferred:* `AUDCLNT_E_DEVICE_INVALIDATED` hot-reopen |
 | AUD-08 | Medium | Correctness / Bounds | [ekovm.c](src/ekovm.c) | **Partial** | Fixed `(uint64_t)b + pc` wrap check, `list_add()` return value so `o->count` cannot drift, and recursion depth cap (32) in `FOREACH`. *Deferred:* `msgmask` `>` vs `>=` (matches `nobj + 1` alloc) and per-VM PRNG state |
-| AUD-09 | Medium | UX / Readiness | [view.c](src/view.c) | **Deferred** | Esc quits instantly, no pause on focus loss, `C`/`G` dev keys in play, no save import offer (tracked in `ROADMAP.md` §7.6; requires interactive playtest) |
+| AUD-09 | Medium | UX / Readiness | [view.c](src/view.c), [USAGE.md](docs/USAGE.md), [ROADMAP.md](ROADMAP.md) | **Fixed** | Esc pauses/goes back (never quits in play/menus), focus loss pauses sim & sound in interactive runs, `G`/`C` gated behind `--cam`/`--debug`/`--dev-keys`, and offers to copy valid original `game.sav` into `saves\game.sav` |
 | AUD-10 | Medium | CLI parsing | [main.c](src/main.c) | **Partial** | Strict trailing-char checks on `--mode` and `--scale`, explicit `<flag> needs a value` errors, checked `.pcm` write/close in `avi_dump()`. *Deferred:* `_wtoi`/`_wtof` cleanup in `view.c` |
 | AUD-11 | Medium | Architecture / Maintainability | [view.c](src/view.c), [particle.c](src/particle.c), [menu.c](src/menu.c), [render_vk.c](src/render/render_vk.c) | **Deferred** | `src/view.c` decomposition (16,161 lines) should be done in its own dedicated PR |
 | AUD-12 | Medium | Build & CI | [build.yml](.github/workflows/build.yml) | **Partial** | Added `push` (`main`) and `pull_request` triggers and `py_compile` check for `tools/*.py`. *Deferred:* `build.bat` incremental/sanitize targets |
@@ -62,6 +62,15 @@
 - **`.github/workflows/build.yml`:** Added `push` (`main`) and `pull_request` triggers (keeping releases tag-only) and added a `py_compile` syntax check step over `tools/*.py`.
 - **`ROADMAP.md`:** Updated line 336 from `"Steps 1–203 are done"` to `"Steps 1–205 are done"`.
 
+### Batch 4 — Desktop Readiness (`AUD-09`)
+- **`src/view.c`:**
+  - Replaced instant `VK_ESCAPE` quit with `ui.esc_hit`: in gameplay opens pause menu (`MENU_KEY(0xb)`), in menus/pause triggers Back (`MENU_KEY(7)`), in boot videos skips the video, and in bare viewer mode (`!w.have_text`) still exits; respects player keybindings.
+  - Added `ui.focused` tracking (`WM_SETFOCUS` / `WM_KILLFOCUS`): in interactive runs, pauses simulation/boot clock, calls `snd_mode(0)` + `snd_music_pause(0)` (when music volume > 0), and sleeps 16 ms until refocused, resetting `last` on resume to avoid a dt spike.
+  - Added `--dev-keys` option and gated `G`/`C` camera toggles behind `dev_keys || debug || cam != NULL`.
+  - When `--save` is omitted in interactive runs and `saves\game.sav` is missing, checks for a valid `<game>\game.sav` (via `save_check`/`save_read`) and offers a non-destructive `MessageBoxW` copy into `saves\game.sav` (via atomic `save_write`).
+- **`docs/USAGE.md`:** Documented `--dev-keys` / `--debug` / `--cam` gating for `G` and `C`.
+- **`ROADMAP.md`:** Ticked all five completed items in Phase 7 §7.6 (including `AUD-04`'s D3D11 device-lost detection).
+
 ---
 
 ## 3. Verification Run
@@ -88,7 +97,6 @@ All automated and targeted checks passed:
 - **Deferred items:**
   - `AUD-07` (remaining): `AUDCLNT_E_DEVICE_INVALIDATED` audio endpoint hot-reopen.
   - `AUD-08` (remaining): `msgmask` `>` vs `>=` check against shipped scripts; per-VM `g_holdrand`.
-  - `AUD-09`: `ROADMAP.md` §7.6 UX items in `view.c` (Esc behavior, focus-loss pause, `C`/`G` dev keys, original `game.sav` import prompt).
   - `AUD-10` (remaining): strict `_wtoi`/`_wtof` parsing in `view.c`.
   - `AUD-11`: incremental split of `src/view.c` (16,161 lines).
   - `AUD-12` (remaining): incremental/skip flags and `sanitize` target in `build.bat`.

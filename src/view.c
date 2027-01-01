@@ -14313,7 +14313,7 @@ typedef struct {
     int look;           /* right button held */
     POINT last;
     float dyaw, dpitch;
-    int quit, borderless, shot_key;
+    int quit, borderless, shot_key, esc_hit, focused;
     int exclusive;      /* --fullscreen: F11 / Alt+Enter toggle the exclusive full screen, not the borderless window */
     int released;       /* keys let go since the last frame (the input object's +0x204, 0x484310), not Esc/F11/F12 */
     WINDOWPLACEMENT place;
@@ -14378,7 +14378,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
-        if (wp == VK_ESCAPE) ui.quit = 1;
+        if (wp == VK_ESCAPE && !(lp & (1 << 30))) ui.esc_hit = 1;
         else if (wp == VK_F11 || (wp == VK_RETURN && (lp & (1 << 29)))) {
             if (!ui.exclusive) toggle_borderless(h);
             else if (ui.dev && rhi_set_fullscreen(ui.dev, !rhi_fullscreen(ui.dev)))
@@ -14397,7 +14397,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         ui.dik[((lp >> 16) & 0x7f) | ((lp >> 17) & 0x80)] = 0;
         if (wp != VK_ESCAPE && wp != VK_F11 && wp != VK_F12) ui.released++;
         break;
-    case WM_KILLFOCUS: memset(ui.keys, 0, sizeof ui.keys), memset(ui.dik, 0, sizeof ui.dik), memset(ui.hit, 0, sizeof ui.hit); ui.look = 0; ui.swallow = 0; ReleaseCapture(); break;
+    case WM_SETFOCUS: ui.focused = 1; break;
+    case WM_KILLFOCUS: ui.focused = 0; ui.esc_hit = 0; memset(ui.keys, 0, sizeof ui.keys), memset(ui.dik, 0, sizeof ui.dik), memset(ui.hit, 0, sizeof ui.hit); ui.look = 0; ui.swallow = 0; ReleaseCapture(); break;
     case WM_RBUTTONDOWN:
         ui.look = 1;
         GetCursorPos(&ui.last);
@@ -15035,7 +15036,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     const wchar_t *menu_sync = NULL, *menu_raw = NULL;
     MenuRaw raw;
     float raw_dt = 0;
-    int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, show_sky = 1, show_world = 1, show_models = 1;
+    int rw = 1280, rh = 720, msaa = 1, vsync = 1, debug = 0, dev_keys = 0, show_sky = 1, show_world = 1, show_models = 1;
     int hud_layout = -1, hud_size = -1;   /* --hud-layout, --hud-size */
     int mods = 1;   /* --no-mods */
     int fullscreen = 0, start_full = 0, size_set = 0, msaa_set = 0, vsync_set = 0;
@@ -15174,6 +15175,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
             }
         }
         else if (!wcscmp(a, L"--debug")) debug = 1;
+        else if (!wcscmp(a, L"--dev-keys")) dev_keys = 1;
         else if (!wcscmp(a, L"--renderer") && i + 1 < argc) {   /* the backend; default d3d11, then vulkan, then d3d9 */
             if ((renderer = renderer_named(argv[++i])) < 0) {
                 say_err(L"--renderer %ls: use d3d11, vulkan, d3d9 or auto\n", argv[i]);
@@ -15245,12 +15247,12 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--menu-page N] [--menu-from PAGE] [--menu-sync ORIG.png.txt]\n"
                 L"                [--menu-raw ORIG.raw] [--press S:KEY[:D][,S:KEY[:D]..]] [--press-vm]\n"
                 L"                [--shot-at S] [--save GAME.SAV] [--smooth|--no-smooth] [--frame-rate N] [--live S]\n"
-                L"                [--slot 0..3] [--vm-gaps FILE] [--vm-frames FILE [--vm-frames-reseed]]\n"
+                L"                [--slot 0..3] [--vm-gaps FILE] [--vm-frames FILE [--vm-frames-reseed]] [--dev-keys]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
-                L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key).\n"
-                L"On the other levels P pauses (page 0x1a; --menu-page 0x1a, 0x1d or 0x1e starts paused there).\n"
+                L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key, Esc goes back).\n"
+                L"On the other levels P or Esc pauses (page 0x1a; --menu-page 0x1a, 0x1d or 0x1e starts paused there).\n"
                 L"The levels' camera (the scripts' messages 500..564, docs/CAMERA.md) shows them unless --cam is given;\n"
-                L"G switches between it and the free camera (WASD, QE, the arrows; C prints its --cam).\n");
+                L"with --cam, --debug or --dev-keys, G switches to the free camera (WASD, QE, arrows; C prints --cam).\n");
         return 1;
     }
 
@@ -15309,6 +15311,28 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     if (save_opt) wcsncpy(save_path, save_opt, MAX_PATH * 2 - 1);
     else _snwprintf(save_path, MAX_PATH * 2 - 1, L"%ls\\saves\\game.sav", gamedir);
     save_path[MAX_PATH * 2 - 1] = 0;
+    const int interactive = !shot && !animlog && !(live_end > 0) && !menu_sync && !menu_raw && !npress && !npad_press;
+    if (!save_opt && interactive && save_check(save_path) != 0) {
+        wchar_t orig_save[MAX_PATH * 2];
+        _snwprintf(orig_save, MAX_PATH * 2 - 1, L"%ls\\game.sav", gamedir);
+        orig_save[MAX_PATH * 2 - 1] = 0;
+        SaveFile imp;
+        if (save_check(orig_save) == 0 && save_read(&imp, orig_save)) {
+            int used = 0;
+            for (int k = 0; k < SAVE_SLOTS; k++)
+                if (!save_slot_free(&imp.slot[k])) used++;
+            wchar_t q[512];
+            _snwprintf(q, 511,
+                       L"Found progress from the original game (%d used %ls) in:\n%ls\n\n"
+                       L"Copy it into StrawberryRE's saves\\game.sav? (The original file is not changed.)",
+                       used, used == 1 ? L"slot" : L"slots", orig_save);
+            q[511] = 0;
+            if (MessageBoxW(NULL, q, L"StrawberryRE", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                if (save_write(&imp, save_path)) say(L"imported original save into %ls\n", save_path);
+                else say_err(L"%ls: cannot copy original save\n", save_path);
+            }
+        }
+    }
     Press press_ui[MAX_PRESS];       /* --press and --pad-press as the window's frames take them: the menus, the pause key */
     PadPress pad_ui[MAX_PRESS];
     memcpy(press_ui, press, sizeof press_ui);
@@ -15741,6 +15765,7 @@ next_level:
     }
     memset(&ui, 0, sizeof ui);
     ui.dev = dev;
+    ui.focused = 1;
     ShowWindow(hwnd, SW_SHOWNORMAL);
     if (fullscreen) {   /* with --shot it still works: the picture is read from the off-screen target */
         ui.exclusive = 1;
@@ -15786,7 +15811,8 @@ next_level:
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&t0);
     last = t0;
-    int frame = 0, fps_frames = 0;
+    int frame = 0, fps_frames = 0, focus_paused = 0;
+    const int dev_cam = dev_keys || debug || cam != NULL;
     long long nloop = 0;   /* --frame-rate: the frames so far */
     double fps_t = 0, t_prev = 0, pause_acc = 0;   /* the wall time paused: the game clock is t - pause_acc */
     w.boot = &boot;
@@ -15814,6 +15840,27 @@ next_level:
         w.run_t = run_t;
         int released = ui.released;
         ui.released = 0;
+        int esc = ui.esc_hit;
+        ui.esc_hit = 0;
+        if (interactive && !ui.focused) {
+            if (!focus_paused) {
+                focus_paused = 1;
+                snd_mode(0);
+                if (!w.have_text || w.menu.vol[1] > 0) snd_music_pause(0);
+            }
+            pause_acc += t - t_prev;
+            t_prev = t;
+            rhi_present(dev);
+            Sleep(16);
+            continue;
+        }
+        if (focus_paused) {
+            focus_paused = 0;
+            if (w.in_game && !w.paused) snd_resume_voice(), snd_mode(1);
+            if (!w.have_text || w.menu.vol[1] > 0) snd_music_resume(0);
+            QueryPerformanceCounter(&last);
+            t_prev = t;
+        }
         /* the game controller, read only while the window has the focus (the original's pads are read in every frame
          * too, whatever general.cfg's controller mode: 0x404b30) */
         PadX gp;
@@ -15830,6 +15877,7 @@ next_level:
         if (pad_was & ~gp.buttons) released++;   /* a video is skipped by a button let go, as by a key */
         pad_was = gp.buttons;
         if (boot.on) {   /* App+0 = 2: App::Frame 0x402224 runs App::BootStep alone; the level's clock stands */
+            if (esc && !vk_bound(&w.keys, VK_ESCAPE)) released++;
             for (; next_press < npress && press[next_press].at <= run_t; next_press++) {   /* --press: a key let go */
                 released++;
                 say(L"--press: key %d at %.2f s (a video's frame)\n", press[next_press].code, run_t);
@@ -15879,6 +15927,15 @@ next_level:
             }
         }
         if (waiting) w.menu_keys = 0, w.menu.held = 0;
+        if (esc && !waiting && !vk_bound(&w.keys, VK_ESCAPE)) {
+            if (w.in_game && !w.paused) {
+                if (!w.vm11 && !w.voice.starting) w.menu_keys |= MENU_KEY(0xb);
+            } else if (w.have_menu || w.paused) {
+                w.menu_keys |= MENU_KEY(7);
+            } else if (!w.have_text) {
+                ui.quit = 1;
+            }
+        }
         if (w.have_menu || w.in_game) {
             if (frame == 2 && menu_synced) {   /* the original's values, with the dt of its frame */
                 w.menu.sync = 3 | (w.menu.sync_st >= 0 && w.menu.sync_page == 1 ? 4 : 0) |
@@ -15941,12 +15998,12 @@ next_level:
         eye[0] += sp * (fw * cosf(pitch) * sinf(yaw) - st * cosf(yaw));   /* right = (-cos yaw, 0, sin yaw) */
         eye[1] += sp * (fw * sinf(pitch) + up);
         eye[2] += sp * (fw * cosf(pitch) * cosf(yaw) + st * sinf(yaw));
-        if (ui.keys['C'] && !vk_bound(&w.keys, 'C')) {
+        if (dev_cam && ui.keys['C'] && !vk_bound(&w.keys, 'C')) {
             say(L"--cam %.0f,%.0f,%.0f,%.1f,%.1f\n", eye[0], eye[1], eye[2], yaw * 180 / 3.14159265f,
                 pitch * 180 / 3.14159265f);
             ui.keys['C'] = 0;
         }
-        if (ui.keys['G'] && !vk_bound(&w.keys, 'G')) {   /* the game camera on or off; off, the free camera starts where it was */
+        if (dev_cam && ui.keys['G'] && !vk_bound(&w.keys, 'G')) {   /* the game camera on or off; off, the free camera starts where it was */
             w.game_cam = !w.game_cam;
             ui.keys['G'] = 0;
             say(L"game camera %ls\n", w.game_cam ? L"on" : L"off");
