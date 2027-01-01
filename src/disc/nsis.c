@@ -84,19 +84,24 @@ int nsis_open(nsis *n, const uint8_t *exe, size_t size)
     const uint8_t *tab = h + str_off;
     size_t tab_len = lang_off - str_off;
     wchar_t outdir[260] = L"$INSTDIR";
+    int cap = 0;
     for (uint32_t i = 0; i < ent_n; i++) {
         const uint8_t *e = h + ent_off + 28 * i;
         uint32_t op = rd32(e);
         if (op == 11 && rd32(e + 8)) {
             nsis_string(tab, tab_len, (int32_t)rd32(e + 4), outdir, 260);
         } else if (op == 20) {
-            nsis_file *f = realloc(n->files, sizeof *f * (size_t)(n->nfiles + 1));
-            if (!f) {
-                nsis_close(n);
-                return disc_fail(L"out of memory");
+            if (n->nfiles == cap) {
+                int ncap = cap ? cap * 2 : 64;
+                nsis_file *f = realloc(n->files, sizeof *f * (size_t)ncap);
+                if (!f) {
+                    nsis_close(n);
+                    return disc_fail(L"out of memory");
+                }
+                n->files = f;
+                cap = ncap;
             }
-            n->files = f;
-            f += n->nfiles++;
+            nsis_file *f = &n->files[n->nfiles++];
             wcscpy(f->outdir, outdir);
             nsis_string(tab, tab_len, (int32_t)rd32(e + 8), f->name, 260);
             f->data_off = rd32(e + 12);
@@ -110,10 +115,12 @@ bad:
 
 int nsis_file_data(const nsis *n, uint32_t off, const uint8_t **data, uint32_t *size)
 {
+    if (n->data_base > n->stream_size || off > n->stream_size - n->data_base)
+        return disc_fail(L"NSIS file offset %u is past the end of the data", off);
     size_t p = n->data_base + off;
-    if (p + 4 > n->stream_size) return disc_fail(L"NSIS file offset %u is past the end of the data", off);
+    if (n->stream_size - p < 4) return disc_fail(L"NSIS file offset %u is past the end of the data", off);
     uint32_t len = rd32(n->stream + p);
-    if (len & 0x80000000u || p + 4 + len > n->stream_size)
+    if ((len & 0x80000000u) || len > n->stream_size - p - 4)
         return disc_fail(L"NSIS file at offset %u runs past the end of the data", off);
     *data = n->stream + p + 4;
     *size = len;

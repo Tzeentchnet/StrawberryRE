@@ -1985,7 +1985,13 @@ static void cache_path(wchar_t *out, size_t n)
 }
 #define CACHE_FOPEN(mode) _wfopen(path, L##mode)
 #else
-static void cache_path(char *out, size_t n) { snprintf(out, n, "StrawberryRE.vkcache"); }
+static void cache_path(char *out, size_t n)
+{
+    const char *xdg = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+    if (xdg && xdg[0]) snprintf(out, n, "%s/strawberryre.vkcache", xdg);
+    else if (home && home[0]) snprintf(out, n, "%s/.cache/strawberryre.vkcache", home);
+    else snprintf(out, n, "StrawberryRE.vkcache");
+}
 #define CACHE_FOPEN(mode) fopen(path, mode)
 #endif
 

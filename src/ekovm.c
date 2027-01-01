@@ -159,12 +159,13 @@ static void col_changed(EkoVM *vm, uint32_t c)       /* 0x449500 */
     wake_list(vm, vm->col[c].watch);
 }
 
-static void list_add(EkoVM *vm, EkoActorEntry **head, uint32_t actor, uint32_t flags)  /* 0x449f30 */
+static int list_add(EkoVM *vm, EkoActorEntry **head, uint32_t actor, uint32_t flags)  /* 0x449f30 */
 {
     EkoActorEntry *e = vm->actor_free;
-    if (!e) { warn(vm, "actor entry pool exhausted"); return; }
+    if (!e) { warn(vm, "actor entry pool exhausted"); return 0; }
     vm->actor_free = e->next;
     e->actor = actor; e->flags = flags; e->next = *head; *head = e;
+    return 1;
 }
 static int list_remove_flagged(EkoVM *vm, EkoActorEntry **head, uint32_t mask)   /* 0x449f50 */
 {
@@ -192,8 +193,8 @@ void eko_vol_enter(EkoVM *vm, uint32_t v, uint32_t actor)          /* 0x44a150 *
 {
     CHK_VOL(v); EkoVolume *o = VOL(v); actor &= 0xffffff;
     if (o->count == 0) o->flags |= 0x40;
-    o->flags |= 6; o->count++;
-    list_add(vm, &o->list, actor, 6);
+    o->flags |= 6;
+    if (list_add(vm, &o->list, actor, 6)) o->count++;
     o->time = vm->frame;
     vol_changed(vm, v & 0xffffff);
 }
@@ -217,8 +218,8 @@ void eko_vol_perso_enter(EkoVM *vm, uint32_t v, uint32_t actor)    /* 0x44a240 *
 {
     CHK_VOL(v); EkoVolume *o = VOL(v); actor &= 0xffffff; vm->last_perso_vol = actor;
     if (o->count == 0) o->flags |= 0x40;
-    o->flags |= 0x36; o->count++;
-    list_add(vm, &o->list, actor, 6);
+    o->flags |= 0x36;
+    if (list_add(vm, &o->list, actor, 6)) o->count++;
     o->time = vm->frame;
     vol_changed(vm, v & 0xffffff);
 }
@@ -255,8 +256,8 @@ void eko_col_press(EkoVM *vm, uint32_t c, uint32_t actor)          /* 0x44a350 *
 {
     CHK_COL(c); EkoCollision *o = COL(c); actor &= 0xffffff;
     if (o->count == 0) o->flags2 |= 1;
-    o->flags |= 3; o->count++;
-    list_add(vm, &o->list, actor, 3);
+    o->flags |= 3;
+    if (list_add(vm, &o->list, actor, 3)) o->count++;
     col_changed(vm, c & 0xffffff);
 }
 void eko_col_in(EkoVM *vm, uint32_t c, uint32_t actor)             /* 0x44a380 */
@@ -279,8 +280,8 @@ void eko_col_perso_press(EkoVM *vm, uint32_t c, uint32_t actor)    /* 0x44a400 *
 {
     CHK_COL(c); EkoCollision *o = COL(c); actor &= 0xffffff; vm->last_perso_col = actor;
     if (o->count == 0) o->flags2 |= 1;
-    o->flags |= 0x33; o->count++;
-    list_add(vm, &o->list, actor, 3);
+    o->flags |= 0x33;
+    if (list_add(vm, &o->list, actor, 3)) o->count++;
     col_changed(vm, c & 0xffffff);
 }
 void eko_col_perso_in(EkoVM *vm, uint32_t c, uint32_t actor)       /* 0x44a440 */
@@ -410,22 +411,23 @@ static int col_actor_flag(EkoVM *vm, uint32_t c, uint32_t actor, uint32_t fl)
     return 0;
 }
 
-void eko_run(EkoVM *vm, uint32_t pc)
+static void eko_run_depth(EkoVM *vm, uint32_t pc, int depth)
 {
     uint32_t *w = vm->w;
     const uint32_t b = vm->base;
     const size_t n = vm->nwords;
     int32_t junk = 0;                       /* TOP() of an empty stack: a fault, not a write below the stack */
     int had = vm->error;                    /* a fault ends THIS run (and stays reported), not every later one */
+    if (depth > 32) { warn(vm, "script recursion depth exceeded"); vm->error = 1; vm->stop = 1; return; }
     vm->error = 0;
     vm->stop = 0;
     while (!vm->stop) {
-        if ((size_t)(b + pc) >= n) { vm->error = 1; break; }
+        if ((uint64_t)b + pc >= n) { vm->error = 1; break; }
         uint32_t op = w[b + pc];
         if (op >= EKO_NUM_OPS) { vm->stop = 1; break; }            /* 0x4480c0 */
-        uint32_t a1 = (size_t)(b + pc + 1) < n ? w[b + pc + 1] : 0;
-        uint32_t a2 = (size_t)(b + pc + 2) < n ? w[b + pc + 2] : 0;
-        uint32_t a3 = (size_t)(b + pc + 3) < n ? w[b + pc + 3] : 0;
+        uint32_t a1 = (uint64_t)b + pc + 1 < n ? w[b + pc + 1] : 0;
+        uint32_t a2 = (uint64_t)b + pc + 2 < n ? w[b + pc + 2] : 0;
+        uint32_t a3 = (uint64_t)b + pc + 3 < n ? w[b + pc + 3] : 0;
         int32_t x, y, *t;
         switch (op) {
         case 0:  pc += 1; break;                                        /* 0x4488e0 */
@@ -466,7 +468,7 @@ void eko_run(EkoVM *vm, uint32_t pc)
             uint32_t v = a1 & 0xffffff;
             if (v < vm->nvol)
                 for (EkoActorEntry *e = vm->vol[v].list; e; e = e->next)
-                    if (!(e->flags & 1)) { vm->globals[0] = (int32_t)e->actor; eko_run(vm, pc + 3); }
+                    if (!(e->flags & 1)) { vm->globals[0] = (int32_t)e->actor; eko_run_depth(vm, pc + 3, depth + 1); }
             pc = a2;
             break;            /* vm->stop stays set when the body ran, so the outer run ends here, as in the exe */
         }
@@ -549,6 +551,8 @@ void eko_run(EkoVM *vm, uint32_t pc)
     if (vm->error) vm->sp = vm->bsp = 0;     /* a faulted run leaves no half-built operands for the next one */
     vm->error |= had;
 }
+
+void eko_run(EkoVM *vm, uint32_t pc) { eko_run_depth(vm, pc, 0); }
 
 /* ------------------------------------------------------------------ init & tick */
 static void run_object_init(EkoVM *vm, uint32_t o)   /* the body of the loops in 0x447e60 and 0x447fa0 */

@@ -87,6 +87,7 @@ struct RhiDevice {
     HWND hwnd;
     int want_fs;                 /* exclusive full screen asked for */
     ULONGLONG fs_retry;          /* when it was lost (Alt-Tab): the next try to take it again */
+    int device_lost;             /* DXGI_ERROR_DEVICE_REMOVED / DXGI_ERROR_DEVICE_RESET seen at Present */
 
     ID3D11InfoQueue *iq;         /* --debug, when the debug layer is installed */
     struct { UINT id, n; } seen[128];   /* how many of each message were printed */
@@ -290,7 +291,8 @@ int rhi_set_options(RhiDevice *d, int w, int h, int msaa, int vsync)
     if (FAILED(hr)) {
         snprintf(err_buf, sizeof err_buf, "D3D11: no %dx%d target with %d samples (0x%08lx)", w, h, msaa,
                  (unsigned long)hr);
-        remake(d, ow, oh, om);
+        if (FAILED(remake(d, ow, oh, om)))
+            snprintf(err_buf, sizeof err_buf, "D3D11: %dx%d target failed and restoring %dx%d failed", w, h, ow, oh);
         rc = -1;
     }
     return rc;
@@ -428,7 +430,7 @@ static RhiDevice *fail(RhiDevice *d, const char *what, HRESULT hr)
 RhiDevice *rhi_create(const RhiDesc *desc)
 {
     if (desc->backend != RHI_BACKEND_AUTO && desc->backend != RHI_BACKEND_D3D11) {
-        snprintf(err_buf, sizeof err_buf, "only the D3D11 backend is built so far");
+        snprintf(err_buf, sizeof err_buf, "D3D11: backend %d is not handled here", (int)desc->backend);
         return NULL;
     }
     RhiDevice *d = calloc(1, sizeof *d);
@@ -720,10 +722,15 @@ RhiTexture *rhi_texture_create(RhiDevice *d, int w, int h, int nlevels, const vo
 {
     RhiTexture *t = calloc(1, sizeof *t);
     D3D11_SUBRESOURCE_DATA init[16];
-    if (!t || nlevels < 1 || nlevels > 16) {
+    if (!t || w <= 0 || h <= 0 || !levels || nlevels < 1 || nlevels > 16) {
         free(t);
         return NULL;
     }
+    for (int i = 0; i < nlevels; i++)
+        if (!levels[i]) {
+            free(t);
+            return NULL;
+        }
     D3D11_TEXTURE2D_DESC td;
     memset(&td, 0, sizeof td);
     td.Width = (UINT)w;
@@ -1035,6 +1042,7 @@ int rhi_read_pixels(RhiDevice *d, void *out)
 
 void rhi_present(RhiDevice *d)
 {
+    if (d->device_lost || d->win_w <= 0 || d->win_h <= 0 || !d->back_rtv || !d->color_srv) return;
     ID3D11DeviceContext *c = d->ctx;
     resolve(d);
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &d->back_rtv, NULL);
@@ -1061,7 +1069,14 @@ void rhi_present(RhiDevice *d)
     if (d->want_fs) IDXGISwapChain1_GetFullscreenState(d->swap, &fs, NULL);
     /* ALLOW_TEARING is for windows (and borderless) only: exclusive full screen without vsync tears anyway */
     UINT flags = !d->vsync && d->tearing && !fs ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    IDXGISwapChain1_Present(d->swap, d->vsync ? 1 : 0, flags);
+    HRESULT hr = IDXGISwapChain1_Present(d->swap, d->vsync ? 1 : 0, flags);
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+        HRESULT why = ID3D11Device_GetDeviceRemovedReason(d->dev);
+        d->device_lost = 1;
+        set_err("Present (graphics device lost)", why);
+        fprintf(stderr, "%s\n", err_buf);
+        return;
+    }
     keep_fullscreen(d);
     debug_drain(d);
 }

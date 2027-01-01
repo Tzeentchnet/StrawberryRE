@@ -106,6 +106,8 @@ int osf_rename(const wchar_t *from, const wchar_t *to)
     return MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
 }
 
+int osf_remove(const wchar_t *path) { return DeleteFileW(path) ? 0 : -1; }
+
 static int make_dir(const wchar_t *p)
 {
     return CreateDirectoryW(p, NULL) || GetLastError() == ERROR_ALREADY_EXISTS ? 0 : -1;
@@ -217,6 +219,12 @@ int osf_rename(const wchar_t *from, const wchar_t *to)
 {
     char a[NARROW], b[NARROW];
     return narrow(from, a, sizeof a) || narrow(to, b, sizeof b) ? -1 : rename(a, b);
+}
+
+int osf_remove(const wchar_t *path)
+{
+    char p[NARROW];
+    return narrow(path, p, sizeof p) ? -1 : unlink(p);
 }
 
 static int make_dir(const wchar_t *w)

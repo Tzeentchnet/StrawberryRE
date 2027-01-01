@@ -333,7 +333,7 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 The order of work is Phase 7's list. Not needed for it, and not to hold it up: §7.2's items 1 to 4, the Linux build,
 and the small items left of Phases 1, 3, 4 and 8.
 
-Steps 1–203 are done; their log is in [docs/workdone.md](docs/workdone.md) §7.
+Steps 1–205 are done; their log is in [docs/workdone.md](docs/workdone.md) §7.
 
 ### 7.1 To be tried
 

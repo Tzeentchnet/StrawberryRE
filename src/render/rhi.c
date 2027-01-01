@@ -30,6 +30,7 @@ RhiDevice *rhi_create(const RhiDesc *desc)
     case RHI_BACKEND_D3D11: order[n++] = &rhi_ops_d3d11; break;
     case RHI_BACKEND_VULKAN: order[n++] = &rhi_ops_vk; break;
     case RHI_BACKEND_D3D9: order[n++] = &rhi_ops_d3d9; break;
+    default: snprintf(err_buf, sizeof err_buf, "unknown render backend %d", (int)desc->backend); return NULL;
     }
     err_buf[0] = 0;
     for (int i = 0; i < n; i++) {

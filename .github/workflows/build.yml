@@ -1,8 +1,11 @@
 # Builds StrawberryRE and runs the checks that need no game data (docs/BUILDING.md 1.1).
-# Runs only when started by hand: "gh workflow run build", or Run workflow on the Actions page. Started on a tag vX.Y.Z
-# (--ref vX.Y.Z) it also makes a draft release with the exe, unless that release is there already.
+# Runs on push, pull_request, and when started by hand: "gh workflow run build", or Run workflow on the Actions page.
+# Started on a tag vX.Y.Z (--ref vX.Y.Z) it also makes a draft release with the exe, unless that release is there already.
 name: build
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,6 +35,8 @@ jobs:
           call build.bat rhitest || exit /b 1
       - name: Disc reader
         run: python tools/disctest.py out/disctool.exe
+      - name: Python tools syntax
+        run: python -c "import glob, py_compile; [py_compile.compile(p, doraise=True) for p in sorted(glob.glob('tools/*.py'))]"
       - name: Render backends   # those that start on a machine without a graphics card, maybe none
         shell: cmd
         run: build\rhitest.exe --need 0

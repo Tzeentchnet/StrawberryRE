@@ -15,6 +15,7 @@
 
 extern wchar_t disc_err[512];
 int disc_fail(const wchar_t *fmt, ...); /* formats into disc_err, returns -1 */
+int disc_safe_relpath(const wchar_t *rel); /* 1 if relative path stays inside destination (no root, drive, control chars, or "..") */
 
 /* --- image.c: sector reader ---------------------------------------------------------------------------------------- */
 /* User data (2048 bytes) of logical sector lba of the data track, whatever the layout on disk:

@@ -137,23 +137,17 @@ static int extract_file(cab *c, const cab_sink *sink, const wchar_t *name, const
         left -= take;
     }
     if (osf_close(out) && !rc) rc = disc_fail(L"%ls: cannot write (error %lu)", partial, osf_error());
-    if (rc) return rc;
+    if (rc) {
+        osf_remove(partial);
+        return rc;
+    }
     char hex[41];
     sha1_hex(&sha, hex);
-    if (osf_rename(partial, dest))
+    if (osf_rename(partial, dest)) {
+        osf_remove(partial);
         return disc_fail(L"%ls: cannot rename the finished file (error %lu)", dest, osf_error());
-    return sink->done(sink->ctx, name, dest, size, hex) ? -1 : 0;
-}
-
-/* a name that stays below the folder it is put in: no drive, no root, no ".." */
-static int safe_name(const wchar_t *n)
-{
-    if (!*n || *n == L'/' || wcschr(n, L':')) return 0;
-    for (const wchar_t *p = n; p; p = wcschr(p, L'/')) {
-        if (*p == L'/') p++;
-        if (p[0] == L'.' && p[1] == L'.' && (!p[2] || p[2] == L'/')) return 0;
     }
-    return 1;
+    return sink->done(sink->ctx, name, dest, size, hex) ? -1 : 0;
 }
 
 static int run(cab *c, const cab_sink *sink)
@@ -207,7 +201,7 @@ static int run(cab *c, const cab_sink *sink)
         else osf_from_1252(s, len, name, OSF_PATH);
         for (wchar_t *q = name; *q; q++)
             if (*q == L'\\') *q = L'/';
-        if (folder >= nfolders || !safe_name(name)) {
+        if (folder >= nfolders || !disc_safe_relpath(name)) {
             corrupt(c, L"directory");
             goto out;
         }

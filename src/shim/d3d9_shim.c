@@ -85,7 +85,8 @@ static void logf(const char *fmt, ...)
 
 static void load_settings(void)
 {
-    GetModuleFileNameA(g_self, g_dir, MAX_PATH);
+    DWORD mlen = GetModuleFileNameA(g_self, g_dir, MAX_PATH);
+    if (!mlen || mlen >= MAX_PATH) g_dir[0] = 0;
     char *slash = strrchr(g_dir, '\\');
     if (slash) slash[1] = 0;
     char ini[MAX_PATH + 32];

@@ -270,7 +270,8 @@ static int cfg_arg(gencfg_opts *c, int argc, wchar_t **argv, int *i)
     }
     const wchar_t *v = argv[++*i];
     if (!wcscmp(a, L"--mode")) {
-        if (swscanf(v, L"%dx%d", &c->width, &c->height) != 2 || c->width < 640 || c->height < 480) {
+        wchar_t extra = 0;
+        if (swscanf(v, L"%dx%d%lc", &c->width, &c->height, &extra) != 2 || c->width < 640 || c->height < 480) {
             say_err(L"--mode %ls: use WIDTHxHEIGHT, at least 640x480\n", v);
             c->width = c->height = 0;
             return -1;
@@ -317,7 +318,12 @@ static int avi_dump(const wchar_t *path, const wchar_t *out)
     int ch, rate;
     const int16_t *pcm = avi_pcm(a, &n, &ch, &rate);
     _snwprintf(name, MAX_PATH - 1, L"%ls.pcm", out), name[MAX_PATH - 1] = 0;
-    if (pcm && (f = _wfopen(name, L"wb"))) fwrite(pcm, 2 * (size_t)ch, n, f), fclose(f);
+    if (pcm) {
+        f = _wfopen(name, L"wb");
+        if (!f || fwrite(pcm, 2 * (size_t)ch, n, f) != n) rc = 1;
+        if (f && fclose(f) != 0) rc = 1;
+        if (rc) say_err(L"%ls: cannot write sound dump\n", name);
+    }
     say(L"%ls: %dx%d, %d frames at %g fps; sound %d Hz, %d channels, %u frames; %.2f s\n", path, avi_width(a),
         avi_height(a), avi_frames(a), avi_fps(a), rate, ch, n, avi_duration(a));
     avi_close(a);
@@ -359,8 +365,11 @@ int main(void)
         char lang[8] = "";
         rc = -1;
         for (int i = 2; i < argc; i++) {
-            if (!wcscmp(argv[i], L"--dest") && i + 1 < argc) o.dest = argv[++i];
-            else if (!wcscmp(argv[i], L"--lang") && i + 1 < argc) {
+            if (!wcscmp(argv[i], L"--dest")) {
+                if (i + 1 >= argc) { say_err(L"--dest needs a value\n"); rc = 1; continue; }
+                o.dest = argv[++i];
+            } else if (!wcscmp(argv[i], L"--lang")) {
+                if (i + 1 >= argc) { say_err(L"--lang needs a value\n"); rc = 1; continue; }
                 WideCharToMultiByte(CP_UTF8, 0, argv[++i], -1, lang, sizeof lang, NULL, NULL);
                 _strlwr(lang);
             } else if (!wcscmp(argv[i], L"--print")) o.print_exe = 1;
@@ -369,12 +378,14 @@ int main(void)
             else if (!wcscmp(argv[i], L"--windowed")) o.fullscreen = 0;
             else if (!wcscmp(argv[i], L"--borderless")) o.borderless = 1;
             else if (!wcscmp(argv[i], L"--skip-intro")) o.skip_intro = 1;
-            else if (!wcscmp(argv[i], L"--scale") && i + 1 < argc) {
-                o.scale = _wtoi(argv[++i]);
-                if (o.scale < 1 || o.scale > 4) {
+            else if (!wcscmp(argv[i], L"--scale")) {
+                if (i + 1 >= argc) { say_err(L"--scale needs a value\n"); rc = 1; continue; }
+                wchar_t *end = NULL;
+                long sc = wcstol(argv[++i], &end, 10);
+                if (!end || *end || sc < 1 || sc > 4) {
                     say_err(L"--scale %ls: use 1, 2, 3 or 4\n", argv[i]);
                     rc = 1;
-                }
+                } else o.scale = (int)sc;
             }
             else if ((k = cfg_arg(&o.cfg, argc, argv, &i)) != 0) {
                 if (k < 0) rc = 1;
@@ -446,7 +457,10 @@ int main(void)
             if (k < 0) rc = 1;
             else if (k) continue;
             else if (!wcscmp(argv[i], L"--defaults")) fresh = 1;
-            else if ((!wcscmp(argv[i], L"--key") || !wcscmp(argv[i], L"--button")) && i + 1 < argc) i++; /* below */
+            else if (!wcscmp(argv[i], L"--key") || !wcscmp(argv[i], L"--button")) {
+                if (i + 1 >= argc) { say_err(L"%ls needs a value\n", argv[i]); rc = 1; }
+                else i++; /* below */
+            }
             else if (argv[i][0] != L'-' && !dir[0]) wcsncpy(dir, argv[i], MAX_PATH - 1), dir[MAX_PATH - 1] = 0;
             else {
                 say_err(L"--config: unexpected argument %ls\n", argv[i]);
@@ -496,8 +510,15 @@ int main(void)
         wchar_t **rest = malloc(sizeof *rest * (size_t)argc);
         int n = 0;
         for (int i = 2; rest && i < argc; i++) {
-            if (!wcscmp(argv[i], L"--dir") && i + 1 < argc) wcsncpy(dir, argv[++i], MAX_PATH - 1);
-            else rest[n++] = argv[i];
+            if (!wcscmp(argv[i], L"--dir")) {
+                if (i + 1 >= argc) {
+                    say_err(L"--dir needs a value\n");
+                    free(rest);
+                    LocalFree(argv);
+                    return 1;
+                }
+                wcsncpy(dir, argv[++i], MAX_PATH - 1);
+            } else rest[n++] = argv[i];
         }
         dir[MAX_PATH - 1] = 0;
         if (!dir[0] && find_game(dir)) dir[0] = 0;

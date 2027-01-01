@@ -51,6 +51,7 @@ static void mix(float *out, uint32_t n)
         h->cl = h->gl, h->cr = h->gr;
         if (h->paused) continue;
         double step = h->rate / RATE, pos = h->pos;
+        if (!(step > 0.0) || !(pos >= 0.0)) continue;
         const int16_t *s = h->pcm;
         uint32_t fr = h->frames;
         int st = h->channels == 2;
@@ -127,7 +128,9 @@ static DWORD WINAPI run(void *arg)
         if (FAILED(IAudioRenderClient_GetBuffer(rc, n, &p))) continue;
         mix(A.mix, n);
         memcpy(p, A.mix, 8 * (size_t)n);
+        audio_lock();
         if (A.rec && fwrite(A.mix, 8, n, A.rec) == n) A.rec_frames += n;
+        audio_unlock();
         IAudioRenderClient_ReleaseBuffer(rc, n, 0);
     }
     IAudioClient_Stop(cl);
@@ -146,7 +149,12 @@ int audio_open(void)
     if (A.thread) return audio_ok() ? 0 : -1;
     A.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     A.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!A.ready || !A.stop || !(A.thread = CreateThread(NULL, 0, run, NULL, 0, NULL))) return -1;
+    if (!A.ready || !A.stop || !(A.thread = CreateThread(NULL, 0, run, NULL, 0, NULL))) {
+        if (A.ready) CloseHandle(A.ready);
+        if (A.stop) CloseHandle(A.stop);
+        A.ready = A.stop = NULL;
+        return -1;
+    }
     SetThreadPriority(A.thread, THREAD_PRIORITY_TIME_CRITICAL);
     WaitForSingleObject(A.ready, 3000);
     return audio_ok() ? 0 : -1;
@@ -169,8 +177,14 @@ int audio_record(const wchar_t *path)
     if (!f) return -1;
     wav_header(f, 0);
     audio_lock();
+    FILE *old = A.rec;
+    uint32_t old_frames = A.rec_frames;
     A.rec = f, A.rec_frames = 0;
     audio_unlock();
+    if (old) {
+        wav_header(old, old_frames);
+        fclose(old);
+    }
     return 0;
 }
 

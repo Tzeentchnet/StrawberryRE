@@ -155,8 +155,10 @@ static int record(inst *s, const wchar_t *rel, const wchar_t *key, uint64_t size
         s->r = r;
         s->cap = cap;
     }
-    rec *r = &s->r[s->n++];
+    rec *r = &s->r[s->n];
     r->path = _wcsdup(rel);
+    if (!r->path) return disc_fail(L"out of memory");
+    s->n++;
     r->size = size;
     memcpy(r->sha1, sha1, 41);
     r->verified = match;
@@ -176,21 +178,31 @@ static int record(inst *s, const wchar_t *rel, const wchar_t *key, uint64_t size
 
 static int write_file(inst *s, const wchar_t *rel, const wchar_t *key, const uint8_t *data, size_t size)
 {
+    if (!disc_safe_relpath(rel)) return disc_fail(L"%ls: unsafe destination path", rel);
+    if (size > 0xFFFFFFFFu) return disc_fail(L"%ls: file too large to write", rel);
     wchar_t path[MAX_PATH], partial[MAX_PATH + 8];
     join(path, s->dest, rel);
     wchar_t dir[MAX_PATH];
     wcscpy(dir, path);
-    *wcsrchr(dir, L'\\') = 0;
+    wchar_t *slash = wcsrchr(dir, L'\\');
+    if (!slash) return disc_fail(L"%ls: invalid destination path", path);
+    *slash = 0;
     if (mkdirs(dir)) return -1;
     _snwprintf(partial, MAX_PATH + 7, L"%ls.partial", path);
+    partial[MAX_PATH + 7] = 0;
     HANDLE h = CreateFileW(partial, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return disc_fail(L"%ls: cannot write (error %lu)", partial, GetLastError());
     DWORD put = 0;
     BOOL ok = WriteFile(h, data, (DWORD)size, &put, NULL) && put == size;
     CloseHandle(h);
-    if (!ok) return disc_fail(L"%ls: write error (disk full?)", partial);
-    if (!MoveFileExW(partial, path, MOVEFILE_REPLACE_EXISTING))
+    if (!ok) {
+        DeleteFileW(partial);
+        return disc_fail(L"%ls: write error (disk full?)", partial);
+    }
+    if (!MoveFileExW(partial, path, MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(partial);
         return disc_fail(L"%ls: cannot rename the finished file (error %lu)", path, GetLastError());
+    }
     sha1_ctx c;
     char hex[41];
     sha1_init(&c);
@@ -251,11 +263,20 @@ static int install_setup(inst *s, disc_fs *fs)
         if (!_wcsnicmp(f->name, L"$PLUGINSDIR", 11)) continue; /* the installer's own plugins */
         wchar_t rel[300], key[320];
         nsis_rel(f, rel, 300);
+        if (!disc_safe_relpath(rel)) {
+            rc = disc_fail(L"Setup.exe: unsafe path %ls", rel);
+            break;
+        }
         int dup = 0;
         for (int j = 0; j < nseen; j++)
             if (!_wcsicmp(seen[j], rel)) dup = 1;
         if (dup) continue;
-        seen[nseen++] = _wcsdup(rel);
+        seen[nseen] = _wcsdup(rel);
+        if (!seen[nseen]) {
+            rc = disc_fail(L"out of memory");
+            break;
+        }
+        nseen++;
         const wchar_t *to = NULL;
         if (!_wcsicmp(rel, L"Strawberry.exe") || !_wcsicmp(rel, L"Setup.dll") || !_wcsicmp(rel, L"dsetup.dll"))
             to = rel;
@@ -430,8 +451,20 @@ static void remove_shim(inst *s)
 /* --- install.json ------------------------------------------------------------------------------------------------- */
 static void json_str(FILE *f, const wchar_t *w)
 {
-    char u[2048];
-    WideCharToMultiByte(CP_UTF8, 0, w, -1, u, sizeof u, NULL, NULL);
+    int need = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    char fixed[2048], *u = fixed;
+    if (need <= 0) {
+        fputs("\"\"", f);
+        return;
+    }
+    if ((size_t)need > sizeof fixed) {
+        u = malloc((size_t)need);
+        if (!u) {
+            fputs("\"\"", f);
+            return;
+        }
+    }
+    if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, u, need, NULL, NULL)) u[0] = 0;
     fputc('"', f);
     for (const unsigned char *p = (const unsigned char *)u; *p; p++) {
         if (*p == '"' || *p == '\\') fprintf(f, "\\%c", *p);
@@ -439,6 +472,7 @@ static void json_str(FILE *f, const wchar_t *w)
         else fputc(*p, f);
     }
     fputc('"', f);
+    if (u != fixed) free(u);
 }
 
 static int write_json(inst *s, const wchar_t *label)
@@ -608,9 +642,17 @@ int install_verify(const wchar_t *dir)
         say_err(L"%ls: not found (no complete install in that folder)\n", json);
         return 1;
     }
-    fseek(f, 0, SEEK_END);
+    if (fseek(f, 0, SEEK_END)) {
+        fclose(f);
+        say_err(L"%ls: read error\n", json);
+        return 1;
+    }
     long len = ftell(f);
-    fseek(f, 0, SEEK_SET);
+    if (len <= 0 || len > (16L << 20) || fseek(f, 0, SEEK_SET)) {
+        fclose(f);
+        say_err(L"%ls: invalid or unreadable file size\n", json);
+        return 1;
+    }
     char *t = malloc((size_t)len + 1);
     if (!t || fread(t, 1, (size_t)len, f) != (size_t)len) {
         fclose(f);
@@ -620,6 +662,7 @@ int install_verify(const wchar_t *dir)
     }
     fclose(f);
     t[len] = 0;
+    const char *end = t + len;
     int n = 0, bad = 0;
     for (const char *p = t; (p = json_after(p, "\"path\"")) && *p == '"';) {
         char path[1024];
@@ -630,14 +673,19 @@ int install_verify(const wchar_t *dir)
         }
         path[k] = 0;
         const char *ps = json_after(p, "\"size\""), *ph = json_after(p, "\"sha1\"");
-        if (!ps || !ph || *ph != '"') break;
+        if (!ps || !ph || *ph != '"' || (size_t)(end - (ph + 1)) < 41 || ph[41] != '"') break;
         unsigned long long want_size = strtoull(ps, NULL, 10);
         char want[41];
         memcpy(want, ph + 1, 40);
         want[40] = 0;
-        p = ph + 41;
+        p = ph + 42;
         wchar_t wrel[1024], full[MAX_PATH];
-        MultiByteToWideChar(CP_UTF8, 0, path, -1, wrel, 1024);
+        if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wrel, 1024) || !disc_safe_relpath(wrel)) {
+            say(L"INVALID  %hs\n", path);
+            bad++;
+            n++;
+            continue;
+        }
         join(full, dir, wrel);
         uint64_t size;
         char got[41];

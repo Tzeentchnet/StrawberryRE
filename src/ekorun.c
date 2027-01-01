@@ -171,12 +171,32 @@ int main(int argc, char **argv)
     if (argc < 2) { fprintf(stderr, "usage: ekorun <code file> [ticks | @script]\n"); return 2; }
     FILE *f = fopen(argv[1], "rb");
     if (!f) { perror(argv[1]); return 1; }
-    fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+    if (fseek(f, 0, SEEK_END) != 0) {
+        perror(argv[1]);
+        fclose(f);
+        return 1;
+    }
+    long sz = ftell(f);
+    if (sz <= 0 || sz > (64L << 20) || fseek(f, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "%s: invalid file size\n", argv[1]);
+        fclose(f);
+        return 1;
+    }
     void *buf = malloc((size_t)sz);
-    if (!buf || fread(buf, 1, (size_t)sz, f) != (size_t)sz) { perror("read"); return 1; }
+    if (!buf || fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+        perror("read");
+        free(buf);
+        fclose(f);
+        return 1;
+    }
     fclose(f);
     EkoVM *vm = (EkoVM *)malloc(sizeof *vm);
-    if (!vm || eko_load(vm, buf, (size_t)sz) != 0) { fprintf(stderr, "%s: not a valid EKO CODE file\n", argv[1]); return 1; }
+    if (!vm || eko_load(vm, buf, (size_t)sz) != 0) {
+        fprintf(stderr, "%s: not a valid EKO CODE file\n", argv[1]);
+        free(buf);
+        free(vm);
+        return 1;
+    }
     vm->on_now = on_now; vm->on_warn = on_warn;
     int ticks = 0, total = 0;
     if (argc > 2 && argv[2][0] == '@') {

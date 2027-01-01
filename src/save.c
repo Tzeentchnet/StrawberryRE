@@ -5,6 +5,8 @@
 #include <string.h>
 #include <wchar.h>
 #ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include <direct.h>
 #endif
 
@@ -24,28 +26,54 @@ int save_check(const wchar_t *path)
 
 int save_read(SaveFile *s, const wchar_t *path)
 {
-    FILE *f = path ? _wfopen(path, L"rb") : NULL;
+    if (!s || !path) return 0;
+    memset(s, 0, sizeof *s);
+    FILE *f = _wfopen(path, L"rb");
     if (!f) return 0;
     size_t n = fread(s, 1, sizeof *s, f);
-    (void)n;   /* 0x447160: the count is not checked */
     fclose(f);
-    return s->version == SAVE_VERSION;
+    if (n != sizeof *s || s->version != SAVE_VERSION) {
+        memset(s, 0, sizeof *s);
+        return 0;
+    }
+    return 1;
 }
 
 int save_write(SaveFile *s, const wchar_t *path)
 {
-    if (!path) return 0;
-    {   /* the recomp's saves\ folder may not be there yet; the original writes next to itself */
-        wchar_t dir[520];
-        wcsncpy(dir, path, 519);
-        dir[519] = 0;
-        wchar_t *sl = wcsrchr(dir, L'\\');
-        if (sl && sl > dir) *sl = 0, _wmkdir(dir);
+    if (!s || !path) return 0;
+    wchar_t dir[520], partial[528];
+    wcsncpy(dir, path, 519);
+    dir[519] = 0;
+    wchar_t *sl = wcsrchr(dir, L'\\'), *sl2 = wcsrchr(dir, L'/');
+    if (sl2 && (!sl || sl2 > sl)) sl = sl2;
+    if (sl && sl > dir) {
+        *sl = 0;
+        _wmkdir(dir);
     }
-    FILE *f = _wfopen(path, L"wb");
+    if (_snwprintf(partial, 527, L"%ls.partial", path) < 0) return 0;
+    partial[527] = 0;
+    SaveFile out = *s;
+    out.version = SAVE_VERSION;
+    FILE *f = _wfopen(partial, L"wb");
     if (!f) return 0;
+    int ok = fwrite(&out, 1, sizeof out, f) == sizeof out;
+    if (fclose(f) != 0) ok = 0;
+    if (!ok) {
+        _wremove(partial);
+        return 0;
+    }
+#ifdef _WIN32
+    if (!MoveFileExW(partial, path, MOVEFILE_REPLACE_EXISTING)) {
+        _wremove(partial);
+        return 0;
+    }
+#else
+    if (_wrename(partial, path) != 0) {
+        _wremove(partial);
+        return 0;
+    }
+#endif
     s->version = SAVE_VERSION;
-    fwrite(s, 1, sizeof *s, f);
-    fclose(f);
     return 1;
 }

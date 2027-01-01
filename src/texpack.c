@@ -193,6 +193,7 @@ static RhiTexture *replacement(RhiDevice *dev, Entry *e, const uint32_t *bgra, i
 
 RhiTexture *texpack_texture(RhiDevice *dev, const uint32_t *bgra, int w, int h, int bottom_up)
 {
+    if (!bgra || w <= 0 || h <= 0) return NULL;
     Entry *e = g_n ? find(tex_hash(bgra, w, h)) : NULL;
     RhiTexture *t = e ? replacement(dev, e, bgra, w, h, bottom_up) : NULL;
     const void *lv = bgra;

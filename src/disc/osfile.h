@@ -34,6 +34,7 @@ size_t osf_read_at(void *h, uint64_t off, void *dst, size_t n); /* bytes read: s
 int osf_write(void *h, const void *p, size_t n);                /* 0 = all written */
 int osf_close(void *h);                                         /* 0 = closed, everything written */
 int osf_rename(const wchar_t *from, const wchar_t *to);         /* over an existing file; 0 = done */
+int osf_remove(const wchar_t *path);                            /* 0 = removed */
 int osf_mkdirs(const wchar_t *file);                            /* every folder above file; 0 = there */
 
 enum { OSF_NONE, OSF_FILE, OSF_DIR };

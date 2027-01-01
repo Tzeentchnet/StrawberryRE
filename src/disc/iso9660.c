@@ -15,6 +15,35 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int safe_component(const wchar_t *n)
+{
+    if (!*n || !wcscmp(n, L".") || !wcscmp(n, L"..")) return 0;
+    for (const wchar_t *p = n; *p; p++)
+        if (*p == L'/' || *p == L'\\' || *p == L':' || (unsigned)*p < 0x20u) return 0;
+    return 1;
+}
+
+int disc_safe_relpath(const wchar_t *rel)
+{
+    if (!rel || !*rel || *rel == L'/' || *rel == L'\\') return 0;
+    const wchar_t *p = rel;
+    while (*p) {
+        if ((unsigned)*p < 0x20u || *p == L':') return 0;
+        if (*p == L'/' || *p == L'\\') {
+            p++;
+            continue;
+        }
+        const wchar_t *start = p;
+        while (*p && *p != L'/' && *p != L'\\') {
+            if ((unsigned)*p < 0x20u || *p == L':') return 0;
+            p++;
+        }
+        size_t len = (size_t)(p - start);
+        if (len == 2 && start[0] == L'.' && start[1] == L'.') return 0;
+    }
+    return 1;
+}
+
 static int add(disc_fs *fs, const wchar_t *path, uint64_t size, const wchar_t *fspath)
 {
     if (fs->n == fs->cap) {
@@ -102,6 +131,10 @@ static int walk(disc_fs *fs, uint32_t lba, uint32_t size, const wchar_t *prefix,
         if (nl == 1 && (raw[0] == 0 || raw[0] == 1)) continue; /* "." and ".." */
         wchar_t name[256], path[1024];
         decode_name(fs, raw, nl, name, 256);
+        if (!safe_component(name)) {
+            rc = disc_fail(L"unsafe file name in directory record at LBA %u", lba + p / 2048);
+            break;
+        }
         _snwprintf(path, 1023, L"%ls%ls", prefix, name);
         path[1023] = 0;
         if (flags & 2) {

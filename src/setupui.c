@@ -99,7 +99,8 @@ static void log_append(const wchar_t *text)
 
 static void hook_say(int is_err, const wchar_t *text)
 {
-    PostMessageW(U.wnd, WM_APP_LOG, (WPARAM)is_err, (LPARAM)_wcsdup(text));
+    wchar_t *copy = _wcsdup(text);
+    if (copy && !PostMessageW(U.wnd, WM_APP_LOG, (WPARAM)is_err, (LPARAM)copy)) free(copy);
 }
 
 static void hook_progress(void *ctx, unsigned long long done, unsigned long long total)
