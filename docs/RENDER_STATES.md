@@ -443,7 +443,7 @@ What differs from D3D11, and how it is made the same:
   and the 0x152 normal).
 - *Stencil* (§4.1): `INCR`/`DECR` are `INCREMENT_AND_WRAP`/`DECREMENT_AND_WRAP`, references 1 and 0x80 baked in.
 - *Depth/stencil format:* D24S8 as D3D11 where the GPU has it, else D32S8 (AMD has no D24S8). The shadow and depth
-  tests compare the same values either way; only z-fighting between distinct surfaces could differ.
+  tests compare the same values either way; only z-fighting between distinct surfaces could differ. Tried on an AMD GPU: §12.
 - *Unbound textures* (§4.2) read a 1×1 white texture, as on D3D11: Vulkan has no null view without an extension.
 - *The one sampler* (§3) is an immutable sampler of descriptor set 0, so no draw binds one.
 
@@ -480,6 +480,15 @@ with D3D9's vertex programs on the CPU. The 15 levels and the menu at 4 s (MG_04
 past 2/255, D3D9 0 to 30 and 126 on MG_06, all single pixels on edges, where rounding decides the coverage. With 4 samples
 D3D9 differs in 1.1 % of the Garden's and Level_01's pixels, the edges of §11; `rhitest` allows for that by asking only that
 a pixel lies between the reference's pixels around it.
+
+**On an AMD GPU** (step 206: a Ryzen's own Radeon graphics, Vulkan only, D32S8). `VK_DRIVER_FILES`, set to the path of the
+driver's `amd-vulkan64.json`, makes Vulkan see that GPU alone. The reference is still D3D11 on the RTX 5070, so what differs is
+the GPU as much as the port: the limits above are meant for one GPU. At 4 s, without antialiasing: 14 of the 16 pictures within
+the limit (0 to 476 pixels of 921,600), MG_03 5,401 pixels, nearly all small steps in filtered textures, MG_06 1,297, mostly one
+star where its glow meets it at nearly the same depth. Neither shows to the eye, and the same pictures agree on the RTX 5070.
+With 4 samples 12 of 16 are within it, the most 0.97 % on MG_03. `rhitest` fails 43 of its 49 Vulkan cases at 1 sample, on the
+filtering of its noise texture (outlines, blending and the stencil shadow are the same), and none at 4. No message from the
+validation layer.
 
 **Open:** with antialiasing the 2D's first row and column are half covered on every backend, as D3D9's 0 is the middle of the
 first pixel. The menus show a slightly brighter line at the top and the left.

@@ -78,8 +78,8 @@ copy-back in `SaveConfig` `0x100026a0`). "Detect" = the value `Detect_ENG.exe` w
 | 0x148 | byte `[0x10029378]` | 0 | 0 | not read |
 | 0x14c | `HKCU\Software\Eko Software\The Gift : Language` (`0x10002251..0x100022a9`, 0 without the key) | 0 | 0 | not read |
 
-The table of the two volume sliders (`+0x80`, `+0x84`) still needs Detect.exe's slider ids to tell which one is "Sound
-effects" and which is "Music". The writer only needs Setup's defaults.
+The two volumes: `+0x80` is the sound effects', which the game hands to `0x42ce70`, and `+0x84` the music's, to `0x42ce90`
+([SOUND.md](SOUND.md) §1). Which slider of Detect.exe writes which was not looked at; the writer only needs Setup's defaults.
 
 ### 1.1 Key tables
 

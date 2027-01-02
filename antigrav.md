@@ -3,7 +3,7 @@
 - **Branch:** `audit` (branched from `main` at `6b2613a`, version `0.10.2`)
 - **Date:** 2027-01-01
 - **Scope:** Static audit of core C sources (`src/`), build scripts (`build.bat`, `build.sh`), CI workflow (`.github/workflows/build.yml`), repo hygiene, and docs (`README.md`, `ROADMAP.md`, `docs/USAGE.md`, `docs/BUILDING.md`).
-- **Status:** Safe, high-confidence fixes applied and verified on `audit`. Higher-risk UX changes and architectural refactors are marked **Deferred** below with rationale.
+- **Status:** Merged into `main` on 2027-01-01 (step 206). Safe, high-confidence fixes applied and verified on `audit`. Higher-risk UX changes and architectural refactors are marked **Deferred** below with rationale.
 - **Prior audit context:** Step 203 (`c612f76`) already audited CLI help truncation, two damaged-file crashes in `src/avi.c`/`src/level/gel.c`, OOM/unset issues in `src/level/ins.c`/`src/level/hsm.c`, stale `view.c` comments, and unused Python imports. Findings below avoid duplicating those fixes.
 
 ---
@@ -109,7 +109,8 @@ After Batch 5, on the final build:
 ## 4. What Was Not Verified / Deferred
 
 - **Not verified at runtime:** a full playthrough, a real device loss, the focus lost during the bonus trailer, `d3d9.dll` shim inside original `Strawberry.exe`, WASAPI audio by ear, the Linux build run on Linux, ASan/UBSan run.
-- **Deferred items:**
+- **Deferred items** (since step 206 the open ones are in `ROADMAP.md`, Phases 6 and 8; `docs/workdone.md` step 206 says which are
+  not needed):
   - `AUD-07` (remaining): `AUDCLNT_E_DEVICE_INVALIDATED` audio endpoint hot-reopen.
   - `AUD-08` (remaining): `msgmask` `>` vs `>=` check against shipped scripts; per-VM `g_holdrand`.
   - `AUD-10` (remaining): strict `_wtoi`/`_wtof` parsing in `view.c`.

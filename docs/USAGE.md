@@ -99,8 +99,8 @@ file of a disc or image with its size and SHA-1, marked against the known disc.
 - **Disc sources**: `.mds/.mdf`, `.iso`, `.cue/.bin`, `.ccd/.img`, `.nrg` (Nero), a mounted drive and a folder copy. The `.nrg` reader
   has only been tried with images made by our own scripts from the published layout, not with one that Nero wrote; if
   yours is refused, mount it or convert it, and please open an issue.
-- **The recomp's Vulkan and Direct3D 9 renderers** have not been tried on AMD or Intel GPUs yet, nor Direct3D 9 on the old
-  machines it is for. Direct3D 11 is the default.
+- **The recomp's renderers**: on an NVIDIA GPU all three were tried; on AMD only Vulkan, on a processor's own graphics; on Intel
+  none yet, nor Direct3D 9 on the old machines it is for. Direct3D 11 is the default.
 
 ## 7. The engine preview: `--view`
 

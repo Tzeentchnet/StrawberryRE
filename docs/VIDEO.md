@@ -199,8 +199,9 @@ the language page comes at once.
 
 ## 6. Open
 
-- **The pause.** The original's loop waits while its window is not in the foreground (`WaitMessage`), but DirectShow
-  plays on. The recomp's clock runs too, so after a long pause both have reached the video's end.
+- **The pause** differs on purpose. The original's loop waits while its window is not in the foreground (`WaitMessage`), but
+  DirectShow plays on, so after a long pause the video is over. Since step 206 the recomp's stands still instead and goes
+  on where it was (`video_pause`).
 - **What the original shows between the open and Run** (one frame), and the 0.2–0.4 s it takes past each video's
   length (the graph's start-up and `EC_COMPLETE`'s delivery). The recomp ends at the exact length.
 - **The input object `[0x559fbc]`'s slot 0:** which keys or buttons set it (the recomp takes any key).

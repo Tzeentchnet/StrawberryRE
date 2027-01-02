@@ -5,9 +5,9 @@ Engine reimplementation of **Strawberry Shortcake: The Sweet Dreams Game** (PC, 
 [jjmhalew/WoodyRE](https://github.com/jjmhalew/WoodyRE). It plays the original game from the user's own disc. No game
 files go into this repository or its releases.
 
-*Working name: StrawberryRE. Status (2026-12-31, version 0.10.2, step 205): Phases 0 and 2 to 4 done, Phases 1, 5 and 6 done
-apart from the small items below, Phase 7 (the whole game, checked from start to end) in progress, Phase 8 in progress
-(Linux is the big item left). Everything finished, with its findings and the step-by-step log, is in
+*Working name: StrawberryRE. Status (2027-01-01, step 206; the latest release is 0.10.2, step 205): Phases 0 to 6 done apart
+from the small items below, Phase 7 (the whole game, checked from start to end) in progress, Phase 8 in progress (Linux is
+the big item left). Everything finished, with its findings and the step-by-step log, is in
 [docs/workdone.md](docs/workdone.md). Assessment date: 2026-12-02.*
 
 ---
@@ -148,7 +148,7 @@ siblings.
 ```
 <InstallDir>\                       (default: %LOCALAPPDATA%\StrawberryRE, or any folder the user picks)
   StrawberryRE.exe                  recomp (ours)
-  Strawberry.exe                    original, byte-identical (SHA-1 checked); keeps its name unless Phase 1 shows it can't (Q2)
+  Strawberry.exe                    original, byte-identical (SHA-1 checked), under its own name (Q2)
   d3dx9_29.dll                      x86, taken from the user's disc (DirectX\Feb2006_d3dx9_29_x86.cab), app-local
   general.cfg                       written by our installer (no Detect.exe run needed)
   d3d9.dll, StrawberryRE.ini        our windowed-mode shim for the original (default; --fullscreen leaves it out)
@@ -157,14 +157,16 @@ siblings.
   Shaders\*.vsh                     9 PC shaders (the 5 XBOX ones are skipped)
   StrawData\...                     files from DATA1.CAB: everything except other languages' Voices\<Lang>\ (Q7)
   install.json                      what was installed: source disc, language, voices, file SHA-1s
-  saves\                            recomp saves (game.sav compatible format)
+  saves\game.sav                    the recomp's saves, in the original's format; game.sav.bak is one that could not be read
   graphics.ini                      the recomp's graphics settings, written by its options menu
+  StrawberryRE.vkcache              next to the recomp's exe, once Vulkan was used: its compiled pipelines
   mods\textures\                    texture packs, if the player adds any (docs/TEXTURES.md)
+  mods\dump\                        the game's textures as PNGs, from --dump-textures
 ```
 
 The installer never writes the registry, and the original does not need it: the key it reads (`0x409744`) only names its
-window class (Q3). It does need its folder as the **working directory**, so whatever starts it (a shortcut, or
-StrawberryRE itself later) must set that.
+window class (Q3). It does need its folder as the **working directory**: StrawberryRE sets that when it starts
+it, and a shortcut must too.
 
 ---
 
@@ -184,7 +186,6 @@ Done.
 Done apart from:
 
 - [ ] `.nrg` (Nero) images: read since step 196; left: a try with one that Nero wrote
-- [ ] `general.cfg`: Detect.exe's slider ids, to label the two volumes
 - [ ] A Start-menu shortcut (it would be the only thing written outside the folder, so it needs its own option)
 - [ ] DInput8 pads with the original
 
@@ -206,7 +207,6 @@ Done ([docs/VM.md](docs/VM.md)), apart from:
 
 Done: every format reads byte-exact on all 16 levels. Left open:
 
-- [ ] `Mocap*.ani`: what `CSTM` event type 6 does (0, 1 and 7 are answered: [docs/FORMAT_ANI.md](docs/FORMAT_ANI.md) §7)
 - [ ] Blender export: the `.ins` inline animations and the animated materials
 
 ### Phase 5: Renderer
@@ -234,6 +234,8 @@ menus. The original never draws its cartoon outlines and no script uses camera k
 Done: the sounds, the music, the voices and the videos ([docs/SOUND.md](docs/SOUND.md), [docs/VIDEO.md](docs/VIDEO.md)).
 The port plays every sound event that the original's classes send. Left:
 
+- [ ] When the sound device goes away (headphones unplugged), the sound stays off until the game is started again:
+      `src/audio.c` never opens its output a second time. Found by reading the code (step 206), not tried
 - [ ] The DirectSound 3D pan is approximated, without doppler and cones ([docs/SOUND.md](docs/SOUND.md) §10, §11)
 
 ### Phase 7: The whole game in the new engine
@@ -247,8 +249,8 @@ first minute or two; the bugs that stop a player were found by playing. Left, in
    by `tools/msgaudit.py` for all 16 levels at once ([docs/VM.md](docs/VM.md) §6.1; step 201). None is left since step 202 (the
    camera zones of message 90). Left:
    - [ ] the kinds and sub-ids inside a message that are not ported. Known: 122's kind 1 ([docs/SOFT_PRESS.md](docs/SOFT_PRESS.md)
-         §1), a body of its own (`0x4adf50` to `0x4b2040`) for 11 props: the Garden's 2, Level_04's 46 to 48, 62 and 63,
-         Level_06's 304 to 308
+         §1), a body of its own (`0x4adf50` to `0x4b2040`) for 11 props, by object id: 2 in the Garden, 46 to 48, 62 and 63 in
+         Level_04, 304 to 308 in Level_06
    - [ ] where the eye has no `.vis` entry the original draws only what a camera zone shows, the port every batch
          ([docs/FORMAT_COL_VIS_LIT.md](docs/FORMAT_COL_VIS_LIT.md) §2.1): whether play gets there
 2. **The frame's length: decided 2026-12-21, the fixed 0.01 s step stays** (§7.2 item 5). The play-throughs below are done on it.
@@ -278,15 +280,14 @@ first minute or two; the bugs that stop a player were found by playing. Left, in
 
 5. [ ] **The chain**: a new game to the credits, then the next difficulty (Level_08's end starts Level_01 again one higher, up to
        4: other objects, her tools from the start, other times on the rides); the bonus area, the friends and the recipes; a
-       `game.sav` taken from the original and back
-6. **As a program**, before a double-click starts it:
-   - [x] Esc pauses in play and goes on again; in the menus it goes back, and on the main menu asks whether to quit
-   - [x] it pauses, sound and videos too, when its window loses the focus (not in the runs the tools drive)
-   - [x] G and C are gated behind `--cam`, `--debug` or `--dev-keys`
-   - [x] a lost graphics device (a driver update or reset) ends the game with a message, on D3D11 and Vulkan; going on with a new
-         device is not done. Checked with a simulated loss only
-   - [x] offers to copy the original's `game.sav` into `saves\game.sav` when missing
-7. [ ] **Its own start**: a double-click starts the new engine; `--play` keeps starting the original
+       `game.sav` that the original wrote, taken over (the game offers to copy it since step 206) and back
+6. **As a program**, before a double-click starts it. Esc, the pause without the focus, the developer's keys, the message after a
+   lost graphics device and the original's `game.sav` are done (step 206). Left:
+   - [ ] a start that fails says why: `--view` writes its errors to the console only, and a double-click has none
+   - [ ] the window's title is the viewer's (level, sector, floor, batches, frame rate)
+   - [ ] going on with a new graphics device after a loss, where the game ends with a message today
+7. [ ] **Its own start**: a double-click starts the new engine; `--play` keeps starting the original. To be decided with it: what
+       Play in the install window starts (today the original)
 
 **Done when** someone has finished the game from a double-click without a developer option, every level above is ticked, and no
 dropped message is left unexplained.
@@ -301,11 +302,16 @@ frame rate, CI. Left:
 
 - [ ] Controllers that only speak DirectInput; SDL with the Linux build
 - [ ] Per-user saves (`%LOCALAPPDATA%`): put off for now (decided 2026-12-21)
-- [ ] CI: the first run with `rhitest` (step 199), and the release job. Runs are started by hand only; the releases so far were
-      built and published from the development machine ([docs/BUILDING.md](docs/BUILDING.md) §1.1)
+- [ ] CI: the first run with `rhitest` (step 199) and the syntax check of the tools (step 206), and the release job. Runs are
+      started by hand only, the last one on 2026-12-22; the releases so far were built and published from the development
+      machine ([docs/BUILDING.md](docs/BUILDING.md) §1.1)
 - [ ] Linux/Steam Deck build (`build.sh`, SDL2 window/input + the Vulkan backend). *The disc reader builds for Linux since step
-      196. Left: the installer around it, the window, the input and the sound; put off while there is only a Windows machine
-      to try them on*
+      196. Left: the installer around it, the reading of the level files (`level_read_file()`), the window, the input and the
+      sound; put off while there is only a Windows machine to try them on*
+- [ ] Upkeep, left over from the audit of step 206; nothing a player sees:
+      - `src/view.c` (16,233 lines) split into its systems, a part at a time, with the 60 s logs compared after each
+      - a `sanitize` target in `build.bat` (step 203 ran Clang's checkers by hand), and builds that skip what has not changed
+      - the numbers after `--view`'s options checked: `--fov abc` is taken as 0
 - [ ] Later / optional: other targets (the issue #6 reporter is working on a Vita port; coordinate rather than duplicate)
 
 ---
@@ -334,15 +340,20 @@ Q1–Q4, Q6 and Q7 are answered or decided: see [docs/workdone.md](docs/workdone
 The order of work is Phase 7's list. Not needed for it, and not to hold it up: §7.2's items 1 to 4, the Linux build,
 and the small items left of Phases 1, 3, 4 and 8.
 
-Steps 1–205 are done; their log is in [docs/workdone.md](docs/workdone.md) §7.
+Steps 1–206 are done; their log is in [docs/workdone.md](docs/workdone.md) §7.
 
 ### 7.1 To be tried
 
-Written and checked here, but only on one Windows 11 machine with an NVIDIA GPU and simulated controller input:
+Written and checked here, but only on one Windows 11 machine, nearly always on its NVIDIA GPU, and with simulated controller
+input:
 
 - [ ] a real XInput controller, also with keys and buttons changed; the original with changed keys
 - [ ] a play-through from start to end, also with a texture pack
-- [ ] an AMD or Intel GPU (Vulkan's D32S8 path; Direct3D 9)
+- [ ] an Intel GPU; an AMD one with Direct3D 11 and 9 (Vulkan and its D32S8 path work on an AMD processor's own graphics:
+      step 206, [docs/RENDER_STATES.md](docs/RENDER_STATES.md) §12)
+- [ ] the sound by ear: the last steps compared it only through the logs and recordings
+- [ ] the graphics device lost for real (a driver update while the game runs); another window in front during the bonus
+      area's trailer
 - [ ] Direct3D 9 on what it is for: an old machine, a virtual machine, a remote session
 - [ ] Windows 10; screens at other rates than 144 Hz, and wider than 21:9
 - [ ] another edition of the disc, and a `.nrg` image that Nero wrote

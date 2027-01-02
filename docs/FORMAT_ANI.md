@@ -113,7 +113,7 @@ total, 155 of them in `Mocapfin`/`Mocapint`). Common shapes:
 - type 0: `{id, f32, f32, 100.0, f32, 500.0}` (e.g. `MocapSbu` clip 1: id 0x6c four times), a sound with near/far
   distances;
 - type 7: `{u32, f32, u32}`, often in pairs `{3,0,0}` / `{4,0,0}` (start/stop?);
-- type 6: one u32.
+- type 6: one u32, 0 or 1 (a foot, [PARTICLE.md](PARTICLE.md) §32).
 
 **Dispatch** (`0x435200`, per frame for ids ≥ 1000; `0x4aa350` does the work): every event with `t0 ≤ time < t1` of the
 current clip is sent to slot 0 of the instance's listener interface at `inst+0x30` (virtual base), as
@@ -274,7 +274,8 @@ sides.
    [FACE.md](FACE.md) §3):* the window `0x435200`, the listeners of the player, the characters and type 200; type 7
    sets the faces, type 1 is a footstep whose sound `rand()` picks. *Answered (2026-12-06, [SOUND.md](SOUND.md)
    §4):* type 0 is a sound `{sound, volume, ., ., pitch, min}`, type 1 a footstep `{a, b, volume, pitch, min}` (2D
-   for the player, 3D at a character), type 6 is not a sound.
+   for the player, 3D at a character), type 6 is not a sound. *Answered (2026-12-14, [PARTICLE.md](PARTICLE.md) §32):*
+   type 6 is a step of her wade, the splash at one foot; only clip 1041 has it.
 2. *Answered (2026-12-04, [DIALOG.md](DIALOG.md) §3):* `inst+0x90` is the pose blender. `0x441f70` cross-fades each
    tracked node from the pose at the blend's start to the new clip's, over the time `0x442390` gives. It is ported for
    type 110's cards and for the player's clip changes (DIALOG.md §3.1).
