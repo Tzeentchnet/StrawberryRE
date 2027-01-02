@@ -391,6 +391,8 @@ int rhi_set_fullscreen(RhiDevice *d, int on)
 
 int rhi_fullscreen(const RhiDevice *d) { return d->want_fs; }
 
+int rhi_lost(const RhiDevice *d) { (void)d; return 0; }   /* rhi_present resets it, once a second until it comes back */
+
 /* ---- resources ---- */
 static HRESULT buffer_fill(RhiBuffer *b, const void *data, size_t size, DWORD flags)
 {

@@ -38,7 +38,7 @@ real disc: all its cabinets against `datafiles.h` and Windows' `expand.exe`.
 
 `.github/workflows/build.yml` runs only when started by hand (pushes, tags and pull requests start nothing):
 `gh workflow run build`, or *Run workflow* on the Actions page. It does all the Windows builds (`build.bat`,
-`dev`, `ekorun`, `disctool`, `rhitest`) and `build.sh` on Linux, then `tools/disctest.py` on both and `rhitest` on Windows,
+`dev`, `ekorun`, `disctool`, `rhitest`) and `build.sh` on Linux, then `tools/disctest.py` on both, and on Windows a syntax check of `tools/*.py` and `rhitest`,
 which compares the render backends that start there (none has to: the machines have no graphics card). The exe is kept as the run's
 artifact. Nothing there uses game data, so the checks against the game stay local.
 

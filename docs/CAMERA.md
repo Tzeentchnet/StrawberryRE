@@ -419,7 +419,8 @@ holder B.
     pushed all the way (actions 0x18 with −1 and 0x19 with 1).
   - The window draws through the selected holder once a script has given it a motion or selected holder C, unless
     `--cam` is given. Its eye, yaw, pitch and fov (across at 4:3, as the vertical fov 2 × atan(tan(fov / 2) × 3/4))
-    then drive the view, the culling, the listener and the lights. **G** switches to the free camera and back.
+    then drive the view, the culling, the listener and the lights. With `--cam`, `--debug` or `--dev-keys`, **G**
+    switches to the free camera and back.
 - **`tools/camcmp.py LEVEL`** runs the original under `vmtrace` with a breakpoint after the cameras' update
   (`0x44c833`) and logs the selected holder each frame. It compares the viewer at the same VM time. Its CIR lines log
   kind 6: the angle, radius, M+0x150, the bytes M+0x15c..f, M+0x160..0x170, the vector, and (the original's only) the

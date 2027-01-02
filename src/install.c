@@ -662,7 +662,6 @@ int install_verify(const wchar_t *dir)
     }
     fclose(f);
     t[len] = 0;
-    const char *end = t + len;
     int n = 0, bad = 0;
     for (const char *p = t; (p = json_after(p, "\"path\"")) && *p == '"';) {
         char path[1024];
@@ -672,15 +671,17 @@ int install_verify(const wchar_t *dir)
             path[k++] = *p;
         }
         path[k] = 0;
+        /* this entry's own size and hash, not the next one's. An entry without them is a problem, and the files after
+         * it are checked all the same */
+        const char *next = strstr(p, "\"path\"");
         const char *ps = json_after(p, "\"size\""), *ph = json_after(p, "\"sha1\"");
-        if (!ps || !ph || *ph != '"' || (size_t)(end - (ph + 1)) < 41 || ph[41] != '"') break;
-        unsigned long long want_size = strtoull(ps, NULL, 10);
-        char want[41];
-        memcpy(want, ph + 1, 40);
-        want[40] = 0;
-        p = ph + 42;
+        int ok = ps && ph && (!next || (ps < next && ph < next)) && *ph == '"' &&
+                 strspn(ph + 1, "0123456789abcdefABCDEF") == 40 && ph[41] == '"';
+        unsigned long long want_size = ok ? strtoull(ps, NULL, 10) : 0;
+        char want[41] = "";
+        if (ok) memcpy(want, ph + 1, 40), want[40] = 0;
         wchar_t wrel[1024], full[MAX_PATH];
-        if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wrel, 1024) || !disc_safe_relpath(wrel)) {
+        if (!ok || !MultiByteToWideChar(CP_UTF8, 0, path, -1, wrel, 1024) || !disc_safe_relpath(wrel)) {
             say(L"INVALID  %hs\n", path);
             bad++;
             n++;

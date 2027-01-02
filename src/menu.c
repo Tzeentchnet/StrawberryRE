@@ -2320,6 +2320,22 @@ void menu_goto(Menu *m, int id)
     page_enter(m, id);
 }
 
+uint32_t menu_escape(Menu *m)
+{
+    if (m->cur == 0x1a) return MENU_KEY(0xb);   /* as the pause key again: page 0x1a takes no back */
+    if (m->cur == 0x02) {
+        MenuPage *p = &m->page[0x02];
+        if (!p->input || p->b1c) return 0;   /* not open yet, or an item chosen already */
+        for (int i = 0; i < p->nitem; i++)
+            if (p->item[i].action == 5) {
+                p->cursor = i;
+                return MENU_KEY(6);
+            }
+        return 0;
+    }
+    return MENU_KEY(7);
+}
+
 void menu_reenter(Menu *m)
 {
     if (m->cur >= 0 && m->cur < MENU_PAGES) page_enter(m, m->cur);
@@ -2748,7 +2764,9 @@ MenuReq menu_action(Menu *m, int32_t act)
         return r;
     case 0x0f:   /* 0x40893e: the slots read before page 4, or back to "Do you want to save?" */
         if (m->wait > 0) { m->wait--; return r; }
-        menu_goto(m, save_read(&m->save, m->save_path) ? 0x04 : 0x06);
+        /* ours: with a file that cannot be used the original asks again for ever. Here the four slots are free (save_read
+         * has cleared them), and save_write keeps the file as game.sav.bak */
+        menu_goto(m, save_read(&m->save, m->save_path) || save_damaged(m->save_path) ? 0x04 : 0x06);
         return r;
     case 0x00:   /* 0x4081cb: while the input recorder [App+0xb8] replays (its frame +0xc + 60 at most its count +8) a
                   * key (0x484260(0xb)); else at once: its state [App+0xbc]+0x3d8 = 0, then LvlMenu's page 1. The

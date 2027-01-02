@@ -14129,8 +14129,10 @@ static void draw_2d(RhiDevice *dev, World *w, const wchar_t *dump)
                 }
             } else if (r.kind == MENU_REQ_RESUME)
                 say(L" -> back to the game (0x401d60(1)): not followed on LvlMenu");
-            else if (r.kind == MENU_REQ_QUIT)
+            else if (r.kind == MENU_REQ_QUIT) {   /* as RequestLevel, with App+0x151 set: after the fade the run ends */
+                request_level(w, r.fade, -1, 0, 0);
                 say(L" -> the game quits (0x407dd0(%g))", r.fade);
+            }
             else if (r.kind == MENU_REQ_VIDEO && boot) {   /* 0x408641: App+0xf0 = 0, +0xf4, +0xf8 = 0, 0x401d60(2),
                                                             * the music stopped (0x42d420(0)), one sound frame */
                 boot->on = 1, boot->sub = 0, boot->idx = r.level;
@@ -15249,8 +15251,8 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
                 L"                [--shot-at S] [--save GAME.SAV] [--smooth|--no-smooth] [--frame-rate N] [--live S]\n"
                 L"                [--slot 0..3] [--vm-gaps FILE] [--vm-frames FILE [--vm-frames-reseed]] [--dev-keys]\n"
                 L"LEVEL is a folder of StrawData: Garden, Level_01..08, LvlMenu, MG_01..06.\n"
-                L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key, Esc goes back).\n"
-                L"On the other levels P or Esc pauses (page 0x1a; --menu-page 0x1a, 0x1d or 0x1e starts paused there).\n"
+                L"On LvlMenu the menus run: the arrows, Enter and Backspace drive them (P the pause key, Esc goes back or asks to quit).\n"
+                L"On the other levels P or Esc pauses and goes on again (page 0x1a; --menu-page 0x1a, 0x1d or 0x1e starts paused there).\n"
                 L"The levels' camera (the scripts' messages 500..564, docs/CAMERA.md) shows them unless --cam is given;\n"
                 L"with --cam, --debug or --dev-keys, G switches to the free camera (WASD, QE, arrows; C prints --cam).\n");
         return 1;
@@ -15312,6 +15314,7 @@ int view_run(const wchar_t *gamedir, int argc, wchar_t **argv)
     else _snwprintf(save_path, MAX_PATH * 2 - 1, L"%ls\\saves\\game.sav", gamedir);
     save_path[MAX_PATH * 2 - 1] = 0;
     const int interactive = !shot && !animlog && !(live_end > 0) && !menu_sync && !menu_raw && !npress && !npad_press;
+    int lost = 0;   /* the graphics device stopped while someone played */
     if (!save_opt && interactive && save_check(save_path) != 0) {
         wchar_t orig_save[MAX_PATH * 2];
         _snwprintf(orig_save, MAX_PATH * 2 - 1, L"%ls\\game.sav", gamedir);
@@ -15829,6 +15832,12 @@ next_level:
             DispatchMessageW(&msg);
         }
         if (ui.quit) break;
+        if (rhi_lost(dev)) {   /* nothing more can be drawn: said at the end, once the window is gone */
+            say_err(L"%hs\n", rhi_error());
+            lost = interactive, rc = 1;
+            ui.quit = 1;
+            break;
+        }
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
         double t = (double)(now.QuadPart - t0.QuadPart) / freq.QuadPart;
@@ -15847,9 +15856,11 @@ next_level:
                 focus_paused = 1;
                 snd_mode(0);
                 if (!w.have_text || w.menu.vol[1] > 0) snd_music_pause(0);
+                if (boot.on) video_pause(boot.v, 1);
             }
             pause_acc += t - t_prev;
             t_prev = t;
+            snd_frame(dt);   /* as under the pause page: the game's voices, the loops too, fade out */
             rhi_present(dev);
             Sleep(16);
             continue;
@@ -15858,6 +15869,7 @@ next_level:
             focus_paused = 0;
             if (w.in_game && !w.paused) snd_resume_voice(), snd_mode(1);
             if (!w.have_text || w.menu.vol[1] > 0) snd_music_resume(0);
+            if (boot.on) video_pause(boot.v, 0);
             QueryPerformanceCounter(&last);
             t_prev = t;
         }
@@ -15931,7 +15943,7 @@ next_level:
             if (w.in_game && !w.paused) {
                 if (!w.vm11 && !w.voice.starting) w.menu_keys |= MENU_KEY(0xb);
             } else if (w.have_menu || w.paused) {
-                w.menu_keys |= MENU_KEY(7);
+                w.menu_keys |= menu_escape(&w.menu);
             } else if (!w.have_text) {
                 ui.quit = 1;
             }
@@ -16138,7 +16150,7 @@ next_level:
             ui.quit = 1;
         }
         if (g_set.s.changed) settings_apply(&w, hwnd, &keep_bind, &rw, &rh, &msaa, &vsync, &pixels);
-        /* App::Frame 0x40234d, after the present: a request whose time is up changes level */
+        /* App::Frame 0x40234d, after the present: a request whose time is up changes level, or quits (level -1) */
         if (w.req.pending && w.req.t <= 0) break;
 
         fps_frames++;
@@ -16214,5 +16226,8 @@ next_level:
     ui.dev = NULL;
     rhi_destroy(dev);
     DestroyWindow(hwnd);
+    if (lost)
+        MessageBoxW(NULL, L"The graphics device stopped (a driver update or a reset does that), so the game had to close.\n\n"
+                          L"Start it again to go on from your last save.", L"StrawberryRE", MB_OK | MB_ICONWARNING);
     return rc;
 }

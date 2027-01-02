@@ -205,6 +205,7 @@ struct RhiDevice {
     VkImageView img_view[16];
     VkFramebuffer img_fb[16];
     VkSemaphore present_sem[16];   /* per image: a semaphore is free again once its image comes back */
+    int device_lost;             /* VK_ERROR_DEVICE_LOST seen at a submit, an acquire or a present */
     int swap_dirty;
 
     Frame fr[NFRAMES];
@@ -627,6 +628,7 @@ static VkResult submit(RhiDevice *d, VkSemaphore wait, VkSemaphore signal)
     si.pSignalSemaphores = &signal;
     if (r == VK_SUCCESS) r = vkQueueSubmit(d->queue, 1, &si, f->fence);
     if (r != VK_SUCCESS) set_err("vkQueueSubmit", r);
+    if (r == VK_ERROR_DEVICE_LOST) d->device_lost = 1;
     return r;
 }
 
@@ -1543,8 +1545,11 @@ int rhi_set_fullscreen(RhiDevice *d, int on)
 
 int rhi_fullscreen(const RhiDevice *d) { return d->want_fs; }
 
+int rhi_lost(const RhiDevice *d) { return d->device_lost; }
+
 void rhi_present(RhiDevice *d)
 {
+    if (d->device_lost) return;
     begin_cmd(d);
     end_pass(d);
     Frame *f = &d->fr[d->fi];
@@ -1561,6 +1566,10 @@ void rhi_present(RhiDevice *d)
             wait = f->acquired;
             signal = d->present_sem[idx];
             if (r == VK_SUBOPTIMAL_KHR) d->swap_dirty = 1;
+        } else if (r == VK_ERROR_DEVICE_LOST) {
+            set_err("vkAcquireNextImageKHR", r);
+            d->device_lost = 1;
+            return;
         } else
             d->swap_dirty = 1;
     }
@@ -1616,7 +1625,9 @@ void rhi_present(RhiDevice *d)
         pi.pImageIndices = &idx;
         VkResult r = vkQueuePresentKHR(d->queue, &pi);
         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) d->swap_dirty = 1;
+        if (r == VK_ERROR_DEVICE_LOST) set_err("vkQueuePresentKHR", r), d->device_lost = 1;
     }
+    if (d->device_lost) return;
     /* the next frame: its slot's last use is over when its fence is */
     d->fi = (d->fi + 1) % NFRAMES;
     frame_wait(d, d->fi);

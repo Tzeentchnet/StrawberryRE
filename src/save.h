@@ -37,10 +37,13 @@ void save_progress_clear(SaveProgress *p);              /* 0x45ead0 */
 int save_slot_free(const SaveProgress *p);
 /* the save object's slot +0xc (0x45ebf0): 0 when the file opens, else 7 */
 int save_check(const wchar_t *path);
-/* slot +0x14 (0x45ed70): the file's 0xd4 bytes read over the object; 1 when it opened and its version is
- * SAVE_VERSION (a wrong version leaves what was read in place, as the original's fread does) */
+/* slot +0x14 (0x45ed70): the file's 0xd4 bytes read over the object; 1 when all of them were there and the version is
+ * SAVE_VERSION, else 0 and the object cleared (the original checks the version alone, and keeps what it read) */
 int save_read(SaveFile *s, const wchar_t *path);
-/* slot +0x10 (0x45eca0): the version set, the 0xd4 bytes written; 1 when the file opened */
+/* ours: 1 when the file opens but save_read cannot use it (cut short, or of another version) */
+int save_damaged(const wchar_t *path);
+/* slot +0x10 (0x45eca0): the version set, the 0xd4 bytes written; 1 when all of them are in the file. They go to
+ * <path>.partial first, which then takes the file's place; a damaged file (above) is kept as <path>.bak */
 int save_write(SaveFile *s, const wchar_t *path);
 
 #endif

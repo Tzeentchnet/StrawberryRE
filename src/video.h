@@ -23,7 +23,9 @@ int video_done(Video *p);
 void video_close(Video *p);
 /* the picture due now (BGRA, top-down, w x h); *serial changes when it does. NULL before Run */
 const uint32_t *video_picture(Video *p, int *w, int *h, int *serial);
-/* seconds since Run */
+/* seconds since Run, without the time it was paused */
 double video_time(const Video *p);
+/* ours: the clock, and with it the picture, and the sound stand (1) or go on (0): the window without the focus */
+void video_pause(Video *p, int on);
 
 #endif

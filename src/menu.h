@@ -229,6 +229,9 @@ void menu_keep(Menu *m, const int32_t vol[2], const SaveProgress *game, const Sa
 /* after menu_init: page 0x1d also leads to the settings pages 0x2c and 0x2d */
 void menu_settings(Menu *m, MenuSettings *s);
 void menu_goto(Menu *m, int id);   /* 0x44dca0 Menu::GoToPage: the page's enter (vtable +0x50) */
+/* Esc on the current page (ours), as the MENU_KEY bits to press: Continue on the pause page 0x1a, Quit (page 0x1e's
+ * question) on the main menu 0x02, else back, which the pages that have no back ignore */
+uint32_t menu_escape(Menu *m);
 void menu_clear(Menu *m);          /* 0x44dc50 (LoadLevel 0x406760): no current page */
 void menu_reenter(Menu *m);        /* the current page's enter again (vtable +0x50), the page unchanged: the trailer's
                                     * end (0x402150) */

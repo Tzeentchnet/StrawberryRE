@@ -141,6 +141,10 @@ it goes from the logos to the end, but nobody has yet played and checked it from
   [CAMERA.md](CAMERA.md)) unless `--cam` is given. With `--cam`, `--debug` or `--dev-keys`, G switches to the free
   camera: right mouse drag or the arrow keys look around; WASD move, Q/E go down/up, Shift is faster. C prints the
   camera as a `--cam` value.
+- **Pausing.** Esc or P pauses, and goes on again from the pause page. In the menus Esc goes back; on the main menu it asks
+  whether to quit. The game also pauses, sound and videos too, while its window does not have the focus.
+- **Saved games.** They are in `saves\game.sav` of the game folder. If there is none yet and the original has its own
+  `game.sav` there, the start offers to copy it. A file that cannot be read is kept as `game.sav.bak` at the next save.
 - **Window.** F12 saves a PNG, F11 or Alt+Enter toggles borderless full screen. `--shot FILE.png` saves one frame and
   exits (`python tools/backendcmp.py` takes the same shot through each renderer and compares them).
 - **Sound.** The volumes are in the game's options; `--mute` runs without sound ([SOUND.md](SOUND.md)).

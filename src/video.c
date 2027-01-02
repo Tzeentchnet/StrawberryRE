@@ -16,8 +16,8 @@
 struct Video {
     Avi *a;
     float gain;
-    int running;
-    LARGE_INTEGER t0;
+    int running, paused;
+    LARGE_INTEGER t0, stop;   /* Run, moved on by each pause; when the pause began */
     int shown;          /* the frame in the picture, -1 none */
     const uint32_t *pic;
 };
@@ -71,9 +71,25 @@ double video_time(const Video *p)
 {
     if (!p || !p->running) return 0;
     LARGE_INTEGER now, f;
-    QueryPerformanceCounter(&now);
+    if (p->paused) now = p->stop;
+    else QueryPerformanceCounter(&now);
     QueryPerformanceFrequency(&f);
     return (double)(now.QuadPart - p->t0.QuadPart) / f.QuadPart;
+}
+
+void video_pause(Video *p, int on)
+{
+    if (!p || !p->running || !on == !p->paused) return;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (on) p->stop = now;
+    else p->t0.QuadPart += now.QuadPart - p->stop.QuadPart;
+    p->paused = on != 0;
+    if (!audio_ok()) return;
+    audio_lock();
+    AudioChan *c = audio_chan(VIDEO_CHAN);
+    if (c->pcm && c->pcm == avi_pcm(p->a, NULL, NULL, NULL)) c->paused = p->paused;
+    audio_unlock();
 }
 
 int video_done(Video *p)

@@ -662,6 +662,8 @@ int rhi_set_fullscreen(RhiDevice *d, int on)
 
 int rhi_fullscreen(const RhiDevice *d) { return d->want_fs; }
 
+int rhi_lost(const RhiDevice *d) { return d->device_lost; }
+
 /* after Alt-Tab DXGI has left full screen on its own: take it again once the window is in front, at most once a
  * second (another window may hold the output) */
 static void keep_fullscreen(RhiDevice *d)
@@ -1074,7 +1076,6 @@ void rhi_present(RhiDevice *d)
         HRESULT why = ID3D11Device_GetDeviceRemovedReason(d->dev);
         d->device_lost = 1;
         set_err("Present (graphics device lost)", why);
-        fprintf(stderr, "%s\n", err_buf);
         return;
     }
     keep_fullscreen(d);

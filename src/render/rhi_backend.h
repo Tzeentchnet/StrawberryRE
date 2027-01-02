@@ -18,6 +18,7 @@
 #define rhi_resize RHI_IMPL(resize)
 #define rhi_set_fullscreen RHI_IMPL(set_fullscreen)
 #define rhi_fullscreen RHI_IMPL(fullscreen)
+#define rhi_lost RHI_IMPL(lost)
 #define rhi_set_options RHI_IMPL(set_options)
 #define rhi_buffer_create RHI_IMPL(buffer_create)
 #define rhi_buffer_update RHI_IMPL(buffer_update)
@@ -52,6 +53,7 @@
     R(int, resize, (RhiDevice *d, int w, int h), (d, w, h)) \
     R(int, set_fullscreen, (RhiDevice *d, int on), (d, on)) \
     R(int, fullscreen, (const RhiDevice *d), (d)) \
+    R(int, lost, (const RhiDevice *d), (d)) \
     R(int, set_options, (RhiDevice *d, int w, int h, int msaa, int vsync), (d, w, h, msaa, vsync)) \
     R(RhiBuffer *, buffer_create, (RhiDevice *d, RhiBufferKind kind, size_t size, const void *data, int dynamic), \
       (d, kind, size, data, dynamic)) \

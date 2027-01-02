@@ -179,6 +179,9 @@ On table 0 unless said otherwise:
   level (the original's `0x4069f5`).
 - **So the viewer's menu keys are the original's**: Space confirms (or Return let go), Z goes back, the arrows move,
   P pauses. The free camera keeps WASD, Q/E and its arrows when the game camera is off.
+- **Esc is ours** (`menu_escape`): in play it is the pause key, and on the pause page the pause key again, so the game
+  goes on. On the main menu it chooses Quit, which asks first. On the other pages it is back: the pages that have no
+  back (the title, the questions and the messages with Continue alone) ignore it. Before the menus it skips a video.
 
 **Checked.** Under `tools/vmtrace.py --keys`, App's table 0 after the input frame (`0x4040ff`): Space's first frame
 state 1 with E`+4` = dt, then 2 with E`+4` growing by dt; Left from both sets, E`+4` by 2 dt; the frame after the key

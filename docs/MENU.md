@@ -128,7 +128,7 @@ pages ported:
 | 0x0a | 3 | page 6 (`0x408c30`) |
 | 0x0c | every frame | `App+0xd4` > 0: it counts down; else the slot `+0x14` (`0x45ed70`, `game.sav` read): page 3, or 0xb when it fails (`0x40843d`) |
 | 0x0d | every frame | the same count, then `+0x10` (`0x45eca0`, `game.sav` written): page 9, or 0xa; the stream's `0x42d570(0.5)` (`0x408bc1`) |
-| 0x0f | every frame | the same count, then `+0x14`: page 4, or page 6 when it fails (`0x40893e`) |
+| 0x0f | every frame | the same count, then `+0x14`: page 4, or page 6 when it fails (`0x40893e`); the recomp goes to page 4 with a damaged file too (§10) |
 | 0x18 | 14 / 15, 0x1c | write slot `App+0xd8` as page 4 does (`0x408b29`) / page 6 |
 | 0x1f | 3 | page 1, `0x401d60(0)` (the end of the game, §7.15) |
 | 0x20 | 3 | `0x401d60(1)`, `App+4` = 0 (`0x401e10`), `App+0x17c` = 5: five game frames later App::Frame (`0x403228`) calls `0x451ba0` on the player with the page's character (§7.14) |
@@ -943,8 +943,8 @@ as `--view` does after 3 s, and from 0x23 to RequestLevel(0.5, 16, 0, 1) after 5
 
 ## 9. Not ported
 
-- Page 4 after a level and page 0x21 while it counts are not checked against the original; the end of the game
-  (`0x407dd0`). The input recorder `[App+0xb8]` that page 0 waits on (§7.20) and its capture mode. The
+- Page 4 after a level and page 0x21 while it counts are not checked against the original, nor is the end of the game
+  (`0x407dd0`: a level request without a level, after which the run ends). The input recorder `[App+0xb8]` that page 0 waits on (§7.20) and its capture mode. The
   credits' picture entries and other alignments (in no entry).
 - The mini-game's countdown of `+0xb84` (`0x47e813`); `App+0x190` bit 0x20's reader.
 - The pad's value in the slots (`[0x559fd8]+4`): the recomp keeps what the file had.
@@ -976,6 +976,15 @@ So **`game.sav` is 0xd4 bytes**, the object from `+4`, in the original's working
 the same bytes (`src/save.c`), by default in `saves\game.sav` of the game folder (`--save` another), so a copy of the
 original's file works there and back. `tools/savegame.py FILE [--set I:LEVEL,SEEDS,DIFF[,MUSIC,SFX]]` prints or writes
 one.
+
+Ours, where the original would lose progress or stop:
+
+- **Writing** goes to `game.sav.partial`, which then takes the file's place, so a save cut off leaves the old one whole.
+- **Reading** takes only a whole file (0xd4 bytes) of the right version; Continue says "Load failed." for any other.
+- **A file that cannot be used** no longer stops a save. In the original, Yes on page 6 comes back to page 6 for ever;
+  here page 4 opens with its four slots free, and the save keeps the old file as `game.sav.bak`.
+- **The original's progress**: when `saves\game.sav` is missing and the game folder has the original's `game.sav`, the
+  start offers to copy it. The original's file is only read.
 
 ## 11. The settings pages 0x2c and 0x2d (ours)
 

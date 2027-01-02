@@ -280,10 +280,11 @@ first minute or two; the bugs that stop a player were found by playing. Left, in
        4: other objects, her tools from the start, other times on the rides); the bonus area, the friends and the recipes; a
        `game.sav` taken from the original and back
 6. **As a program**, before a double-click starts it:
-   - [x] Esc pauses in play / goes back in menus (does not close the game at once)
-   - [x] pauses when its window loses the focus (in interactive runs)
+   - [x] Esc pauses in play and goes on again; in the menus it goes back, and on the main menu asks whether to quit
+   - [x] it pauses, sound and videos too, when its window loses the focus (not in the runs the tools drive)
    - [x] G and C are gated behind `--cam`, `--debug` or `--dev-keys`
-   - [x] D3D11 notices a lost graphics device (`DXGI_ERROR_DEVICE_REMOVED`/`RESET`)
+   - [x] a lost graphics device (a driver update or reset) ends the game with a message, on D3D11 and Vulkan; going on with a new
+         device is not done. Checked with a simulated loss only
    - [x] offers to copy the original's `game.sav` into `saves\game.sav` when missing
 7. [ ] **Its own start**: a double-click starts the new engine; `--play` keeps starting the original
 

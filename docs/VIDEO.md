@@ -168,7 +168,8 @@ the language page comes at once.
   - nothing else ticks while it runs, and the level's clock stands;
   - the picture is drawn over a black screen, kept 4:3 in the target (the original stretches it to the client area,
     which is 4:3 in its modes);
-  - a skip is a key released, not Esc, F11 or F12 (`--press` keys count as releases while a video plays).
+  - a skip is a key released, not F11 or F12, or Esc pressed (`--press` keys count as releases while a video plays);
+  - while the window is without the focus, the picture, the sound and the clock stand (`video_pause`; ours).
 - **When the logos play.** `--view LvlMenu` plays them as the game does unless `--skip-intro`, `STRAWBERRYRE_SKIPINTRO=1`
   or `SkipIntro=1` in the game folder's `StrawberryRE.ini` (the shim's setting); `--intro` plays them whatever the
   ini says. They do not play with `--menu-page`, `--menu-sync`, `--menu-raw`, `--anim-log` or `--shot` without

@@ -24,25 +24,31 @@ int save_check(const wchar_t *path)
     return 0;
 }
 
-int save_read(SaveFile *s, const wchar_t *path)
+/* -1 the file does not open, 0 it is cut short or of another version, 1 read; *s is cleared unless 1 */
+static int load(SaveFile *s, const wchar_t *path)
 {
-    if (!s || !path) return 0;
     memset(s, 0, sizeof *s);
-    FILE *f = _wfopen(path, L"rb");
-    if (!f) return 0;
+    FILE *f = path ? _wfopen(path, L"rb") : NULL;
+    if (!f) return -1;
     size_t n = fread(s, 1, sizeof *s, f);
     fclose(f);
-    if (n != sizeof *s || s->version != SAVE_VERSION) {
-        memset(s, 0, sizeof *s);
-        return 0;
-    }
-    return 1;
+    if (n == sizeof *s && s->version == SAVE_VERSION) return 1;
+    memset(s, 0, sizeof *s);
+    return 0;
+}
+
+int save_read(SaveFile *s, const wchar_t *path) { return s && load(s, path) == 1; }
+
+int save_damaged(const wchar_t *path)
+{
+    SaveFile s;
+    return load(&s, path) == 0;
 }
 
 int save_write(SaveFile *s, const wchar_t *path)
 {
     if (!s || !path) return 0;
-    wchar_t dir[520], partial[528];
+    wchar_t dir[520], partial[528], bak[528];
     wcsncpy(dir, path, 519);
     dir[519] = 0;
     wchar_t *sl = wcsrchr(dir, L'\\'), *sl2 = wcsrchr(dir, L'/');
@@ -63,12 +69,16 @@ int save_write(SaveFile *s, const wchar_t *path)
         _wremove(partial);
         return 0;
     }
+    int keep = save_damaged(path) && _snwprintf(bak, 527, L"%ls.bak", path) > 0;
+    bak[527] = 0;
 #ifdef _WIN32
+    if (keep) MoveFileExW(path, bak, MOVEFILE_REPLACE_EXISTING);
     if (!MoveFileExW(partial, path, MOVEFILE_REPLACE_EXISTING)) {
         _wremove(partial);
         return 0;
     }
 #else
+    if (keep) _wrename(path, bak);
     if (_wrename(partial, path) != 0) {
         _wremove(partial);
         return 0;
